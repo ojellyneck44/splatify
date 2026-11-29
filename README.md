@@ -1,5 +1,7 @@
 # Splatlet
 
+Live at **[splattle.com](https://splattle.com)** (also [splatlet.pages.dev](https://splatlet.pages.dev)).
+
 Turn a short phone video into a 3D Gaussian splat you can spin around, from the browser on an iPhone.
 
 The phone only films and sends frames. The heavy work (camera solving and training) runs on **one Mac** running the worker in `mac/`. If that Mac is asleep, splats wait in line and start when it wakes. The app says this plainly on the home screen and on every splat page.
