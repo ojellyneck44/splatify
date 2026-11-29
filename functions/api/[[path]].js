@@ -1,0 +1,149 @@
+// Splatlet API. Phones create jobs and upload frames; the Mac worker claims jobs and posts results.
+// Everything lives in one R2 bucket:
+//   jobs/<id>/job.json, jobs/<id>/frames/0000.jpg…, jobs/<id>/thumb.jpg, jobs/<id>/splat.sog, jobs/<id>/view.json
+//   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
+//   mac.json            (the worker's last heartbeat)
+import { newId, frameKey, queueKey, validateCreate, publicJob, macState, LIMITS } from '../_lib/jobs.js';
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+const err = (status, message) => json({ error: message }, status);
+
+const getJob = async (B, id) => { const o = await B.get(`jobs/${id}/job.json`); return o ? o.json() : null; };
+const putJob = (B, job) => B.put(`jobs/${job.id}/job.json`, JSON.stringify({ ...job, updatedAt: Date.now() }));
+const getMac = async B => { const o = await B.get('mac.json'); return macState(o ? await o.json() : null, Date.now()); };
+
+async function listAll(B, prefix) {
+  const keys = []; let cursor;
+  do { const r = await B.list({ prefix, cursor }); keys.push(...r.objects.map(o => o.key)); cursor = r.truncated ? r.cursor : null; } while (cursor);
+  return keys;
+}
+async function deletePrefix(B, prefix) {
+  const keys = await listAll(B, prefix);
+  for (let i = 0; i < keys.length; i += 1000) await B.delete(keys.slice(i, i + 1000));
+}
+
+export async function onRequest({ request, env, params }) {
+  const B = env.BUCKET, m = request.method, p = params.path || [];
+  try {
+    if (p[0] === 'worker') return await worker(request, env, p.slice(1));
+
+    if (p[0] === 'status' && m === 'GET') {
+      return json({ mac: await getMac(B), queue: (await listAll(B, 'queue/')).length });
+    }
+
+    if (p[0] !== 'jobs') return err(404, 'Not found');
+    const [, id, sub, n] = p;
+
+    if (!id && m === 'POST') {
+      const body = await request.json().catch(() => null), bad = validateCreate(body);
+      if (bad) return err(400, bad);
+      if ((await listAll(B, 'queue/')).length >= LIMITS.queue) return err(429, 'The line is full right now. Try again in a little while.');
+      const job = { id: newId(), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
+      await putJob(B, job);
+      return json(publicJob(job), 201);
+    }
+
+    if (!/^[A-Za-z0-9_-]{22}$/.test(id || '')) return err(404, 'Not found');
+    const job = await getJob(B, id);
+    if (!job) return err(404, 'This splat was deleted or never existed.');
+
+    if (!sub && m === 'GET') {
+      const queue = job.status === 'queued' ? await listAll(B, 'queue/') : [];
+      const pos = queue.findIndex(k => k.endsWith(id));
+      return json({ ...publicJob(job), ahead: pos < 0 ? 0 : pos, mac: await getMac(B) });
+    }
+
+    if (!sub && m === 'DELETE') {
+      await deletePrefix(B, `jobs/${id}/`);
+      if (job.queueKey) await B.delete(job.queueKey);
+      return json({ ok: true });
+    }
+
+    if (sub === 'frames' && m === 'PUT') {
+      const i = Number(n), len = Number(request.headers.get('content-length') || 0);
+      if (job.status !== 'uploading') return err(409, 'This splat is already sent.');
+      if (!Number.isInteger(i) || i < 0 || i >= job.frames) return err(400, 'Frame number out of range.');
+      if (!len || len > LIMITS.frameBytes) return err(413, 'Each frame must be under 6 MB.');
+      if (!/^image\/jpeg/.test(request.headers.get('content-type') || '')) return err(415, 'Frames must be JPEG.');
+      await B.put(frameKey(id, i), request.body, { httpMetadata: { contentType: 'image/jpeg' } });
+      return json({ ok: true });
+    }
+
+    if (sub === 'submit' && m === 'POST') {
+      if (job.status !== 'uploading') return json(publicJob(job));
+      const have = (await listAll(B, `jobs/${id}/frames/`)).length;
+      if (have < job.frames) return err(409, `Only ${have} of ${job.frames} frames arrived. Try sending again.`);
+      const thumb = await B.get(frameKey(id, 0));
+      if (thumb) await B.put(`jobs/${id}/thumb.jpg`, thumb.body, { httpMetadata: { contentType: 'image/jpeg' } });
+      job.queueKey = queueKey(Date.now(), id);
+      Object.assign(job, { status: 'queued', stage: 'queued', progress: 0, queuedAt: Date.now() });
+      await B.put(job.queueKey, '');
+      await putJob(B, job);
+      return json(publicJob(job));
+    }
+
+    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'view.json')) {
+      const o = await B.get(`jobs/${id}/${sub}`);
+      if (!o) return err(404, 'Not ready yet.');
+      const h = new Headers(); o.writeHttpMetadata(h);
+      h.set('cache-control', sub === 'view.json' ? 'no-cache' : 'public, max-age=86400');
+      if (sub === 'splat.sog') h.set('content-disposition', `inline; filename="${(job.name || 'splat').replace(/[^\w .-]/g, '')}.sog"`);
+      return new Response(o.body, { headers: h });
+    }
+    return err(405, 'Not allowed');
+  } catch (e) {
+    return err(500, 'Something went wrong on our side. Try again.');
+  }
+}
+
+// Mac worker endpoints. Bearer token must match the WORKER_TOKEN secret.
+async function worker(request, env, p) {
+  const B = env.BUCKET, m = request.method;
+  const auth = request.headers.get('authorization') || '';
+  if (!env.WORKER_TOKEN || auth !== `Bearer ${env.WORKER_TOKEN}`) return err(401, 'Unauthorized');
+
+  // Heartbeat. When the Mac says it can take work, hand it the oldest waiting job.
+  if (p[0] === 'heartbeat' && m === 'POST') {
+    const hb = await request.json().catch(() => ({}));
+    await B.put('mac.json', JSON.stringify({ at: Date.now(), power: hb.power, battery: hb.battery, busy: !!hb.busy, accepting: !!hb.accepting, reason: hb.reason || '' }));
+    if (!hb.accepting || hb.busy) return json({ job: null });
+    for (const key of (await listAll(B, 'queue/')).sort()) {
+      const id = key.split('-').slice(1).join('-');
+      await B.delete(key);
+      const job = await getJob(B, id);
+      if (!job || job.status !== 'queued') continue;
+      Object.assign(job, { status: 'processing', stage: 'download', progress: 0, startedAt: Date.now(), queueKey: null });
+      await putJob(B, job);
+      return json({ job });
+    }
+    return json({ job: null });
+  }
+
+  const [kind, id, sub, n] = p;
+  if (kind !== 'jobs' || !/^[A-Za-z0-9_-]{22}$/.test(id || '')) return err(404, 'Not found');
+  const job = await getJob(B, id);
+  if (!job) return err(404, 'Gone');
+
+  if (sub === 'frames' && m === 'GET') {
+    const o = await B.get(frameKey(id, Number(n)));
+    return o ? new Response(o.body, { headers: { 'content-type': 'image/jpeg' } }) : err(404, 'No frame');
+  }
+  // Progress, failure, or a fresh start after a Mac restart.
+  if (!sub && m === 'POST') {
+    const u = await request.json();
+    for (const k of ['stage', 'progress', 'eta', 'status', 'error', 'detail']) if (k in u) job[k] = u[k];
+    if (u.status === 'failed') await deletePrefix(B, `jobs/${id}/frames/`);
+    await putJob(B, job);
+    return json({ ok: true });
+  }
+  if ((sub === 'splat.sog' || sub === 'view.json') && m === 'PUT') {
+    await B.put(`jobs/${id}/${sub}`, request.body, { httpMetadata: { contentType: sub === 'view.json' ? 'application/json' : 'application/octet-stream' } });
+    if (sub === 'splat.sog') {
+      Object.assign(job, { status: 'ready', stage: 'ready', progress: 1, eta: 0, finishedAt: Date.now(), size: Number(request.headers.get('content-length') || 0) });
+      await putJob(B, job);
+      await deletePrefix(B, `jobs/${id}/frames/`); // frames are only needed to train; keep just the splat and thumbnail
+    }
+    return json({ ok: true });
+  }
+  return err(405, 'Not allowed');
+}

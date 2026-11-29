@@ -1,0 +1,48 @@
+// Turns a video (or a set of photos) into JPEG frames on the phone, so only the frames travel, not a 300 MB video.
+const MAX_SIDE = 1600, QUALITY = 0.88;
+export const LIMITS = { min: 20, max: 150, minSeconds: 6, maxSeconds: 180 };
+
+// About 2.5 frames a second, 30 to 150 in all: enough overlap for COLMAP, few enough to send fast on cellular.
+export const frameCount = seconds => Math.max(30, Math.min(LIMITS.max, Math.round(seconds * 2.5)));
+
+function toJpeg(src, w, h) {
+  const s = Math.min(1, MAX_SIDE / Math.max(w, h)), c = document.createElement('canvas');
+  c.width = Math.round(w * s); c.height = Math.round(h * s);
+  c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+  return new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Could not read that frame.'))), 'image/jpeg', QUALITY));
+}
+
+export async function openVideo(file) {
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto';
+  v.src = URL.createObjectURL(file);
+  await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error("This video can't be opened here. Try recording a new one.")); });
+  // iOS Safari only decodes frames for seeking after the video has played once.
+  try { await v.play(); v.pause(); } catch {}
+  const d = v.duration;
+  if (!isFinite(d) || d < LIMITS.minSeconds) throw new Error(`That video is ${Math.round(d || 0)} seconds. Film for at least 20 seconds, walking all the way around.`);
+  if (d > LIMITS.maxSeconds) throw new Error('That video is over 3 minutes. Trim it to the part where you walk around the subject.');
+  return { video: v, count: frameCount(d), duration: d, close: () => URL.revokeObjectURL(v.src) };
+}
+
+const seek = (v, t) => new Promise(res => {
+  const done = () => { clearTimeout(timer); res(); };
+  const timer = setTimeout(done, 4000); // a stuck seek shouldn't stall the whole send
+  v.addEventListener('seeked', done, { once: true });
+  v.currentTime = t;
+});
+
+export async function* videoFrames({ video, count, duration }) {
+  for (let i = 0; i < count; i++) {
+    await seek(video, Math.min(duration - 0.05, (i + 0.5) * duration / count));
+    yield toJpeg(video, video.videoWidth, video.videoHeight);
+  }
+}
+
+export async function* photoFrames(files) {
+  const sorted = [...files].sort((a, b) => a.lastModified - b.lastModified || a.name.localeCompare(b.name));
+  for (const f of sorted) {
+    const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' });
+    try { yield toJpeg(bmp, bmp.width, bmp.height); } finally { bmp.close(); }
+  }
+}

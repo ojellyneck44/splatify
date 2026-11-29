@@ -1,0 +1,28 @@
+// Pure helpers for the API, kept apart so they can be tested without Cloudflare.
+export const LIMITS = { minFrames: 20, maxFrames: 160, frameBytes: 6 * 1024 * 1024, queue: 12, nameLen: 60 };
+export const MAC_ONLINE_MS = 75_000; // the worker checks in every 15 s; five misses means it's asleep or off
+
+export function newId() {
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+export const frameKey = (id, i) => `jobs/${id}/frames/${String(i).padStart(4, '0')}.jpg`;
+export const queueKey = (t, id) => `queue/${String(t).padStart(15, '0')}-${id}`;
+
+export function validateCreate(b) {
+  if (!b || typeof b !== 'object') return 'Send JSON.';
+  if (typeof b.name !== 'string' || b.name.length > LIMITS.nameLen) return `Name must be text under ${LIMITS.nameLen} characters.`;
+  if (b.kind !== 'video' && b.kind !== 'photos') return 'Kind must be video or photos.';
+  if (!Number.isInteger(b.frames) || b.frames < LIMITS.minFrames || b.frames > LIMITS.maxFrames)
+    return `Use between ${LIMITS.minFrames} and ${LIMITS.maxFrames} frames.`;
+  return null;
+}
+
+const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size'];
+export const publicJob = j => Object.fromEntries(PUBLIC.filter(k => j[k] !== undefined).map(k => [k, j[k]]));
+
+export function macState(hb, now) {
+  if (!hb) return { online: false, lastSeen: null, reason: 'never' };
+  const online = now - hb.at < MAC_ONLINE_MS;
+  return { online, lastSeen: hb.at, busy: online && hb.busy, accepting: online && hb.accepting, power: hb.power, reason: online ? hb.reason : 'asleep' };
+}

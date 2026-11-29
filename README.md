@@ -1,0 +1,73 @@
+# Splatlet
+
+Turn a short phone video into a 3D Gaussian splat you can spin around, from the browser on an iPhone.
+
+The phone only films and sends frames. The heavy work (camera solving and training) runs on **one Mac** running the worker in `mac/`. If that Mac is asleep, splats wait in line and start when it wakes. The app says this plainly on the home screen and on every splat page.
+
+## How it works
+
+```
+iPhone (Safari)                       Cloudflare Pages + R2                     The Mac (launchd agent)
+───────────────                       ─────────────────────                     ───────────────────────
+record / pick a video
+cut ~2.5 frames a second (1600 px) ─► PUT /api/jobs/:id/frames/:n ──► R2
+POST /api/jobs/:id/submit          ─► queue/<time>-<id> marker
+                                      POST /api/worker/heartbeat  ◄── every 15 s: power, battery, heat
+                                      (hands over the oldest job) ──► download frames
+                                                                     COLMAP: SIFT → sequential matcher → global mapper (GLOMAP)
+                                                                     Brush: 7,000 steps on Metal
+                                                                     splat-transform: .ply → .sog (~1 MB)
+poll GET /api/jobs/:id            ◄── progress, ETA            ◄── POST /api/worker/jobs/:id
+view .sog in PlayCanvas            ◄── splat.sog + view.json   ◄── PUT …/splat.sog (frames deleted)
+```
+
+All of these are open source:
+
+| Step | Tool | Licence |
+|---|---|---|
+| Camera poses | [COLMAP](https://colmap.github.io) 4.x, `global_mapper` (GLOMAP) | BSD |
+| Training | [Brush](https://github.com/ArthurBrussee/brush) 0.3 | Apache-2.0 |
+| Compression | [splat-transform](https://github.com/playcanvas/splat-transform) (`.sog`) | MIT |
+| Viewer | [PlayCanvas engine](https://github.com/playcanvas/engine) | MIT |
+| Motion | GSAP 3.15 + Flip, Animate.css 4.1 (from Any Day Now) | GSAP standard licence, MIT |
+| Type | Bricolage Grotesque, Hanken Grotesk, JetBrains Mono (from Taglet) | OFL |
+
+## Looking after the Mac
+
+- **Priority.** COLMAP, Brush and splat-transform run under `taskpolicy -c utility` on half the cores, and the agent runs at `Nice 10` with low-priority I/O, so whatever you're doing on the Mac comes first.
+- **Battery and heat.** On battery the worker only takes jobs above 40% charge, and it pauses new jobs while macOS reports thermal throttling.
+- **Restarts.** It's a launchd agent with `RunAtLoad` and `KeepAlive`, so it starts at login and comes back if it crashes. A job interrupted by a restart starts again from the frames still in R2. With FileVault on, the Mac has to be logged in once after a restart.
+- **Lid closed.** macOS sleeps when the lid closes. `sudo mac/lid-closed.sh` adds one sudoers rule so the worker can run `pmset -a disablesleep 1` while the Mac is on AC power and `0` as soon as it's on battery. Plugged in with the lid closed, it keeps working. On battery it sleeps normally. Remove it with `sudo mac/lid-closed.sh --remove`.
+- **Speed.** On an M5, a 48-frame test scene takes about 10 s for cameras and about 3.5 min to train. The worker learns its own speed and uses it for the ETA it shows.
+
+## Setup
+
+```bash
+npm install
+npx wrangler r2 bucket create splatlet
+npx wrangler pages project create splatlet --production-branch main
+npx wrangler pages deploy
+openssl rand -hex 32 | npx wrangler pages secret put WORKER_TOKEN
+mac/install.sh https://splatlet.pages.dev <the same token>
+sudo mac/lid-closed.sh   # optional
+```
+
+Log: `~/Library/Logs/Splatlet/worker.log`. Stop it with `mac/uninstall.sh`.
+
+## Local development
+
+```bash
+echo "WORKER_TOKEN=local-dev-token" > .dev.vars
+npm run dev                         # http://localhost:8788, R2 simulated locally
+SPLATLET_API=http://localhost:8788 SPLATLET_TOKEN=local-dev-token npm run worker
+npm test
+node test/make-scene.mjs /tmp/scene 48   # synthetic orbit frames for testing the pipeline without a phone
+```
+
+## Limits
+
+- One Mac, one job at a time. Each splat takes about 4–6 minutes, so a queue of 10 is about an hour.
+- Anyone with the site can send a job, and anyone with a splat's link can see it. There are no accounts. The API caps jobs at 160 frames of 6 MB and at 12 waiting jobs.
+- Your list of splats lives in the phone's browser storage. Clearing Safari data loses the list, though shared links still work.
+- Splats are never deleted automatically. Frames are deleted as soon as a splat is made or fails.
+- Shiny, see-through and moving things come out blurry. That's a limit of Gaussian splatting, not of the app.
