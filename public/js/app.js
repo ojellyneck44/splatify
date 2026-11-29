@@ -58,7 +58,7 @@ let mac = null, queueLen = 0;
 function macWords(m, q) {
   if (!m || !m.online) return ['off', 'Mac asleep', `The Mac is asleep or off right now${m?.lastSeen ? ` (last seen ${ago(m.lastSeen)})` : ''}. You can still send one: it waits in line and starts when the Mac wakes up.`];
   if (m.busy) return ['busy', 'Mac busy', `The Mac is making a splat right now${q ? `, with ${q} waiting` : ''}. Yours joins the line, and each one takes about 5 minutes.`];
-  if (m.reason === 'low-battery') return ['busy', 'Mac resting', "The Mac is on a low battery, so it waits until it's plugged in. Your splat keeps its place in line."];
+  if (m.reason === 'low-battery' || m.reason === 'resting') return ['busy', 'Mac resting', "The Mac is on battery and saving power. Your splat keeps its place in line and starts when the Mac is opened or plugged in."];
   if (m.reason === 'cooling') return ['busy', 'Mac cooling', 'The Mac is cooling down. Splats start again in a few minutes.'];
   return ['on', 'Mac ready', 'The Mac is awake and free, so a new splat starts as soon as it arrives. Most take about 5 minutes.'];
 }

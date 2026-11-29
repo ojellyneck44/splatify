@@ -8,6 +8,7 @@ import { homedir, availableParallelism } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cameraView } from './view.mjs';
+import { decide } from './policy.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SUPPORT = join(homedir(), 'Library/Application Support/Splatlet');
@@ -21,7 +22,6 @@ const BRUSH = join(SUPPORT, 'bin/brush_app');
 const SPLAT_TRANSFORM = join(HERE, '../node_modules/.bin/splat-transform');
 const THREADS = String(Math.max(2, Math.floor(availableParallelism() / 2)));
 const STEPS = 7000;
-const MIN_BATTERY = 40;
 const POLL_MS = 15_000;
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -47,12 +47,25 @@ function hot() {
   try { const m = execFileSync('/usr/bin/pmset', ['-g', 'therm'], { encoding: 'utf8' }).match(/CPU_Speed_Limit\s*=\s*(\d+)/); return m && +m[1] < 100; }
   catch { return false; }
 }
-// With lid-closed.sh installed, the Mac stays awake with the lid shut while it's plugged in, and sleeps normally on battery.
+// Seconds since the last keyboard, mouse or trackpad input. A closed lid means no input, so this keeps growing.
+function idleSeconds() {
+  try { return Number(execFileSync('/usr/sbin/ioreg', ['-c', 'IOHIDSystem', '-d', '4'], { encoding: 'utf8' }).match(/"HIDIdleTime" = (\d+)/)[1]) / 1e9; }
+  catch { return 0; }
+}
+function lidClosed() {
+  try { return /"AppleClamshellState" = Yes/.test(execFileSync('/usr/sbin/ioreg', ['-r', '-k', 'AppleClamshellState', '-d', '1'], { encoding: 'utf8' })); }
+  catch { return false; }
+}
+// With lid-closed.sh installed, the worker turns macOS's lid-closed sleep off while policy.mjs says to stay awake,
+// and back on when it says to sleep. It must already be off before the lid closes, because the Mac sleeps the moment it does.
 let noSleep = null;
-function setLidClosedAwake(on) {
+function setAwake(on) {
   if (noSleep === on) return;
-  try { execFileSync('/usr/bin/sudo', ['-n', '/usr/bin/pmset', '-a', 'disablesleep', on ? '1' : '0'], { stdio: 'ignore' }); noSleep = on; log('lid-closed awake:', on); }
-  catch { noSleep = on; /* helper not installed: lid-closed keeps normal macOS behaviour */ }
+  try { execFileSync('/usr/bin/sudo', ['-n', '/usr/bin/pmset', '-a', 'disablesleep', on ? '1' : '0'], { stdio: 'ignore' }); log('stay awake with lid closed:', on); }
+  catch { /* helper not installed: normal macOS sleep */ }
+  noSleep = on;
+  // Lid already shut and it's time to rest: sleep now rather than waiting for macOS to notice.
+  if (!on && lidClosed()) { log('sleeping now'); try { execFileSync('/usr/bin/pmset', ['sleepnow'], { stdio: 'ignore' }); } catch {} }
 }
 
 // ── Running tools ──
@@ -166,11 +179,9 @@ if (existsSync(CURRENT)) { // the Mac restarted mid-job: start that job again
 }
 for (;;) {
   try {
-    const p = power(), warm = hot();
-    setLidClosedAwake(p.power === 'ac');
-    const accepting = !warm && (p.power === 'ac' || p.battery >= MIN_BATTERY);
-    const reason = warm ? 'cooling' : accepting ? '' : 'low-battery';
+    const p = power(), { awake, accepting, reason } = decide({ ...p, hot: hot(), idleS: idleSeconds() });
     const r = await api('heartbeat', { method: 'POST', body: JSON.stringify({ ...p, accepting, busy: false, reason }), headers: { 'content-type': 'application/json' } });
+    setAwake(awake); // after the heartbeat, so the site hears why before the Mac goes to sleep
     const { job } = await r.json();
     if (job) {
       log('claimed', job.id, job.name, job.frames, 'frames');

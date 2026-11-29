@@ -37,9 +37,12 @@ All of these are open source:
 ## Looking after the Mac
 
 - **Priority.** COLMAP, Brush and splat-transform run under `taskpolicy -c utility` on half the cores, and the agent runs at `Nice 10` with low-priority I/O, so whatever you're doing on the Mac comes first.
-- **Battery and heat.** On battery the worker only takes jobs above 40% charge, and it pauses new jobs while macOS reports thermal throttling.
 - **Restarts.** It's a launchd agent with `RunAtLoad` and `KeepAlive`, so it starts at login and comes back if it crashes. A job interrupted by a restart starts again from the frames still in R2. With FileVault on, the Mac has to be logged in once after a restart.
-- **Lid closed.** macOS sleeps when the lid closes. `sudo mac/lid-closed.sh` adds one sudoers rule so the worker can run `pmset -a disablesleep 1` while the Mac is on AC power and `0` as soon as it's on battery. Plugged in with the lid closed, it keeps working. On battery it sleeps normally. Remove it with `sudo mac/lid-closed.sh --remove`.
+- **Lid closed and battery** (`mac/policy.mjs`). After a one-time `sudo mac/lid-closed.sh`, the worker decides when the Mac may stay awake with the lid shut:
+  - **Plugged in:** always awake. If it's overheating, it stays awake but takes no new jobs.
+  - **On battery:** awake and working only while the battery is at **50% or more**, it isn't overheating, and it was used in the last **3 hours** (a closed lid counts as not in use). After that it goes to sleep (`pmset sleepnow`), and queued splats wait until it's opened or plugged in.
+  - It does this by switching `pmset disablesleep` on and off. Remove it with `sudo mac/lid-closed.sh --remove`.
+  - Don't pack it in a bag with a splat running: the 3-hour cap limits how long it stays warm, but airflow in a bag is poor.
 - **Speed.** On an M5, a 48-frame test scene takes about 10 s for cameras and about 3.5 min to train. The worker learns its own speed and uses it for the ETA it shows.
 
 ## Setup
