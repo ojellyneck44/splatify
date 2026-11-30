@@ -33,3 +33,8 @@ assert.ok(macMayTake({ prefer: 'mac' }, 0) && macMayTake({}, 0));
 assert.ok(validateCreate({ name: 'a', kind: 'video', frames: 80, prefer: 'gpu' }));
 assert.equal(macState({ at: 0, etaMin: 17 }, 1000).etaMin, 17);
 console.log('method ok');
+
+assert.equal(validateCreate({ name: 'a', kind: 'video', frames: 80, method: 'v2fast' }), null);
+assert.ok(validateCreate({ name: 'a', kind: 'video', frames: 80, method: 'v9' }));
+assert.equal(publicJob({ id: 'a', method: 'v2' }).method, 'v2');
+console.log('versions ok');

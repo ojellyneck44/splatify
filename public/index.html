@@ -83,20 +83,18 @@
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="3"/></svg><div><strong>Keep it in the middle</strong><p>Fill about half the frame. Don't zoom or switch lenses.</p></div></li>
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg><div><strong>It stays still, you move</strong><p>The subject must not move or turn, even a person: they stand still while you walk around them. Even light helps; shiny and see-through things come out blurry.</p></div></li>
     </ul>
-    <fieldset class="method" id="method">
-      <legend>Make it on</legend>
-      <label class="method-opt">
-        <input type="radio" name="method" value="phone">
-        <span class="m-title" id="m-phone-title">This phone</span>
-        <span class="m-eta" id="m-phone-eta">About 10 min</span>
-        <span class="m-note" id="m-phone-note">Keep splattle open with the screen on while it works.</span>
-      </label>
-      <label class="method-opt">
-        <input type="radio" name="method" value="mac">
-        <span class="m-title">The Mac</span>
-        <span class="m-eta" id="m-mac-eta">About 16 min</span>
-        <span class="m-note" id="m-mac-note">More detail. You can close splattle once it's sent.</span>
-      </label>
+    <fieldset class="method" id="versions">
+      <legend>Splat version <span class="legend-note">times on an iPhone</span></legend>
+      <label class="method-opt"><input type="radio" name="version" value="v1">
+        <span class="m-title">v1 <span class="m-name">Quick</span></span><span class="m-eta" data-eta="v1">About 10 min</span>
+        <span class="m-note">Softer detail. The safest on older iPhones.</span></label>
+      <label class="method-opt"><input type="radio" name="version" value="v2fast">
+        <span class="m-title">v2fast <span class="m-name">Detailed</span></span><span class="m-eta" data-eta="v2fast">About 18 min</span>
+        <span class="m-note">Twice the training: fine texture like fur and wood grain.</span></label>
+      <label class="method-opt"><input type="radio" name="version" value="v2">
+        <span class="m-title">v2 <span class="m-name">Most detailed</span></span><span class="m-eta" data-eta="v2">About 39 min</span>
+        <span class="m-note">Longest, at a larger size. Can run out of memory on older iPhones.</span></label>
+      <p class="fine" id="versions-note" hidden>This browser can't make splats itself, so the Mac makes it with the same version.</p>
     </fieldset>
     <label class="field">
       <span>Name</span>

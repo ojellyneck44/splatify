@@ -2,7 +2,7 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=2';
-import { canTrainHere, makeSplat, PHONE, PHONE_MAX_FRAMES } from './phone.js?v=2';
+import { canTrainHere, makeSplat, PHONE, PHONE_MAX_FRAMES, VERSIONS, DEFAULT_VERSION, phoneMinutes } from './phone.js?v=2';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -58,10 +58,9 @@ const STAGES = [
 ];
 const stageIndex = s => ({ upload: -1, queued: 0, download: 1, cameras: 1, training: 2, packing: 3, ready: 4 }[s] ?? 0);
 const DEVICE = PHONE ? 'phone' : 'computer';
-const DEVICE_NAME = /iPhone/.test(navigator.userAgent) ? 'This iPhone' : /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'This iPad' : `This ${DEVICE}`;
-// Where new splats are made: 'phone' (this device, with WebGPU) or 'mac'. Remembered between visits.
-const METHOD_KEY = 'splatlet.method';
-const PHONE_MIN = 10; // an iPhone with 80 frames, measured in the lab (public/lab, 2026-11-29)
+// The splat version (v1, v2fast, v2: see VERSIONS in phone.js and PRESETS in mac/pipeline.mjs). Remembered between visits.
+const VERSION_KEY = 'splatlet.version';
+const chosenVersion = () => (VERSIONS[localStorage.getItem(VERSION_KEY)] ? localStorage.getItem(VERSION_KEY) : DEFAULT_VERSION);
 function statusLine(j) {
   if (j.status === 'uploading') return ['Not sent yet', ''];
   if (j.status === 'queued') return [here && j.prefer !== 'mac' && !isSaved(j.id) ? `Starting on this ${DEVICE}` : 'Waiting for the Mac', 'working'];
@@ -117,7 +116,7 @@ function makeHere(job, token, frames = null) {
   localStorage.setItem(tokenKey(job.id), token);
   let painted = 0;
   running = makeSplat({
-    id: job.id, token, count: job.frames, frames,
+    id: job.id, token, count: job.frames, frames, version: job.method,
     onState: s => { const now = performance.now(); if (now - painted > 400 || s.stage === 'ready') { painted = now; paintLive(job.id, s); } },
   });
   paintMac();
@@ -206,23 +205,15 @@ async function refreshRows() {
 // ── New splat: pick → frames → send ──
 const sheet = $('new-sheet');
 let sending = null;
-const chosenMethod = () => (here && localStorage.getItem(METHOD_KEY) !== 'mac' ? 'phone' : 'mac');
-function paintMethod() {
-  const phone = document.querySelector('input[name=method][value=phone]'), macOpt = document.querySelector('input[name=method][value=mac]');
-  $('m-phone-title').textContent = DEVICE_NAME;
-  phone.disabled = !here;
-  if (!here) { $('m-phone-eta').textContent = 'Not here'; $('m-phone-note').textContent = "This browser can't make splats itself (it needs WebGPU)."; }
-  else if (running) { $('m-phone-eta').textContent = `About ${PHONE_MIN * 2} min`; $('m-phone-note').textContent = 'Starts after the one it is making now. Keep splattle open.'; }
-  else { $('m-phone-eta').textContent = `About ${PHONE_MIN} min`; $('m-phone-note').textContent = 'Keep splattle open with the screen on while it works.'; }
-  const per = mac?.etaMin || 16, ahead = queueLen + (mac?.busy ? 1 : 0);
-  if (!mac?.online) { $('m-mac-eta').textContent = 'When it wakes'; $('m-mac-note').textContent = "It's asleep or off right now. Yours waits in line, and you can close splattle."; }
-  else if (mac.reason === 'low-battery' || mac.reason === 'resting') { $('m-mac-eta').textContent = 'When plugged in'; $('m-mac-note').textContent = "It's saving battery right now. Yours waits in line."; }
-  else { $('m-mac-eta').textContent = `About ${per * (ahead + 1)} min`; $('m-mac-note').textContent = `${ahead ? `${ahead} ahead of yours. ` : ''}More detail. You can close splattle once it's sent.`; }
-  (chosenMethod() === 'phone' ? phone : macOpt).checked = true;
+// Times shown are for this phone (an iPhone's, until this phone has made splats of its own).
+function paintVersions() {
+  for (const el of document.querySelectorAll('[data-eta]')) el.textContent = `About ${phoneMinutes(el.dataset.eta)} min`;
+  $('versions-note').hidden = here;
+  document.querySelector(`input[name=version][value=${chosenVersion()}]`).checked = true;
 }
-document.querySelectorAll('input[name=method]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(METHOD_KEY, r.value); paintMethod(); }));
+document.querySelectorAll('input[name=version]').forEach(r => r.addEventListener('change', () => localStorage.setItem(VERSION_KEY, r.value)));
 $('new-btn').addEventListener('click', () => {
-  paintMethod();
+  paintVersions();
   $('pick').hidden = false; $('send').hidden = true; $('send-error').hidden = true;
   $('name').placeholder = `Splat ${mine().length + 1}`;
   openSheet(sheet);
@@ -248,7 +239,7 @@ async function start(files) {
   try {
     wake = await navigator.wakeLock?.request('screen').catch(() => null);
     let frames, count, kind, opened, how = 'photos';
-    const useMac = chosenMethod() === 'mac';
+    const version = chosenVersion();
     if (video) {
       label.textContent = 'Opening the video…';
       opened = await openVideo(video); // checks the length before the slower scan
@@ -259,7 +250,7 @@ async function start(files) {
           if (ctrl.signal.aborted) return;
           label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
           setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
-        }, useMac || !here || !PHONE || running ? LIMITS.max : PHONE_MAX_FRAMES, seconds)); // a phone making it itself trains on 80: let the picker choose them, spread over the whole video
+        }, here && PHONE && !running ? PHONE_MAX_FRAMES : LIMITS.max, seconds)); // a phone making it itself trains on 80: let the picker choose them, spread over the whole video
       } catch (e) {
         if (e.message.startsWith('Only ')) throw e;
         // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
@@ -274,13 +265,13 @@ async function start(files) {
       if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: useMac ? 'mac' : 'phone' }), signal: ctrl.signal });
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: here ? 'phone' : undefined, method: version }), signal: ctrl.signal });
 
     // Read and send at the same time: up to 4 frames in flight while the next ones are cut.
     let read = 0, sent = 0, t0 = performance.now();
     const inflight = new Set();
     // Made here (unless this device is busy making another one): keep the frames, so they needn't come back down.
-    const local = !useMac && here && !running, kept = local ? [] : null;
+    const local = here && !running, kept = local ? [] : null;
     const show = () => {
       const base = kind === 'video' ? 0.15 : 0; // the first 15% of the bar is finding the sharp frames
       const p = base + (1 - base) * (read * 0.35 + sent * 0.65) / count;
@@ -371,7 +362,7 @@ function renderSplat(page, j) {
   if (aura.dataset.id !== j.id) { aura.classList.remove('on'); aura.onload = () => aura.classList.add('on'); aura.src = `/api/jobs/${j.id}/thumb.jpg`; aura.dataset.id = j.id; }
   const date = new Date(j.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const head = `<div class="pass-head"><img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" onerror="this.removeAttribute('src')">
-    <div><h1>${esc(j.name)}</h1><p class="meta">${date} · ${j.frames} frames${j.keepFrames ? ' · frames kept for testing' : ''}${j.size ? ` · ${(j.size / 1048576).toFixed(1)} MB` : ''}</p></div></div>`;
+    <div><h1>${esc(j.name)}</h1><p class="meta">${date} · ${j.frames} frames${j.method ? ` · ${j.method}` : ''}${j.keepFrames ? ' · frames kept for testing' : ''}${j.size ? ` · ${(j.size / 1048576).toFixed(1)} MB` : ''}</p></div></div>`;
 
   if (j.status === 'ready') {
     if (page.dataset.state === 'ready') return;

@@ -4,8 +4,27 @@
 // Settings are the lab's (public/lab/lab.js), measured on an iPhone and on the benchmark videos (test/BENCHMARK.md).
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
 export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-// 7,000 steps, as on the Mac. localStorage 'splatlet.iters' shortens it for testing.
-const ITERS = +localStorage.getItem('splatlet.iters') || 7000;
+// Splat versions, matching the Mac's presets (mac/pipeline.mjs) by name. On an iPhone they differ in training steps and
+// training size; the splat ceiling and degree-1 colour stay, since iOS closes the tab for memory before the GPU runs out.
+// localStorage 'splatlet.iters' shortens any of them, for testing.
+export const VERSIONS = {
+  v1: { name: 'Quick', iters: 7000, dim: 720 },
+  v2fast: { name: 'Detailed', iters: 15000, dim: 720 },
+  v2: { name: 'Most detailed', iters: 20000, dim: 960 },
+};
+export const DEFAULT_VERSION = 'v1';
+
+// Minutes a version takes on this phone: placing the cameras plus training plus packing. Starts from the one iPhone
+// timing measured (v1: about 10 minutes, about 3 of them placing cameras), then uses this phone's own times from its
+// earlier splats. Training speed scales with the training size's pixel count.
+export function phoneMinutes(version) {
+  const v = VERSIONS[version] || VERSIONS[DEFAULT_VERSION];
+  const solve = +localStorage.getItem('splatlet.solveSec') || 180;
+  const base = +localStorage.getItem('splatlet.ips.720') || 16.7;
+  const ips = +localStorage.getItem(`splatlet.ips.${v.dim}`) || base * (720 / v.dim) ** 2;
+  return Math.max(1, Math.round((solve + v.iters / ips + 30) / 60));
+}
+const learn = (key, value) => { const old = +localStorage.getItem(key); localStorage.setItem(key, String(old ? old * 0.5 + value * 0.5 : value)); };
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
 
 let can = null;
@@ -23,7 +42,11 @@ const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k
 
 // Trains one job. `frames` are the JPEG blobs just sent (null for a job picked up later: they're fetched back).
 // onState gets { stage, progress, eta, detail, live } as it goes; `live` is the element showing the splat as it trains.
-export function makeSplat({ id, token, count, frames = null, onState = () => {} }) {
+export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, onState = () => {} }) {
+  const V = VERSIONS[version] || VERSIONS[DEFAULT_VERSION];
+  const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = PHONE ? V.dim : 960;
+  const estimate = phoneMinutes(version) * 60;
+  let tSolve = 0, lastIps = 0;
   const ctrl = { id, state: { stage: 'cameras', progress: 0, detail: 'Starting' }, live: null, stopped: false };
   let session = null, wake = null, lastSent = 0, sending = null;
   ctrl.debugSession = () => session; // for testing GPU loss from the console
@@ -96,7 +119,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
           maxIters: ITERS, initTarget: 60000,
           ...(PHONE ? { lowMem: true } : {}),
           sfm: { ...solveTierOpts('standard'), ...(PHONE ? { workers: 3, uiYield: true } : {}) },
-          frames: { trainMaxDim: PHONE ? 720 : 960 },
+          frames: { trainMaxDim: DIM },
           trainer: PHONE ? { maxSplats: 250000, shDeg: 1 } : {},
         });
         ses.on('log', keepLog);
@@ -107,9 +130,10 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
         ses.on('stage', e => {
           const sp = span[e.stage]; if (!sp) return;
           const p = sp[0] + (sp[1] - sp[0]) * (e.total ? e.done / e.total : 0);
-          set({ stage: 'cameras', progress: p, eta: Math.round((PHONE ? 620 : 240) * (1 - p)), detail: sp[2] + (e.total > 1 ? ` ${e.done} of ${e.total}` : '') });
+          set({ stage: 'cameras', progress: p, eta: Math.round(estimate * (1 - p)), detail: sp[2] + (e.total > 1 ? ` ${e.done} of ${e.total}` : '') });
         });
         ses.on('metrics', m => {
+          if (m.itersPerSec) lastIps = m.itersPerSec;
           const left = m.itersPerSec ? (ITERS - m.iter) / m.itersPerSec : null;
           set({ stage: 'training', progress: 0.25 + 0.65 * Math.min(1, m.iter / ITERS), eta: left == null ? undefined : Math.round(left + 20), detail: `Step ${m.iter.toLocaleString()} of ${ITERS.toLocaleString()} · ${m.splats.toLocaleString()} splats` });
         });
@@ -118,6 +142,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
 
       // Camera solve. If the GPU goes while it runs, solve again once the app is back (3 tries).
       let recon = null;
+      tSolve = performance.now();
       for (let attempt = 1; !recon; attempt++) {
         session = newSession();
         try { check(); await session.load(files); check(); recon = await session.solve(); }
@@ -128,6 +153,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
         try { session.dispose(); } catch {}
         away(); await visible();
       }
+      if (PHONE) learn('splatlet.solveSec', (performance.now() - tSolve) / 1000); // this phone's speed, for the next estimate
       const placed = recon?.cams?.length ?? 0;
       if (placed < Math.max(12, files.length * 0.3))
         throw new Friendly(`Only ${placed} of ${files.length} frames lined up. The subject has to stay completely still while you walk all the way around it. If it moved or turned, or the camera stayed in one place, nothing lines up. For a person: they stand still and you do the walking.`);
@@ -186,6 +212,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
         }
       };
       await put('view.json', JSON.stringify(view), 'application/json');
+      if (PHONE && lastIps && !localStorage.getItem('splatlet.iters')) learn(`splatlet.ips.${DIM}`, lastIps); // this phone's training speed at this size
       await put('splat.ply', ply, 'application/octet-stream');
       set({ stage: 'ready', progress: 1, eta: 0, detail: 'Ready' });
     } catch (e) {

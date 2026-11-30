@@ -15,7 +15,6 @@ const CURRENT = join(SUPPORT, 'current.json');
 const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
 const API = (process.env.SPLATLET_API || cfg.api).replace(/\/$/, '');
 const TOKEN = process.env.SPLATLET_TOKEN || cfg.token;
-const STEPS = PRESETS[LIVE].steps;
 const POLL_MS = 15_000;
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -65,6 +64,7 @@ function setAwake(on) {
 const hooks = { cancelled: () => cancelled, onChild: p => { child = p; } };
 
 async function processJob(job) {
+  const preset = PRESETS[job.method] ? job.method : LIVE, STEPS = PRESETS[preset].steps; // the version the job asked for
   const id = job.id, dir = join(WORK, id), images = join(dir, 'images'), logFile = join(dir, 'log.txt');
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(images, { recursive: true });
@@ -91,17 +91,17 @@ async function processJob(job) {
     await report(id, { stage: 'training', progress: 0.25, eta: estimate(job, 'training'), detail: `${view.registered} of ${job.frames} frames placed` });
     const out = join(dir, 'out');
     const tTrain = Date.now();
-    let expect = secPerStep() * STEPS * 1000;
+    let expect = secPerStep(preset) * STEPS * 1000;
     const tick = setInterval(() => {
       const spent = Date.now() - tTrain;
       if (spent > expect * 0.9) expect = spent / 0.9; // running long: stretch the estimate instead of sitting at "almost done"
       report(id, { progress: 0.25 + (spent / expect) * 0.65, eta: Math.round((expect - spent) / 1000) + 20 });
     }, 5000);
     let trained;
-    try { trained = await train({ und, out, preset: LIVE, logFile, hooks }); } finally { clearInterval(tick); }
-    cfg.secPerStep = { ...(typeof cfg.secPerStep === 'object' ? cfg.secPerStep : {}), [LIVE]: (Date.now() - tTrain) / 1000 / STEPS }; // this Mac's speed with these settings, for the next ETA
+    try { trained = await train({ und, out, preset, logFile, hooks }); } finally { clearInterval(tick); }
+    cfg.secPerStep = { ...(typeof cfg.secPerStep === 'object' ? cfg.secPerStep : {}), [preset]: (Date.now() - tTrain) / 1000 / STEPS }; // this Mac's speed with these settings, for the next ETA
     writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
-    log(`job ${id} trained (${LIVE}):`, JSON.stringify(trained.stats));
+    log(`job ${id} trained (${preset}):`, JSON.stringify(trained.stats));
 
     await report(id, { stage: 'packing', progress: 0.93, eta: 15 });
     const sog = join(out, 'splat.sog');
@@ -126,13 +126,13 @@ async function processJob(job) {
 // Rough seconds left for each stage on this Mac, shown to the person waiting.
 // Seconds per training step, learned per preset (more gaussians make later presets slower per step).
 // Starting points measured on an M5 (sneaker, 120 frames): v1 0.042, v2fast 0.058.
-const secPerStep = () => (typeof cfg.secPerStep === 'object' && cfg.secPerStep[LIVE]) || { v1: 0.042, v2: 0.086, v2fast: 0.058 }[LIVE] || 0.06;
+const secPerStep = (preset = LIVE) => (typeof cfg.secPerStep === 'object' && cfg.secPerStep[preset]) || { v1: 0.042, v2: 0.086, v2fast: 0.058 }[preset] || 0.06;
 
 // Minutes this Mac takes for a typical splat (a 100-frame video), shown in the app when choosing where to make one.
-const typicalMin = () => Math.ceil(estimate({ frames: 100, kind: 'video' }, 'download') / 60);
+const typicalMin = () => Math.ceil(estimate({ frames: 100, kind: 'video' }, 'download') / 60); // for the default version
 
 function estimate(job, stage) {
-  const train = Math.round(secPerStep() * STEPS), cams = Math.round(job.frames * (job.kind === 'video' ? 0.4 : 1.2));
+  const preset = PRESETS[job.method] ? job.method : LIVE, train = Math.round(secPerStep(preset) * PRESETS[preset].steps), cams = Math.round(job.frames * (job.kind === 'video' ? 0.4 : 1.2));
   return { download: 10 + cams + train + 20, cameras: cams + train + 20, training: train + 20 }[stage];
 }
 
