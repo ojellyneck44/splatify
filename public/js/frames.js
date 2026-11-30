@@ -68,9 +68,9 @@ async function framesLookBlank(frames) {
   return bad >= 3;
 }
 
-export async function pickSharpFrames(file, onProgress) {
+export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max) {
   const { extractSharpFrames } = await import(SPLATJS_VIDEO);
-  const opts = { maxFrames: LIMITS.max, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress };
+  const opts = { maxFrames, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress };
   let r = await extractSharpFrames(file, opts);
   if (r.frames.length && await framesLookBlank(r.frames)) {
     console.warn(`picked frames look blank (${r.engine}); scanning again through a <video> element`);

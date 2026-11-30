@@ -21,9 +21,10 @@ const CAMOPT = q.get('camopt') === '1';   // refine camera poses during training
 const OVERLAP = q.has('overlap') ? +q.get('overlap') : undefined;  // sharp picker: overlap kept between frames (Splat.js default 0.9)
 const OUTLIER = q.has('outlier') ? +q.get('outlier') : undefined;  // sharp picker: blur-dip rejection, 0 off (default 0.6)
 const BOOST = q.get('boost') === '1';     // low light: stretch each frame's levels before solving and training
+const THIN = q.get('thin') === '1';       // the app before 2026-11-30: sharp picker up to 150, then evenly down to the cap
 const $ = id => document.getElementById(id);
 const t0 = performance.now(), secs = () => +((performance.now() - t0) / 1000).toFixed(1);
-const R = { set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
+const R = { set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, thin: THIN, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
 window.benchResult = null;
 
 const log = m => { $('log').textContent += `[${secs()}s] ${m}\n`; };
@@ -40,11 +41,12 @@ async function pickFrames(file) {
     return out;
   }
   const r = await extractSharpFrames(file, {
-    maxFrames: MAX_FRAMES, ...(PICK === 'uniform' ? { pick: 'uniform', uniformFps: 2.5 } : {}),
+    maxFrames: THIN ? 150 : MAX_FRAMES, ...(PICK === 'uniform' ? { pick: 'uniform', uniformFps: 2.5 } : {}),
     ...(OVERLAP != null ? { overlap: OVERLAP } : {}), ...(OUTLIER != null ? { outlierSensitivity: OUTLIER } : {}),
     log: m => log(`· ${m}`), onProgress: e => say(`Picking frames: ${e.stage} ${e.done} / ${e.total}`),
   });
-  R.video = { w: r.videoW, h: r.videoH, fps: r.fps, scanned: r.sampled, engine: r.engine };
+  R.video = { w: r.videoW, h: r.videoH, fps: r.fps, scanned: r.sampled, engine: r.engine, picked: r.frames.length };
+  if (THIN && r.frames.length > MAX_FRAMES) return Array.from({ length: MAX_FRAMES }, (_, i) => r.frames[Math.round(i * (r.frames.length - 1) / (MAX_FRAMES - 1))]);
   return r.frames;
 }
 

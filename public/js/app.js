@@ -2,7 +2,7 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=2';
-import { canTrainHere, makeSplat, PHONE } from './phone.js?v=2';
+import { canTrainHere, makeSplat, PHONE, PHONE_MAX_FRAMES } from './phone.js?v=2';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -90,6 +90,7 @@ function paintMac() {
 // One at a time: the one just sent, otherwise the oldest of this phone's splats still waiting (including any sent
 // before this phone could make them, and any a closed tab left half done).
 let here = false, running = null, claiming = false;
+globalThis.__splatlet = { get running() { return running; } }; // for testing from the console
 const tried = new Set(); // jobs that failed here this visit: not retried until the next one
 const tokenKey = id => `splatlet.t.${id}`;
 function makeHere(job, token, frames = null) {
@@ -221,7 +222,7 @@ async function start(files) {
           if (ctrl.signal.aborted) return;
           label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
           setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
-        }));
+        }), here && PHONE && !running ? PHONE_MAX_FRAMES : LIMITS.max); // a phone making it itself trains on 80: let the picker choose them, spread over the whole video
       } catch (e) {
         if (e.message.startsWith('Only ')) throw e;
         // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
