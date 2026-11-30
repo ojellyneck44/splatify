@@ -7,6 +7,7 @@
 //   ?iters=3000               training steps (comparisons use 3000 to keep runs short; the app uses 7000)
 //   ?frames=80                frame cap (the phone limit)
 import { createSession, solveTierOpts, extractSharpFrames } from '/vendor/splatjs-a84620c/index.js';
+import { deblurPicks } from '/js/deblur.js';
 import { openVideo, videoFrames } from '/js/frames.js';
 import { mountOrbit } from './orbit.js';
 
@@ -24,11 +25,12 @@ const BOOST = q.get('boost') === '1';     // low light: stretch each frame's lev
 const SOLVE_ONLY = q.get('solveonly') === '1'; // stop after placing cameras: no GPU training (this PC crashes on long runs)
 const PEAK = q.has('peak') ? +q.get('peak') : undefined;   // SIFT peak threshold scale: below 1 finds more, fainter features
 const THIN = q.get('thin') === '1';
+const DEBLUR = q.get('deblur') === '1';     // second-pass motion-blur filter (js/deblur.js) on the sharp picker's picks
 const DIM = q.has('dim') ? +q.get('dim') : null;          // training size (long side, px); default 720 lean, 960 not
 const TRAINER = q.has('trainer') ? JSON.parse(q.get('trainer')) : {}; // any Splat.js trainer options, e.g. {"needleReg":0.1}       // the app before 2026-11-30: sharp picker up to 150, then evenly down to the cap
 const $ = id => document.getElementById(id);
 const t0 = performance.now(), secs = () => +((performance.now() - t0) / 1000).toFixed(1);
-const R = { dim: DIM, trainer: TRAINER, set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, thin: THIN, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
+const R = { deblur: DEBLUR, dim: DIM, trainer: TRAINER, set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, thin: THIN, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
 window.benchResult = null;
 
 const log = m => { $('log').textContent += `[${secs()}s] ${m}\n`; };
@@ -48,6 +50,8 @@ async function pickFrames(file) {
     maxFrames: THIN ? 150 : MAX_FRAMES, ...(PICK === 'uniform' ? { pick: 'uniform', uniformFps: 2.5 } : {}),
     ...(OVERLAP != null ? { overlap: OVERLAP } : {}), ...(OUTLIER != null ? { outlierSensitivity: OUTLIER } : {}),
     log: m => log(`· ${m}`), onProgress: e => say(`Picking frames: ${e.stage} ${e.done} / ${e.total}`),
+    // Always measure how blurry the picks are; swap the blurry ones only with ?deblur=1.
+    review: ({ frames, picks }) => { const d = deblurPicks(frames, picks); R.blur = { blurryPicks: +d.before.toFixed(2), afterFilter: +d.after.toFixed(2), swapped: d.swapped, dropped: d.dropped }; return DEBLUR ? { picks: d.picks } : { picks }; },
   });
   R.video = { w: r.videoW, h: r.videoH, fps: r.fps, scanned: r.sampled, engine: r.engine, picked: r.frames.length };
   if (THIN && r.frames.length > MAX_FRAMES) return Array.from({ length: MAX_FRAMES }, (_, i) => r.frames[Math.round(i * (r.frames.length - 1) / (MAX_FRAMES - 1))]);

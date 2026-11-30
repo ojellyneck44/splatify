@@ -123,6 +123,36 @@ Phone (Splat.js in the lab bench on this Mac's GPU, lab scoring, which isn't com
 On the phone 7,000 steps is the sweet spot: more steps fit the training frames better (26.9 vs 24.6 dB) but not
 unseen views. Its ceiling comes from camera placement: a few held-back frames score 8-10 dB whatever the training.
 
+### Motion blur (2026-11-30)
+
+Splat.js picks the sharpest frame each time the camera has moved ~10% of the frame, and drops a frame only when it's
+under 70% as sharp as its neighbours. So mildly smeared frames pass, and in a sustained fast move every frame is blurry
+and the sharpest of a window is still blurry. `public/js/deblur.js` adds a second pass through Splat.js's `review`
+hook (it sees every scored frame, ~30 a second): a pick must be at least 85% as sharp as the frames within 0.5 s and
+at least 40% as sharp as the video's typical sharp frame; a failing pick is swapped for the sharpest passing frame
+within 0.4 s, and dropped only if there's none. The picker already scores every frame, so this costs nothing extra.
+Each splat's "frames" note records the share of blurry picks and how many were swapped and dropped.
+
+Sneaker, lab bench (7,000 steps; held-back frames differ between runs, so PSNR is only a rough guide here):
+
+| picking | frames | placed | blurry picks | PSNR |
+|---|---|---|---|---|
+| Splat.js alone | 80 | 63 (79%) | 22% by the strict test | 16.1 dB |
+| strict (85% local, 55% floor, 0.25 s): 3 swapped, 15 dropped | 65 | 60 (92%) | 0 | 14.6 dB |
+| strict, 95 candidates: 3 swapped, 18 dropped | 77 | 56 (73%) | 0 | 14.8 dB |
+| **gentle, shipped (85%, 40% floor, 0.4 s): 5 swapped, 3 dropped** | **77** | **60 (78%)** | **0** | **18.1 dB** |
+
+Strict filtering left coverage gaps in fast stretches; the gentle setting keeps coverage. The bench measures pick blur
+on every run (`R.blur`) and applies the filter with `?deblur=1`.
+
+### Tier names
+
+The version names are ours: **v1**, **v2fast** and **v2** (shown as Quick, Detailed and Most detailed), defined in
+`public/js/phone.js` (`VERSIONS`, iPhone) and `mac/pipeline.mjs` (`PRESETS`, Mac). Neither Brush nor Splat.js names
+splat-quality levels; the only named tiers upstream are Splat.js's camera-solve tiers **quick**, **standard** and
+**precise** (`SOLVE_TIERS`; we use standard). Older and experimental Mac presets: `v1_2026_11_29`,
+`v2fast_2026_11_30a`, `v2_2026_11_30a`, `e4`.
+
 ## Local development
 
 ```bash

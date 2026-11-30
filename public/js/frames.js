@@ -50,6 +50,7 @@ export async function* videoFrames({ video, count, duration }) {
 // frames are checked, and if they look blank the video is scanned again through a <video> element. If that fails
 // too, the caller falls back to the even sampler above, which also reads through a <video> element.
 const SPLATJS_VIDEO = '/vendor/splatjs-a84620c/io/video.js';
+import { deblurPicks } from './deblur.js?v=2';
 
 // Brightness of a frame, shrunk to 32x32: [mean, spread], 0-255. (Shrunk by drawImage: Safari has no
 // createImageBitmap resize options, and an earlier version that used them called every iPhone frame blank.)
@@ -77,7 +78,10 @@ async function framesLookBlank(frames) {
 export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, seconds = 0) {
   const { extractSharpFrames } = await import(SPLATJS_VIDEO);
   const maxGapSec = Math.max(0.25, seconds * 1.2 / maxFrames);
-  const opts = { maxFrames, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress, maxGapSec, minGapSec: Math.min(0.15, maxGapSec) };
+  let blur = '';
+  // Second motion-blur pass (deblur.js): a blurry pick is swapped for a sharp frame within 0.4 s, or dropped if it's badly smeared.
+  const review = ({ frames, picks }) => { const d = deblurPicks(frames, picks, { minFrames: LIMITS.min }); blur = `, blur: ${Math.round(d.before * 100)}% of picks, ${d.swapped} swapped, ${d.dropped} dropped`; return { picks: d.picks }; };
+  const opts = { maxFrames, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress, maxGapSec, minGapSec: Math.min(0.15, maxGapSec), review };
   let r = await extractSharpFrames(file, opts), how = `sharp ${r.engine}`;
   let check = r.frames.length ? await framesLookBlank(r.frames) : { blank: false };
   if (check.blank) {
@@ -91,7 +95,7 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
   return {
     count: r.frames.length,
-    how: `${how}, ${r.frames.length} of ${r.sampled} frames, ${r.videoW}x${r.videoH}`,
+    how: `${how}, ${r.frames.length} of ${r.sampled} frames, ${r.videoW}x${r.videoH}${blur}`,
     frames: (async function* () {
       for (const f of r.frames) {
         const bmp = await createImageBitmap(f.source);
