@@ -50,13 +50,14 @@ if (!existsSync(join(und, 'sparse/images.txt'))) {
 } else log('cameras cached');
 
 // 3. Train and score each preset
-// Average PSNR of the held-back frames: Brush's render of each against the real frame (scaled to the render's size).
+// Average PSNR of the held-back frames: Brush's render of each, scaled up to the real frame's full size, against it
+// (so presets trained at a smaller size pay for the detail they lose).
 function score(evalDir) {
   const vals = [];
   for (const f of readdirSync(evalDir).filter(f => f.endsWith('.png'))) {
     const truth = join(und, 'images', f.replace(/\.png$/, '.jpg'));
     if (!existsSync(truth)) continue;
-    const r = spawnSync('ffmpeg', ['-hide_banner', '-i', join(evalDir, f), '-i', truth, '-lavfi', '[1][0]scale2ref[g][r];[r][g]psnr', '-f', 'null', '-'], { encoding: 'utf8' });
+    const r = spawnSync('ffmpeg', ['-hide_banner', '-i', join(evalDir, f), '-i', truth, '-lavfi', '[0][1]scale2ref=flags=bicubic[r][g];[r][g]psnr', '-f', 'null', '-'], { encoding: 'utf8' });
     const m = (r.stderr || '').match(/average:([\d.]+)/);
     if (m) vals.push(+m[1]);
   }

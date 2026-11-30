@@ -17,14 +17,21 @@ export const THREADS = String(Math.max(2, Math.floor(availableParallelism() / 2)
 // Brush grows new gaussians until step 15,000 by default, so stopping at 7,000 cut growth off halfway.
 // v2 trains long enough to finish growing, grows more eagerly, uses the full 1600 px frames, then cleans up.
 export const PRESETS = {
-  v1: { steps: 7000, maxRes: 1280, flags: [], clean: false },
-  v2: { steps: 20000, maxRes: 1600, flags: ['--growth-stop-iter', '14000', '--growth-select-fraction', '0.2'], clean: true },
-  // Experiments for retrain.mjs, not used live:
-  v2reg: { steps: 20000, maxRes: 1600, flags: ['--growth-stop-iter', '14000', '--growth-select-fraction', '0.2', '--scale-loss-weight', '1e-6', '--opac-loss-weight', '1e-7'], clean: true },
-  v2fast: { steps: 15000, maxRes: 1280, flags: ['--growth-stop-iter', '10000', '--growth-select-fraction', '0.2'], clean: true },
-  v3: { steps: 30000, maxRes: 1600, flags: ['--growth-select-fraction', '0.2'], clean: true },
+  // The versions the app offers, as of 2026-11-30 round 2 (see the README's table). All train at 960 px: on phone
+  // video it loses almost nothing measured at full size, and every step is about 2x cheaper than at 1280-1600 px.
+  // Full colour (degree 3) costs ~6% time and gained 0.8 dB on the sneaker. Growth is front-loaded (a larger share of
+  // candidates split each refinement, and growth stops at 2/3 of training) so the late steps refine instead of adding.
+  v1: { steps: 6000, maxRes: 960, flags: ['--max-splats', '100000', '--growth-stop-iter', '4000', '--growth-select-fraction', '0.4'], clean: true },
+  v2fast: { steps: 12000, maxRes: 960, flags: ['--max-splats', '150000', '--growth-stop-iter', '8000', '--growth-select-fraction', '0.3'], clean: true },
+  v2: { steps: 15000, maxRes: 960, flags: ['--growth-stop-iter', '10000', '--growth-select-fraction', '0.2'], clean: true },
+  // Earlier versions, kept for retrain.mjs comparisons:
+  v1_2026_11_29: { steps: 7000, maxRes: 1280, flags: [], clean: false },
+  v2_2026_11_30a: { steps: 20000, maxRes: 1600, flags: ['--growth-stop-iter', '14000', '--growth-select-fraction', '0.2'], clean: true },
+  v2fast_2026_11_30a: { steps: 15000, maxRes: 1280, flags: ['--growth-stop-iter', '10000', '--growth-select-fraction', '0.2'], clean: true },
+  // Experiments (round 1, simple colour): e4 = v1 with degree-1 colour, 0.8 dB worse at the same time.
+  e4: { steps: 6000, maxRes: 960, flags: ['--sh-degree', '1', '--max-splats', '100000', '--growth-stop-iter', '4000', '--growth-select-fraction', '0.4'], clean: true },
 };
-export const LIVE = 'v2fast'; // a real capture (sneaker, 120 frames): 33.2 dB vs 31.1 for v1 and 33.0 for v2, in 14 min (v2: 29)
+export const LIVE = 'v2fast'; // for jobs that don't say which version
 
 export class Friendly extends Error {}
 

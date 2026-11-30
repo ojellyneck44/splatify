@@ -84,28 +84,44 @@ Frames are normally deleted once a splat is made, so a capture can't be trained 
   shares, file size and time. `--presets v2,v2reg,v3` tries others; `--publish v2` replaces the job's splat with that
   preset trained on every frame. `--images <dir>` runs it on a local folder of frames instead.
 
-Presets (all in `mac/pipeline.mjs`):
+Presets live in `mac/pipeline.mjs` (Mac) and `VERSIONS` in `public/js/phone.js` (iPhone).
 
-- **v1**: what Mac splats used until 2026-11-30. 7,000 steps at 1280 px, no clean-up. Brush grows gaussians until step
-  15,000, so growth was cut off halfway.
-- **v2**: 20,000 steps at 1600 px, grows more eagerly, then cleans up.
-- **v2fast** (live): 15,000 steps at 1280 px, grows more eagerly, then cleans up.
+### Efficiency research and results (2026-11-30)
 
-Clean-up drops gaussians under 2% opacity and faint needles, and thickens the remaining needles to at most 20:1.
-A needle is long in one direction only (longest axis ÷ middle axis); flat discs are how floors and walls are drawn and
-are left alone.
+What the recent fast-training work does, and what we could use:
 
-Measured on a real capture (a fuzzy sneaker on a wood floor, 32 s iPhone HDR video, 120 frames, M5, plugged in;
-PSNR on every 8th frame, held back from training):
+| Idea | Papers | Here |
+|---|---|---|
+| Budgeted growth: cap the gaussian count, grow early, refine late | [Taming 3DGS, DashGaussian](https://openaccess.thecvf.com/content/CVPR2025/papers/Chen_DashGaussian_Optimizing_3D_Gaussian_Splatting_in_200_Seconds_CVPR_2025_paper.pdf), [FastGS](https://arxiv.org/pdf/2511.04283), [Group Training](https://openaccess.thecvf.com/content/ICCV2025/papers/Wang_Faster_and_Better_3D_Splatting_via_Group_Training_ICCV_2025_paper.pdf) | Brush `--max-splats`, `--growth-stop-iter`, `--growth-select-fraction` |
+| Coarse-to-fine resolution | DashGaussian | no Brush switch; training at 960 px gets part of the win |
+| Degree-1 colour (12 numbers per gaussian, not 48) | [Mobile-GS](https://arxiv.org/pdf/2603.11531) | Brush `--sh-degree`; Splat.js `shDeg` (phones already use 1) |
+| Contribution pruning, floaters | Mobile-GS, compression surveys | our clean-up pass |
 
-| preset | PSNR | gaussians | file | time |
+Mac (Brush), the sneaker capture, PSNR on held-back frames at full size:
+
+| setting | PSNR | time | gaussians | file |
 |---|---|---|---|---|
-| v1 | 31.1 dB | 25,800 | 389 KB | 4.9 min |
-| v2 | 33.0 dB | 168,000 | ~2 MB | 28.8 min |
-| v2fast | 33.2 dB | 106,000 | 1.5 MB | 14.4 min |
+| old v1 (7k steps, 1280 px) | 31.1 dB | 4.9 min | 25,800 | 389 KB |
+| **v1 now** (6k, 960 px, budgeted growth) | **32.4 dB** | **2.9 min** | 56,000 | 779 KB |
+| same, degree-1 colour | 31.6 dB | 2.9 min | 55,000 | 721 KB |
+| old v2fast (15k, 1280 px) | 33.2 dB | 14.4 min | 106,000 | 1.5 MB |
+| **v2fast now** (12k, 960 px, budgeted growth) | **33.1 dB** | **6.9 min** | 113,000 | 1.6 MB |
+| old v2 (20k, 1600 px) | 33.0 dB | 28.8 min | 168,000 | ~2 MB |
+| **v2 now** (15k, 960 px) | **33.3 dB** | **8.3 min** | 110,000 | 1.6 MB |
+| 8k / 10k steps at 1280 px, degree 1 | 32.1 / 32.4 dB | 6.3 / 8.5 min | | |
 
-v2 and v2fast show individual fur strands and the floor's grain; v1 is soft. Splats look best from where frames were
-taken, so the viewer starts at a real frame's position.
+Phone (Splat.js in the lab bench on this Mac's GPU, lab scoring, which isn't comparable with the Mac's):
+
+| setting | PSNR | training |
+|---|---|---|
+| 4,000 steps | 15.1 dB | 48 s |
+| **7,000 steps (v1)** | **16.1 dB** | 88 s |
+| 7,000, full colour, 120k cap | 15.7 dB | 93 s |
+| 7,000, camera refinement and exposure correction | 15.7 dB | 89 s |
+| 15,000 steps (v2fast) | 16.0 dB | 214 s |
+
+On the phone 7,000 steps is the sweet spot: more steps fit the training frames better (26.9 vs 24.6 dB) but not
+unseen views. Its ceiling comes from camera placement: a few held-back frames score 8-10 dB whatever the training.
 
 ## Local development
 

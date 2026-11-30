@@ -23,10 +23,12 @@ const OUTLIER = q.has('outlier') ? +q.get('outlier') : undefined;  // sharp pick
 const BOOST = q.get('boost') === '1';     // low light: stretch each frame's levels before solving and training
 const SOLVE_ONLY = q.get('solveonly') === '1'; // stop after placing cameras: no GPU training (this PC crashes on long runs)
 const PEAK = q.has('peak') ? +q.get('peak') : undefined;   // SIFT peak threshold scale: below 1 finds more, fainter features
-const THIN = q.get('thin') === '1';       // the app before 2026-11-30: sharp picker up to 150, then evenly down to the cap
+const THIN = q.get('thin') === '1';
+const DIM = q.has('dim') ? +q.get('dim') : null;          // training size (long side, px); default 720 lean, 960 not
+const TRAINER = q.has('trainer') ? JSON.parse(q.get('trainer')) : {}; // any Splat.js trainer options, e.g. {"needleReg":0.1}       // the app before 2026-11-30: sharp picker up to 150, then evenly down to the cap
 const $ = id => document.getElementById(id);
 const t0 = performance.now(), secs = () => +((performance.now() - t0) / 1000).toFixed(1);
-const R = { set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, thin: THIN, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
+const R = { dim: DIM, trainer: TRAINER, set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, thin: THIN, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
 window.benchResult = null;
 
 const log = m => { $('log').textContent += `[${secs()}s] ${m}\n`; };
@@ -83,8 +85,8 @@ async function run() {
   const s = createSession({
     maxIters: ITERS, evalSplit: EVAL_EVERY, holdout: -1,
     sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(PEAK != null ? { siftPeak: PEAK } : {}), ...(DIST ? {} : { refineDistortion: false }) },
-    ...(LEAN ? { initTarget: 60000, lowMem: true, frames: { trainMaxDim: 720 } } : { frames: { trainMaxDim: 960 } }),
-    trainer: { ...(LEAN ? { maxSplats: 250000, shDeg: 1 } : {}), ...(EXP ? { expComp: true } : {}), ...(CAMOPT ? { camOpt: true } : {}) },
+    ...(LEAN ? { initTarget: 60000, lowMem: true, frames: { trainMaxDim: DIM || 720 } } : { frames: { trainMaxDim: DIM || 960 } }),
+    trainer: { ...(LEAN ? { maxSplats: 250000, shDeg: 1 } : {}), ...(EXP ? { expComp: true } : {}), ...(CAMOPT ? { camOpt: true } : {}), ...TRAINER },
   });
   s.on('log', m => log(`· ${m}`));
   s.on('stage', e => say(`${e.stage} ${e.total ? `${e.done} / ${e.total}` : ''}`));

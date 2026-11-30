@@ -22,7 +22,10 @@ const s = cleanPly(src, dst);
 assert.equal(s.before, 5);
 assert.equal(s.gaussians, 3, 'fog and the faint needle are dropped; the disc stays');
 assert.equal(plyStats(dst).needlePct, 0, 'the kept needle is thickened to 20:1');
-assert.ok(PRESETS.v2.steps > 15000, 'v2 trains past the point where Brush stops growing');
+for (const v of ['v1', 'v2fast', 'v2']) { // growth has to finish before training ends, so the last steps refine (v1's old flaw)
+  const f = PRESETS[v].flags, stop = f.includes('--growth-stop-iter') ? +f[f.indexOf('--growth-stop-iter') + 1] : 15000;
+  assert.ok(stop < PRESETS[v].steps, `${v} stops growing before it stops training`);
+}
 { // the disc's shape is untouched (flat surfaces must stay flat)
   const buf = readFileSync(dst), body = new Float32Array(buf.buffer.slice(buf.byteOffset + buf.indexOf('end_header\n') + 11, buf.byteOffset + buf.length));
   const disc = [...Array(body.length / props.length).keys()].map(k => body.subarray(k * props.length, (k + 1) * props.length)).find(r => r[0] === 4);
