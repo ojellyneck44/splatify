@@ -112,6 +112,21 @@
   </div>
 </dialog>
 
+<dialog id="install-sheet" class="sheet small" aria-labelledby="install-title">
+  <div class="sheet-head">
+    <h2 id="install-title">Add splattle to your Home Screen</h2>
+    <button class="icon-btn" data-close aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <p class="muted">It opens full screen like a regular app, keeps your splats one tap away, and is harder to close by accident while your phone is making one.</p>
+  <ol class="install-steps" id="install-steps"></ol>
+  <div class="actions row">
+    <button class="btn big" data-close>Not now</button>
+    <button class="btn big primary" id="install-btn" hidden>Install</button>
+  </div>
+</dialog>
+
 <dialog id="confirm" class="sheet small" aria-labelledby="confirm-title">
   <h2 id="confirm-title">Delete this splat?</h2>
   <p class="muted">It's removed from the server, and the share link stops working. This can't be undone.</p>

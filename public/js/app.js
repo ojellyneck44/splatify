@@ -470,6 +470,35 @@ function route() {
 }
 $('back').addEventListener('click', () => { location.hash = '#/'; });
 addEventListener('hashchange', route);
+
+// ── Add to Home Screen (after Taglet and Any Day Now) ──
+// On a phone in the browser rather than the Home Screen app, a sheet explains how to add splattle, each time it's
+// opened. Android gets a one-tap Install button when the browser offers one. Not over a shared link someone just
+// opened, and not while this phone is making a splat.
+const isAndroid = /android/i.test(navigator.userAgent);
+const isIOS = !isAndroid && (/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)); // iPads say MacIntel
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const installDlg = $('install-sheet');
+let installEvent = null;
+addEventListener('beforeinstallprompt', e => { if (!isAndroid) return; e.preventDefault(); installEvent = e; $('install-btn').hidden = false; });
+addEventListener('appinstalled', () => { installEvent = null; if (installDlg.open) closeSheet(installDlg); });
+$('install-btn').addEventListener('click', async () => { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice.catch(() => {}); installEvent = null; closeSheet(installDlg); });
+installDlg.addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === installDlg) closeSheet(installDlg); });
+function installPrompt() {
+  if (standalone || !(isIOS || isAndroid) || location.hash.startsWith('#/s/') || running) return;
+  const share = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
+  $('install-steps').innerHTML = isIOS
+    ? `<li><span>Tap ${share} <b>Share</b> in Safari's toolbar.</span></li>
+       <li><span>Choose <b>Add to Home Screen</b> (scroll down the list if you don't see it).</span></li>
+       <li><span>Tap <b>Add</b>, then open splattle from your Home Screen.</span></li>`
+    : `<li><span>Tap the browser's <b>⋮</b> menu.</span></li>
+       <li><span>Choose <b>Add to Home screen</b> or <b>Install app</b>.</span></li>
+       <li><span>Open splattle from your home screen.</span></li>`;
+  $('install-btn').hidden = !installEvent;
+  openSheet(installDlg);
+}
+setTimeout(installPrompt, 1200); // after the home screen has settled in
+
 route();
 refreshMac();
 canTrainHere().then(v => { here = v; paintMac(); if (document.body.dataset.view === 'home') renderHome(); else if (shownId) { $('splat').dataset.state = ''; showSplat(shownId); } runPending(); });
