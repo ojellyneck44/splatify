@@ -1,6 +1,6 @@
 {
-  "name": "Splatlet",
-  "short_name": "Splatlet",
+  "name": "splattle",
+  "short_name": "splattle",
   "description": "Turn a short video into a 3D splat you can spin.",
   "start_url": "/",
   "display": "standalone",

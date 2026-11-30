@@ -75,7 +75,8 @@ function paintMac() {
     document.body.dataset.mac = running ? 'busy' : 'on';
     $('mac-pill-text').textContent = running ? `Making one on this ${DEVICE}` : `Made on this ${DEVICE}`;
     $('mac-note-title').textContent = `Made right here on your ${DEVICE}`;
-    $('mac-note-text').textContent = `Your ${DEVICE} works out where each frame was taken and trains the splat itself, in about ten minutes. Keep Splatlet open with the screen on while it does. If it gets closed, it carries on next time you open Splatlet.`;
+    $('mac-note').querySelector('.mac-icon').innerHTML = PHONE ? '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>' : '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>'; // the device that makes it
+    $('mac-note-text').textContent = `Your ${DEVICE} works out where each frame was taken and trains the splat itself, in about ten minutes. Keep splattle open with the screen on while it does. If it gets closed, it carries on next time you open splattle.`;
     $('lede').textContent = `Walk slowly around something, pick the video, and your ${DEVICE} turns it into a Gaussian splat you can spin.`;
     return;
   }
@@ -163,7 +164,7 @@ const statusCache = new Map();
 function rowHtml(j) {
   const [text, cls] = statusLine(statusCache.get(j.id) || j);
   return `<li data-key="${j.id}"><a class="row-link" href="#/s/${j.id}">
-    <img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" loading="lazy" onerror="this.style.visibility='hidden'">
+    <img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" loading="lazy" onerror="this.removeAttribute('src')">
     <span class="row-text"><strong>${esc(j.name)}</strong><span class="status ${cls}">${esc(text)}</span></span>${ICON.chev}</a></li>`;
 }
 function renderHome(animate) {
@@ -333,7 +334,7 @@ function renderSplat(page, j) {
   const aura = $('aura-img');
   if (aura.dataset.id !== j.id) { aura.classList.remove('on'); aura.onload = () => aura.classList.add('on'); aura.src = `/api/jobs/${j.id}/thumb.jpg`; aura.dataset.id = j.id; }
   const date = new Date(j.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  const head = `<div class="pass-head"><img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" onerror="this.style.visibility='hidden'">
+  const head = `<div class="pass-head"><img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" onerror="this.removeAttribute('src')">
     <div><h1>${esc(j.name)}</h1><p class="meta">${date} · ${j.frames} frames${j.size ? ` · ${(j.size / 1048576).toFixed(1)} MB` : ''}</p></div></div>`;
 
   if (j.status === 'ready') {
@@ -381,10 +382,10 @@ function renderSplat(page, j) {
     top = '<div class="callout">This splat was never fully sent. Delete it and send the video again.</div>';
   }
   if (mineHere) note = `<div class="stage" id="live-slot" aria-label="The splat as it trains. Drag to turn it."><div class="loading">You can watch it train here once the cameras are placed.</div></div>
-    <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If Splatlet gets closed, it starts again next time you open it.</p>`;
+    <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If splattle gets closed, it starts again next time you open it.</p>`;
   else if (j.status === 'processing' && j.worker === 'phone') note = `<p class="fine">A phone is making this one. It's here when it's done.</p>`;
   else if (!failed && j.status !== 'uploading' && !(here && j.status === 'queued')) note = '<p class="fine">You can close this page. Your splat keeps going on the Mac, and it\'s here when you come back.</p>';
-  page.innerHTML = `<div class="pass">${head}${top}<ol class="steps" aria-label="Progress">${steps}</ol></div>${note}
+  page.innerHTML = `<div class="pass">${head}${top}${j.status === 'uploading' ? '' : `<ol class="steps" aria-label="Progress">${steps}</ol>`}</div>${note}
     <div class="tools">${failed ? `<button class="btn big primary" id="again">${ICON.redo}Try again</button>` : ''}
     <button class="btn big ghost ${failed ? '' : 'wide'}" id="del">${ICON.trash}${j.status === 'ready' ? 'Delete' : failed || j.status === 'uploading' ? 'Delete' : 'Cancel and delete'}</button></div>`;
   $('again')?.addEventListener('click', () => $('new-btn').click());

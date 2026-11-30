@@ -95,7 +95,7 @@ export function compressPly({ n: n0, props, data }) {
   }
 
   const f = s => `property float ${s}\n`;
-  const header = 'ply\nformat binary_little_endian 1.0\ncomment made on a phone by splatlet\n'
+  const header = 'ply\nformat binary_little_endian 1.0\ncomment made on a phone by splattle\n'
     + `element chunk ${chunks}\n`
     + ['min_x', 'min_y', 'min_z', 'max_x', 'max_y', 'max_z', 'min_scale_x', 'min_scale_y', 'min_scale_z', 'max_scale_x', 'max_scale_y', 'max_scale_z', 'min_r', 'min_g', 'min_b', 'max_r', 'max_g', 'max_b'].map(f).join('')
     + `element vertex ${n}\n` + ['packed_position', 'packed_rotation', 'packed_scale', 'packed_color'].map(s => `property uint ${s}\n`).join('')

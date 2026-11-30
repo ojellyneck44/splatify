@@ -86,7 +86,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
         const f = () => { if (document.visibilityState === 'visible') { document.removeEventListener('visibilitychange', f); res(); } };
         document.addEventListener('visibilitychange', f);
       });
-      const away = () => set({ detail: 'Paused while Splatlet is in the background. Come back to carry on.' }, true);
+      const away = () => set({ detail: 'Paused while splattle is in the background. Come back to carry on.' }, true);
 
       function newSession() {
         // Phones: iOS kills the tab for memory long before the GPU is the limit, so lowMem frees each stage's buffers,
@@ -124,7 +124,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
         catch (e) { if (e.name === 'AbortError' || !session.deviceLost) throw e; }
         check();
         if (recon) break;
-        if (attempt >= 3) throw new Friendly('Your phone kept taking the graphics chip back while placing the cameras. Keep Splatlet open until it finishes, and close other apps first.');
+        if (attempt >= 3) throw new Friendly('Your phone kept taking the graphics chip back while placing the cameras. Keep splattle open until it finishes, and close other apps first.');
         try { session.dispose(); } catch {}
         away(); await visible();
       }
@@ -181,7 +181,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
           const r = await api(path, { method: 'PUT', body, headers: { 'content-type': type } }).catch(() => null);
           if (r?.ok) return;
           if (r && r.status < 500) throw new Error((await r.json().catch(() => ({}))).error || 'The splat was refused.');
-          if (a >= 3) throw new Friendly('The connection dropped while uploading the splat. Check your signal and open Splatlet again to retry.');
+          if (a >= 3) throw new Friendly('The connection dropped while uploading the splat. Check your signal and open splattle again to retry.');
           await new Promise(res => setTimeout(res, 1500 * (a + 1)));
         }
       };

@@ -1,4 +1,4 @@
-// Splatlet API. Phones create jobs and upload frames. A phone with WebGPU then claims the job and makes the splat
+// splattle API. Phones create jobs and upload frames. A phone with WebGPU then claims the job and makes the splat
 // itself; otherwise it waits in the queue for the Mac worker, which claims jobs and posts results.
 // Everything lives in one R2 bucket:
 //   jobs/<id>/job.json, jobs/<id>/frames/0000.jpg…, jobs/<id>/thumb.jpg, jobs/<id>/view.json,

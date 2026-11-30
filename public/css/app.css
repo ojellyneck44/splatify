@@ -1,4 +1,4 @@
-/* Splatlet. Taglet's room (warm inks, Patina accent, Bricolage + Hanken + JetBrains Mono, glass only on the floating
+/* splattle. Taglet's room (warm inks, Splash lime accent, Bricolage + Hanken + JetBrains Mono, glass only on the floating
    control layer) with Any Day Now's app shape (floating dock, sheets that grow from their button, the pass header,
    the lamp-amber "working" colour). Semantic tokens only below the :root block. */
 @font-face { font-family: "Bricolage"; src: url("/fonts/bricolage.woff2") format("woff2-variations"); font-weight: 200 800; font-display: swap; } /* ds-allow-hardcode: @font-face names the family */
@@ -10,7 +10,7 @@
   --ink-0: #0b0a09; --ink-1: #141210; --ink-2: #1c1916; --ink-3: #27231f;
   --line: rgba(243, 236, 226, .09); --line-strong: rgba(243, 236, 226, .16);
   --paper: #f3ece2; --paper-2: #bdb4a7; --paper-3: #8e867b;
-  --accent: #46c2b0; --accent-ink: #04201b; --accent-soft: rgba(70, 194, 176, .14);
+  --accent: #c6f24e; --accent-ink: #1e2a00; --accent-soft: rgba(198, 242, 78, .14);
   --lamp: #f5a524; --lamp-ink: #2a1a00; --lamp-soft: rgba(245, 165, 36, .14);   /* Any Day Now's amber: work in progress */
   --signal: #ff7558; --signal-soft: rgba(255, 117, 88, .14);                     /* problems and destructive actions only */
 
@@ -104,7 +104,7 @@ body[data-view="splat"] .dock { display: none; }
 .field span { font: 600 var(--t-sm)/1 var(--font-text); color: var(--paper-2); }
 .field input { min-height: var(--control); padding: 0 var(--s3h); border-radius: var(--r-field); border: 1px solid var(--line-strong); background: var(--ink-1); font-size: var(--t-md); caret-color: var(--accent); }
 .field input:focus-visible { outline: var(--s0) solid var(--accent); outline-offset: 1px; }
-.actions { display: grid; gap: var(--s2); }
+.actions { display: grid; gap: var(--s2); align-content: start; }
 .actions.row { grid-template-columns: 1fr 1fr; }
 
 /* ── Pages ── */
@@ -185,9 +185,13 @@ dialog.sheet {
   border: 0; border-radius: var(--r-sheet) var(--r-sheet) 0 0; background: var(--ink-1); color: var(--paper); box-shadow: var(--glass-drop), var(--glass-edge);
   overflow-y: auto; overscroll-behavior: contain;
 }
-dialog.sheet.small { display: grid; gap: var(--s3); }
+/* A modal <dialog> is pinned top and bottom, so without height: fit-content (Safari leaves it out) it stretches to its max-height, and a grid then stretches its rows to fill it (the delete sheet's buttons
+   grew to fill the screen). Height follows the content and rows stay at the top. */
+dialog.sheet { height: fit-content; min-height: 0; inset: auto 0 0; } /* phones: anchored to the bottom edge only, so it can never stretch */
+dialog.sheet.small { display: grid; gap: var(--s3); align-content: start; grid-auto-rows: max-content; }
+.sheet-body { align-content: start; }
 dialog.sheet:not([open]) { display: none; }
-@media (min-width: 768px) { /* ds-allow-hardcode: media queries cannot read vars */ dialog.sheet { margin: auto; border-radius: var(--r-sheet); } }
+@media (min-width: 768px) { /* ds-allow-hardcode: media queries cannot read vars */ dialog.sheet { inset: 0; margin: auto; border-radius: var(--r-sheet); } }
 dialog::backdrop { background: var(--scrim); -webkit-backdrop-filter: blur(var(--s1h)); backdrop-filter: blur(var(--s1h)); }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin: calc(var(--s2) * -1) calc(var(--s2) * -1) var(--s3) 0; }
 .sheet-head h2 { font-size: var(--t-xl); }

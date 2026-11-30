@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Splatlet Mac worker: checks in with the API every 15 s, takes one job at a time, and turns its frames into a splat.
+// splattle Mac worker: checks in with the API every 15 s, takes one job at a time, and turns its frames into a splat.
 // Pipeline: COLMAP (features → matches → global mapper → undistort) → Brush (training, Metal) → splat-transform (.sog).
 // Runs as a launchd agent (see install.sh). Heavy steps run at utility QoS and half the cores, so the Mac stays usable.
 import { spawn, execFileSync } from 'node:child_process';
@@ -170,7 +170,7 @@ function estimate(job, stage) {
 }
 
 // ── Main loop ──
-log(`Splatlet worker: ${API}, ${THREADS} threads`);
+log(`splattle worker: ${API}, ${THREADS} threads`);
 mkdirSync(WORK, { recursive: true });
 if (existsSync(CURRENT)) { // the Mac restarted mid-job: start that job again
   const job = JSON.parse(readFileSync(CURRENT, 'utf8'));

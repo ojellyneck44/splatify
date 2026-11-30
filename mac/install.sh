@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the Splatlet worker on this Mac as a launchd agent: it starts at login (and after a restart),
+# Installs the splattle worker on this Mac as a launchd agent: it starts at login (and after a restart),
 # restarts itself if it crashes, and resumes a half-finished job.
 # Usage: mac/install.sh https://splatlet.pages.dev <WORKER_TOKEN>
 set -euo pipefail
@@ -61,5 +61,5 @@ EOF
 
 launchctl bootout "gui/$UID/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$UID" "$PLIST"
-echo "Splatlet worker is running. Log: $LOGS/worker.log"
+echo "splattle worker is running. Log: $LOGS/worker.log"
 echo "Optional, to keep working with the lid closed while plugged in: sudo $REPO/mac/lid-closed.sh"
