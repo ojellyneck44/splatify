@@ -20,3 +20,22 @@ assert.ok(Math.hypot(...v.target) < 1e-3, `target ${v.target}`);
 assert.ok(Math.abs(Math.abs(v.up[1]) - 1) < 1e-3, `up ${v.up}`);
 assert.equal(cameraView('').registered, 0);
 console.log('view ok');
+
+// Cameras on a ring, tilted 50° down at an object on the floor (y is down, as in COLMAP), with the points they see:
+// up must still come out as the floor's normal (-y), and the target at the object, not where the tilted sight lines cross.
+{
+  const qmul = ([a1, b1, c1, d1], [a2, b2, c2, d2]) => [a1 * a2 - b1 * b2 - c1 * c2 - d1 * d2, a1 * b2 + b1 * a2 + c1 * d2 - d1 * c2, a1 * c2 - b1 * d2 + c1 * a2 + d1 * b2, a1 * d2 + b1 * c2 - c1 * b2 + d1 * a2];
+  const rotq = ([w, x, y, z]) => [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]];
+  const pitch = 50 * Math.PI / 180, ring = 3, height = -ring * Math.tan(pitch); // cameras above the object (y is down), looking 50° down at it
+  let imgs = '', pts = '1 0 0 0 0 0 0 0\n2 0.05 0 0 0 0 0 0\n3 0 0 0.05 0 0 0 0\n4 -0.05 0 0 0 0 0 0\n5 0 0 -0.05 0 0 0 0\n';
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2, C = [ring * Math.cos(a), height, ring * Math.sin(a)], th = Math.PI / 2 + a;
+    const q = qmul([Math.cos(pitch / 2), Math.sin(pitch / 2), 0, 0], [Math.cos(th / 2), 0, Math.sin(th / 2), 0]), R = rotq(q);
+    const t = R.map(r => -(r[0] * C[0] + r[1] * C[1] + r[2] * C[2]));
+    imgs += `${i + 1} ${q.join(' ')} ${t.join(' ')} 1 ${String(i).padStart(4, '0')}.jpg\n0 0 1 0 0 2 0 0 3 0 0 4 0 0 5\n`;
+  }
+  const v = cameraView(imgs, pts);
+  assert.ok(v.up[1] < -0.99, `up should be -y, got ${v.up}`);
+  assert.ok(Math.hypot(...v.target) < 0.2, `target should be at the object, got ${v.target}`);
+  console.log('tilted view ok');
+}

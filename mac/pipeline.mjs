@@ -21,6 +21,7 @@ export const PRESETS = {
   v2: { steps: 20000, maxRes: 1600, flags: ['--growth-stop-iter', '14000', '--growth-select-fraction', '0.2'], clean: true },
   // Experiments for retrain.mjs, not used live:
   v2reg: { steps: 20000, maxRes: 1600, flags: ['--growth-stop-iter', '14000', '--growth-select-fraction', '0.2', '--scale-loss-weight', '1e-6', '--opac-loss-weight', '1e-7'], clean: true },
+  v2fast: { steps: 15000, maxRes: 1280, flags: ['--growth-stop-iter', '10000', '--growth-select-fraction', '0.2'], clean: true },
   v3: { steps: 30000, maxRes: 1600, flags: ['--growth-select-fraction', '0.2'], clean: true },
 };
 export const LIVE = 'v2'; // measured 2026-11-30 on the test scene: +1.4 dB on held-back frames, 0% needles (v1: 61%), sharper floor; 4x slower
@@ -99,14 +100,14 @@ const sigmoid = x => 1 / (1 + Math.exp(-x));
 function shapeOf(ply, k) {
   const { data, stride, idx } = ply, o = k * stride;
   const s = [0, 1, 2].map(j => Math.exp(data[o + idx[`scale_${j}`]])).sort((a, b) => a - b);
-  return { opacity: sigmoid(data[o + idx.opacity]), small: s[0], big: s[2] };
+  return { opacity: sigmoid(data[o + idx.opacity]), small: s[0], mid: s[1], big: s[2] };
 }
 function summarize(ply, keep = null) {
   let n = 0, needles = 0, fog = 0;
   for (let k = 0; k < ply.n; k++) {
     if (keep && !keep[k]) continue;
     const g = shapeOf(ply, k); n++;
-    if (g.big / Math.max(g.small, 1e-9) > 20.2) needles++; // 1% margin: clamped needles land on 20:1 give or take float rounding
+    if (g.big / Math.max(g.mid, 1e-9) > 20.2) needles++; // long in one direction only; 1% margin for clamped ones landing on 20:1
     if (g.opacity < 0.1) fog++;
   }
   return { gaussians: n, needlePct: Math.round(100 * needles / Math.max(n, 1)), fogPct: Math.round(100 * fog / Math.max(n, 1)) };
@@ -115,14 +116,18 @@ export const plyStats = path => summarize(readPly(path));
 
 // Drops near-invisible gaussians (haze) and faint needles, and thickens the remaining needles to at most 20:1,
 // so thin streaks don't shoot across the scene from angles the video never saw.
+// A needle is long in one direction only (longest axis ÷ middle axis). Flat discs (longest ÷ shortest is large, but
+// the middle axis is long too) are how surfaces like floors are drawn and are left alone: an earlier version counted
+// them as needles and fattened them, which speckled the floor. Haze is dropped only below 2% opacity for the same reason.
 export function cleanPly(inPath, outPath) {
   const ply = readPly(inPath), { data, stride, idx, n } = ply, keep = new Uint8Array(n);
   for (let k = 0; k < n; k++) {
-    const g = shapeOf(ply, k);
-    if (g.opacity < 0.05) continue;
-    if (g.big / Math.max(g.small, 1e-9) > 200 && g.opacity < 0.5) continue;
+    const g = shapeOf(ply, k), needle = g.big / Math.max(g.mid, 1e-9);
+    if (g.opacity < 0.02) continue;
+    if (needle > 200 && g.opacity < 0.5) continue;
     keep[k] = 1;
-    const floor = Math.log(g.big / 20), o = k * stride;
+    if (needle <= 20) continue;
+    const floor = Math.log(g.big / 20), o = k * stride; // raise the two short axes of a needle to 1/20 of its length
     for (let j = 0; j < 3; j++) if (data[o + idx[`scale_${j}`]] < floor) data[o + idx[`scale_${j}`]] = floor;
   }
   const kept = keep.reduce((a, b) => a + b, 0), out = new Float32Array(kept * stride);
