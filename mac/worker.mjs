@@ -128,6 +128,9 @@ async function processJob(job) {
 // Starting points measured on an M5 (sneaker, 120 frames): v1 0.042, v2fast 0.058.
 const secPerStep = () => (typeof cfg.secPerStep === 'object' && cfg.secPerStep[LIVE]) || { v1: 0.042, v2: 0.086, v2fast: 0.058 }[LIVE] || 0.06;
 
+// Minutes this Mac takes for a typical splat (a 100-frame video), shown in the app when choosing where to make one.
+const typicalMin = () => Math.ceil(estimate({ frames: 100, kind: 'video' }, 'download') / 60);
+
 function estimate(job, stage) {
   const train = Math.round(secPerStep() * STEPS), cams = Math.round(job.frames * (job.kind === 'video' ? 0.4 : 1.2));
   return { download: 10 + cams + train + 20, cameras: cams + train + 20, training: train + 20 }[stage];
@@ -144,12 +147,12 @@ if (existsSync(CURRENT)) { // the Mac restarted mid-job: start that job again
 for (;;) {
   try {
     const p = power(), { awake, accepting, reason } = decide({ ...p, hot: hot(), idleS: idleSeconds() });
-    const r = await api('heartbeat', { method: 'POST', body: JSON.stringify({ ...p, accepting, busy: false, reason }), headers: { 'content-type': 'application/json' } });
+    const r = await api('heartbeat', { method: 'POST', body: JSON.stringify({ ...p, accepting, busy: false, reason, etaMin: typicalMin() }), headers: { 'content-type': 'application/json' } });
     setAwake(awake); // after the heartbeat, so the site hears why before the Mac goes to sleep
     const { job } = await r.json();
     if (job) {
       log('claimed', job.id, job.name, job.frames, 'frames');
-      const beat = setInterval(() => api('heartbeat', { method: 'POST', body: JSON.stringify({ ...power(), accepting: false, busy: true }), headers: { 'content-type': 'application/json' } }).catch(() => {}), POLL_MS);
+      const beat = setInterval(() => api('heartbeat', { method: 'POST', body: JSON.stringify({ ...power(), accepting: false, busy: true, etaMin: typicalMin() }), headers: { 'content-type': 'application/json' } }).catch(() => {}), POLL_MS);
       try { await processJob(job); } finally { clearInterval(beat); }
       continue;
     }

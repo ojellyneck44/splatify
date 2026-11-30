@@ -23,3 +23,13 @@ assert.ok(!canClaim({ status: 'ready', worker: 'phone', updatedAt: 0 }, 1e12));
 assert.equal(publicJob({ id: 'a', phoneToken: 'secret' }).phoneToken, undefined);
 console.log('claims ok');
 assert.equal(publicJob({ id: 'a', keepFrames: true }).keepFrames, true, 'test mode shows on the job');
+
+import { macMayTake, PHONE_HOLD_MS } from '../functions/_lib/jobs.js';
+assert.ok(!canClaim({ status: 'queued', prefer: 'mac' }, 0), "a phone can't take a job its owner sent to the Mac");
+assert.ok(canClaim({ status: 'queued', prefer: 'phone' }, 0), 'a phone can take a phone job');
+assert.ok(!macMayTake({ prefer: 'phone', queuedAt: 0 }, 1000), 'the Mac leaves a fresh phone job alone');
+assert.ok(macMayTake({ prefer: 'phone', queuedAt: 0 }, PHONE_HOLD_MS + 1), '...but takes it after 20 minutes');
+assert.ok(macMayTake({ prefer: 'mac' }, 0) && macMayTake({}, 0));
+assert.ok(validateCreate({ name: 'a', kind: 'video', frames: 80, prefer: 'gpu' }));
+assert.equal(macState({ at: 0, etaMin: 17 }, 1000).etaMin, 17);
+console.log('method ok');

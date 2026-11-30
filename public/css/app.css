@@ -208,6 +208,17 @@ dialog::backdrop { background: var(--scrim); -webkit-backdrop-filter: blur(var(-
 .install-steps li::before { content: counter(step); flex: none; width: var(--s6); height: var(--s6); border-radius: 50%; display: grid; place-items: center; background: var(--ink-2); color: var(--accent); font: 600 var(--t-sm)/1 var(--font-mono); }
 .install-steps b { color: var(--paper); font-weight: 600; }
 .install-steps svg { display: inline-block; width: var(--icon-sm); height: var(--icon-sm); vertical-align: text-bottom; color: var(--accent); }
+.method { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.method legend { font: 600 var(--t-sm)/1 var(--font-text); color: var(--paper-2); padding: 0; margin-bottom: var(--s2); }
+.method-opt { position: relative; display: grid; gap: var(--s1); align-content: start; padding: var(--s3); border-radius: var(--r-row); background: var(--ink-2); border: var(--hair) solid var(--line); cursor: pointer; min-height: var(--control); }
+.method-opt input { position: absolute; opacity: 0; pointer-events: none; }
+.method-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.method-opt:has(input:focus-visible) { outline: var(--s0) solid var(--accent); outline-offset: var(--s0); }
+.method-opt:has(input:disabled) { opacity: .5; cursor: not-allowed; }
+.m-title { font-weight: 600; }
+.m-eta { font: 650 var(--t-lg)/1.1 var(--font-display); color: var(--paper); }
+.method-opt:has(input:checked) .m-eta { color: var(--accent); }
+.m-note { font-size: var(--t-xs); color: var(--paper-3); line-height: 1.4; }
 .film { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s1); min-height: var(--film-min); }
 .film img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-art); background: var(--ink-3); }
 .send-label { font: 650 var(--t-lg)/1.2 var(--font-display); }

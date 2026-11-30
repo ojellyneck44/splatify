@@ -6,6 +6,10 @@ Turn a short phone video into a 3D Gaussian splat you can spin around, from the 
 
 **On the phone first.** A phone (or computer) whose browser has WebGPU makes the splat itself: [Splat.js](https://github.com/arrival-space/splat.js) (MIT, vendored in `public/vendor/splatjs-a84620c/`) picks the sharpest frames, solves where each was taken, and trains the splat in the tab (`public/js/phone.js`). The result is packed into a compressed `.ply` (`public/js/ply-compress.js`, about 4 MB) and uploaded, so share links and the viewer work the same. Keep the page open with the screen on: about 10 minutes on an iPhone. If the tab is closed partway, the job is picked up again the next time splattle is open on that phone (up to 3 tries). Splats waiting in line are picked up the same way.
 
+**You choose where.** The New splat sheet has a "Make it on" choice, with a live estimate for each: this phone (about 10 minutes on an iPhone; needs WebGPU) or the Mac (its own estimate, about 16 minutes, times the queue, or "when it wakes"). The choice is remembered, stored on the job (`prefer`), and enforced by the server: phones can't claim a job sent to the Mac, and the Mac leaves a job meant for a phone alone for 20 minutes.
+
+**Shared splats** can be saved to your list ("Save to your splats"); saved ones can be removed from the list but never deleted, and only splats you made show Delete.
+
 **The Mac as a fallback.** Browsers without WebGPU send frames to the queue, and **one Mac** running the worker in `mac/` makes those. If that Mac is asleep, they wait in line and start when it wakes, or when a phone that can make them opens splattle.
 
 Phone-side scanning is benchmarked on three reference videos: see `test/BENCHMARK.md`. The phone test page is `/lab/`.

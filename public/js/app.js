@@ -40,7 +40,11 @@ const DEV_KEY = 'splatlet.dev';
 }
 const mine = () => JSON.parse(localStorage.getItem(KEY) || '[]');
 const saveMine = list => localStorage.setItem(KEY, JSON.stringify(list));
-const remember = job => saveMine([{ id: job.id, name: job.name, createdAt: job.createdAt, status: job.status }, ...mine().filter(j => j.id !== job.id)]);
+// Entries are splats made on this phone, or (saved: true) ones someone shared that were saved here: those can be
+// removed from the list but never deleted from the server, and this phone never makes them.
+const remember = job => { const old = mine().find(j => j.id === job.id); saveMine([{ id: job.id, name: job.name, createdAt: job.createdAt, status: job.status, saved: job.saved ?? old?.saved }, ...mine().filter(j => j.id !== job.id)]); };
+const entry = id => mine().find(j => j.id === id);
+const isSaved = id => !!entry(id)?.saved;
 const forget = id => saveMine(mine().filter(j => j.id !== id));
 const final = s => s === 'ready' || s === 'failed';
 
@@ -54,9 +58,13 @@ const STAGES = [
 ];
 const stageIndex = s => ({ upload: -1, queued: 0, download: 1, cameras: 1, training: 2, packing: 3, ready: 4 }[s] ?? 0);
 const DEVICE = PHONE ? 'phone' : 'computer';
+const DEVICE_NAME = /iPhone/.test(navigator.userAgent) ? 'This iPhone' : /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'This iPad' : `This ${DEVICE}`;
+// Where new splats are made: 'phone' (this device, with WebGPU) or 'mac'. Remembered between visits.
+const METHOD_KEY = 'splatlet.method';
+const PHONE_MIN = 10; // an iPhone with 80 frames, measured in the lab (public/lab, 2026-11-29)
 function statusLine(j) {
   if (j.status === 'uploading') return ['Not sent yet', ''];
-  if (j.status === 'queued') return [here ? `Starting on this ${DEVICE}` : 'Waiting for the Mac', 'working'];
+  if (j.status === 'queued') return [here && j.prefer !== 'mac' && !isSaved(j.id) ? `Starting on this ${DEVICE}` : 'Waiting for the Mac', 'working'];
   if (j.status === 'processing') return [`${STAGES[stageIndex(j.stage)]?.[1] || 'Working'} · ${Math.round((j.progress || 0) * 100)}%`, 'working'];
   if (j.status === 'ready') return ['Ready', 'ready'];
   if (j.status === 'failed') return ["Didn't work", 'failed'];
@@ -133,9 +141,9 @@ async function runPending() {
   claiming = true;
   try {
     for (const j of [...mine()].reverse()) { // oldest first
-      if (final(j.status) || tried.has(j.id)) continue;
+      if (final(j.status) || tried.has(j.id) || j.saved) continue; // someone else's splat: not this phone's to make
       const f = await api(`jobs/${j.id}`).catch(() => null);
-      if (!f || !(f.status === 'queued' || (f.status === 'processing' && f.worker === 'phone'))) continue;
+      if (!f || f.prefer === 'mac' || !(f.status === 'queued' || (f.status === 'processing' && f.worker === 'phone'))) continue;
       try {
         const c = await api(`jobs/${j.id}/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: localStorage.getItem(tokenKey(j.id)) }) });
         if (running || sending) return; // something else started meanwhile; this one goes stale and is picked up later
@@ -176,7 +184,7 @@ function rowHtml(j) {
   const [text, cls] = statusLine(statusCache.get(j.id) || j);
   return `<li data-key="${j.id}"><a class="row-link" href="#/s/${j.id}">
     <img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" loading="lazy" onerror="this.removeAttribute('src')">
-    <span class="row-text"><strong>${esc(j.name)}</strong><span class="status ${cls}">${esc(text)}</span></span>${ICON.chev}</a></li>`;
+    <span class="row-text"><strong>${esc(j.name)}</strong><span class="status ${cls}">${esc(text)}${j.saved ? ' · saved' : ''}</span></span>${ICON.chev}</a></li>`;
 }
 function renderHome(animate) {
   const list = mine();
@@ -198,7 +206,23 @@ async function refreshRows() {
 // ── New splat: pick → frames → send ──
 const sheet = $('new-sheet');
 let sending = null;
+const chosenMethod = () => (here && localStorage.getItem(METHOD_KEY) !== 'mac' ? 'phone' : 'mac');
+function paintMethod() {
+  const phone = document.querySelector('input[name=method][value=phone]'), macOpt = document.querySelector('input[name=method][value=mac]');
+  $('m-phone-title').textContent = DEVICE_NAME;
+  phone.disabled = !here;
+  if (!here) { $('m-phone-eta').textContent = 'Not here'; $('m-phone-note').textContent = "This browser can't make splats itself (it needs WebGPU)."; }
+  else if (running) { $('m-phone-eta').textContent = `About ${PHONE_MIN * 2} min`; $('m-phone-note').textContent = 'Starts after the one it is making now. Keep splattle open.'; }
+  else { $('m-phone-eta').textContent = `About ${PHONE_MIN} min`; $('m-phone-note').textContent = 'Keep splattle open with the screen on while it works.'; }
+  const per = mac?.etaMin || 16, ahead = queueLen + (mac?.busy ? 1 : 0);
+  if (!mac?.online) { $('m-mac-eta').textContent = 'When it wakes'; $('m-mac-note').textContent = "It's asleep or off right now. Yours waits in line, and you can close splattle."; }
+  else if (mac.reason === 'low-battery' || mac.reason === 'resting') { $('m-mac-eta').textContent = 'When plugged in'; $('m-mac-note').textContent = "It's saving battery right now. Yours waits in line."; }
+  else { $('m-mac-eta').textContent = `About ${per * (ahead + 1)} min`; $('m-mac-note').textContent = `${ahead ? `${ahead} ahead of yours. ` : ''}More detail. You can close splattle once it's sent.`; }
+  (chosenMethod() === 'phone' ? phone : macOpt).checked = true;
+}
+document.querySelectorAll('input[name=method]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(METHOD_KEY, r.value); paintMethod(); }));
 $('new-btn').addEventListener('click', () => {
+  paintMethod();
   $('pick').hidden = false; $('send').hidden = true; $('send-error').hidden = true;
   $('name').placeholder = `Splat ${mine().length + 1}`;
   openSheet(sheet);
@@ -224,6 +248,7 @@ async function start(files) {
   try {
     wake = await navigator.wakeLock?.request('screen').catch(() => null);
     let frames, count, kind, opened, how = 'photos';
+    const useMac = chosenMethod() === 'mac';
     if (video) {
       label.textContent = 'Opening the video…';
       opened = await openVideo(video); // checks the length before the slower scan
@@ -234,7 +259,7 @@ async function start(files) {
           if (ctrl.signal.aborted) return;
           label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
           setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
-        }, here && PHONE && !running ? PHONE_MAX_FRAMES : LIMITS.max, seconds)); // a phone making it itself trains on 80: let the picker choose them, spread over the whole video
+        }, useMac || !here || !PHONE || running ? LIMITS.max : PHONE_MAX_FRAMES, seconds)); // a phone making it itself trains on 80: let the picker choose them, spread over the whole video
       } catch (e) {
         if (e.message.startsWith('Only ')) throw e;
         // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
@@ -249,13 +274,13 @@ async function start(files) {
       if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined }), signal: ctrl.signal });
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: useMac ? 'mac' : 'phone' }), signal: ctrl.signal });
 
     // Read and send at the same time: up to 4 frames in flight while the next ones are cut.
     let read = 0, sent = 0, t0 = performance.now();
     const inflight = new Set();
     // Made here (unless this device is busy making another one): keep the frames, so they needn't come back down.
-    const local = here && !running, kept = local ? [] : null;
+    const local = !useMac && here && !running, kept = local ? [] : null;
     const show = () => {
       const base = kind === 'video' ? 0.15 : 0; // the first 15% of the bar is finding the sharp frames
       const p = base + (1 - base) * (read * 0.35 + sent * 0.65) / count;
@@ -361,7 +386,7 @@ function renderSplat(page, j) {
       <div class="tools">
         <button class="btn big" id="share">${ICON.share}Share link</button>
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
-        <button class="btn big ghost wide" id="del">${ICON.trash}Delete</button>
+        ${ownButton(j, 'wide', 'Delete')}
       </div>`;
     wireReady(j);
     return;
@@ -370,7 +395,8 @@ function renderSplat(page, j) {
   const mineHere = running?.id === j.id && j.status === 'processing';
   if (mineHere && page.dataset.state === 'processing') { paintLive(j.id, running.state); return; } // keep the live view as it is
   page.dataset.state = j.status;
-  const now = stageIndex(j.stage), failed = j.status === 'failed', byPhone = j.worker === 'phone' || (here && j.status === 'queued');
+  const phoneMakes = here && j.prefer !== 'mac' && !isSaved(j.id) && !!entry(j.id); // a queued job this phone will start
+  const now = stageIndex(j.stage), failed = j.status === 'failed', byPhone = j.worker === 'phone' || (phoneMakes && j.status === 'queued');
   const steps = STAGES.map(([, label0], i) => {
     const label = i === 0 && byPhone ? 'Sent' : label0;
     const cls = failed ? (i < now ? 'done' : '') : i < now ? 'done' : i === now ? 'now' : '';
@@ -381,7 +407,7 @@ function renderSplat(page, j) {
     const details = j.pick || j.hasLog ? `<details class="fine"><summary>Details</summary>${j.pick ? `Frames: ${esc(j.pick)}` : ''}
       ${j.hasLog ? `<p><button class="btn" id="copy-log">Copy the log</button></p><textarea id="log-text" readonly hidden rows="8" style="width:100%"></textarea>` : ''}</details>` : '';
     top = `<div class="callout bad" role="alert"><strong>This one didn't work.</strong> ${esc(j.error || 'Try again with a slower, steadier video.')}${details}</div>`;
-  } else if (j.status === 'queued' && here) {
+  } else if (j.status === 'queued' && phoneMakes) {
     top = `<p class="eta">Starting on this ${DEVICE}<small>${running ? 'It begins as soon as the one before it is done.' : 'It begins in a moment.'}</small></p>`;
   } else if (j.status === 'queued') {
     const [, , words] = macWords(j.mac, j.ahead);
@@ -395,12 +421,12 @@ function renderSplat(page, j) {
   if (mineHere) note = `<div class="stage" id="live-slot" aria-label="The splat as it trains. Drag to turn it."><div class="loading">You can watch it train here once the cameras are placed.</div></div>
     <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If splattle gets closed, it starts again next time you open it.</p>`;
   else if (j.status === 'processing' && j.worker === 'phone') note = `<p class="fine">A phone is making this one. It's here when it's done.</p>`;
-  else if (!failed && j.status !== 'uploading' && !(here && j.status === 'queued')) note = '<p class="fine">You can close this page. Your splat keeps going on the Mac, and it\'s here when you come back.</p>';
+  else if (!failed && j.status !== 'uploading' && !(phoneMakes && j.status === 'queued')) note = '<p class="fine">You can close this page. Your splat keeps going on the Mac, and it\'s here when you come back.</p>';
   page.innerHTML = `<div class="pass">${head}${top}${j.status === 'uploading' ? '' : `<ol class="steps" aria-label="Progress">${steps}</ol>`}</div>${note}
     <div class="tools">${failed ? `<button class="btn big primary" id="again">${ICON.redo}Try again</button>` : ''}
-    <button class="btn big ghost ${failed ? '' : 'wide'}" id="del">${ICON.trash}${j.status === 'ready' ? 'Delete' : failed || j.status === 'uploading' ? 'Delete' : 'Cancel and delete'}</button></div>`;
+    ${ownButton(j, failed ? '' : 'wide', failed || j.status === 'uploading' ? 'Delete' : 'Cancel and delete')}</div>`;
   $('again')?.addEventListener('click', () => $('new-btn').click());
-  $('del').addEventListener('click', () => askDelete(j));
+  wireOwn(j);
   // The phone's solve log, to paste into a bug report. Safari keeps the tap's permission to copy only if the
   // clipboard write starts during the tap, so the fetch goes inside the ClipboardItem; failing that, it's shown selected.
   $('copy-log')?.addEventListener('click', async () => {
@@ -412,9 +438,28 @@ function renderSplat(page, j) {
 }
 
 const ext = j => (j.format === 'ply' ? 'ply' : 'sog');
+// Your own splat: Delete (from the server). One saved from a link: remove it from your list only.
+// One you're just looking at: save it to your list.
+const BOOKMARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>';
+function ownButton(j, cls, deleteLabel) {
+  const e = entry(j.id);
+  if (e && !e.saved) return `<button class="btn big ghost ${cls}" id="del">${ICON.trash}${deleteLabel}</button>`;
+  if (e?.saved) return `<button class="btn big ghost ${cls}" id="unsave">${BOOKMARK}Remove from your splats</button>`;
+  return `<button class="btn big ${cls}" id="save">${BOOKMARK}Save to your splats</button>`;
+}
+function wireOwn(j) {
+  $('del')?.addEventListener('click', () => askDelete(j));
+  $('save')?.addEventListener('click', () => { remember({ ...j, saved: true }); toast('Saved to your splats'); swapOwn(j); });
+  $('unsave')?.addEventListener('click', () => { forget(j.id); toast('Removed from your splats'); swapOwn(j); });
+}
+function swapOwn(j) { // replace the button in place, keeping its width class
+  const old = $('del') || $('save') || $('unsave'), cls = old.classList.contains('wide') ? 'wide' : '';
+  old.outerHTML = ownButton(j, cls, 'Delete');
+  wireOwn(j);
+}
 async function wireReady(j) {
   const stage = $('stage');
-  $('del').addEventListener('click', () => askDelete(j));
+  wireOwn(j);
   $('share').addEventListener('click', async () => {
     const url = `${location.origin}/#/s/${j.id}`;
     try { if (navigator.share) await navigator.share({ title: j.name, text: `${j.name}: a 3D splat`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch {}

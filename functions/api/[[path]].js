@@ -5,7 +5,7 @@
 //   jobs/<id>/splat.sog (made on the Mac) or jobs/<id>/splat.ply (compressed PLY, made on a phone)
 //   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
 //   mac.json            (the worker's last heartbeat)
-import { newId, frameKey, queueKey, validateCreate, publicJob, macState, canClaim, LIMITS, PHONE_TRIES, SPLAT_BYTES } from '../_lib/jobs.js';
+import { newId, frameKey, queueKey, validateCreate, publicJob, macState, canClaim, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES } from '../_lib/jobs.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, message) => json({ error: message }, status);
@@ -43,7 +43,7 @@ export async function onRequest({ request, env, params }) {
       const body = await request.json().catch(() => null), bad = validateCreate(body);
       if (bad) return err(400, bad);
       if ((await listAll(B, 'queue/')).length >= LIMITS.queue) return err(429, 'The line is full right now. Try again in a little while.');
-      const job = { id: newId(), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
+      const job = { id: newId(), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
       await putJob(B, job);
       return json(publicJob(job), 201);
     }
@@ -97,7 +97,7 @@ export async function onRequest({ request, env, params }) {
     // Claim a waiting job (or one a phone started and went quiet on). The token it gets back signs its later calls.
     if (sub === 'claim' && m === 'POST') {
       const { token } = await request.json().catch(() => ({}));
-      if (!canClaim(job, Date.now(), token)) return err(409, job.worker === 'phone' ? 'Another phone is making this one.' : 'The Mac is making this one.');
+      if (!canClaim(job, Date.now(), token)) return err(409, job.prefer === 'mac' ? 'This one is waiting for the Mac.' : job.worker === 'phone' ? 'Another phone is making this one.' : 'The Mac is making this one.');
       const tries = (job.worker === 'phone' ? job.phoneTries || 1 : 0) + 1;
       if (tries > PHONE_TRIES) {
         Object.assign(job, { status: 'failed', error: "Your phone stopped partway through this one a few times, probably running out of memory. Try a shorter video, or close other apps first." });
@@ -164,12 +164,13 @@ async function worker(request, env, p) {
   // Heartbeat. When the Mac says it can take work, hand it the oldest waiting job.
   if (p[0] === 'heartbeat' && m === 'POST') {
     const hb = await request.json().catch(() => ({}));
-    await B.put('mac.json', JSON.stringify({ at: Date.now(), power: hb.power, battery: hb.battery, busy: !!hb.busy, accepting: !!hb.accepting, reason: hb.reason || '' }));
+    await B.put('mac.json', JSON.stringify({ at: Date.now(), power: hb.power, battery: hb.battery, busy: !!hb.busy, accepting: !!hb.accepting, reason: hb.reason || '', etaMin: Number(hb.etaMin) || undefined }));
     if (!hb.accepting || hb.busy) return json({ job: null });
     for (const key of (await listAll(B, 'queue/')).sort()) {
       const id = key.split('-').slice(1).join('-');
-      await B.delete(key);
       const job = await getJob(B, id);
+      if (job && job.status === 'queued' && !macMayTake(job, Date.now())) continue; // waiting for its owner's phone
+      await B.delete(key);
       if (!job || job.status !== 'queued') continue;
       Object.assign(job, { status: 'processing', stage: 'download', progress: 0, startedAt: Date.now(), queueKey: null });
       await putJob(B, job);
