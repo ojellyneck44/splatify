@@ -44,10 +44,39 @@ export async function* videoFrames({ video, count, duration }) {
 // get more frames and blurry ones are skipped. On the benchmark videos (test/BENCHMARK.md) the camera solve placed
 // 99% / 64% / 57% of frames (steady / shaky / dark) against 21% / 18% / 0% for the even sampling above.
 // Frames come out at the video's own size, so they're re-saved at MAX_SIDE like every other frame here.
+//
+// iPhones film HDR (HLG) by default. Safari's WebCodecs path draws those frames washed out to white (Splat 2 on
+// 2026-11-30: white thumbnail, 6 of 73 frames placed), while a <video> element tone-maps them properly. So the picked
+// frames are checked, and if they look blank the video is scanned again through a <video> element. If that fails
+// too, the caller falls back to the even sampler above, which also reads through a <video> element.
 const SPLATJS_VIDEO = '/vendor/splatjs-a84620c/io/video.js';
+
+// Brightness of a frame, shrunk to 32x32: [mean, spread], 0-255.
+async function tone(blob) {
+  const bmp = await createImageBitmap(blob, { resizeWidth: 32, resizeHeight: 32 });
+  const c = document.createElement('canvas'); c.width = c.height = 32;
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close();
+  const d = g.getImageData(0, 0, 32, 32).data; let s = 0, s2 = 0;
+  for (let i = 0; i < d.length; i += 4) { const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; s += y; s2 += y * y; }
+  const n = d.length / 4, mean = s / n;
+  return [mean, Math.sqrt(Math.max(0, s2 / n - mean * mean))];
+}
+export const looksBlank = ([mean, spread]) => spread < 6 || mean > 232 || mean < 8;
+async function framesLookBlank(frames) {
+  const probe = [0.1, 0.3, 0.5, 0.7, 0.9].map(f => frames[Math.floor(f * (frames.length - 1))]);
+  const bad = (await Promise.all(probe.map(f => tone(f.source).then(looksBlank).catch(() => true)))).filter(Boolean).length;
+  return bad >= 3;
+}
+
 export async function pickSharpFrames(file, onProgress) {
   const { extractSharpFrames } = await import(SPLATJS_VIDEO);
-  const r = await extractSharpFrames(file, { maxFrames: LIMITS.max, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress });
+  const opts = { maxFrames: LIMITS.max, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress };
+  let r = await extractSharpFrames(file, opts);
+  if (r.frames.length && await framesLookBlank(r.frames)) {
+    console.warn(`picked frames look blank (${r.engine}); scanning again through a <video> element`);
+    r = await extractSharpFrames(file, { ...opts, engine: 'element' });
+    if (r.frames.length && await framesLookBlank(r.frames)) throw new Error('The sharp frame picker could not read this video properly.');
+  }
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
   return {
     count: r.frames.length,
