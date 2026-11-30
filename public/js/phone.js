@@ -130,7 +130,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
       }
       const placed = recon?.cams?.length ?? 0;
       if (placed < Math.max(12, files.length * 0.3))
-        throw new Friendly(`Only ${placed} of ${files.length} frames lined up. Move slower and keep the subject in frame the whole time.`);
+        throw new Friendly(`Only ${placed} of ${files.length} frames lined up. The subject has to stay completely still while you walk all the way around it. If it moved or turned, or the camera stayed in one place, nothing lines up. For a person: they stand still and you do the walking.`);
       set({ detail: `${placed} of ${files.length} frames placed` }, true);
       await session.seed(); check();
 

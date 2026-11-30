@@ -21,6 +21,8 @@ const CAMOPT = q.get('camopt') === '1';   // refine camera poses during training
 const OVERLAP = q.has('overlap') ? +q.get('overlap') : undefined;  // sharp picker: overlap kept between frames (Splat.js default 0.9)
 const OUTLIER = q.has('outlier') ? +q.get('outlier') : undefined;  // sharp picker: blur-dip rejection, 0 off (default 0.6)
 const BOOST = q.get('boost') === '1';     // low light: stretch each frame's levels before solving and training
+const SOLVE_ONLY = q.get('solveonly') === '1'; // stop after placing cameras: no GPU training (this PC crashes on long runs)
+const PEAK = q.has('peak') ? +q.get('peak') : undefined;   // SIFT peak threshold scale: below 1 finds more, fainter features
 const THIN = q.get('thin') === '1';       // the app before 2026-11-30: sharp picker up to 150, then evenly down to the cap
 const $ = id => document.getElementById(id);
 const t0 = performance.now(), secs = () => +((performance.now() - t0) / 1000).toFixed(1);
@@ -80,7 +82,7 @@ async function run() {
   // The lab's phone settings, plus every 8th frame held out of training to score the splat on views it never saw.
   const s = createSession({
     maxIters: ITERS, evalSplit: EVAL_EVERY, holdout: -1,
-    sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(DIST ? {} : { refineDistortion: false }) },
+    sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(PEAK != null ? { siftPeak: PEAK } : {}), ...(DIST ? {} : { refineDistortion: false }) },
     ...(LEAN ? { initTarget: 60000, lowMem: true, frames: { trainMaxDim: 720 } } : { frames: { trainMaxDim: 960 } }),
     trainer: { ...(LEAN ? { maxSplats: 250000, shDeg: 1 } : {}), ...(EXP ? { expComp: true } : {}), ...(CAMOPT ? { camOpt: true } : {}) },
   });
@@ -97,6 +99,11 @@ async function run() {
   const recon = await s.solve(); mark('solved');
   R.registered = recon.cams.length; R.points = recon.points.length; R.rms = +(recon.rmsBA ?? NaN).toFixed(3);
   log(`solve: ${R.registered} / ${R.frames} placed, ${R.points} points`);
+  if (SOLVE_ONLY) {
+    Object.assign(R, { peak: PEAK, placedPct: Math.round(100 * R.registered / R.frames), secSolve: +(R.times.solved - R.times.picked).toFixed(1) });
+    window.benchResult = R; $('result').textContent = JSON.stringify(R, null, 1);
+    say(`Solved: ${R.registered}/${R.frames} placed`, 'ok'); s.dispose(); return;
+  }
   await s.seed();
   const metas = s.trainer.camMeta, canvas = document.createElement('canvas');
   canvas.width = metas[0].w; canvas.height = metas[0].h;

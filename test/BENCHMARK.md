@@ -74,3 +74,20 @@ The frames from `js/frames.js` are sharp and correct (checked by eye). The probl
 - **Splat quality is low** (17–19 dB on unseen frames, the floor comes out streaky) however the cameras are solved or how long it trains. Best guess: the glossy laminate floor and the shiny black shoe change with viewing angle, which Gaussian splats handle badly. Worth comparing against the Mac pipeline (COLMAP + Brush) on the same videos.
 - **Motion blur**: about a third of the shaky video's frames are too smeared to place, whichever frames are picked. The likely fix is at capture time: live capture that warns when the camera moves too fast.
 - **Low light**: half the dark video's frames don't place. Brightening didn't help. Possible next steps: denoising before feature detection, or warning at capture time when it's too dark.
+
+## ball.mov: a subject that turns (2026-11-30)
+
+A 33 s iPhone video (1080x1920, HLG) of a person holding a ball. In every frame they face the camera and the room
+barely shifts: the subject turned with the camera instead of standing still while the camera walked around.
+
+| Where | Picker | Frames | Placed |
+|---|---|---|---|
+| iPhone (app) | sharp, then halved | 80 | 3–15 |
+| RTX 2060, `bench.html?set=ball&pick=sharp&solve=standard&frames=80&solveonly=1` | sharp | 80 | 4 |
+
+Same result on the PC as on the phone, so it's the capture, not the phone. Frames match (frame 8: 47 raw matches) but
+no single camera motion explains them (0 E-inliers): the background says the camera barely moved, the person says it
+went round. The picker's motion score can't flag this ahead of time (the image moves as much as in normal.mov), so
+the app explains it when the solve fails, and the filming tip says the subject stays still while you walk.
+`solveonly=1` (cameras only, no GPU training) is the safe way to run this bench on the PC, which crashes on long
+training runs.
