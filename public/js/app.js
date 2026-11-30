@@ -1,6 +1,7 @@
-import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js';
-import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js';
-import { canTrainHere, makeSplat, PHONE } from './phone.js';
+// Local imports carry ?v=2: phones cached the previous app for 4 hours (Pages default). /js/* is no-cache now (public/_headers).
+import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
+import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=2';
+import { canTrainHere, makeSplat, PHONE } from './phone.js?v=2';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -394,7 +395,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   });
   try {
-    const { mountViewer } = await import('./viewer.js');
+    const { mountViewer } = await import('./viewer.js?v=2');
     viewer = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}`, filename: `splat.${ext(j)}`, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); setTimeout(() => $('hint') && ($('hint').style.opacity = 0), 4000); },
