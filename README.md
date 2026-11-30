@@ -47,7 +47,7 @@ All of these are open source:
   - **On battery:** awake and working only while the battery is at **50% or more**, it isn't overheating, and it was used in the last **3 hours** (a closed lid counts as not in use). After that it goes to sleep (`pmset sleepnow`), and queued splats wait until it's opened or plugged in.
   - It does this by switching `pmset disablesleep` on and off. Remove it with `sudo mac/lid-closed.sh --remove`.
   - Don't pack it in a bag with a splat running: the 3-hour cap limits how long it stays warm, but airflow in a bag is poor.
-- **Speed.** On an M5, a 48-frame test scene takes about 10 s for cameras and about 10 min to train with v2 (3.5 min with v1). The worker learns its own speed and uses it for the ETA it shows.
+- **Speed.** On an M5, a 48-frame test scene takes about 10 s for cameras and about 3.5 min to train with v1. The worker learns its own speed and uses it for the ETA it shows.
 
 ## Setup
 
@@ -76,7 +76,7 @@ Frames are normally deleted once a splat is made, so a capture can't be trained 
   preset trained on every frame. `--images <dir>` runs it on a local folder of frames instead.
 
 Presets: **v1** is what Mac splats used until 2026-11-30 (7,000 steps at 1280 px; Brush grows gaussians until step
-15,000, so growth was cut off halfway: Splat 1 had 20k gaussians, half of them needles). **v2** (live) trains 20,000
+15,000, so growth was cut off halfway: Splat 1 had 20k gaussians, half of them needles). **v1 is still live.** **v2** (not live until it's been measured on mains power) trains 20,000
 steps at 1600 px, grows more eagerly, and cleans up afterwards (drops near-invisible haze and faint needles, thickens
 the remaining needles to at most 20:1).
 
@@ -92,7 +92,7 @@ node test/make-scene.mjs /tmp/scene 48   # synthetic orbit frames for testing th
 
 ## Limits
 
-- One Mac, one job at a time. Each splat takes about 10–12 minutes, so a queue of 10 is about two hours.
+- One Mac, one job at a time. Each splat takes about 4–6 minutes, so a queue of 10 is about an hour.
 - Anyone with the site can send a job, and anyone with a splat's link can see it. There are no accounts. The API caps jobs at 160 frames of 6 MB and at 12 waiting jobs.
 - Your list of splats lives in the phone's browser storage. Clearing Safari data loses the list, though shared links still work.
 - Splats are never deleted automatically. Frames are deleted as soon as a splat is made or fails.
