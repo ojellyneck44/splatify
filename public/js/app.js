@@ -211,14 +211,14 @@ async function start(files) {
   let job = null, wake = null;
   try {
     wake = await navigator.wakeLock?.request('screen').catch(() => null);
-    let frames, count, kind, opened;
+    let frames, count, kind, opened, how = 'photos';
     if (video) {
       label.textContent = 'Opening the video…';
       opened = await openVideo(video); // checks the length before the slower scan
       opened.close(); opened = null;
       kind = 'video';
       try {
-        ({ count, frames } = await pickSharpFrames(video, e => {
+        ({ count, frames, how } = await pickSharpFrames(video, e => {
           if (ctrl.signal.aborted) return;
           label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
           setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
@@ -229,6 +229,7 @@ async function start(files) {
         console.warn('sharp frame picker failed, using even frames', e);
         opened = await openVideo(video);
         ({ count } = opened); frames = videoFrames(opened);
+        how = `even, ${count} frames (sharp picker failed: ${e.message})`;
       }
       if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
     } else {
@@ -236,7 +237,7 @@ async function start(files) {
       if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count }), signal: ctrl.signal });
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how }), signal: ctrl.signal });
 
     // Read and send at the same time: up to 4 frames in flight while the next ones are cut.
     let read = 0, sent = 0, t0 = performance.now();
@@ -358,7 +359,7 @@ function renderSplat(page, j) {
   }).join('');
   let top = '', note = '';
   if (failed) {
-    top = `<div class="callout bad" role="alert"><strong>This one didn't work.</strong> ${esc(j.error || 'Try again with a slower, steadier video.')}</div>`;
+    top = `<div class="callout bad" role="alert"><strong>This one didn't work.</strong> ${esc(j.error || 'Try again with a slower, steadier video.')}${j.pick ? `<details class="fine"><summary>Details</summary>Frames: ${esc(j.pick)}</details>` : ''}</div>`;
   } else if (j.status === 'queued' && here) {
     top = `<p class="eta">Starting on this ${DEVICE}<small>${running ? 'It begins as soon as the one before it is done.' : 'It begins in a moment.'}</small></p>`;
   } else if (j.status === 'queued') {

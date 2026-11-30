@@ -51,35 +51,44 @@ export async function* videoFrames({ video, count, duration }) {
 // too, the caller falls back to the even sampler above, which also reads through a <video> element.
 const SPLATJS_VIDEO = '/vendor/splatjs-a84620c/io/video.js';
 
-// Brightness of a frame, shrunk to 32x32: [mean, spread], 0-255.
+// Brightness of a frame, shrunk to 32x32: [mean, spread], 0-255. (Shrunk by drawImage: Safari has no
+// createImageBitmap resize options, and an earlier version that used them called every iPhone frame blank.)
 async function tone(blob) {
-  const bmp = await createImageBitmap(blob, { resizeWidth: 32, resizeHeight: 32 });
+  const bmp = await createImageBitmap(blob);
   const c = document.createElement('canvas'); c.width = c.height = 32;
-  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close();
+  const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, 32, 32); bmp.close();
   const d = g.getImageData(0, 0, 32, 32).data; let s = 0, s2 = 0;
   for (let i = 0; i < d.length; i += 4) { const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]; s += y; s2 += y * y; }
   const n = d.length / 4, mean = s / n;
   return [mean, Math.sqrt(Math.max(0, s2 / n - mean * mean))];
 }
 export const looksBlank = ([mean, spread]) => spread < 6 || mean > 232 || mean < 8;
+// Blank when most of five frames spread through the take are. A frame that can't be measured doesn't count either way.
 async function framesLookBlank(frames) {
   const probe = [0.1, 0.3, 0.5, 0.7, 0.9].map(f => frames[Math.floor(f * (frames.length - 1))]);
-  const bad = (await Promise.all(probe.map(f => tone(f.source).then(looksBlank).catch(() => true)))).filter(Boolean).length;
-  return bad >= 3;
+  const tones = (await Promise.all(probe.map(f => tone(f.source).catch(() => null)))).filter(Boolean);
+  const bad = tones.filter(looksBlank).length;
+  return { blank: tones.length >= 3 && bad * 2 > tones.length, tones: tones.map(t => t.map(Math.round).join('/')).join(' ') };
 }
 
+// Returns the frames plus `how`: a short note on what was used, kept with the splat so a failure can be traced.
 export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max) {
   const { extractSharpFrames } = await import(SPLATJS_VIDEO);
   const opts = { maxFrames, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress };
-  let r = await extractSharpFrames(file, opts);
-  if (r.frames.length && await framesLookBlank(r.frames)) {
-    console.warn(`picked frames look blank (${r.engine}); scanning again through a <video> element`);
+  let r = await extractSharpFrames(file, opts), how = `sharp ${r.engine}`;
+  let check = r.frames.length ? await framesLookBlank(r.frames) : { blank: false };
+  if (check.blank) {
+    console.warn(`picked frames look blank (${r.engine}: ${check.tones}); scanning again through a <video> element`);
+    how += ` looked blank (${check.tones}), then`;
     r = await extractSharpFrames(file, { ...opts, engine: 'element' });
-    if (r.frames.length && await framesLookBlank(r.frames)) throw new Error('The sharp frame picker could not read this video properly.');
+    how += ` sharp ${r.engine}`;
+    check = r.frames.length ? await framesLookBlank(r.frames) : { blank: false };
+    if (check.blank) throw new Error(`${how} looked blank too (${check.tones})`);
   }
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
   return {
     count: r.frames.length,
+    how: `${how}, ${r.frames.length} of ${r.sampled} frames, ${r.videoW}x${r.videoH}`,
     frames: (async function* () {
       for (const f of r.frames) {
         const bmp = await createImageBitmap(f.source);
