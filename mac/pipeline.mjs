@@ -24,7 +24,7 @@ export const PRESETS = {
   v2fast: { steps: 15000, maxRes: 1280, flags: ['--growth-stop-iter', '10000', '--growth-select-fraction', '0.2'], clean: true },
   v3: { steps: 30000, maxRes: 1600, flags: ['--growth-select-fraction', '0.2'], clean: true },
 };
-export const LIVE = 'v2'; // measured 2026-11-30 on the test scene: +1.4 dB on held-back frames, 0% needles (v1: 61%), sharper floor; 4x slower
+export const LIVE = 'v2fast'; // a real capture (sneaker, 120 frames): 33.2 dB vs 31.1 for v1 and 33.0 for v2, in 14 min (v2: 29)
 
 export class Friendly extends Error {}
 

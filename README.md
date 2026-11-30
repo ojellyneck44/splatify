@@ -75,20 +75,28 @@ Frames are normally deleted once a splat is made, so a capture can't be trained 
   shares, file size and time. `--presets v2,v2reg,v3` tries others; `--publish v2` replaces the job's splat with that
   preset trained on every frame. `--images <dir>` runs it on a local folder of frames instead.
 
-Presets: **v1** is what Mac splats used until 2026-11-30 (7,000 steps at 1280 px; Brush grows gaussians until step
-15,000, so growth was cut off halfway: Splat 1 had 20k gaussians, half of them needles). **v2** (live since 2026-11-30) trains 20,000
-steps at 1600 px, grows more eagerly, and cleans up afterwards (drops near-invisible haze and faint needles, thickens
-the remaining needles to at most 20:1).
+Presets (all in `mac/pipeline.mjs`):
 
-Measured on the 48-frame test scene (`test/make-scene.mjs`, M5, plugged in):
+- **v1**: what Mac splats used until 2026-11-30. 7,000 steps at 1280 px, no clean-up. Brush grows gaussians until step
+  15,000, so growth was cut off halfway.
+- **v2**: 20,000 steps at 1600 px, grows more eagerly, then cleans up.
+- **v2fast** (live): 15,000 steps at 1280 px, grows more eagerly, then cleans up.
 
-| preset | PSNR (held-back frames) | gaussians | needles | file | time |
-|---|---|---|---|---|---|
-| v1 | 35.4 dB | 46,700 | 61% | 659 KB | 3.7 min |
-| v2 | 36.8 dB | 100,500 (246,000 before clean-up) | 0% | 1.4 MB | 14.8 min |
+Clean-up drops gaussians under 2% opacity and faint needles, and thickens the remaining needles to at most 20:1.
+A needle is long in one direction only (longest axis ÷ middle axis); flat discs are how floors and walls are drawn and
+are left alone.
 
-v2 is sharper on the subject and floor. Its distant background (the test scene's sky) shows dark streaks, raw or
-cleaned: backgrounds seen from few angles are where splats struggle, and the next thing to test on real captures.
+Measured on a real capture (a fuzzy sneaker on a wood floor, 32 s iPhone HDR video, 120 frames, M5, plugged in;
+PSNR on every 8th frame, held back from training):
+
+| preset | PSNR | gaussians | file | time |
+|---|---|---|---|---|
+| v1 | 31.1 dB | 25,800 | 389 KB | 4.9 min |
+| v2 | 33.0 dB | 168,000 | ~2 MB | 28.8 min |
+| v2fast | 33.2 dB | 106,000 | 1.5 MB | 14.4 min |
+
+v2 and v2fast show individual fur strands and the floor's grain; v1 is soft. Splats look best from where frames were
+taken, so the viewer starts at a real frame's position.
 
 ## Local development
 
