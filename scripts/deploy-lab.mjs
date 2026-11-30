@@ -1,17 +1,31 @@
 // Deploys the site to Cloudflare Pages: the lab-phone-training preview by default, or production with `main`
-// (npm run deploy). The local-only test folders under public/lab/ (_scene, _bench: big, git-ignored) are moved aside
-// for the upload and put back afterwards.
-import { renameSync, existsSync, mkdtempSync } from 'node:fs';
+// (npm run deploy). It uploads a copy of public/ without the local-only test folders (public/lab/_scene, _bench: big,
+// git-ignored), with every "?v=2" in the app's script and style links swapped for the current commit: splattle.com's
+// Cloudflare zone tells browsers to cache scripts for 4 hours whatever public/_headers says, so phones would keep
+// running the old app after a deploy unless the URLs change.
+import { cpSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { execSync } from 'node:child_process';
 
 const branch = process.argv[2] || 'lab-phone-training';
-const aside = mkdtempSync(join(tmpdir(), 'splatlet-lab-'));
-const local = ['_scene', '_bench'].filter(d => existsSync(join('public/lab', d)));
-for (const d of local) renameSync(join('public/lab', d), join(aside, d));
+const rev = execSync('git rev-parse --short HEAD').toString().trim() + (execSync('git status --porcelain').toString().trim() ? `-${Date.now().toString(36)}` : '');
+const out = mkdtempSync(join(tmpdir(), 'splatlet-deploy-'));
+cpSync('public', out, { recursive: true, filter: src => !/[\/]lab[\/]_(scene|bench)([\/]|$)/.test(src) });
+
+let stamped = 0;
+(function walk(dir) {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) { if (relative(out, p) !== 'vendor') walk(p); continue; }
+    if (!/\.(html|js|css)$/.test(name)) continue;
+    const s = readFileSync(p, 'utf8'), t = s.replaceAll('?v=2', `?v=${rev}`);
+    if (t !== s) { writeFileSync(p, t); stamped++; }
+  }
+})(out);
+console.log(`deploying ${branch} at ${rev} (${stamped} files stamped)`);
 try {
-  execSync(`npx wrangler pages deploy --branch ${branch} --commit-dirty=true`, { stdio: 'inherit' });
+  execSync(`npx wrangler pages deploy "${out}" --branch ${branch} --commit-dirty=true`, { stdio: 'inherit' });
 } finally {
-  for (const d of local) renameSync(join(aside, d), join('public/lab', d));
+  rmSync(out, { recursive: true, force: true });
 }

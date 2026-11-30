@@ -1,4 +1,5 @@
-// Local imports carry ?v=2: phones cached the previous app for 4 hours (Pages default). /js/* is no-cache now (public/_headers).
+// Local imports carry ?v=2, which the deploy script (scripts/deploy-lab.mjs) swaps for the commit: splattle.com's Cloudflare
+// zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=2';
 import { canTrainHere, makeSplat, PHONE } from './phone.js?v=2';

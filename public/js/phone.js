@@ -109,7 +109,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
       await session.seed(); check();
 
       // Show it training: a canvas the splat page can hold, with the same orbit as the lab.
-      const metas = session.trainer.camMeta, { mountOrbit, cameraView } = await import('/lab/orbit.js');
+      const metas = session.trainer.camMeta, { mountOrbit, cameraView } = await import('/lab/orbit.js?v=2');
       const live = document.createElement('div'); live.className = 'live';
       const canvas = document.createElement('canvas'); canvas.width = metas[0].w; canvas.height = metas[0].h;
       live.append(canvas);
@@ -123,7 +123,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
 
       set({ stage: 'packing', progress: 0.9, eta: 15, detail: 'Packing it to view on a phone' }, true);
       const view = cameraView(metas);
-      const { compressPlyBlob } = await import('./ply-compress.js');
+      const { compressPlyBlob } = await import('./ply-compress.js?v=2');
       const ply = await compressPlyBlob(await session.exportPlyBlob());
       set({ progress: 0.94, detail: `Uploading ${(ply.size / 1048576).toFixed(1)} MB` }, true);
       const put = async (path, body, type) => {
