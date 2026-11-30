@@ -222,7 +222,7 @@ async function start(files) {
           if (ctrl.signal.aborted) return;
           label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
           setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
-        }), here && PHONE && !running ? PHONE_MAX_FRAMES : LIMITS.max, seconds); // a phone making it itself trains on 80: let the picker choose them, spread over the whole video
+        }, here && PHONE && !running ? PHONE_MAX_FRAMES : LIMITS.max, seconds)); // a phone making it itself trains on 80: let the picker choose them, spread over the whole video
       } catch (e) {
         if (e.message.startsWith('Only ')) throw e;
         // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
@@ -309,6 +309,13 @@ async function showSplat(id, fromRect) {
   let job;
   try { job = await api(`jobs/${id}`); }
   catch (e) {
+    // A passing server or network hiccup while this splat is already on screen: keep the page and check again
+    // (it showed "Splat not found" twice mid-run on 2026-11-30 while the job was fine).
+    if (e.status !== 404 && shownId === id && page.dataset.state) {
+      clearTimeout(poll);
+      poll = setTimeout(() => location.hash === `#/s/${id}` && showSplat(id), 5000);
+      return;
+    }
     if (e.status === 404) forget(id);
     page.innerHTML = `<div class="pass"><h1>Splat not found</h1><p class="muted">${esc(e.message)}</p><a class="btn big" href="#/">Back to your splats</a></div>`;
     return;
