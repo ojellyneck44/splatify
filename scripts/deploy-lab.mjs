@@ -5,13 +5,14 @@
 // running the old app after a deploy unless the URLs change.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { execSync } from 'node:child_process';
 
 const branch = process.argv[2] || 'lab-phone-training';
 const rev = execSync('git rev-parse --short HEAD').toString().trim() + (execSync('git status --porcelain').toString().trim() ? `-${Date.now().toString(36)}` : '');
 const out = mkdtempSync(join(tmpdir(), 'splatlet-deploy-'));
-cpSync('public', out, { recursive: true, filter: src => !/[\/]lab[\/]_(scene|bench)([\/]|$)/.test(src) });
+const localOnly = src => { const parts = relative('public', src).split(sep); return parts[0] === 'lab' && (parts[1] === '_scene' || parts[1] === '_bench'); };
+cpSync('public', out, { recursive: true, filter: src => !localOnly(src) });
 
 let stamped = 0;
 (function walk(dir) {
