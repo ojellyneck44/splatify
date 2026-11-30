@@ -3,3 +3,5 @@ node_modules/
 .dev.vars
 .DS_Store
 target/
+public/lab/_scene/
+public/lab/_bench/

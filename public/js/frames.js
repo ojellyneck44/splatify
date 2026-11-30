@@ -39,6 +39,27 @@ export async function* videoFrames({ video, count, duration }) {
   }
 }
 
+// Picks frames by sharpness and camera motion instead of evenly (Splat.js's picker, MIT, vendored): it scores every
+// frame, then keeps the sharpest one each time the camera has moved about a tenth of the frame, so fast stretches
+// get more frames and blurry ones are skipped. On the benchmark videos (test/BENCHMARK.md) the camera solve placed
+// 99% / 64% / 57% of frames (steady / shaky / dark) against 21% / 18% / 0% for the even sampling above.
+// Frames come out at the video's own size, so they're re-saved at MAX_SIDE like every other frame here.
+const SPLATJS_VIDEO = '/vendor/splatjs-a84620c/io/video.js';
+export async function pickSharpFrames(file, onProgress) {
+  const { extractSharpFrames } = await import(SPLATJS_VIDEO);
+  const r = await extractSharpFrames(file, { maxFrames: LIMITS.max, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress });
+  if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
+  return {
+    count: r.frames.length,
+    frames: (async function* () {
+      for (const f of r.frames) {
+        const bmp = await createImageBitmap(f.source);
+        try { yield await toJpeg(bmp, bmp.width, bmp.height); } finally { bmp.close(); f.source = null; }
+      }
+    })(),
+  };
+}
+
 export async function* photoFrames(files) {
   const sorted = [...files].sort((a, b) => a.lastModified - b.lastModified || a.name.localeCompare(b.name));
   for (const f of sorted) {

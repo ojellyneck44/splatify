@@ -1,9 +1,11 @@
-// Splatlet API. Phones create jobs and upload frames; the Mac worker claims jobs and posts results.
+// Splatlet API. Phones create jobs and upload frames. A phone with WebGPU then claims the job and makes the splat
+// itself; otherwise it waits in the queue for the Mac worker, which claims jobs and posts results.
 // Everything lives in one R2 bucket:
-//   jobs/<id>/job.json, jobs/<id>/frames/0000.jpg…, jobs/<id>/thumb.jpg, jobs/<id>/splat.sog, jobs/<id>/view.json
+//   jobs/<id>/job.json, jobs/<id>/frames/0000.jpg…, jobs/<id>/thumb.jpg, jobs/<id>/view.json,
+//   jobs/<id>/splat.sog (made on the Mac) or jobs/<id>/splat.ply (compressed PLY, made on a phone)
 //   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
 //   mac.json            (the worker's last heartbeat)
-import { newId, frameKey, queueKey, validateCreate, publicJob, macState, LIMITS } from '../_lib/jobs.js';
+import { newId, frameKey, queueKey, validateCreate, publicJob, macState, canClaim, LIMITS, PHONE_TRIES, SPLAT_BYTES } from '../_lib/jobs.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, message) => json({ error: message }, status);
@@ -75,6 +77,12 @@ export async function onRequest({ request, env, params }) {
       if (have < job.frames) return err(409, `Only ${have} of ${job.frames} frames arrived. Try sending again.`);
       const thumb = await B.get(frameKey(id, 0));
       if (thumb) await B.put(`jobs/${id}/thumb.jpg`, thumb.body, { httpMetadata: { contentType: 'image/jpeg' } });
+      const opts = await request.json().catch(() => ({}));
+      if (opts?.phone) { // the phone makes it itself, straight away: it never joins the Mac's queue
+        Object.assign(job, { status: 'processing', stage: 'cameras', progress: 0, queuedAt: Date.now(), startedAt: Date.now(), worker: 'phone', phoneToken: newId(), phoneTries: 1 });
+        await putJob(B, job);
+        return json({ ...publicJob(job), token: job.phoneToken });
+      }
       job.queueKey = queueKey(Date.now(), id);
       Object.assign(job, { status: 'queued', stage: 'queued', progress: 0, queuedAt: Date.now() });
       await B.put(job.queueKey, '');
@@ -82,12 +90,58 @@ export async function onRequest({ request, env, params }) {
       return json(publicJob(job));
     }
 
-    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'view.json')) {
+    // ── A phone making the splat itself ──
+    // Claim a waiting job (or one a phone started and went quiet on). The token it gets back signs its later calls.
+    if (sub === 'claim' && m === 'POST') {
+      const { token } = await request.json().catch(() => ({}));
+      if (!canClaim(job, Date.now(), token)) return err(409, job.worker === 'phone' ? 'Another phone is making this one.' : 'The Mac is making this one.');
+      const tries = (job.worker === 'phone' ? job.phoneTries || 1 : 0) + 1;
+      if (tries > PHONE_TRIES) {
+        Object.assign(job, { status: 'failed', error: "Your phone stopped partway through this one a few times, probably running out of memory. Try a shorter video, or close other apps first." });
+        await putJob(B, job); await deletePrefix(B, `jobs/${id}/frames/`);
+        return err(409, job.error);
+      }
+      if (job.queueKey) await B.delete(job.queueKey);
+      Object.assign(job, { status: 'processing', stage: 'cameras', progress: 0, eta: undefined, detail: undefined, startedAt: Date.now(), queueKey: null, worker: 'phone', phoneToken: newId(), phoneTries: tries });
+      await putJob(B, job);
+      return json({ ...publicJob(job), token: job.phoneToken });
+    }
+    // Frames, for a phone picking up a job it didn't film (kept only until the splat is made).
+    if (sub === 'frames' && m === 'GET') {
+      const o = await B.get(frameKey(id, Number(n)));
+      return o ? new Response(o.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } }) : err(404, 'That frame is gone.');
+    }
+    const phoneOwns = () => job.worker === 'phone' && job.status === 'processing' && !!job.phoneToken && request.headers.get('x-phone-token') === job.phoneToken;
+    if (sub === 'progress' && m === 'POST') {
+      if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
+      const u = await request.json().catch(() => ({}));
+      for (const k of ['stage', 'progress', 'eta', 'detail']) if (k in u) job[k] = u[k];
+      if (u.status === 'failed') {
+        Object.assign(job, { status: 'failed', error: String(u.error || 'Something went wrong making the splat.').slice(0, 300) });
+        await deletePrefix(B, `jobs/${id}/frames/`);
+      }
+      await putJob(B, job);
+      return json({ ok: true });
+    }
+    if ((sub === 'splat.ply' || sub === 'view.json') && m === 'PUT') {
+      if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
+      const len = Number(request.headers.get('content-length') || 0);
+      if (!len || len > SPLAT_BYTES) return err(413, 'That splat is too big to keep.');
+      await B.put(`jobs/${id}/${sub}`, request.body, { httpMetadata: { contentType: sub === 'view.json' ? 'application/json' : 'application/octet-stream' } });
+      if (sub === 'splat.ply') {
+        Object.assign(job, { status: 'ready', stage: 'ready', progress: 1, eta: 0, finishedAt: Date.now(), size: len, format: 'ply', phoneToken: null });
+        await putJob(B, job);
+        await deletePrefix(B, `jobs/${id}/frames/`);
+      }
+      return json({ ok: true });
+    }
+
+    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json')) {
       const o = await B.get(`jobs/${id}/${sub}`);
       if (!o) return err(404, 'Not ready yet.');
       const h = new Headers(); o.writeHttpMetadata(h);
       h.set('cache-control', sub === 'view.json' ? 'no-cache' : 'public, max-age=86400');
-      if (sub === 'splat.sog') h.set('content-disposition', `inline; filename="${(job.name || 'splat').replace(/[^\w .-]/g, '')}.sog"`);
+      if (sub.startsWith('splat.')) h.set('content-disposition', `inline; filename="${(job.name || 'splat').replace(/[^\w .-]/g, '')}.${sub.slice(6)}"`);
       return new Response(o.body, { headers: h });
     }
     return err(405, 'Not allowed');

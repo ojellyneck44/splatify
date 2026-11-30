@@ -18,11 +18,21 @@ export function validateCreate(b) {
   return null;
 }
 
-const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size'];
+const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size', 'worker', 'format', 'updatedAt'];
 export const publicJob = j => Object.fromEntries(PUBLIC.filter(k => j[k] !== undefined).map(k => [k, j[k]]));
 
 export function macState(hb, now) {
   if (!hb) return { online: false, lastSeen: null, reason: 'never' };
   const online = now - hb.at < MAC_ONLINE_MS;
   return { online, lastSeen: hb.at, busy: online && hb.busy, accepting: online && hb.accepting, power: hb.power, reason: online ? hb.reason : 'asleep' };
+}
+
+// Phones that can run WebGPU make splats themselves. A phone claims a job, posts progress every few seconds, and
+// uploads the finished splat. If it goes quiet (tab closed, or iOS killed it for memory) the job can be claimed again
+// next time the app is open, up to PHONE_TRIES times.
+export const PHONE_STALE_MS = 90_000, PHONE_TRIES = 3, SPLAT_BYTES = 90 * 1024 * 1024;
+export function canClaim(job, now, token) {
+  if (job.status === 'queued') return true;
+  if (job.status !== 'processing' || job.worker !== 'phone') return false;
+  return (!!token && token === job.phoneToken) || now - (job.updatedAt || 0) > PHONE_STALE_MS;
 }

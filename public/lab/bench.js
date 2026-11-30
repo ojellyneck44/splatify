@@ -1,0 +1,120 @@
+// Benchmark for phone-side scanning. Runs one test video through frame picking, camera solving and training with the
+// lab's phone settings, and reports how many frames were placed and how good the splat is on frames it never trained on.
+//   ?set=normal|motion|dark   one of the reference videos in _bench/ (git-ignored, never deployed)
+//   ?pick=ours                today's picker: frames.js, evenly spaced seeks, 2.5 a second
+//   ?pick=uniform             Splat.js decoder, evenly spaced (a control for the next one)
+//   ?pick=sharp               Splat.js decoder, sharpest frame in each window of camera motion, blur dips dropped
+//   ?iters=3000               training steps (comparisons use 3000 to keep runs short; the app uses 7000)
+//   ?frames=80                frame cap (the phone limit)
+import { createSession, solveTierOpts, extractSharpFrames } from '/vendor/splatjs-a84620c/index.js';
+import { openVideo, videoFrames } from '/js/frames.js';
+import { mountOrbit } from './orbit.js';
+
+const q = new URLSearchParams(location.search);
+const SET = q.get('set') || 'normal', PICK = q.get('pick') || 'ours';
+const ITERS = +q.get('iters') || 3000, MAX_FRAMES = +q.get('frames') || 80, EVAL_EVERY = 8;
+const SOLVE = q.get('solve') || 'quick'; // Splat.js solve tier: quick (phone default) | standard
+const LEAN = q.get('lean') !== '0';       // the lab's iPhone memory settings (default) or Splat.js's desktop defaults
+const DIST = q.get('dist') !== '0';       // let the solver estimate lens distortion (iPhone video is already corrected)
+const EXP = q.get('exp') === '1';         // per-frame exposure compensation (iPhone auto-exposure drifts as you move)
+const CAMOPT = q.get('camopt') === '1';   // refine camera poses during training
+const OVERLAP = q.has('overlap') ? +q.get('overlap') : undefined;  // sharp picker: overlap kept between frames (Splat.js default 0.9)
+const OUTLIER = q.has('outlier') ? +q.get('outlier') : undefined;  // sharp picker: blur-dip rejection, 0 off (default 0.6)
+const BOOST = q.get('boost') === '1';     // low light: stretch each frame's levels before solving and training
+const $ = id => document.getElementById(id);
+const t0 = performance.now(), secs = () => +((performance.now() - t0) / 1000).toFixed(1);
+const R = { set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
+window.benchResult = null;
+
+const log = m => { $('log').textContent += `[${secs()}s] ${m}\n`; };
+const say = (m, cls = '') => { $('status').textContent = m; $('status').className = cls; };
+const mark = k => { R.times[k] = secs(); };
+
+async function pickFrames(file) {
+  if (PICK === 'ours') {
+    const v = await openVideo(file);
+    v.count = Math.min(v.count, MAX_FRAMES);
+    const out = []; let i = 0;
+    for await (const jpg of videoFrames(v)) { out.push(new File([jpg], `f${String(i).padStart(3, '0')}.jpg`, { type: 'image/jpeg' })); say(`Picking frames ${++i} / ${v.count}`); }
+    v.close();
+    return out;
+  }
+  const r = await extractSharpFrames(file, {
+    maxFrames: MAX_FRAMES, ...(PICK === 'uniform' ? { pick: 'uniform', uniformFps: 2.5 } : {}),
+    ...(OVERLAP != null ? { overlap: OVERLAP } : {}), ...(OUTLIER != null ? { outlierSensitivity: OUTLIER } : {}),
+    log: m => log(`· ${m}`), onProgress: e => say(`Picking frames: ${e.stage} ${e.done} / ${e.total}`),
+  });
+  R.video = { w: r.videoW, h: r.videoH, fps: r.fps, scanned: r.sampled, engine: r.engine };
+  return r.frames;
+}
+
+// Low light: map the 1st–99th percentile of brightness to the full range (same stretch on R, G and B, so colours keep
+// their balance) and lift the shadows a little with a gamma, so SIFT finds corners in dark frames.
+async function boostLevels(f) {
+  const src = f.source || f, bmp = await createImageBitmap(src);
+  const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d');
+  g.drawImage(bmp, 0, 0); bmp.close();
+  const img = g.getImageData(0, 0, c.width, c.height), d = img.data, hist = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 16) hist[(d[i] * 77 + d[i + 1] * 150 + d[i + 2] * 29) >> 8]++;
+  const total = hist.reduce((a, b) => a + b, 0), at = p => { let s = 0; for (let v = 0; v < 256; v++) if ((s += hist[v]) >= p * total) return v; return 255; };
+  const lo = at(0.01), hi = Math.max(lo + 16, at(0.99)), gamma = 0.8, lut = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v++) lut[v] = 255 * Math.pow(Math.min(1, Math.max(0, (v - lo) / (hi - lo))), gamma);
+  for (let i = 0; i < d.length; i += 4) { d[i] = lut[d[i]]; d[i + 1] = lut[d[i + 1]]; d[i + 2] = lut[d[i + 2]]; }
+  g.putImageData(img, 0, 0);
+  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
+  return f.source ? { ...f, source: blob } : new File([blob], f.name, { type: 'image/jpeg' });
+}
+
+async function run() {
+  log(`${SET} / ${PICK} / ${ITERS} steps / up to ${MAX_FRAMES} frames`);
+  const blob = await fetch(`_bench/${SET}.mov`).then(r => { if (!r.ok) throw new Error(`_bench/${SET}.mov: ${r.status}`); return r.blob(); });
+  const file = new File([blob], `${SET}.mov`, { type: 'video/quicktime' });
+  mark('start');
+  let frames = await pickFrames(file);
+  if (BOOST) { frames = await Promise.all(frames.map(boostLevels)); log('boosted levels'); }
+  R.frames = frames.length; mark('picked');
+  log(`picked ${frames.length} frames`);
+
+  // The lab's phone settings, plus every 8th frame held out of training to score the splat on views it never saw.
+  const s = createSession({
+    maxIters: ITERS, evalSplit: EVAL_EVERY, holdout: -1,
+    sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(DIST ? {} : { refineDistortion: false }) },
+    ...(LEAN ? { initTarget: 60000, lowMem: true, frames: { trainMaxDim: 720 } } : { frames: { trainMaxDim: 960 } }),
+    trainer: { ...(LEAN ? { maxSplats: 250000, shDeg: 1 } : {}), ...(EXP ? { expComp: true } : {}), ...(CAMOPT ? { camOpt: true } : {}) },
+  });
+  s.on('log', m => log(`· ${m}`));
+  s.on('stage', e => say(`${e.stage} ${e.total ? `${e.done} / ${e.total}` : ''}`));
+  let last = {};
+  s.on('metrics', m => { last = m; say(`train ${m.iter} / ${ITERS} · ${m.splats} splats · ${m.itersPerSec?.toFixed(0)} it/s`); });
+  const done = new Promise((res, rej) => s.on('event', e => {
+    if (e.kind === 'train-complete') res(e);
+    if (e.kind === 'device-lost') rej(new Error('GPU device lost'));
+  }));
+
+  await s.load(frames); mark('decoded');
+  const recon = await s.solve(); mark('solved');
+  R.registered = recon.cams.length; R.points = recon.points.length; R.rms = +(recon.rmsBA ?? NaN).toFixed(3);
+  log(`solve: ${R.registered} / ${R.frames} placed, ${R.points} points`);
+  await s.seed();
+  const metas = s.trainer.camMeta, canvas = document.createElement('canvas');
+  canvas.width = metas[0].w; canvas.height = metas[0].h;
+  $('stage').prepend(canvas); s.view.attach(canvas);
+  window.labOrbit = mountOrbit($('stage'), s.view, metas, { w: canvas.width, h: canvas.height });
+  s.start();
+  const end = await done; mark('trained');
+
+  const test = await s.evalTestPsnr();
+  Object.assign(R, {
+    placedPct: Math.round(100 * R.registered / R.frames), splats: end.splats,
+    psnrTrain: +(last.psnrTrain ?? NaN).toFixed(2),
+    psnrTest: test ? +test.psnr.toFixed(2) : null, testFrames: test ? test.frames.length : 0,
+    worstTest: test ? +Math.min(...test.frames.map(f => f.psnr)).toFixed(2) : null,
+    secPick: +(R.times.picked - R.times.start).toFixed(1), secSolve: +(R.times.solved - R.times.picked).toFixed(1),
+    secTrain: +(R.times.trained - R.times.solved).toFixed(1),
+  });
+  window.benchResult = R;
+  $('result').textContent = JSON.stringify(R, null, 1);
+  say(`Done: ${R.registered}/${R.frames} placed, test PSNR ${R.psnrTest} dB`, 'ok');
+}
+
+run().catch(e => { R.error = e.message; window.benchResult = R; say(`Failed: ${e.message}`, 'bad'); log(`ERROR ${e.stack || e.message}`); });

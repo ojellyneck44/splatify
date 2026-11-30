@@ -2,7 +2,7 @@
 // around the point every camera was aimed at, with "up" taken from the cameras, so it starts the right way up.
 const PC = 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/build/playcanvas.mjs';
 
-export async function mountViewer(stage, { sogUrl, viewUrl, onReady, onError }) {
+export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', viewUrl, onReady, onError }) {
   const pc = await import(PC);
   const canvas = document.createElement('canvas');
   stage.prepend(canvas);
@@ -71,7 +71,7 @@ export async function mountViewer(stage, { sogUrl, viewUrl, onReady, onError }) 
   stage.addEventListener('pointerup', end); stage.addEventListener('pointercancel', end);
   stage.addEventListener('wheel', e => { e.preventDefault(); st.auto = false; st.dist = Math.max(dist0 * 0.15, Math.min(dist0 * 4, st.dist * Math.exp(e.deltaY * 0.001))); }, { passive: false });
 
-  const asset = new pc.Asset('splat', 'gsplat', { url: sogUrl, filename: 'splat.sog' });
+  const asset = new pc.Asset('splat', 'gsplat', { url: sogUrl, filename });
   asset.on('error', err => onError?.(err));
   asset.ready(() => {
     const e = new pc.Entity('splat');
