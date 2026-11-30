@@ -23,7 +23,7 @@ export const PRESETS = {
   v2reg: { steps: 20000, maxRes: 1600, flags: ['--growth-stop-iter', '14000', '--growth-select-fraction', '0.2', '--scale-loss-weight', '1e-6', '--opac-loss-weight', '1e-7'], clean: true },
   v3: { steps: 30000, maxRes: 1600, flags: ['--growth-select-fraction', '0.2'], clean: true },
 };
-export const LIVE = 'v1'; // v2 stays off until retrain.mjs has measured it on mains power (the first run was cut short by a flat battery)
+export const LIVE = 'v2'; // measured 2026-11-30 on the test scene: +1.4 dB on held-back frames, 0% needles (v1: 61%), sharper floor; 4x slower
 
 export class Friendly extends Error {}
 
