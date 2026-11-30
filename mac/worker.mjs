@@ -90,14 +90,16 @@ async function processJob(job) {
 
     await report(id, { stage: 'training', progress: 0.25, eta: estimate(job, 'training'), detail: `${view.registered} of ${job.frames} frames placed` });
     const out = join(dir, 'out');
-    const tTrain = Date.now(), expect = secPerStep() * STEPS * 1000;
+    const tTrain = Date.now();
+    let expect = secPerStep() * STEPS * 1000;
     const tick = setInterval(() => {
-      const f = Math.min(0.95, (Date.now() - tTrain) / expect);
-      report(id, { progress: 0.25 + f * 0.65, eta: Math.max(5, Math.round((expect - (Date.now() - tTrain)) / 1000) + 10) });
+      const spent = Date.now() - tTrain;
+      if (spent > expect * 0.9) expect = spent / 0.9; // running long: stretch the estimate instead of sitting at "almost done"
+      report(id, { progress: 0.25 + (spent / expect) * 0.65, eta: Math.round((expect - spent) / 1000) + 20 });
     }, 5000);
     let trained;
     try { trained = await train({ und, out, preset: LIVE, logFile, hooks }); } finally { clearInterval(tick); }
-    cfg.secPerStep = (Date.now() - tTrain) / 1000 / STEPS; // learn this Mac's speed for the next ETA
+    cfg.secPerStep = { ...(typeof cfg.secPerStep === 'object' ? cfg.secPerStep : {}), [LIVE]: (Date.now() - tTrain) / 1000 / STEPS }; // this Mac's speed with these settings, for the next ETA
     writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
     log(`job ${id} trained (${LIVE}):`, JSON.stringify(trained.stats));
 
@@ -122,7 +124,9 @@ async function processJob(job) {
 
 
 // Rough seconds left for each stage on this Mac, shown to the person waiting.
-const secPerStep = () => cfg.secPerStep || 0.032;
+// Seconds per training step, learned per preset (more gaussians make later presets slower per step).
+// Starting points measured on an M5 (sneaker, 120 frames): v1 0.042, v2fast 0.058.
+const secPerStep = () => (typeof cfg.secPerStep === 'object' && cfg.secPerStep[LIVE]) || { v1: 0.042, v2: 0.086, v2fast: 0.058 }[LIVE] || 0.06;
 
 function estimate(job, stage) {
   const train = Math.round(secPerStep() * STEPS), cams = Math.round(job.frames * (job.kind === 'video' ? 0.4 : 1.2));
