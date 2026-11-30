@@ -1,27 +1,21 @@
 #!/usr/bin/env node
 // splattle Mac worker: checks in with the API every 15 s, takes one job at a time, and turns its frames into a splat.
-// Pipeline: COLMAP (features → matches → global mapper → undistort) → Brush (training, Metal) → splat-transform (.sog).
+// The pipeline itself is in pipeline.mjs (COLMAP → Brush → clean-up → splat-transform), shared with retrain.mjs.
 // Runs as a launchd agent (see install.sh). Heavy steps run at utility QoS and half the cores, so the Mac stays usable.
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync, createWriteStream } from 'node:fs';
-import { homedir, availableParallelism } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { cameraView } from './view.mjs';
+import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { decide } from './policy.mjs';
+import { SUPPORT, THREADS, PRESETS, LIVE, Friendly, solveCameras, train, pack } from './pipeline.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const SUPPORT = join(homedir(), 'Library/Application Support/Splatlet');
 const WORK = join(homedir(), 'Library/Caches/Splatlet');
 const CONFIG = join(SUPPORT, 'config.json');
 const CURRENT = join(SUPPORT, 'current.json');
 const cfg = JSON.parse(readFileSync(CONFIG, 'utf8'));
 const API = (process.env.SPLATLET_API || cfg.api).replace(/\/$/, '');
 const TOKEN = process.env.SPLATLET_TOKEN || cfg.token;
-const BRUSH = join(SUPPORT, 'bin/brush_app');
-const SPLAT_TRANSFORM = join(HERE, '../node_modules/.bin/splat-transform');
-const THREADS = String(Math.max(2, Math.floor(availableParallelism() / 2)));
-const STEPS = 7000;
+const STEPS = PRESETS[LIVE].steps;
 const POLL_MS = 15_000;
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -68,21 +62,7 @@ function setAwake(on) {
   if (!on && lidClosed()) { log('sleeping now'); try { execFileSync('/usr/bin/pmset', ['sleepnow'], { stdio: 'ignore' }); } catch {} }
 }
 
-// ── Running tools ──
-function run(cmd, args, { cwd, logFile }) {
-  return new Promise((resolve, reject) => {
-    if (cancelled) return reject(new Error('cancelled'));
-    // taskpolicy -c utility: lower CPU/GPU/IO priority so whatever you're doing on the Mac comes first.
-    const p = child = spawn('/usr/sbin/taskpolicy', ['-c', 'utility', cmd, ...args], { cwd });
-    const out = createWriteStream(logFile, { flags: 'a' });
-    p.stdout.pipe(out); p.stderr.pipe(out);
-    p.on('error', reject);
-    p.on('close', code => code === 0 ? resolve() : reject(new Error(`${cmd.split('/').pop()} exited ${code}`)));
-  });
-}
-const colmap = (args, o) => run('/opt/homebrew/bin/colmap', args, o);
-
-class Friendly extends Error {}
+const hooks = { cancelled: () => cancelled, onChild: p => { child = p; } };
 
 async function processJob(job) {
   const id = job.id, dir = join(WORK, id), images = join(dir, 'images'), logFile = join(dir, 'log.txt');
@@ -105,43 +85,25 @@ async function processJob(job) {
       }
     }));
 
-    const db = join(dir, 'db.db'), sparse = join(dir, 'sparse'), und = join(dir, 'und');
     await report(id, { stage: 'cameras', progress: 0.05, eta: estimate(job, 'cameras') });
-    await colmap(['feature_extractor', '--database_path', db, '--image_path', images, '--ImageReader.single_camera', '1', '--ImageReader.camera_model', 'SIMPLE_RADIAL',
-      '--FeatureExtraction.use_gpu', '0', '--FeatureExtraction.num_threads', THREADS, '--FeatureExtraction.max_image_size', '1600', '--SiftExtraction.max_num_features', '4096'], { logFile });
-    await report(id, { stage: 'cameras', progress: 0.12 });
-    const matcher = job.kind === 'video'
-      ? ['sequential_matcher', '--SequentialMatching.overlap', '15', '--SequentialMatching.quadratic_overlap', '1']
-      : ['exhaustive_matcher'];
-    await colmap([...matcher, '--database_path', db, '--FeatureMatching.use_gpu', '0', '--FeatureMatching.num_threads', THREADS], { logFile });
-    await report(id, { stage: 'cameras', progress: 0.2 });
-    mkdirSync(sparse);
-    await colmap(['global_mapper', '--database_path', db, '--image_path', images, '--output_path', sparse, '--GlobalMapper.num_threads', THREADS], { logFile });
-    const model = biggestModel(sparse);
-    if (!model) throw new Friendly("Couldn't work out where the camera was. Move slower, keep more of the scene in view, and avoid plain walls.");
-    await colmap(['image_undistorter', '--image_path', images, '--input_path', model, '--output_path', und, '--output_type', 'COLMAP'], { logFile });
-    await colmap(['model_converter', '--input_path', join(und, 'sparse'), '--output_path', join(und, 'sparse'), '--output_type', 'TXT'], { logFile });
-    const view = cameraView(readFileSync(join(und, 'sparse/images.txt'), 'utf8'));
-    if (view.registered < Math.max(15, job.frames * 0.5))
-      throw new Friendly(`Only ${view.registered} of ${job.frames} frames lined up. Move slower and keep the subject in frame the whole time.`);
+    const { und, view } = await solveCameras({ dir, kind: job.kind, frames: job.frames, logFile, hooks, onStep: progress => report(id, { stage: 'cameras', progress }) });
 
     await report(id, { stage: 'training', progress: 0.25, eta: estimate(job, 'training'), detail: `${view.registered} of ${job.frames} frames placed` });
     const out = join(dir, 'out');
-    mkdirSync(out);
-    const tTrain = Date.now(), expect = (cfg.secPerStep || 0.032) * STEPS * 1000;
+    const tTrain = Date.now(), expect = secPerStep() * STEPS * 1000;
     const tick = setInterval(() => {
       const f = Math.min(0.95, (Date.now() - tTrain) / expect);
       report(id, { progress: 0.25 + f * 0.65, eta: Math.max(5, Math.round((expect - (Date.now() - tTrain)) / 1000) + 10) });
     }, 5000);
-    try {
-      await run(BRUSH, [und, '--total-steps', String(STEPS), '--max-resolution', '1280', '--export-every', String(STEPS), '--export-path', out, '--export-name', 'splat.ply', '--eval-every', '1000000'], { logFile, cwd: SUPPORT }); // Brush keeps its GPU autotune cache in cwd
-    } finally { clearInterval(tick); }
+    let trained;
+    try { trained = await train({ und, out, preset: LIVE, logFile, hooks }); } finally { clearInterval(tick); }
     cfg.secPerStep = (Date.now() - tTrain) / 1000 / STEPS; // learn this Mac's speed for the next ETA
     writeFileSync(CONFIG, JSON.stringify(cfg, null, 2));
+    log(`job ${id} trained (${LIVE}):`, JSON.stringify(trained.stats));
 
     await report(id, { stage: 'packing', progress: 0.93, eta: 15 });
     const sog = join(out, 'splat.sog');
-    await run(SPLAT_TRANSFORM, ['-w', join(out, 'splat.ply'), sog], { logFile });
+    await pack(trained.ply, sog, { logFile, hooks });
     await api(`jobs/${id}/view.json`, { method: 'PUT', body: JSON.stringify(view), headers: { 'content-type': 'application/json' } });
     const bytes = readFileSync(sog);
     await api(`jobs/${id}/splat.sog`, { method: 'PUT', body: bytes, headers: { 'content-length': String(bytes.length) } });
@@ -158,14 +120,12 @@ async function processJob(job) {
   }
 }
 
-function biggestModel(sparse) {
-  const models = existsSync(sparse) ? readdirSync(sparse).map(d => join(sparse, d)).filter(d => existsSync(join(d, 'images.bin'))) : [];
-  return models.sort((a, b) => statSync(join(b, 'images.bin')).size - statSync(join(a, 'images.bin')).size)[0];
-}
 
 // Rough seconds left for each stage on this Mac, shown to the person waiting.
+const secPerStep = () => cfg.secPerStep || 0.032;
+
 function estimate(job, stage) {
-  const train = Math.round((cfg.secPerStep || 0.032) * STEPS), cams = Math.round(job.frames * (job.kind === 'video' ? 0.4 : 1.2));
+  const train = Math.round(secPerStep() * STEPS), cams = Math.round(job.frames * (job.kind === 'video' ? 0.4 : 1.2));
   return { download: 10 + cams + train + 20, cameras: cams + train + 20, training: train + 20 }[stage];
 }
 

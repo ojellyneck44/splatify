@@ -27,6 +27,17 @@ async function api(path, opts = {}) {
 
 // ── My splats: ids live on this phone only ──
 const KEY = 'splatlet.v1';
+// Test mode (keeps a splat's frames on the server so it can be trained again with other settings): opening
+// splattle once with #dev=<token> turns it on for this phone, #dev=off turns it off. The server checks the token.
+const DEV_KEY = 'splatlet.dev';
+{
+  const m = location.hash.match(/^#dev=([\w-]+)$/);
+  if (m) {
+    if (m[1] === 'off') localStorage.removeItem(DEV_KEY); else localStorage.setItem(DEV_KEY, m[1]);
+    history.replaceState(null, '', location.pathname);
+    addEventListener('load', () => toast(m[1] === 'off' ? 'Test mode off' : 'Test mode on: frames are kept'));
+  }
+}
 const mine = () => JSON.parse(localStorage.getItem(KEY) || '[]');
 const saveMine = list => localStorage.setItem(KEY, JSON.stringify(list));
 const remember = job => saveMine([{ id: job.id, name: job.name, createdAt: job.createdAt, status: job.status }, ...mine().filter(j => j.id !== job.id)]);
@@ -61,10 +72,10 @@ function ago(t) {
 let mac = null, queueLen = 0;
 function macWords(m, q) {
   if (!m || !m.online) return ['off', 'Mac asleep', `The Mac is asleep or off right now${m?.lastSeen ? ` (last seen ${ago(m.lastSeen)})` : ''}. You can still send one: it waits in line and starts when the Mac wakes up.`];
-  if (m.busy) return ['busy', 'Mac busy', `The Mac is making a splat right now${q ? `, with ${q} waiting` : ''}. Yours joins the line, and each one takes about 5 minutes.`];
+  if (m.busy) return ['busy', 'Mac busy', `The Mac is making a splat right now${q ? `, with ${q} waiting` : ''}. Yours joins the line, and each one takes about 10 minutes.`];
   if (m.reason === 'low-battery' || m.reason === 'resting') return ['busy', 'Mac resting', "The Mac is on battery and saving power. Your splat keeps its place in line and starts when the Mac is opened or plugged in."];
   if (m.reason === 'cooling') return ['busy', 'Mac cooling', 'The Mac is cooling down. Splats start again in a few minutes.'];
-  return ['on', 'Mac ready', 'The Mac is awake and free, so a new splat starts as soon as it arrives. Most take about 5 minutes.'];
+  return ['on', 'Mac ready', 'The Mac is awake and free, so a new splat starts as soon as it arrives. Most take about 10 minutes.'];
 }
 async function refreshMac() {
   try { const s = await api('status'); mac = s.mac; queueLen = s.queue; } catch { mac = null; }
@@ -238,7 +249,7 @@ async function start(files) {
       if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how }), signal: ctrl.signal });
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined }), signal: ctrl.signal });
 
     // Read and send at the same time: up to 4 frames in flight while the next ones are cut.
     let read = 0, sent = 0, t0 = performance.now();
@@ -335,7 +346,7 @@ function renderSplat(page, j) {
   if (aura.dataset.id !== j.id) { aura.classList.remove('on'); aura.onload = () => aura.classList.add('on'); aura.src = `/api/jobs/${j.id}/thumb.jpg`; aura.dataset.id = j.id; }
   const date = new Date(j.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const head = `<div class="pass-head"><img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" onerror="this.removeAttribute('src')">
-    <div><h1>${esc(j.name)}</h1><p class="meta">${date} · ${j.frames} frames${j.size ? ` · ${(j.size / 1048576).toFixed(1)} MB` : ''}</p></div></div>`;
+    <div><h1>${esc(j.name)}</h1><p class="meta">${date} · ${j.frames} frames${j.keepFrames ? ' · frames kept for testing' : ''}${j.size ? ` · ${(j.size / 1048576).toFixed(1)} MB` : ''}</p></div></div>`;
 
   if (j.status === 'ready') {
     if (page.dataset.state === 'ready') return;

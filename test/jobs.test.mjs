@@ -22,3 +22,4 @@ assert.ok(canClaim({ status: 'processing', worker: 'phone', updatedAt: 0 }, PHON
 assert.ok(!canClaim({ status: 'ready', worker: 'phone', updatedAt: 0 }, 1e12));
 assert.equal(publicJob({ id: 'a', phoneToken: 'secret' }).phoneToken, undefined);
 console.log('claims ok');
+assert.equal(publicJob({ id: 'a', keepFrames: true }).keepFrames, true, 'test mode shows on the job');

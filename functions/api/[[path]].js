@@ -19,6 +19,9 @@ async function listAll(B, prefix) {
   do { const r = await B.list({ prefix, cursor }); keys.push(...r.objects.map(o => o.key)); cursor = r.truncated ? r.cursor : null; } while (cursor);
   return keys;
 }
+// Frames are only needed to train, so they're deleted once a splat is made or fails, unless the job was
+// created in test mode (keepFrames), so the same capture can be trained again with other settings (mac/retrain.mjs).
+const dropFrames = (B, job) => (job.keepFrames ? null : deletePrefix(B, `jobs/${job.id}/frames/`));
 async function deletePrefix(B, prefix) {
   const keys = await listAll(B, prefix);
   for (let i = 0; i < keys.length; i += 1000) await B.delete(keys.slice(i, i + 1000));
@@ -40,7 +43,7 @@ export async function onRequest({ request, env, params }) {
       const body = await request.json().catch(() => null), bad = validateCreate(body);
       if (bad) return err(400, bad);
       if ((await listAll(B, 'queue/')).length >= LIMITS.queue) return err(429, 'The line is full right now. Try again in a little while.');
-      const job = { id: newId(), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
+      const job = { id: newId(), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
       await putJob(B, job);
       return json(publicJob(job), 201);
     }
@@ -98,7 +101,7 @@ export async function onRequest({ request, env, params }) {
       const tries = (job.worker === 'phone' ? job.phoneTries || 1 : 0) + 1;
       if (tries > PHONE_TRIES) {
         Object.assign(job, { status: 'failed', error: "Your phone stopped partway through this one a few times, probably running out of memory. Try a shorter video, or close other apps first." });
-        await putJob(B, job); await deletePrefix(B, `jobs/${id}/frames/`);
+        await putJob(B, job); await dropFrames(B, job);
         return err(409, job.error);
       }
       if (job.queueKey) await B.delete(job.queueKey);
@@ -120,7 +123,7 @@ export async function onRequest({ request, env, params }) {
         Object.assign(job, { status: 'failed', error: String(u.error || 'Something went wrong making the splat.').slice(0, 300) });
         job.hasLog = typeof u.log === 'string' && u.log.length > 0; // Splat.js's log from the phone, for working out why
         if (job.hasLog) await B.put(`jobs/${id}/log.txt`, u.log.slice(-60000), { httpMetadata: { contentType: 'text/plain; charset=utf-8' } });
-        await deletePrefix(B, `jobs/${id}/frames/`);
+        await dropFrames(B, job);
       }
       await putJob(B, job);
       return json({ ok: true });
@@ -133,7 +136,7 @@ export async function onRequest({ request, env, params }) {
       if (sub === 'splat.ply') {
         Object.assign(job, { status: 'ready', stage: 'ready', progress: 1, eta: 0, finishedAt: Date.now(), size: len, format: 'ply', phoneToken: null });
         await putJob(B, job);
-        await deletePrefix(B, `jobs/${id}/frames/`);
+        await dropFrames(B, job);
       }
       return json({ ok: true });
     }
@@ -188,7 +191,7 @@ async function worker(request, env, p) {
   if (!sub && m === 'POST') {
     const u = await request.json();
     for (const k of ['stage', 'progress', 'eta', 'status', 'error', 'detail']) if (k in u) job[k] = u[k];
-    if (u.status === 'failed') await deletePrefix(B, `jobs/${id}/frames/`);
+    if (u.status === 'failed') await dropFrames(B, job);
     await putJob(B, job);
     return json({ ok: true });
   }
@@ -197,7 +200,7 @@ async function worker(request, env, p) {
     if (sub === 'splat.sog') {
       Object.assign(job, { status: 'ready', stage: 'ready', progress: 1, eta: 0, finishedAt: Date.now(), size: Number(request.headers.get('content-length') || 0) });
       await putJob(B, job);
-      await deletePrefix(B, `jobs/${id}/frames/`); // frames are only needed to train; keep just the splat and thumbnail
+      await dropFrames(B, job); // frames are only needed to train; keep just the splat and thumbnail
     }
     return json({ ok: true });
   }

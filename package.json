@@ -5,7 +5,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "wrangler pages dev --port 8788",
-    "test": "node test/jobs.test.mjs && node test/view.test.mjs && node test/policy.test.mjs && node test/orbit.test.mjs && node test/ply-compress.test.mjs",
+    "test": "node test/jobs.test.mjs && node test/view.test.mjs && node test/policy.test.mjs && node test/pipeline.test.mjs && node test/orbit.test.mjs && node test/ply-compress.test.mjs",
     "deploy": "node scripts/deploy-lab.mjs main",
     "worker": "node mac/worker.mjs",
     "deploy:lab": "node scripts/deploy-lab.mjs"

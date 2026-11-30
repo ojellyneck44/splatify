@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import { writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { cleanPly, plyStats, PRESETS, LIVE } from '../mac/pipeline.mjs';
+
+// Three gaussians: a solid round one, near-invisible fog, and a faint needle. Clean-up keeps only the first.
+const props = ['x', 'y', 'z', 'opacity', 'scale_0', 'scale_1', 'scale_2'];
+const rows = [
+  [0, 0, 0, 3, Math.log(0.1), Math.log(0.1), Math.log(0.1)],      // solid
+  [1, 0, 0, -4, Math.log(0.1), Math.log(0.1), Math.log(0.1)],     // fog, opacity ~0.02
+  [2, 0, 0, 0, Math.log(0.001), Math.log(0.001), Math.log(1)],    // needle 1000:1, opacity 0.5... borderline: kept but thickened
+  [3, 0, 0, -1, Math.log(0.001), Math.log(0.001), Math.log(1)],   // faint needle, opacity ~0.27: dropped
+];
+const header = `ply\nformat binary_little_endian 1.0\nelement vertex ${rows.length}\n${props.map(p => `property float ${p}`).join('\n')}\nend_header\n`;
+const dir = mkdtempSync(join(tmpdir(), 'pipe-')), src = join(dir, 'in.ply'), dst = join(dir, 'out.ply');
+writeFileSync(src, Buffer.concat([Buffer.from(header), Buffer.from(new Float32Array(rows.flat()).buffer)]));
+
+assert.deepEqual(plyStats(src), { gaussians: 4, needlePct: 50, fogPct: 25 });
+const s = cleanPly(src, dst);
+assert.equal(s.before, 4);
+assert.equal(s.gaussians, 2, 'fog and the faint needle are dropped');
+assert.equal(plyStats(dst).needlePct, 0, 'the kept needle is thickened to 20:1');
+assert.ok(PRESETS.v2.steps > 15000, 'v2 trains past the point where Brush stops growing');
+console.log('pipeline ok');
