@@ -215,14 +215,14 @@ async function start(files) {
     if (video) {
       label.textContent = 'Opening the video…';
       opened = await openVideo(video); // checks the length before the slower scan
-      opened.close(); opened = null;
+      const seconds = opened.duration; opened.close(); opened = null;
       kind = 'video';
       try {
         ({ count, frames, how } = await pickSharpFrames(video, e => {
           if (ctrl.signal.aborted) return;
           label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
           setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
-        }), here && PHONE && !running ? PHONE_MAX_FRAMES : LIMITS.max); // a phone making it itself trains on 80: let the picker choose them, spread over the whole video
+        }), here && PHONE && !running ? PHONE_MAX_FRAMES : LIMITS.max, seconds); // a phone making it itself trains on 80: let the picker choose them, spread over the whole video
       } catch (e) {
         if (e.message.startsWith('Only ')) throw e;
         // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
@@ -359,7 +359,9 @@ function renderSplat(page, j) {
   }).join('');
   let top = '', note = '';
   if (failed) {
-    top = `<div class="callout bad" role="alert"><strong>This one didn't work.</strong> ${esc(j.error || 'Try again with a slower, steadier video.')}${j.pick ? `<details class="fine"><summary>Details</summary>Frames: ${esc(j.pick)}</details>` : ''}</div>`;
+    const details = j.pick || j.hasLog ? `<details class="fine"><summary>Details</summary>${j.pick ? `Frames: ${esc(j.pick)}` : ''}
+      ${j.hasLog ? `<p><button class="btn" id="copy-log">Copy the log</button></p><textarea id="log-text" readonly hidden rows="8" style="width:100%"></textarea>` : ''}</details>` : '';
+    top = `<div class="callout bad" role="alert"><strong>This one didn't work.</strong> ${esc(j.error || 'Try again with a slower, steadier video.')}${details}</div>`;
   } else if (j.status === 'queued' && here) {
     top = `<p class="eta">Starting on this ${DEVICE}<small>${running ? 'It begins as soon as the one before it is done.' : 'It begins in a moment.'}</small></p>`;
   } else if (j.status === 'queued') {
@@ -380,6 +382,13 @@ function renderSplat(page, j) {
     <button class="btn big ghost ${failed ? '' : 'wide'}" id="del">${ICON.trash}${j.status === 'ready' ? 'Delete' : failed || j.status === 'uploading' ? 'Delete' : 'Cancel and delete'}</button></div>`;
   $('again')?.addEventListener('click', () => $('new-btn').click());
   $('del').addEventListener('click', () => askDelete(j));
+  // The phone's solve log, to paste into a bug report. Safari keeps the tap's permission to copy only if the
+  // clipboard write starts during the tap, so the fetch goes inside the ClipboardItem; failing that, it's shown selected.
+  $('copy-log')?.addEventListener('click', async () => {
+    const text = fetch(`/api/jobs/${j.id}/log.txt`).then(r => r.text());
+    try { await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then(t => new Blob([t], { type: 'text/plain' })) })]); toast('Log copied'); }
+    catch { const box = $('log-text'); box.value = await text; box.hidden = false; box.focus(); box.select(); toast('Log shown below: select all and copy'); }
+  });
   if (mineHere) placeLive();
 }
 

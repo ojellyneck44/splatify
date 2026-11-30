@@ -72,9 +72,12 @@ async function framesLookBlank(frames) {
 }
 
 // Returns the frames plus `how`: a short note on what was used, kept with the splat so a failure can be traced.
-export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max) {
+// The picker keeps a frame at least every 0.25 s whatever the cap (a 33 s iPhone video gave 147 frames with a cap of
+// 80), so for a cap that matters the longest gap is stretched to fit the video: 33 s into 80 frames is one per 0.5 s.
+export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, seconds = 0) {
   const { extractSharpFrames } = await import(SPLATJS_VIDEO);
-  const opts = { maxFrames, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress };
+  const maxGapSec = Math.max(0.25, seconds * 1.2 / maxFrames);
+  const opts = { maxFrames, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress, maxGapSec, minGapSec: Math.min(0.15, maxGapSec) };
   let r = await extractSharpFrames(file, opts), how = `sharp ${r.engine}`;
   let check = r.frames.length ? await framesLookBlank(r.frames) : { blank: false };
   if (check.blank) {

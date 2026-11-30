@@ -28,6 +28,9 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
   let session = null, wake = null, lastSent = 0, sending = null;
   ctrl.debugSession = () => session; // for testing GPU loss from the console
   let onEnd = () => {}, onLost = () => {};
+  // Splat.js's own log (which frames failed to line up, and why), kept to upload with a failure.
+  const logLines = [`device: ${navigator.userAgent}`, `job: ${count} frames${frames ? ' (just sent)' : ' (fetched back)'}`];
+  const keepLog = m => { logLines.push(String(m).slice(0, 400)); if (logLines.length > 600) logLines.splice(2, logLines.length - 600); };
   // The splat was deleted, or the server gave it to someone else. With the GPU gone, finish() would wait on a readback
   // that never comes, so the run is just ended.
   ctrl.stop = () => { ctrl.stopped = true; if (session?.deviceLost) onEnd(); else session?.finish(); };
@@ -96,6 +99,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
           frames: { trainMaxDim: PHONE ? 720 : 960 },
           trainer: PHONE ? { maxSplats: 250000, shDeg: 1 } : {},
         });
+        ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });
         // Splat.js stages → the app's stages and an overall progress (cameras 3–25%, training 25–90%, packing 90–100%).
         const span = { decode: [0.03, 0.05, 'Reading frames'], features: [0.05, 0.12, 'Finding features'], matching: [0.12, 0.18, 'Matching frames'],
@@ -188,7 +192,7 @@ export function makeSplat({ id, token, count, frames = null, onState = () => {} 
       // A clear reason (bad video, lost GPU) fails the job; anything else leaves it to be picked up again next time.
       if (e instanceof Friendly && !ctrl.stopped) {
         ctrl.state.error = e.message;
-        await api('progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'failed', error: e.message }) }).catch(() => {});
+        await api('progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'failed', error: e.message, log: logLines.join('\n') }) }).catch(() => {});
       }
       throw e;
     } finally {

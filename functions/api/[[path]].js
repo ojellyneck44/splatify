@@ -118,6 +118,8 @@ export async function onRequest({ request, env, params }) {
       for (const k of ['stage', 'progress', 'eta', 'detail']) if (k in u) job[k] = u[k];
       if (u.status === 'failed') {
         Object.assign(job, { status: 'failed', error: String(u.error || 'Something went wrong making the splat.').slice(0, 300) });
+        job.hasLog = typeof u.log === 'string' && u.log.length > 0; // Splat.js's log from the phone, for working out why
+        if (job.hasLog) await B.put(`jobs/${id}/log.txt`, u.log.slice(-60000), { httpMetadata: { contentType: 'text/plain; charset=utf-8' } });
         await deletePrefix(B, `jobs/${id}/frames/`);
       }
       await putJob(B, job);
@@ -136,11 +138,11 @@ export async function onRequest({ request, env, params }) {
       return json({ ok: true });
     }
 
-    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json')) {
+    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json' || sub === 'log.txt')) {
       const o = await B.get(`jobs/${id}/${sub}`);
       if (!o) return err(404, 'Not ready yet.');
       const h = new Headers(); o.writeHttpMetadata(h);
-      h.set('cache-control', sub === 'view.json' ? 'no-cache' : 'public, max-age=86400');
+      h.set('cache-control', sub === 'view.json' || sub === 'log.txt' ? 'no-cache' : 'public, max-age=86400');
       if (sub.startsWith('splat.')) h.set('content-disposition', `inline; filename="${(job.name || 'splat').replace(/[^\w .-]/g, '')}.${sub.slice(6)}"`);
       return new Response(o.body, { headers: h });
     }
