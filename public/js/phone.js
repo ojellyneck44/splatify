@@ -59,11 +59,19 @@ export const runs = {
   delete: id => idb('readwrite', s => s.delete(id)).catch(() => {}),
 };
 
+// Where an iPhone video's camera solve starts. A video has no focal length in it, and Splat.js's search picked 1.20x the
+// frame's long side on the pink shoe where COLMAP measured 0.885 (and 0.894 on a person): the scene came out squashed
+// in depth, a haze of spikes from every new angle (2026-12-01; on the Mac's frames 18.2 -> 28.4 dB, COLMAP's cameras 28.7).
+// The iPhone's 1x camera films at about 0.89. Splat.js falls back to its search if under 60% of frames line up (another
+// lens). Photos keep the focal from their EXIF.
+export const VIDEO_FOCAL = 0.89;
+export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDEO_FOCAL * Math.max(session.frames[0].fw, session.frames[0].fh) } : {};
+
 const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
 
 // Trains one job. `frames` are the JPEG blobs just sent (null for a job picked up later: they're fetched back).
 // onState gets { stage, progress, eta, detail, live } as it goes; `live` is the element showing the splat as it trains.
-export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, onState = () => {} }) {
+export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', onState = () => {} }) {
   const V = VERSIONS[version] || VERSIONS[DEFAULT_VERSION];
   const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = PHONE ? V.dim : 960;
   const estimate = phoneMinutes(version) * 60;
@@ -194,7 +202,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         for (let attempt = 1; ; attempt++) {
           session = newSession();
           let r = null;
-          try { check(); await session.load(files); check(); r = await session.solve(); }
+          try { check(); await session.load(files); check(); r = await session.solve(focalFor(session, kind)); }
           catch (e) { if (e.name === 'AbortError' || !session.deviceLost) throw e; }
           check();
           if (r) return r;

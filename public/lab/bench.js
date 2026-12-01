@@ -6,7 +6,7 @@
 //   ?pick=sharp               Splat.js decoder, sharpest frame in each window of camera motion, blur dips dropped
 //   ?iters=3000               training steps (comparisons use 3000 to keep runs short; the app uses 7000)
 //   ?frames=80                frame cap (the phone limit)
-import { createSession, solveTierOpts, extractSharpFrames } from '/vendor/splatjs-a84620c/index.js';
+import { createSession, solveTierOpts, extractSharpFrames, parseCameras } from '/vendor/splatjs-a84620c/index.js';
 import { deblurPicks } from '/js/deblur.js';
 import { walkAround, walkSpan } from '/js/walk.js';
 import { openVideo, videoFrames, LIMITS } from '/js/frames.js';
@@ -27,6 +27,11 @@ const SOLVE_ONLY = q.get('solveonly') === '1'; // stop after placing cameras: no
 const PEAK = q.has('peak') ? +q.get('peak') : undefined;   // SIFT peak threshold scale: below 1 finds more, fainter features
 const THIN = q.get('thin') === '1';
 const SAVE = q.get('save');                 // name: keep the finished splat as a local job (see the end of run())
+const ASPECT = q.get('aspect') !== '0';     // let the solver stretch pixels (refineAspect); iPhone pixels are square
+const IMAGES = q.get('images');             // a folder in _bench/ with list.txt and JPEGs, used as the frames instead of a video
+const KNOWN = q.get('known') === '1';       // with images=: use the folder's cameras.json (COLMAP's cameras and points) instead of solving
+const FOCAL = q.has('focal') ? +q.get('focal') : 0; // starting focal, times the frame's long side (an iPhone's 1x camera in video: about 0.89)
+const focalPrior = ses => FOCAL ? { focalPrior: FOCAL * Math.max(ses.frames[0].fw, ses.frames[0].fh) } : {};
 const DEBLUR = q.get('deblur') === '1';     // second-pass motion-blur filter (js/deblur.js) on the sharp picker's picks
 const DIM = q.has('dim') ? +q.get('dim') : null;          // training size (long side, px); default 720 lean, 960 not
 let walkKeep = [];
@@ -82,10 +87,15 @@ async function boostLevels(f) {
 
 async function run() {
   log(`${SET} / ${PICK} / ${ITERS} steps / up to ${MAX_FRAMES} frames`);
-  const blob = await fetch(`_bench/${SET}.mov`).then(r => { if (!r.ok) throw new Error(`_bench/${SET}.mov: ${r.status}`); return r.blob(); });
-  const file = new File([blob], `${SET}.mov`, { type: 'video/quicktime' });
   mark('start');
-  let frames = await pickFrames(file);
+  let frames;
+  if (IMAGES) { // e.g. the frames the Mac trained on, to tell the phone's frame reading apart from its solving and training
+    const names = (await fetch(`_bench/${IMAGES}/list.txt`).then(r => r.text())).split('\n').filter(Boolean);
+    frames = await Promise.all(names.map(async n => new File([await fetch(`_bench/${IMAGES}/${n}`).then(r => r.blob())], n, { type: 'image/jpeg' })));
+  } else {
+    const blob = await fetch(`_bench/${SET}.mov`).then(r => { if (!r.ok) throw new Error(`_bench/${SET}.mov: ${r.status}`); return r.blob(); });
+    frames = await pickFrames(new File([blob], `${SET}.mov`, { type: 'video/quicktime' }));
+  }
   if (BOOST) { frames = await Promise.all(frames.map(boostLevels)); log('boosted levels'); }
   R.frames = frames.length; mark('picked');
   log(`picked ${frames.length} frames`);
@@ -97,7 +107,7 @@ async function run() {
     const probe = createSession({ sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true }, lowMem: true, frames: { trainMaxDim: 720 } });
     probe.on('stage', e => say(`first solve: ${e.stage} ${e.total ? `${e.done} / ${e.total}` : ''}`));
     await probe.load(idx.map(i => all[i]));
-    const r0 = await probe.solve(); probe.dispose();
+    const r0 = await probe.solve(focalPrior(probe)); probe.dispose();
     const span = walkSpan(r0.cams);
     R.trim = { first: `${r0.cams.length} / ${idx.length}`, span: span && [all[idx[span[0]]].t, all[idx[span[1]]].t].map(t => +(+t).toFixed(1)) };
     if (span) { const sub = all.slice(idx[span[0]], idx[span[1]] + 1); frames = evenly(sub.length, 80).map(i => sub[i]); }
@@ -107,7 +117,7 @@ async function run() {
   }
   const s = createSession({
     maxIters: ITERS, evalSplit: EVAL_EVERY, holdout: -1,
-    sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(PEAK != null ? { siftPeak: PEAK } : {}), ...(DIST ? {} : { refineDistortion: false }) },
+    sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(PEAK != null ? { siftPeak: PEAK } : {}), ...(DIST ? {} : { refineDistortion: false }), ...(ASPECT ? {} : { refineAspect: false }) },
     ...(LEAN ? { initTarget: 60000, lowMem: true, frames: { trainMaxDim: DIM || 720 } } : { frames: { trainMaxDim: DIM || 960 } }),
     trainer: { ...(LEAN ? { maxSplats: 250000, shDeg: 1 } : {}), ...(EXP ? { expComp: true } : {}), ...(CAMOPT ? { camOpt: true } : {}), ...TRAINER },
   });
@@ -121,7 +131,10 @@ async function run() {
   }));
 
   await s.load(frames); mark('decoded');
-  const recon = await s.solve(); mark('solved');
+  let recon;
+  if (KNOWN) { const j = await fetch(`_bench/${IMAGES}/cameras.json`).then(r => r.json()); recon = s.useKnownCameras(parseCameras(j), { points: j.points }); }
+  else recon = await s.solve(focalPrior(s));
+  mark('solved');
   R.registered = recon.cams.length; R.points = recon.points.length; R.rms = +(recon.rmsBA ?? NaN).toFixed(3);
   log(`solve: ${R.registered} / ${R.frames} placed, ${R.points} points`);
   if (SOLVE_ONLY) {

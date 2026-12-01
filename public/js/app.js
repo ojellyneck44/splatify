@@ -121,7 +121,7 @@ function makeHere(job, token, frames = null) {
   localStorage.setItem(tokenKey(job.id), token);
   let painted = 0;
   running = makeSplat({
-    id: job.id, token, count: job.frames, frames, version: job.method,
+    id: job.id, token, count: job.frames, frames, version: job.method, kind: job.kind,
     onState: s => { const now = performance.now(); if (now - painted > 400 || s.stage === 'ready') { painted = now; paintLive(job.id, s); } },
   });
   paintMac();

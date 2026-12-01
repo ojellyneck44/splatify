@@ -203,6 +203,16 @@ the wrong stretch, so the trimmed solve is kept only if it places a larger share
 On the Mac, trained on 150 frames of the person video trimmed to its first walk (frames 1 to 57, the first 22 s):
 stamp 28.9 dB in 4.1 min, chisel 29.2 in 9.0, forge 29.3 in 12.3 (training only; about 12 dB untrimmed).
 
+Phone splats were a haze of spikes from every angle but the ones filmed, because the phone's camera solve got the focal
+length wrong. A video carries no focal length, and Splat.js's search picked 1.20x the frame's long side on the pink shoe,
+where COLMAP measured 0.885 (0.894 on the person): the scene was squashed in depth while every frame still lined up.
+Given COLMAP's cameras, Splat.js with the phone settings scored 28.7 dB and made a readable shoe; with its own it scored
+18.2. Since 2026-12-01 a video's solve starts at 0.89 (the iPhone's 1x camera; `focalFor` in `public/js/phone.js`), and
+Splat.js still searches if under 60% of frames line up. On the Mac's shoe frames its own cameras then score 28.4. On
+frames read from the HDR video in Chromium the shoe goes 19.0 -> 21.6 and the person places 54 of 54 (was 38) at the
+same score; how Safari on an iPhone reads those frames is still to be measured. The lab bench has `focal=`, `aspect=0`,
+`images=<folder>` and `known=1` (COLMAP's cameras) for these comparisons.
+
 Forge on the Mac trains 12,000 steps since 2026-12-01 (it was 15,000, with growth to 10,000). Trimmed walks are short
 (about 55 frames), and the extra steps overfit them: on the pink shoe (53 frames) old forge scored 32.5 dB, under
 chisel's 33.5, losing almost 3 dB on 2 of its 7 test frames. With 12,000 steps and growth stopping at 8,000 it scored
