@@ -203,9 +203,16 @@ the wrong stretch, so the trimmed solve is kept only if it places a larger share
 On the Mac, trained on 150 frames of the person video trimmed to its first walk (frames 1 to 57, the first 22 s):
 stamp 28.9 dB in 4.1 min, chisel 29.2 in 9.0, forge 29.3 in 12.3 (training only; about 12 dB untrimmed).
 
-Splats made on a phone score well below the Mac's (16 to 18 dB against 32 to 33 on the sneaker), so new splats go to
-the Mac whenever it's awake, even busy or resting on battery (they wait in its line); a phone makes them only when the
-Mac is asleep or off.
+Splats made on a phone score well below the Mac's (16 to 18 dB against 32 to 33 on the sneaker). For a few hours on
+2026-12-01 new splats went to the Mac whenever it was awake; that was reverted the same day, because the goal is splats
+made on people's own devices, not the owner's Mac. A phone (or any browser with WebGPU) makes its own splats; the Mac
+only makes them for browsers that can't.
+
+**Make it on another device.** While a phone is making a splat, its page has "Make it on another device": a link
+(`#/make/<id>/<token>`, the token only in the hash, which browsers don't send to servers) to open on a computer or
+another phone. That device claims the job with the token (the server's existing phone claim), starts from the frames
+on the server, and the first phone stops at its next progress report (409) and says the splat moved. Tested locally
+with two origins (localhost and 127.0.0.1) as two devices.
 
 ### Tier names
 

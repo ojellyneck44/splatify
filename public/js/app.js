@@ -85,10 +85,10 @@ function macWords(m, q) {
   if (m.reason === 'cooling') return ['busy', 'Mac cooling', 'The Mac is cooling down. Splats start again in a few minutes.'];
   return ['on', 'Mac ready', 'The Mac is awake and free, so a new splat starts as soon as it arrives. Most take about 15 minutes.'];
 }
-// Where a new splat is made. The Mac's are far better (32 to 33 dB on the sneaker test clip, against 16 to 18 made on a
-// phone), so it gets them whenever it's awake, even busy or resting on battery (they wait in its line); this device
-// makes them only when the Mac is asleep or off.
-const toMac = () => !here || !!mac?.online;
+// Where a new splat is made: on the device that filmed it whenever its browser can (splattle's goal is splats made on
+// people's own phones; the Mac is the owner's machine), on the Mac otherwise. Mac by default (2026-12-01 morning) was
+// reverted the same day. A splat can still move to another device of the user's with the handoff link (#/make/).
+const toMac = () => !here;
 async function refreshMac() {
   try { const s = await api('status'); mac = s.mac; queueLen = s.queue; } catch { mac = null; }
   paintMac();
@@ -130,6 +130,7 @@ function makeHere(job, token, frames = null) {
     .catch(e => {
       tried.add(job.id);
       if (e.name !== 'AbortError') { console.warn('making the splat failed', e); toast(r.state.error ? `${job.name} didn't work` : `${job.name} stopped. It'll try again next time.`); }
+      else if (r.movedAway) toast(`${job.name} is being made on another device now`);
     })
     .finally(() => {
       localStorage.removeItem(tokenKey(job.id));
@@ -422,8 +423,10 @@ function renderSplat(page, j) {
     top = '<div class="callout">This splat was never fully sent. Delete it and send the video again.</div>';
   }
   if (mineHere) note = `<div class="stage" id="live-slot" aria-label="The splat as it trains. Drag to turn it."><div class="loading">You can watch it train here once the cameras are placed.</div></div>
-    <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If splattle gets closed, it starts again next time you open it. It gets warm; out of its case and off the charger it stays cooler, and a cooler phone trains faster.</p>`;
-  else if (j.status === 'processing' && j.worker === 'phone') note = `<p class="fine">A phone is making this one. It's here when it's done.</p>`;
+    <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If splattle gets closed, it carries on next time you open it. It gets warm; out of its case and off the charger it stays cooler, and a cooler phone trains faster.</p>
+    <div class="tools"><button class="btn big wide" id="handoff">${ICON.share}Make it on another device</button></div>
+    <p class="fine">Send yourself the link and open it on a computer (Chrome or Edge) or another phone. That device takes over from the start and this ${DEVICE} stops; nobody else can use the link to see your other splats.</p>`;
+  else if (j.status === 'processing' && j.worker === 'phone') note = `<p class="fine">Another device is making this one. It's here when it's done.</p>`;
   else if (!failed && j.status !== 'uploading' && !(phoneMakes && j.status === 'queued')) note = '<p class="fine">You can close this page. Your splat keeps going on the Mac, and it\'s here when you come back.</p>';
   page.innerHTML = `<div class="pass">${head}${top}${j.status === 'uploading' ? '' : `<ol class="steps" aria-label="Progress">${steps}</ol>`}</div>${note}
     <div class="tools">${failed ? `<button class="btn big primary" id="again">${ICON.redo}Try again</button>` : ''}
@@ -438,6 +441,13 @@ function renderSplat(page, j) {
     catch { const box = $('log-text'); box.value = await text; box.hidden = false; box.focus(); box.select(); toast('Log shown below: select all and copy'); }
   });
   if (mineHere) placeLive();
+  $('handoff')?.addEventListener('click', async () => {
+    const token = localStorage.getItem(tokenKey(j.id));
+    if (!token) return toast("This one can't move right now. Try again in a moment.");
+    const url = `${location.origin}/#/make/${j.id}/${token}`; // the token stays in the hash, which browsers never send to a server
+    try { if (navigator.share) await navigator.share({ title: `Make ${j.name}`, text: `Open this on the device that should make "${j.name}"`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } }
+    catch (e) { if (e.name !== 'AbortError') { await navigator.clipboard.writeText(url).catch(() => {}); toast('Link copied'); } }
+  });
 }
 
 const ext = j => (j.format === 'ply' ? 'ply' : 'sog');
@@ -507,7 +517,20 @@ function toast(text) {
 // ── Routing ──
 let tapped;
 document.addEventListener('click', e => { const a = e.target.closest('a.row-link'); tapped = a ? a.getBoundingClientRect() : null; }, true);
+// A handoff link (#/make/<id>/<token>, from "Make it on another device"): this device takes the splat over if its
+// browser can make splats. The token lets runPending claim it from the phone that has it; that phone then stops.
+async function takeOver(id, token) {
+  history.replaceState(null, '', `#/s/${id}`);
+  if (!(await canTrainHere())) { toast("This browser can't make splats: it needs WebGPU (Chrome or Edge on a computer, or Safari on a recent iPhone)."); route(); return; }
+  const j = await api(`jobs/${id}`).catch(() => null);
+  if (!j || final(j.status)) { toast(j ? 'That splat is already finished.' : 'That splat is gone.'); route(); return; }
+  remember({ ...j, saved: false }); localStorage.setItem(tokenKey(id), token); tried.delete(id);
+  toast(`Making ${j.name} on this ${DEVICE}`);
+  route(); runPending();
+}
 function route() {
+  const hand = location.hash.match(/^#\/make\/([\w-]{22})\/([\w-]+)$/);
+  if (hand) { takeOver(hand[1], hand[2]); return; }
   const m = location.hash.match(/^#\/s\/([\w-]{22})$/);
   const was = document.body.dataset.view;
   clearTimeout(poll);

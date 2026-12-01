@@ -90,7 +90,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       lastSent = now;
       const { stage, progress, eta, detail } = ctrl.state;
       sending = api('progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stage, progress, eta, detail }) })
-        .then(r => { if (r.status === 409 || r.status === 404) ctrl.stop(); })
+        .then(r => { if (r.status === 409 || r.status === 404) { ctrl.movedAway = r.status === 409; ctrl.stop(); } }) // 409: another device took it over (handoff link)
         .catch(() => {}).finally(() => { sending = null; });
     }
   }
