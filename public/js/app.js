@@ -214,7 +214,7 @@ let sending = null;
 // Times shown are the Mac's when it will make the splat, otherwise this phone's (an iPhone's, until this phone has made
 // splats of its own). Mac: measured on a 150-frame person video trimmed to 57 frames (training 4.1, 9.0 and 12.3 min,
 // 2026-12-01) plus placing the cameras twice; not counting splats ahead in its line.
-const MAC_MINUTES = { stamp: 6, chisel: 11, forge: 15 };
+const MAC_MINUTES = { stamp: 6, chisel: 11, forge: 11 }; // forge 15 until 2026-12-01, when it dropped to 12,000 steps
 function paintVersions() {
   for (const el of document.querySelectorAll('[data-eta]')) el.textContent = `About ${toMac() ? MAC_MINUTES[el.dataset.eta] : phoneMinutes(el.dataset.eta)} min`;
   $('versions-note').hidden = !toMac();

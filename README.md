@@ -203,6 +203,13 @@ the wrong stretch, so the trimmed solve is kept only if it places a larger share
 On the Mac, trained on 150 frames of the person video trimmed to its first walk (frames 1 to 57, the first 22 s):
 stamp 28.9 dB in 4.1 min, chisel 29.2 in 9.0, forge 29.3 in 12.3 (training only; about 12 dB untrimmed).
 
+Forge on the Mac trains 12,000 steps since 2026-12-01 (it was 15,000, with growth to 10,000). Trimmed walks are short
+(about 55 frames), and the extra steps overfit them: on the pink shoe (53 frames) old forge scored 32.5 dB, under
+chisel's 33.5, losing almost 3 dB on 2 of its 7 test frames. With 12,000 steps and growth stopping at 8,000 it scored
+33.3 on the shoe and 29.0 on the person (old forge 29.3), about 3 min faster. The old one is `forge_2026_11_30` for
+`retrain.mjs`. On these walks chisel is as good as forge; forge should pull ahead on longer, denser walks. The phone's
+forge (Splat.js, 20,000 steps at 960 px) is unchanged.
+
 Splats made on a phone score well below the Mac's (16 to 18 dB against 32 to 33 on the sneaker). For a few hours on
 2026-12-01 new splats went to the Mac whenever it was awake; that was reverted the same day, because the goal is splats
 made on people's own devices, not the owner's Mac. A phone (or any browser with WebGPU) makes its own splats; the Mac

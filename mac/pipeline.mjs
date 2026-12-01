@@ -24,13 +24,17 @@ export const PRESETS = {
   // candidates split each refinement, and growth stops at 2/3 of training) so the late steps refine instead of adding.
   stamp: { steps: 6000, maxRes: 960, flags: ['--max-splats', '100000', '--growth-stop-iter', '4000', '--growth-select-fraction', '0.4'], clean: true },
   chisel: { steps: 12000, maxRes: 960, flags: ['--max-splats', '150000', '--growth-stop-iter', '8000', '--growth-select-fraction', '0.3'], clean: true },
-  forge: { steps: 15000, maxRes: 960, flags: ['--growth-stop-iter', '10000', '--growth-select-fraction', '0.2'], clean: true },
+  // forge: 12,000 steps since 2026-12-01 (was 15,000). On walks trimmed to ~55 frames the extra steps overfit: shoe 32.5 -> 33.3 dB,
+  // your friend 29.3 -> 29.0, about 3 min faster. It keeps forge's own growth (no splat cap, 20% per refinement).
+  forge: { steps: 12000, maxRes: 960, flags: ['--growth-stop-iter', '8000', '--growth-select-fraction', '0.2'], clean: true },
   // Earlier versions, kept for retrain.mjs comparisons:
   v1_2026_11_29: { steps: 7000, maxRes: 1280, flags: [], clean: false },
   v2_2026_11_30a: { steps: 20000, maxRes: 1600, flags: ['--growth-stop-iter', '14000', '--growth-select-fraction', '0.2'], clean: true },
   v2fast_2026_11_30a: { steps: 15000, maxRes: 1280, flags: ['--growth-stop-iter', '10000', '--growth-select-fraction', '0.2'], clean: true },
   // Experiments (round 1, simple colour): e4 = stamp with degree-1 colour, 0.8 dB worse at the same time.
   e4: { steps: 6000, maxRes: 960, flags: ['--sh-degree', '1', '--max-splats', '100000', '--growth-stop-iter', '4000', '--growth-select-fraction', '0.4'], clean: true },
+  // forge before 2026-12-01:
+  forge_2026_11_30: { steps: 15000, maxRes: 960, flags: ['--growth-stop-iter', '10000', '--growth-select-fraction', '0.2'], clean: true },
 };
 export const LIVE = 'chisel'; // for jobs that don't say which version
 
