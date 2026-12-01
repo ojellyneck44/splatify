@@ -1,10 +1,9 @@
-/* splattle. Taglet's room (warm inks, Splash lime accent, Bricolage + Hanken + JetBrains Mono, glass only on the floating
+/* splattle. Taglet's room (warm inks, Splash lime accent, Geist + Geist Mono, glass only on the floating
    control layer) with Any Day Now's app shape (floating dock, sheets that grow from their button, the pass header,
    the lamp-amber "working" colour). Semantic tokens only below the :root block. */
-@font-face { font-family: "Bricolage"; src: url("/fonts/bricolage.woff2") format("woff2-variations"); font-weight: 200 800; font-display: swap; } /* ds-allow-hardcode: @font-face names the family */
-@font-face { font-family: "Hanken"; src: url("/fonts/hanken.woff2") format("woff2-variations"); font-weight: 100 900; font-display: swap; } /* ds-allow-hardcode: @font-face names the family */
-@font-face { font-family: "JB Mono"; src: url("/fonts/jbmono.woff2") format("woff2"); font-weight: 500; font-display: swap; } /* ds-allow-hardcode: @font-face names the family */
 
+@font-face { font-family: "Geist"; src: url("/fonts/geist.woff2") format("woff2-variations"); font-weight: 100 900; font-display: swap; } /* ds-allow-hardcode: @font-face names the family */
+@font-face { font-family: "Geist Mono"; src: url("/fonts/geistmono.woff2") format("woff2-variations"); font-weight: 100 900; font-display: swap; } /* ds-allow-hardcode: @font-face names the family */
 :root {
   color-scheme: dark;
   --ink-0: #0b0a09; --ink-1: #141210; --ink-2: #1c1916; --ink-3: #27231f;
@@ -14,9 +13,9 @@
   --lamp: #f5a524; --lamp-ink: #2a1a00; --lamp-soft: rgba(245, 165, 36, .14);   /* Any Day Now's amber: work in progress */
   --signal: #ff7558; --signal-soft: rgba(255, 117, 88, .14);                     /* problems and destructive actions only */
 
-  --font-display: "Bricolage", "Hanken", ui-sans-serif, system-ui, sans-serif;
-  --font-text: "Hanken", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-mono: "JB Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-display: "Geist", ui-sans-serif, system-ui, sans-serif; /* one family since 2026-11-30: Geist for everything, Geist Mono for times and counts */
+  --font-text: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --t-xs: 12px; --t-sm: 14px; --t-md: 16px; --t-lg: 20px; --t-xl: 26px; --t-2xl: 34px;
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
   --r-art: 5px; --r-field: 9px; --r-row: 10px; --r-card: 22px; --r-sheet: 26px; --r-full: 999px;
@@ -43,7 +42,7 @@ body {
   font: 400 var(--t-md)/1.5 var(--font-text); -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
 }
-h1, h2, h3 { font-family: var(--font-display); font-weight: 650; line-height: 1.08; letter-spacing: -.022em; margin: 0; text-wrap: balance; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 650; line-height: 1.08; letter-spacing: -.03em; margin: 0; text-wrap: balance; }
 p { margin: 0; text-wrap: pretty; }
 a { color: var(--accent); }
 button, input { font: inherit; color: inherit; }
@@ -220,7 +219,7 @@ dialog::backdrop { background: var(--scrim); -webkit-backdrop-filter: blur(var(-
 .method-opt:has(input:focus-visible) { outline: var(--s0) solid var(--accent); outline-offset: var(--s0); }
 .method-opt:has(input:disabled) { opacity: .5; cursor: not-allowed; }
 .m-title { font-weight: 600; }
-.m-eta { font: 650 var(--t-md)/1.1 var(--font-display); color: var(--paper); white-space: nowrap; }
+.m-eta { font: 500 var(--t-sm)/1.1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--paper); white-space: nowrap; }
 .method-opt:has(input:checked) .m-eta { color: var(--accent); }
 .m-note { grid-column: 1 / -1; font-size: var(--t-xs); color: var(--paper-3); line-height: 1.4; }
 .legend-note { font-weight: 400; color: var(--paper-3); margin-left: var(--s1); }

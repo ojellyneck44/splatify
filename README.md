@@ -55,7 +55,7 @@ All of these are open source:
 | Compression | [splat-transform](https://github.com/playcanvas/splat-transform) (`.sog`) | MIT |
 | Viewer | [PlayCanvas engine](https://github.com/playcanvas/engine) | MIT |
 | Motion | GSAP 3.15 + Flip, Animate.css 4.1 (from Any Day Now) | GSAP standard licence, MIT |
-| Type | Bricolage Grotesque, Hanken Grotesk, JetBrains Mono (from Taglet) | OFL |
+| Type | Geist, Geist Mono (Vercel; one family since 2026-11-30) | OFL |
 
 ## Looking after the Mac
 
