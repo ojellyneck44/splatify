@@ -22,6 +22,23 @@ export const VERSIONS = {
 export const dimOf = v => v.dim;
 export const DEFAULT_VERSION = 'stamp';
 
+// The same versions on a computer (a device opened with a splat's link, or splattle opened on a computer): no phone
+// memory limit, so full colour and larger training sizes. On a computer size is what pays (pink shoe, the Mac's walk
+// frames, Chrome on an M5, 2026-12-01): 7,000 steps at 960 px 28.0 dB, at 1280 30.3, 12,000 at 1280 30.0 (more steps
+// overfit here too), 10,000 at 1600 30.5 (graded at 1600). Aimed at the Mac's three versions (Brush, mac/pipeline.mjs).
+export const COMPUTER = {
+  stamp: { iters: 7000, dim: 960, maxSplats: 600000 },
+  chisel: { iters: 7000, dim: 1280, maxSplats: 600000 },
+  forge: { iters: 10000, dim: 1600, maxSplats: 1000000 },
+};
+// Training steps a second at each size, measured in Chrome on an Apple M5 (same runs): a gaming PC is faster, an older
+// laptop slower. Fetching the frames and placing the cameras take about a minute.
+const COMPUTER_SPEED = { 960: 62, 1280: 41, 1600: 29 };
+export function computerMinutes(version) {
+  const v = COMPUTER[version] || COMPUTER[DEFAULT_VERSION];
+  return Math.max(1, Math.round((60 + v.iters / (COMPUTER_SPEED[v.dim] || 40) + 20) / 60));
+}
+
 // Minutes a version takes on this phone: placing the cameras plus training plus packing. Starts from the one iPhone
 // timing measured (stamp: about 10 minutes, about 3 of them placing cameras), then uses this phone's own times from its
 // earlier splats. Training speed scales with the training size's pixel count.
@@ -79,8 +96,8 @@ const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k
 // Trains one job. `frames` are the JPEG blobs just sent (null for a job picked up later: they're fetched back).
 // onState gets { stage, progress, eta, detail, live } as it goes; `live` is the element showing the splat as it trains.
 export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', onState = () => {} }) {
-  const V = VERSIONS[version] || VERSIONS[DEFAULT_VERSION];
-  const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = PHONE ? dimOf(V) : 960;
+  const V = (PHONE ? VERSIONS : COMPUTER)[version] || (PHONE ? VERSIONS : COMPUTER)[DEFAULT_VERSION];
+  const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = V.dim;
   const estimate = phoneMinutes(version) * 60;
   let tSolve = 0, lastIps = 0, from = null; // from: first step and time this session trained, for the phone's real speed
   const ctrl = { id, state: { stage: 'cameras', progress: 0, detail: 'Starting' }, live: null, stopped: false };
@@ -167,7 +184,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           ...(PHONE ? { lowMem: true, fenceRing: 2, gpuChunkMs: 120 } : {}),
           sfm: { ...solveTierOpts('standard'), ...(PHONE ? { workers: 3, uiYield: true } : {}) },
           frames: { trainMaxDim: DIM },
-          trainer: PHONE ? { maxSplats: 250000, shDeg: 1 } : {},
+          trainer: PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });

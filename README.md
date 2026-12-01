@@ -231,16 +231,22 @@ versions were retuned the same day: with the focal fix (above) all three train 7
 old chisel at 15,000 steps 27.1, 7,000 at 960 px 28.2, graded at 960; starting from 150k splats 27.0). Forge at 1200 px
 was tried on an iPhone the same day and ran out of memory twice while loading the frames, so on a phone forge is chisel.
 
-Splats made on a phone score well below the Mac's (16 to 18 dB against 32 to 33 on the sneaker). For a few hours on
-2026-12-01 new splats went to the Mac whenever it was awake; that was reverted the same day, because the goal is splats
-made on people's own devices, not the owner's Mac. A phone (or any browser with WebGPU) makes its own splats; the Mac
-only makes them for browsers that can't.
+**Where a splat is made (since 2026-12-01).** The New splat sheet asks: **This phone** or **Another device**. This
+phone trains in the phone's browser (keep it open with the screen on; it gets warm; less detail). Another device sends
+the frames, then gives a link (`#/make/<id>/<token>`, the token only in the hash, which browsers don't send to servers)
+to open on a computer with Chrome or Edge, or another phone; only that link can claim the job while it waits
+(`prefer: 'link'`, `canClaim` in `functions/_lib/jobs.js`), and the sending phone can still choose "Make it on this
+phone instead". Times follow the choice: the phone's own speed (`phoneMinutes`), or a recent computer's
+(`computerMinutes`, measured in Chrome on an M5). A browser without WebGPU only gets Another device. The owner's Mac is
+not part of it for users: jobs never join its line unless test mode asks for it (`prefer: 'mac'` with the dev token).
+A splat already being made can still move with "Make it on another device" on its page; the first device stops at its
+next progress report (409).
 
-**Make it on another device.** While a phone is making a splat, its page has "Make it on another device": a link
-(`#/make/<id>/<token>`, the token only in the hash, which browsers don't send to servers) to open on a computer or
-another phone. That device claims the job with the token (the server's existing phone claim), starts from the frames
-on the server, and the first phone stops at its next progress report (409) and says the splat moved. Tested locally
-with two origins (localhost and 127.0.0.1) as two devices.
+On a computer the versions train at larger sizes (`COMPUTER` in `public/js/phone.js`): stamp 7,000 steps at 960 px,
+chisel 7,000 at 1280, forge 10,000 at 1600. On the pink shoe (the Mac's walk frames, Splat.js in Chrome) they scored
+28.0, 30.3 and 30.5 dB at their own sizes, in about 3, 4 and 7 minutes; 12,000 steps at 1280 scored 30.0, so more
+steps overfit there too. Tested end to end with headless Chrome as two devices (an iPhone user agent on localhost
+sending with Another device, a computer on 127.0.0.1 opening the link): stamp made and shown on the phone in 3.2 min.
 
 ### Tier names
 

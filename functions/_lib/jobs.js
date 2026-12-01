@@ -19,7 +19,7 @@ export function validateCreate(b) {
   if (typeof b.name !== 'string' || b.name.length > LIMITS.nameLen) return `Name must be text under ${LIMITS.nameLen} characters.`;
   if (b.kind !== 'video' && b.kind !== 'photos') return 'Kind must be video or photos.';
   if (b.method !== undefined && !VERSIONS.includes(versionOf(b.method))) return `method must be one of ${VERSIONS.join(', ')}.`;
-  if (b.prefer !== undefined && b.prefer !== 'mac' && b.prefer !== 'phone') return 'prefer must be mac or phone.';
+  if (b.prefer !== undefined && !['mac', 'phone', 'link'].includes(b.prefer)) return 'prefer must be phone, link or mac.';
   if (!Number.isInteger(b.frames) || b.frames < LIMITS.minFrames || b.frames > LIMITS.maxFrames)
     return `Use between ${LIMITS.minFrames} and ${LIMITS.maxFrames} frames.`;
   return null;
@@ -40,10 +40,14 @@ export function macState(hb, now) {
 export const PHONE_STALE_MS = 90_000, PHONE_TRIES = 3, SPLAT_BYTES = 90 * 1024 * 1024;
 // The Mac leaves a job someone chose to make on their phone alone this long (their phone may just be busy with another).
 export const PHONE_HOLD_MS = 20 * 60_000;
-export const macMayTake = (job, now) => job.prefer !== 'phone' || now - (job.queuedAt || 0) > PHONE_HOLD_MS;
+export const macMayTake = (job, now) => job.prefer !== 'link' && (job.prefer !== 'phone' || now - (job.queuedAt || 0) > PHONE_HOLD_MS);
 
+// Where a splat is made (since 2026-12-01): on the phone that filmed it ('phone'), or on another device of the
+// owner's that opens the link it was given ('link': only that link's token can claim it while it waits). Splattle's own
+// Mac only takes test-mode jobs that ask for it ('mac'); it isn't part of the service for anyone else.
 export function canClaim(job, now, token) {
   if (job.prefer === 'mac') return false; // its owner chose the Mac
+  if (job.status === 'queued' && job.prefer === 'link') return !!token && token === job.linkToken;
   if (job.status === 'queued') return true;
   if (job.status !== 'processing' || job.worker !== 'phone') return false;
   return (!!token && token === job.phoneToken) || now - (job.updatedAt || 0) > PHONE_STALE_MS;

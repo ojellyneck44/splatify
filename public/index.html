@@ -30,7 +30,7 @@
     <img src="/icon.svg" alt="" width="28" height="28"><span>splattle</span>
   </a>
   <button class="mac-pill" id="mac-pill" aria-describedby="mac-note">
-    <span class="dot" aria-hidden="true"></span><span id="mac-pill-text">Checking the Mac…</span>
+    <span class="dot" aria-hidden="true"></span><span id="mac-pill-text">Checking this device…</span>
   </button>
 </header>
 
@@ -44,8 +44,8 @@
     <aside class="mac-note" id="mac-note" aria-live="polite">
       <svg class="mac-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></svg>
       <div>
-        <h2 id="mac-note-title">Made on a Mac, not on your phone</h2>
-        <p id="mac-note-text">Your frames are sent to one Mac that does the heavy work. Checking whether it's awake…</p>
+        <h2 id="mac-note-title">Made on your own device</h2>
+        <p id="mac-note-text">Checking whether this browser can make splats itself…</p>
       </div>
     </aside>
 
@@ -82,18 +82,26 @@
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="3"/></svg><div><strong>Keep it in the middle</strong><p>Fill about half the frame. Don't zoom or switch lenses.</p></div></li>
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg><div><strong>It stays still, you move</strong><p>The subject must not move or turn, even a person: they stand still while you walk around them. Even light helps; shiny and see-through things come out blurry.</p></div></li>
     </ul>
+    <fieldset class="method" id="where">
+      <legend>Make it on</legend>
+      <label class="method-opt"><input type="radio" name="where" value="here">
+        <span class="m-title" id="where-here-title">This phone</span><span class="m-eta" id="where-here-eta"></span>
+        <span class="m-note" id="where-here-note">Nothing leaves your phone but the frames. Keep splattle open with the screen on while it works: it gets warm, uses battery, and a phone trains with less detail than a computer.</span></label>
+      <label class="method-opt"><input type="radio" name="where" value="link">
+        <span class="m-title">Another device</span><span class="m-eta" id="where-link-eta"></span>
+        <span class="m-note">You get a link to open on a computer with Chrome or Edge, which makes a more detailed splat. This phone can close splattle once it's sent.</span></label>
+    </fieldset>
     <fieldset class="method" id="versions">
-      <legend>Splat version <span class="legend-note">times on an iPhone</span></legend>
+      <legend>Splat version <span class="legend-note" id="versions-where">times on this phone</span></legend>
       <label class="method-opt"><input type="radio" name="version" value="stamp">
-        <span class="m-title">stamp</span><span class="m-eta" data-eta="stamp">About 10 min</span>
-        <span class="m-note">The best value on an iPhone, and the safest on older ones.</span></label>
+        <span class="m-title">stamp</span><span class="m-eta" data-eta="stamp"></span>
+        <span class="m-note" data-note="stamp"></span></label>
       <label class="method-opt"><input type="radio" name="version" value="chisel">
-        <span class="m-title">chisel</span><span class="m-eta" data-eta="chisel">About 16 min</span>
-        <span class="m-note">Trained at a larger size: finer detail, a little longer.</span></label>
+        <span class="m-title">chisel</span><span class="m-eta" data-eta="chisel"></span>
+        <span class="m-note" data-note="chisel"></span></label>
       <label class="method-opt"><input type="radio" name="version" value="forge">
-        <span class="m-title">forge</span><span class="m-eta" data-eta="forge">About 16 min</span>
-        <span class="m-note">The most detail on a computer. On an iPhone it's the same as chisel: a larger size runs out of memory.</span></label>
-      <p class="fine" id="versions-note" hidden>This browser can't make splats itself, so the Mac makes it with the same version. You can close splattle once it's sent.</p>
+        <span class="m-title">forge</span><span class="m-eta" data-eta="forge"></span>
+        <span class="m-note" data-note="forge"></span></label>
     </fieldset>
     <label class="field">
       <span>Name</span>
@@ -112,7 +120,7 @@
         <input type="file" id="library" accept="video/*,image/*" multiple>
       </label>
     </div>
-    <p class="fine">Use one video, or 20 to 160 photos taken while walking around. Filming in the Camera app? Set Settings › Camera › Record Video to 1080p at 60 fps: indoors, each frame comes out sharper. Your frames are deleted from the Mac and the server once the splat is made.</p>
+    <p class="fine">Use one video, or 20 to 160 photos taken while walking around. Filming in the Camera app? Set Settings › Camera › Record Video to 1080p at 60 fps: indoors, each frame comes out sharper. Your frames are deleted from the server once the splat is made.</p>
   </div>
 
   <div id="send" class="sheet-body" hidden>

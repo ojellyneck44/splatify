@@ -3,7 +3,7 @@
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=2';
 import { cameraSupported, openCamera } from './capture.js?v=2';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes } from './phone.js?v=2';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=2';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -51,7 +51,7 @@ const final = s => s === 'ready' || s === 'failed';
 
 // ── Words ──
 const STAGES = [
-  ['queued', 'Waiting for the Mac'],
+  ['queued', 'Waiting to start'],
   ['cameras', 'Finding where each frame was taken'],
   ['training', 'Training the splat'],
   ['packing', 'Packing it to view on a phone'],
@@ -64,7 +64,7 @@ const VERSION_KEY = 'splatlet.version';
 const chosenVersion = () => { const v = localStorage.getItem(VERSION_KEY), n = { v1: 'stamp', v2fast: 'chisel', v2: 'forge' }[v] || v; return VERSIONS[n] ? n : DEFAULT_VERSION; };
 function statusLine(j) {
   if (j.status === 'uploading') return ['Not sent yet', ''];
-  if (j.status === 'queued') return [here && j.prefer !== 'mac' && !isSaved(j.id) ? `Starting on this ${DEVICE}` : 'Waiting for the Mac', 'working'];
+  if (j.status === 'queued') return [waitsForLink(j) ? 'Waiting for your other device' : `Starting on this ${DEVICE}`, 'working'];
   if (j.status === 'processing') return [`${STAGES[stageIndex(j.stage)]?.[1] || 'Working'} · ${Math.round((j.progress || 0) * 100)}%`, 'working'];
   if (j.status === 'ready') return ['Ready', 'ready'];
   if (j.status === 'failed') return ["Didn't work", 'failed'];
@@ -76,41 +76,37 @@ function ago(t) {
   return m < 2 ? 'just now' : m < 60 ? `${m} minutes ago` : m < 1440 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
 }
 
-// ── The Mac ──
-let mac = null, queueLen = 0;
-function macWords(m, q) {
-  if (!m || !m.online) return ['off', 'Mac asleep', `The Mac is asleep or off right now${m?.lastSeen ? ` (last seen ${ago(m.lastSeen)})` : ''}. You can still send one: it waits in line and starts when the Mac wakes up.`];
-  if (m.busy) return ['busy', 'Mac busy', `The Mac is making a splat right now${q ? `, with ${q} waiting` : ''}. Yours joins the line, and each one takes about 15 minutes.`];
-  if (m.reason === 'low-battery' || m.reason === 'resting') return ['busy', 'Mac resting', "The Mac is on battery and saving power. Your splat keeps its place in line and starts when the Mac is opened or plugged in."];
-  if (m.reason === 'cooling') return ['busy', 'Mac cooling', 'The Mac is cooling down. Splats start again in a few minutes.'];
-  return ['on', 'Mac ready', 'The Mac is awake and free, so a new splat starts as soon as it arrives. Most take about 15 minutes.'];
-}
-// Where a new splat is made: on the device that filmed it whenever its browser can (splattle's goal is splats made on
-// people's own phones; the Mac is the owner's machine), on the Mac otherwise. Mac by default (2026-12-01 morning) was
-// reverted the same day. A splat can still move to another device of the user's with the handoff link (#/make/).
-const toMac = () => !here;
-async function refreshMac() {
-  try { const s = await api('status'); mac = s.mac; queueLen = s.queue; } catch { mac = null; }
-  paintMac();
-}
+// ── Where splats are made ──
+// On the device that filmed it ('here': its browser has WebGPU), or on another device of the owner's that opens the
+// splat's link ('link'), e.g. a computer, for more detail. Splattle's own Mac isn't part of it for users (2026-12-01):
+// it only takes test-mode jobs that ask for it. A splat being made can still move with the handoff link (#/make/).
+const WHERE_KEY = 'splatlet.where', intentKey = id => `splatlet.w.${id}`;
+const chosenWhere = () => (here && localStorage.getItem(WHERE_KEY) !== 'link' ? 'here' : 'link');
+// A splat sent to wait for its link, and not one this device was asked to make (see "Make it here instead").
+const waitsForLink = j => j.prefer === 'link' && j.status === 'queued' && localStorage.getItem(intentKey(j.id)) !== 'here' && !claimNow.has(j.id);
+const claimNow = new Set(); // splats this device was just asked to make (a handoff link, or "make it here instead")
 function paintMac() {
-  if (here && (running || !toMac())) {
+  const icon = $('mac-note').querySelector('.mac-icon');
+  if (here) {
     document.body.dataset.mac = running ? 'busy' : 'on';
     $('mac-pill-text').textContent = running ? `Making one on this ${DEVICE}` : `This ${DEVICE} makes your splats`; // the app's status, not where the splat on screen was made
     $('mac-note-title').textContent = `Made right here on your ${DEVICE}`;
-    $('mac-note').querySelector('.mac-icon').innerHTML = PHONE ? '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>' : '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>'; // the device that makes it
-    $('mac-note-text').textContent = `Your ${DEVICE} works out where each frame was taken and trains the splat itself, in about ten minutes. Keep splattle open with the screen on while it does. If it gets closed, it carries on next time you open splattle.`;
+    icon.innerHTML = PHONE ? '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>' : '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>'; // the device that makes it
+    $('mac-note-text').textContent = PHONE
+      ? `Your phone works out where each frame was taken and trains the splat itself, in about ten minutes. Keep splattle open with the screen on while it does. If it gets closed, it carries on next time you open splattle. For more detail, choose Another device when you send it and open the link on a computer.`
+      : `Your computer works out where each frame was taken and trains the splat itself. Keep splattle open while it does. If it gets closed, it carries on next time you open splattle.`;
     $('lede').textContent = `Walk slowly around something, pick the video, and your ${DEVICE} turns it into a Gaussian splat you can spin.`;
     return;
   }
-  const [state, pill, note] = macWords(mac, queueLen);
-  document.body.dataset.mac = state;
-  $('mac-pill-text').textContent = pill;
-  $('mac-note-text').textContent = note;
+  document.body.dataset.mac = 'on';
+  $('mac-pill-text').textContent = 'Made on your other device';
+  $('mac-note-title').textContent = 'Made on another device';
+  icon.innerHTML = '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>';
+  $('mac-note-text').textContent = "This browser can't make splats itself. Send your video from here, then open the link you get on a computer with Chrome or Edge (or a recent iPhone): that device makes it.";
 }
 
 // ── Making splats on this device ──
-// `here`: this browser has WebGPU, so it makes splats itself (phone.js) and the Mac only gets jobs no phone takes.
+// `here`: this browser has WebGPU, so it can make splats itself (phone.js).
 // One at a time: the one just sent, otherwise the oldest of this phone's splats still waiting (including any sent
 // before this phone could make them, and any a closed tab left half done).
 let here = false, running = null, claiming = false;
@@ -125,6 +121,7 @@ function makeHere(job, token, frames = null) {
     onState: s => { const now = performance.now(); if (now - painted > 400 || s.stage === 'ready') { painted = now; paintLive(job.id, s); } },
   });
   paintMac();
+  claimNow.delete(job.id);
   const r = running;
   r.promise.then(() => toast(`${job.name} is ready`))
     .catch(e => {
@@ -148,7 +145,7 @@ async function runPending() {
     for (const j of [...mine()].reverse()) { // oldest first
       if (final(j.status) || tried.has(j.id) || j.saved) continue; // someone else's splat: not this phone's to make
       const f = await api(`jobs/${j.id}`).catch(() => null);
-      if (!f || f.prefer === 'mac' || !(f.status === 'queued' || (f.status === 'processing' && f.worker === 'phone'))) continue;
+      if (!f || f.prefer === 'mac' || waitsForLink(f) || !(f.status === 'queued' || (f.status === 'processing' && f.worker === 'phone'))) continue;
       try {
         const c = await api(`jobs/${j.id}/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: localStorage.getItem(tokenKey(j.id)) }) });
         if (running || sending) return; // something else started meanwhile; this one goes stale and is picked up later
@@ -211,16 +208,31 @@ async function refreshRows() {
 // ── New splat: pick → frames → send ──
 const sheet = $('new-sheet');
 let sending = null;
-// Times shown are the Mac's when it will make the splat, otherwise this phone's (an iPhone's, until this phone has made
-// splats of its own). Mac: measured on a 150-frame person video trimmed to 57 frames (training 4.1, 9.0 and 12.3 min,
-// 2026-12-01) plus placing the cameras twice; not counting splats ahead in its line.
-const MAC_MINUTES = { stamp: 6, chisel: 11, forge: 11 }; // forge 15 until 2026-12-01, when it dropped to 12,000 steps
+// Times shown follow where it'll be made: this phone's own speed (an iPhone's, until it has made splats of its own), or
+// a recent computer's for Another device (computerMinutes in phone.js).
+const NOTES = {
+  phone: { stamp: 'Quickest, and the safest on older iPhones.', chisel: 'Trained at a larger size: finer detail.', forge: 'The same as chisel on a phone: a larger size runs out of memory. Use Another device for the most detail.' },
+  computer: { stamp: 'Quickest.', chisel: 'Trained at a larger size: finer detail.', forge: 'The largest size and the longest training: the most detail.' },
+};
 function paintVersions() {
-  for (const el of document.querySelectorAll('[data-eta]')) el.textContent = `About ${toMac() ? MAC_MINUTES[el.dataset.eta] : phoneMinutes(el.dataset.eta)} min`;
-  $('versions-note').hidden = !toMac();
-  document.querySelector(`input[name=version][value=${chosenVersion()}]`).checked = true;
+  const where = chosenWhere(), onPhone = where === 'here' && PHONE, v = chosenVersion();
+  const minutes = k => (onPhone ? phoneMinutes(k) : computerMinutes(k));
+  const hereOpt = document.querySelector('input[name=where][value=here]');
+  hereOpt.disabled = !here;
+  $('where-here-title').textContent = `This ${DEVICE}`;
+  $('where-here-note').textContent = !here ? "This browser can't make splats itself (it needs WebGPU)."
+    : PHONE ? 'Nothing leaves your phone but the frames. Keep splattle open with the screen on while it works: it gets warm, uses battery, and a phone trains with less detail than a computer.'
+    : 'Keep splattle open while it works.';
+  $('where-here-eta').textContent = here ? `${PHONE ? phoneMinutes(v) : computerMinutes(v)} min` : '';
+  $('where-link-eta').textContent = `${computerMinutes(v)} min`;
+  document.querySelector(`input[name=where][value=${where}]`).checked = true;
+  $('versions-where').textContent = onPhone ? 'times on this phone' : 'times on a recent computer';
+  for (const el of document.querySelectorAll('[data-eta]')) el.textContent = `About ${minutes(el.dataset.eta)} min`;
+  for (const el of document.querySelectorAll('[data-note]')) el.textContent = NOTES[onPhone ? 'phone' : 'computer'][el.dataset.note];
+  document.querySelector(`input[name=version][value=${v}]`).checked = true;
 }
-document.querySelectorAll('input[name=version]').forEach(r => r.addEventListener('change', () => localStorage.setItem(VERSION_KEY, r.value)));
+document.querySelectorAll('input[name=where]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(WHERE_KEY, r.value); paintVersions(); }));
+document.querySelectorAll('input[name=version]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(VERSION_KEY, r.value); paintVersions(); }));
 $('new-btn').addEventListener('click', () => {
   paintVersions();
   $('pick').hidden = false; $('send').hidden = true; $('send-error').hidden = true;
@@ -252,7 +264,7 @@ async function start(files) {
     wake = await navigator.wakeLock?.request('screen').catch(() => null);
     let frames, count, kind, opened, how = 'photos';
     const version = chosenVersion();
-    await refreshMac(); const useMac = toMac();
+    const where = chosenWhere();
     if (video) {
       label.textContent = 'Opening the video…';
       opened = await openVideo(video); // checks the length before the slower scan
@@ -278,18 +290,18 @@ async function start(files) {
       if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: here ? (useMac ? 'mac' : 'phone') : undefined, method: version }), signal: ctrl.signal });
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', method: version }), signal: ctrl.signal });
 
     // Read and send at the same time: up to 4 frames in flight while the next ones are cut.
     let read = 0, sent = 0, t0 = performance.now();
     const inflight = new Set();
     // Made here (unless this device is busy making another one): keep the frames, so they needn't come back down.
-    const local = here && !useMac && !running, kept = local ? [] : null;
+    const local = where === 'here' && !running, kept = local ? [] : null;
     const show = () => {
       const base = kind === 'video' ? 0.15 : 0; // the first 15% of the bar is finding the sharp frames
       const p = base + (1 - base) * (read * 0.35 + sent * 0.65) / count;
       setMeter(meter, p);
-      label.textContent = sent < count ? `Sending ${sent} of ${count} frames` : local ? 'Starting…' : 'Handing it to the Mac…';
+      label.textContent = sent < count ? `Sending ${sent} of ${count} frames` : local ? 'Starting…' : 'Almost sent…';
       if (sent > 3) { const left = (performance.now() - t0) / 1000 * (count - sent) / sent; $('send-hint').textContent = `Keep this screen open until it's sent. ${left < 60 ? 'Less than a minute' : `About ${Math.ceil(left / 60)} minutes`} left.`; }
     };
     for await (const blob of frames) {
@@ -304,14 +316,15 @@ async function start(files) {
     await Promise.all(inflight);
     opened?.close();
     const done = await api(`jobs/${job.id}/submit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: local }), signal: ctrl.signal });
-    remember({ ...job, status: done.status });
-    if (done.token) makeHere(done, done.token, kept);
+    remember({ ...job, status: done.status, prefer: done.prefer });
+    if (local && done.token) makeHere(done, done.token, kept);
+    else if (done.token) { localStorage.setItem(tokenKey(job.id), done.token); localStorage.setItem(intentKey(job.id), where); } // its link's key, and whether this device makes it once free
     setMeter(meter, 1);
     label.textContent = 'Sent';
     sending = null;
     closeSheet(sheet);
     location.hash = `#/s/${job.id}`;
-    if (!done.token) runPending();
+    if (!local) runPending();
   } catch (e) {
     sending = null;
     if (job) api(`jobs/${job.id}`, { method: 'DELETE' }).catch(() => {});
@@ -363,7 +376,7 @@ async function showSplat(id, fromRect) {
   }
   if (running?.id === id && job.status === 'processing') Object.assign(job, running.state, { status: 'processing' }); // this tab is ahead of the server
   if (mine().some(j => j.id === id)) remember({ ...job });
-  mac = job.mac; paintMac();
+  paintMac();
   renderSplat(page, job);
   if (fromRect !== undefined) openFrom(page, fromRect);
   clearTimeout(poll);
@@ -411,23 +424,28 @@ function renderSplat(page, j) {
     const details = j.pick || j.hasLog ? `<details class="fine"><summary>Details</summary>${j.pick ? `Frames: ${esc(j.pick)}` : ''}
       ${j.hasLog ? `<p><button class="btn" id="copy-log">Copy the log</button></p><textarea id="log-text" readonly hidden rows="8" style="width:100%"></textarea>` : ''}</details>` : '';
     top = `<div class="callout bad" role="alert"><strong>This one didn't work.</strong> ${esc(j.error || 'Try again with a slower, steadier video.')}${details}</div>`;
+  } else if (waitsForLink(j)) {
+    top = `<p class="eta">Waiting for your other device<small>Open this splat's link on a computer with Chrome or Edge (or another phone). That device makes it, and it shows up here when it's done.</small></p>`;
+    note = `<div class="tools"><button class="btn big primary wide" id="send-link">${ICON.share}Send the link</button></div>
+      ${here ? `<div class="tools"><button class="btn big ghost wide" id="make-here">Make it on this ${DEVICE} instead</button></div>` : ''}
+      <p class="fine">Anyone with the link can make this one splat; it doesn't show them your others.</p>`;
   } else if (j.status === 'queued' && phoneMakes) {
     top = `<p class="eta">Starting on this ${DEVICE}<small>${running ? 'It begins as soon as the one before it is done.' : 'It begins in a moment.'}</small></p>`;
   } else if (j.status === 'queued') {
-    const [, , words] = macWords(j.mac, j.ahead);
-    top = `<p class="eta">${j.ahead ? `${j.ahead} ahead of yours` : 'Next in line'}<small>${esc(words)}</small></p>`;
+    top = `<p class="eta">Waiting to start<small>It starts when the device making it is ready.</small></p>`;
   } else if (j.status === 'processing') {
     top = `<p class="eta"><span id="eta">${mins(j.eta || 240)}</span><small id="eta-detail">${esc(STAGES[now]?.[1] || 'Working')}${j.detail ? ` · ${esc(j.detail)}` : ''}</small></p>
       <div class="meter" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round((j.progress || 0) * 100)}"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></div>`;
   } else if (j.status === 'uploading') {
     top = '<div class="callout">This splat was never fully sent. Delete it and send the video again.</div>';
   }
-  if (mineHere) note = `<div class="stage" id="live-slot" aria-label="The splat as it trains. Drag to turn it."><div class="loading">You can watch it train here once the cameras are placed.</div></div>
+  if (note) { /* set above */ }
+  else if (mineHere) note = `<div class="stage" id="live-slot" aria-label="The splat as it trains. Drag to turn it."><div class="loading">You can watch it train here once the cameras are placed.</div></div>
     <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If splattle gets closed, it carries on next time you open it. It gets warm; out of its case and off the charger it stays cooler, and a cooler phone trains faster.</p>
     <div class="tools"><button class="btn big wide" id="handoff">${ICON.share}Make it on another device</button></div>
     <p class="fine">Send yourself the link and open it on a computer (Chrome or Edge) or another phone. That device takes over from the start and this ${DEVICE} stops; nobody else can use the link to see your other splats.</p>`;
   else if (j.status === 'processing' && j.worker === 'phone') note = `<p class="fine">Another device is making this one. It's here when it's done.</p>`;
-  else if (!failed && j.status !== 'uploading' && !(phoneMakes && j.status === 'queued')) note = '<p class="fine">You can close this page. Your splat keeps going on the Mac, and it\'s here when you come back.</p>';
+  else if (!failed && j.status !== 'uploading' && !(phoneMakes && j.status === 'queued')) note = '<p class="fine">You can close this page. It keeps going, and it\'s here when you come back.</p>';
   page.innerHTML = `<div class="pass">${head}${top}${j.status === 'uploading' ? '' : `<ol class="steps" aria-label="Progress">${steps}</ol>`}</div>${note}
     <div class="tools">${failed ? `<button class="btn big primary" id="again">${ICON.redo}Try again</button>` : ''}
     ${ownButton(j, failed ? '' : 'wide', failed || j.status === 'uploading' ? 'Delete' : 'Cancel and delete')}</div>`;
@@ -441,13 +459,17 @@ function renderSplat(page, j) {
     catch { const box = $('log-text'); box.value = await text; box.hidden = false; box.focus(); box.select(); toast('Log shown below: select all and copy'); }
   });
   if (mineHere) placeLive();
-  $('handoff')?.addEventListener('click', async () => {
-    const token = localStorage.getItem(tokenKey(j.id));
-    if (!token) return toast("This one can't move right now. Try again in a moment.");
-    const url = `${location.origin}/#/make/${j.id}/${token}`; // the token stays in the hash, which browsers never send to a server
-    try { if (navigator.share) await navigator.share({ title: `Make ${j.name}`, text: `Open this on the device that should make "${j.name}"`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } }
-    catch (e) { if (e.name !== 'AbortError') { await navigator.clipboard.writeText(url).catch(() => {}); toast('Link copied'); } }
-  });
+  $('send-link')?.addEventListener('click', () => shareMakeLink(j));
+  $('make-here')?.addEventListener('click', () => { localStorage.setItem(intentKey(j.id), 'here'); claimNow.add(j.id); tried.delete(j.id); toast(`Making ${j.name} on this ${DEVICE}`); showSplat(j.id); runPending(); });
+  $('handoff')?.addEventListener('click', () => shareMakeLink(j));
+}
+// The link that lets another device make this splat: the job's key rides in the hash, which browsers never send to a server.
+async function shareMakeLink(j) {
+  const token = localStorage.getItem(tokenKey(j.id));
+  if (!token) return toast("This one can't move right now. Try again in a moment.");
+  const url = `${location.origin}/#/make/${j.id}/${token}`;
+  try { if (navigator.share) await navigator.share({ title: `Make ${j.name}`, text: `Open this on the device that should make "${j.name}"`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } }
+  catch (e) { if (e.name !== 'AbortError') { await navigator.clipboard.writeText(url).catch(() => {}); toast('Link copied'); } }
 }
 
 const ext = j => (j.format === 'ply' ? 'ply' : 'sog');
@@ -524,7 +546,7 @@ async function takeOver(id, token) {
   if (!(await canTrainHere())) { toast("This browser can't make splats: it needs WebGPU (Chrome or Edge on a computer, or Safari on a recent iPhone)."); route(); return; }
   const j = await api(`jobs/${id}`).catch(() => null);
   if (!j || final(j.status)) { toast(j ? 'That splat is already finished.' : 'That splat is gone.'); route(); return; }
-  remember({ ...j, saved: false }); localStorage.setItem(tokenKey(id), token); tried.delete(id);
+  remember({ ...j, saved: false }); localStorage.setItem(tokenKey(id), token); tried.delete(id); claimNow.add(id);
   toast(`Making ${j.name} on this ${DEVICE}`);
   route(); runPending();
 }
@@ -582,7 +604,7 @@ function installPrompt() {
 setTimeout(installPrompt, 1200); // after the home screen has settled in
 
 route();
-refreshMac();
+paintMac();
 canTrainHere().then(v => { here = v; paintMac(); if (document.body.dataset.view === 'home') renderHome(); else if (shownId) { $('splat').dataset.state = ''; showSplat(shownId); } runPending(); });
-setInterval(() => { if (!document.hidden) { refreshMac(); if (document.body.dataset.view === 'home') refreshRows(); runPending(); } }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshMac(); route(); } });
+setInterval(() => { if (!document.hidden) { if (document.body.dataset.view === 'home') refreshRows(); runPending(); } }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) route(); });

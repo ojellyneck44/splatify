@@ -4,10 +4,13 @@ import { PRESETS } from '../mac/pipeline.mjs';
 
 // Every version the app offers exists on the server and on the Mac, so a phone's choice is honoured if the Mac makes it.
 globalThis.localStorage = { store: {}, getItem(k) { return this.store[k] ?? null; }, setItem(k, v) { this.store[k] = String(v); } };
-const { VERSIONS, phoneMinutes, focalFor } = await import('../public/js/phone.js');
+const { VERSIONS, COMPUTER, phoneMinutes, computerMinutes, focalFor } = await import('../public/js/phone.js');
 for (const v of Object.keys(VERSIONS)) { assert.ok(SERVER.includes(v), `server knows ${v}`); assert.ok(PRESETS[v], `Mac knows ${v}`); }
 assert.deepEqual([phoneMinutes('stamp'), phoneMinutes('chisel'), phoneMinutes('forge')], [10, 16, 16], 'defaults from the measured iPhone time');
 
+for (const v of Object.keys(VERSIONS)) assert.ok(COMPUTER[v] && computerMinutes(v) < phoneMinutes(v), `${v} has computer settings, quicker than a phone`);
+assert.ok(computerMinutes('stamp') <= computerMinutes('chisel') && computerMinutes('chisel') < computerMinutes('forge'), 'on a computer each version costs more');
+assert.ok(COMPUTER.stamp.dim < COMPUTER.chisel.dim && COMPUTER.chisel.dim < COMPUTER.forge.dim, 'on a computer each version trains larger');
 localStorage.setItem('splatlet.speed.720', 33.4); // this phone trains twice as fast as the default
 assert.ok(phoneMinutes('chisel') < 12, 'a faster phone gets shorter estimates');
 { // a video's solve starts at the iPhone's 1x focal; photos keep their EXIF focal

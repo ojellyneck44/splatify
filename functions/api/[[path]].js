@@ -86,7 +86,12 @@ export async function onRequest({ request, env, params }) {
         await putJob(B, job);
         return json({ ...publicJob(job), token: job.phoneToken });
       }
-      job.queueKey = queueKey(Date.now(), id);
+      if (!(job.prefer === 'mac' && job.keepFrames)) { // waits for the device that opens its link; never the Mac's line
+        Object.assign(job, { status: 'queued', stage: 'queued', progress: 0, queuedAt: Date.now(), prefer: 'link', linkToken: newId() });
+        await putJob(B, job);
+        return json({ ...publicJob(job), token: job.linkToken });
+      }
+      job.queueKey = queueKey(Date.now(), id); // test mode only: the owner asked for their Mac
       Object.assign(job, { status: 'queued', stage: 'queued', progress: 0, queuedAt: Date.now() });
       await B.put(job.queueKey, '');
       await putJob(B, job);
@@ -97,7 +102,7 @@ export async function onRequest({ request, env, params }) {
     // Claim a waiting job (or one a phone started and went quiet on). The token it gets back signs its later calls.
     if (sub === 'claim' && m === 'POST') {
       const { token } = await request.json().catch(() => ({}));
-      if (!canClaim(job, Date.now(), token)) return err(409, job.prefer === 'mac' ? 'This one is waiting for the Mac.' : job.worker === 'phone' ? 'Another phone is making this one.' : 'The Mac is making this one.');
+      if (!canClaim(job, Date.now(), token)) return err(409, job.prefer === 'mac' ? 'This one is waiting for the Mac.' : job.status === 'queued' && job.prefer === 'link' ? 'This one is waiting for the device with its link.' : job.worker === 'phone' ? 'Another device is making this one.' : 'The Mac is making this one.');
       const tries = (job.worker === 'phone' ? job.phoneTries || 1 : 0) + 1;
       if (tries > PHONE_TRIES) {
         Object.assign(job, { status: 'failed', error: "Your phone stopped partway through this one a few times, probably running out of memory. Try a shorter video, or close other apps first." });

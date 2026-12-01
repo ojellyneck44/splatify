@@ -14,12 +14,16 @@ assert.equal(macState(null, 0).online, false);
 console.log('jobs ok');
 
 import { canClaim, PHONE_STALE_MS } from '../functions/_lib/jobs.js';
+assert.ok(!macMayTake({ prefer: 'link', queuedAt: 0 }, 1e12), 'the Mac never takes a job waiting for its link');
 assert.ok(canClaim({ status: 'queued' }, 0), 'a waiting job can be claimed');
 assert.ok(!canClaim({ status: 'processing' }, 1e12), "the Mac's jobs can't be claimed");
 assert.ok(!canClaim({ status: 'processing', worker: 'phone', updatedAt: 0, phoneToken: 'a' }, 1000), 'a busy phone keeps its job');
 assert.ok(canClaim({ status: 'processing', worker: 'phone', updatedAt: 0, phoneToken: 'a' }, 1000, 'a'), 'the same phone can take it back');
 assert.ok(canClaim({ status: 'processing', worker: 'phone', updatedAt: 0 }, PHONE_STALE_MS + 1), 'a quiet phone loses it');
 assert.ok(!canClaim({ status: 'ready', worker: 'phone', updatedAt: 0 }, 1e12));
+assert.ok(!canClaim({ status: 'queued', prefer: 'link', linkToken: 'k' }, 0), 'a job waiting for its link needs the link');
+assert.ok(!canClaim({ status: 'queued', prefer: 'link', linkToken: 'k' }, 0, 'x'), 'a wrong token is refused');
+assert.ok(canClaim({ status: 'queued', prefer: 'link', linkToken: 'k' }, 0, 'k'), 'the device with the link can take it');
 assert.equal(publicJob({ id: 'a', phoneToken: 'secret' }).phoneToken, undefined);
 console.log('claims ok');
 assert.equal(publicJob({ id: 'a', keepFrames: true }).keepFrames, true, 'test mode shows on the job');
