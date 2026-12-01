@@ -7,11 +7,21 @@ Turn a short phone video into a 3D Gaussian splat you can spin around, from the 
 **On the phone first.** A phone (or computer) whose browser has WebGPU makes the splat itself: [Splat.js](https://github.com/arrival-space/splat.js) (MIT, vendored in `public/vendor/splatjs-a84620c/`) picks the sharpest frames, solves where each was taken, and trains the splat in the tab (`public/js/phone.js`). The result is packed into a compressed `.ply` (`public/js/ply-compress.js`, about 4 MB) and uploaded, so share links and the viewer work the same. Keep the page open with the screen on: about 10 minutes on an iPhone. If the tab is closed partway, the job is picked up again the next time splattle is open on that phone (up to 3 tries). Splats waiting in line are picked up the same way.
 
 **You choose the version.** The New splat sheet lists the splat versions with how long each takes on an iPhone:
-**v1** (quick, about 10 min), **v2fast** (detailed, about 18 min) and **v2** (most detailed, about 39 min). The
-times start from the one measured iPhone run (v1: about 10 minutes, 3 of them placing cameras) and then use each
+**stamp** (about 10 min), **chisel** (about 18 min) and **forge** (about 39 min). The
+times start from the one measured iPhone run (stamp: about 10 minutes, 3 of them placing cameras) and then use each
 phone's own camera and training speeds (`phoneMinutes` in `public/js/phone.js`). On the phone the versions differ in
 training steps and size (`VERSIONS`); the job keeps its version (`method`), so if the Mac makes it, it trains the Mac
 preset of the same name. Browsers without WebGPU send it to the Mac; the picker shows no Mac times.
+
+**Filming in the app.** Where the browser can film (getUserMedia and MediaRecorder: Safari on iPhone does), New splat
+opens splattle's own camera (`public/js/capture.js`, checks in `capture-analysis.js`): live advice (too dark, too fast,
+too close to focus, blurry), a ring showing how far around you've walked, then use the video or save a copy. It films at
+60 fps whatever the Camera app is set to, and in ordinary (SDR) colour. Elsewhere it's the phone's own camera.
+
+**Heat.** Training keeps the GPU fully busy for 10 to 40 minutes, so the phone warms up and iOS slows it down. While a
+phone makes a splat, Splat.js runs its phone pacing (at most 2 batches of about 120 ms queued, `fenceRing`/`gpuChunkMs`)
+so the rest of the phone stays responsive, and the page drops its blur effects (`.making` in `app.css`). The splat
+page suggests taking it off the charger and out of its case: charging adds heat, and a cooler phone trains faster.
 
 **Shared splats** can be saved to your list ("Save to your splats"); saved ones can be removed from the list but never deleted, and only splats you made show Delete.
 
@@ -56,7 +66,7 @@ All of these are open source:
   - **On battery:** awake and working only while the battery is at **50% or more**, it isn't overheating, and it was used in the last **3 hours** (a closed lid counts as not in use). After that it goes to sleep (`pmset sleepnow`), and queued splats wait until it's opened or plugged in.
   - It does this by switching `pmset disablesleep` on and off. Remove it with `sudo mac/lid-closed.sh --remove`.
   - Don't pack it in a bag with a splat running: the 3-hour cap limits how long it stays warm, but airflow in a bag is poor.
-- **Speed.** On an M5, a 48-frame test scene takes about 10 s for cameras and about 15 min to train with v2. The worker learns its own speed and uses it for the ETA it shows.
+- **Speed.** On an M5, a 48-frame test scene takes about 10 s for cameras and about 15 min to train with forge. The worker learns its own speed and uses it for the ETA it shows.
 
 ## Setup
 
@@ -79,9 +89,9 @@ Frames are normally deleted once a splat is made, so a capture can't be trained 
 - `npx wrangler pages secret put DEV_TOKEN` sets a token (the Mac keeps a copy as `devToken` in its config.json).
 - Open `https://splattle.com/#dev=<token>` once on a phone; splats it makes from then on keep their frames, and the
   splat page says "frames kept for testing". `#dev=off` turns it off.
-- `node mac/retrain.mjs <jobId>` trains that capture with each preset in `mac/pipeline.mjs` (default `v1,v2`), holds back
+- `node mac/retrain.mjs <jobId>` trains that capture with each preset in `mac/pipeline.mjs` (default `stamp,forge`), holds back
   every 8th frame, and writes a table: PSNR on those unseen frames (higher is better), gaussian count, needle and haze
-  shares, file size and time. `--presets v2,v2reg,v3` tries others; `--publish v2` replaces the job's splat with that
+  shares, file size and time. `--presets stamp,chisel,e4` tries others; `--publish forge` replaces the job's splat with that
   preset trained on every frame. `--images <dir>` runs it on a local folder of frames instead.
 
 Presets live in `mac/pipeline.mjs` (Mac) and `VERSIONS` in `public/js/phone.js` (iPhone).
@@ -145,12 +155,24 @@ Sneaker, lab bench (7,000 steps; held-back frames differ between runs, so PSNR i
 Strict filtering left coverage gaps in fast stretches; the gentle setting keeps coverage. The bench measures pick blur
 on every run (`R.blur`) and applies the filter with `?deblur=1`.
 
+### 60 fps (2026-11-30)
+
+Two things could make 60 fps video better. More frames to choose from: the sneaker at 30 fps against the same video
+thinned to 15 fps (the same doubling), sharp picker plus the blur filter, standard solve, twice each with identical
+results: 71 of 78 frames placed at 30 fps, 72 of 77 at 15 fps, 10% and 7% blurry picks before the filter. So more
+candidates alone didn't help. Shorter exposures: at 30 fps a frame can be exposed for up to 1/30 s, at 60 fps only
+1/60 s. In daylight the phone already uses much shorter exposures, so nothing changes; indoors it uses the whole frame
+time, and a moving camera smears each frame half as far at 60 fps (some extra noise in dim light). Not yet measured on
+a real 60 fps capture. The in-app camera asks for 60 fps; a website can't change the Camera app's own setting, so the
+New splat sheet tells people where it is.
+
 ### Tier names
 
-The version names are ours: **v1**, **v2fast** and **v2** (shown as Quick, Detailed and Most detailed), defined in
+The version names are ours: **stamp**, **chisel** and **forge** (lowercase, case sensitive; called v1, v2fast and v2
+until 2026-11-30, and jobs made then are read as the new names by `versionOf` in `functions/_lib/jobs.js`), defined in
 `public/js/phone.js` (`VERSIONS`, iPhone) and `mac/pipeline.mjs` (`PRESETS`, Mac). Neither Brush nor Splat.js names
 splat-quality levels; the only named tiers upstream are Splat.js's camera-solve tiers **quick**, **standard** and
-**precise** (`SOLVE_TIERS`; we use standard). Older and experimental Mac presets: `v1_2026_11_29`,
+**precise** (`SOLVE_TIERS`; we use standard). Older and experimental Mac presets (named before the rename): `v1_2026_11_29`,
 `v2fast_2026_11_30a`, `v2_2026_11_30a`, `e4`.
 
 ## Local development

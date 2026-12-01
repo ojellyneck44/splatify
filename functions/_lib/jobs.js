@@ -1,7 +1,10 @@
 // Pure helpers for the API, kept apart so they can be tested without Cloudflare.
 export const LIMITS = { minFrames: 20, maxFrames: 160, frameBytes: 6 * 1024 * 1024, queue: 12, nameLen: 60 };
 // Splat versions a job can ask for (phone.js VERSIONS, mac/pipeline.mjs PRESETS).
-export const VERSIONS = ['v1', 'v2fast', 'v2'];
+export const VERSIONS = ['stamp', 'chisel', 'forge'];
+// Their names before 2026-11-30; jobs made then still say these, and are read as the new names.
+export const RENAMED = { v1: 'stamp', v2fast: 'chisel', v2: 'forge' };
+export const versionOf = m => RENAMED[m] || m;
 export const MAC_ONLINE_MS = 75_000; // the worker checks in every 15 s; five misses means it's asleep or off
 
 export function newId() {
@@ -15,7 +18,7 @@ export function validateCreate(b) {
   if (!b || typeof b !== 'object') return 'Send JSON.';
   if (typeof b.name !== 'string' || b.name.length > LIMITS.nameLen) return `Name must be text under ${LIMITS.nameLen} characters.`;
   if (b.kind !== 'video' && b.kind !== 'photos') return 'Kind must be video or photos.';
-  if (b.method !== undefined && !VERSIONS.includes(b.method)) return `method must be one of ${VERSIONS.join(', ')}.`;
+  if (b.method !== undefined && !VERSIONS.includes(versionOf(b.method))) return `method must be one of ${VERSIONS.join(', ')}.`;
   if (b.prefer !== undefined && b.prefer !== 'mac' && b.prefer !== 'phone') return 'prefer must be mac or phone.';
   if (!Number.isInteger(b.frames) || b.frames < LIMITS.minFrames || b.frames > LIMITS.maxFrames)
     return `Use between ${LIMITS.minFrames} and ${LIMITS.maxFrames} frames.`;

@@ -8,14 +8,14 @@ export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/M
 // training size; the splat ceiling and degree-1 colour stay, since iOS closes the tab for memory before the GPU runs out.
 // localStorage 'splatlet.iters' shortens any of them, for testing.
 export const VERSIONS = {
-  v1: { name: 'Quick', iters: 7000, dim: 720 },
-  v2fast: { name: 'Detailed', iters: 15000, dim: 720 },
-  v2: { name: 'Most detailed', iters: 20000, dim: 960 },
+  stamp: { iters: 7000, dim: 720 },
+  chisel: { iters: 15000, dim: 720 },
+  forge: { iters: 20000, dim: 960 },
 };
-export const DEFAULT_VERSION = 'v1';
+export const DEFAULT_VERSION = 'stamp';
 
 // Minutes a version takes on this phone: placing the cameras plus training plus packing. Starts from the one iPhone
-// timing measured (v1: about 10 minutes, about 3 of them placing cameras), then uses this phone's own times from its
+// timing measured (stamp: about 10 minutes, about 3 of them placing cameras), then uses this phone's own times from its
 // earlier splats. Training speed scales with the training size's pixel count.
 export function phoneMinutes(version) {
   const v = VERSIONS[version] || VERSIONS[DEFAULT_VERSION];
@@ -79,6 +79,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
 
   ctrl.promise = (async () => {
     document.addEventListener('visibilitychange', onVis); addEventListener('beforeunload', onLeave);
+    document.documentElement.classList.add('making'); // turns off the page's blur effects, which share the GPU (app.css)
     keepAwake();
     try {
       // Which frames: all of them on a computer, an even 80 on a phone.
@@ -117,7 +118,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         // 67/68 frames on the normal benchmark video against 57/68 for 'quick'.
         const ses = createSession({
           maxIters: ITERS, initTarget: 60000,
-          ...(PHONE ? { lowMem: true } : {}),
+          // Phones: at most 2 batches of about 120 ms queued on the GPU (Splat.js's phone pacing; its defaults are for
+          // desktops and queue up to 4 x 400 ms, which leaves the whole phone stuttering behind the training).
+          ...(PHONE ? { lowMem: true, fenceRing: 2, gpuChunkMs: 120 } : {}),
           sfm: { ...solveTierOpts('standard'), ...(PHONE ? { workers: 3, uiYield: true } : {}) },
           frames: { trainMaxDim: DIM },
           trainer: PHONE ? { maxSplats: 250000, shDeg: 1 } : {},
@@ -225,6 +228,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
     } finally {
       document.removeEventListener('visibilitychange', onVis); removeEventListener('beforeunload', onLeave);
       wake?.release?.(); wake = null;
+      document.documentElement.classList.remove('making');
       try { session?.dispose(); } catch {}
     }
   })();

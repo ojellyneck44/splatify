@@ -2,7 +2,7 @@
 // Trains one capture several ways and compares them, so pipeline changes are judged on real captures, not guesses.
 //   node mac/retrain.mjs <jobId>        frames kept in test mode (the job page says "frames kept for testing")
 //   node mac/retrain.mjs --images <dir> a local folder of frames (e.g. from test/make-scene.mjs)
-// Options: --presets v1,v2 (see PRESETS in pipeline.mjs)   --kind video|photos   --publish v2 (replace the job's splat)
+// Options: --presets stamp,forge (see PRESETS in pipeline.mjs)   --kind video|photos   --publish forge (replace the job's splat)
 // Each preset holds back every 8th frame and is scored on how closely it redraws those unseen frames (PSNR, dB,
 // higher is better), plus gaussian count, needle and haze shares, size and time. Output: <work>/report.md and .sog files.
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, copyFileSync, statSync } from 'node:fs';
@@ -13,8 +13,8 @@ import { SUPPORT, PRESETS, solveCameras, train, pack } from './pipeline.mjs';
 
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : null; };
 const jobId = args[0] && !args[0].startsWith('--') ? args[0] : null, local = opt('images');
-if (!jobId && !local) { console.error('usage: node mac/retrain.mjs <jobId> | --images <dir> [--presets v1,v2] [--publish v2]'); process.exit(1); }
-const presets = (opt('presets') || 'v1,v2').split(',');
+if (!jobId && !local) { console.error('usage: node mac/retrain.mjs <jobId> | --images <dir> [--presets stamp,forge] [--publish forge]'); process.exit(1); }
+const presets = (opt('presets') || 'stamp,forge').split(',');
 for (const p of presets) if (!PRESETS[p]) throw new Error(`unknown preset ${p}`);
 const cfg = JSON.parse(readFileSync(join(SUPPORT, 'config.json'), 'utf8'));
 const api = (path, init = {}) => fetch(`${cfg.api.replace(/\/$/, '')}/api/worker/${path}`, { ...init, headers: { authorization: `Bearer ${cfg.token}`, ...init.headers } })

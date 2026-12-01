@@ -5,12 +5,12 @@
 //   jobs/<id>/splat.sog (made on the Mac) or jobs/<id>/splat.ply (compressed PLY, made on a phone)
 //   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
 //   mac.json            (the worker's last heartbeat)
-import { newId, frameKey, queueKey, validateCreate, publicJob, macState, canClaim, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES } from '../_lib/jobs.js';
+import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES } from '../_lib/jobs.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, message) => json({ error: message }, status);
 
-const getJob = async (B, id) => { const o = await B.get(`jobs/${id}/job.json`); return o ? o.json() : null; };
+const getJob = async (B, id) => { const o = await B.get(`jobs/${id}/job.json`); const j = o ? await o.json() : null; if (j?.method) j.method = versionOf(j.method); return j; };
 const putJob = (B, job) => B.put(`jobs/${job.id}/job.json`, JSON.stringify({ ...job, updatedAt: Date.now() }));
 const getMac = async B => { const o = await B.get('mac.json'); return macState(o ? await o.json() : null, Date.now()); };
 
@@ -43,7 +43,7 @@ export async function onRequest({ request, env, params }) {
       const body = await request.json().catch(() => null), bad = validateCreate(body);
       if (bad) return err(400, bad);
       if ((await listAll(B, 'queue/')).length >= LIMITS.queue) return err(429, 'The line is full right now. Try again in a little while.');
-      const job = { id: newId(), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
+      const job = { id: newId(), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
       await putJob(B, job);
       return json(publicJob(job), 201);
     }

@@ -2,6 +2,7 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=2';
+import { cameraSupported, openCamera } from './capture.js?v=2';
 import { canTrainHere, makeSplat, PHONE, PHONE_MAX_FRAMES, VERSIONS, DEFAULT_VERSION, phoneMinutes } from './phone.js?v=2';
 
 const $ = id => document.getElementById(id);
@@ -58,9 +59,9 @@ const STAGES = [
 ];
 const stageIndex = s => ({ upload: -1, queued: 0, download: 1, cameras: 1, training: 2, packing: 3, ready: 4 }[s] ?? 0);
 const DEVICE = PHONE ? 'phone' : 'computer';
-// The splat version (v1, v2fast, v2: see VERSIONS in phone.js and PRESETS in mac/pipeline.mjs). Remembered between visits.
+// The splat version (stamp, chisel, forge; v1, v2fast and v2 before 2026-11-30: see VERSIONS in phone.js and PRESETS in mac/pipeline.mjs). Remembered between visits.
 const VERSION_KEY = 'splatlet.version';
-const chosenVersion = () => (VERSIONS[localStorage.getItem(VERSION_KEY)] ? localStorage.getItem(VERSION_KEY) : DEFAULT_VERSION);
+const chosenVersion = () => { const v = localStorage.getItem(VERSION_KEY), n = { v1: 'stamp', v2fast: 'chisel', v2: 'forge' }[v] || v; return VERSIONS[n] ? n : DEFAULT_VERSION; };
 function statusLine(j) {
   if (j.status === 'uploading') return ['Not sent yet', ''];
   if (j.status === 'queued') return [here && j.prefer !== 'mac' && !isSaved(j.id) ? `Starting on this ${DEVICE}` : 'Waiting for the Mac', 'working'];
@@ -225,6 +226,9 @@ function cancelOrClose() {
   sending?.abort(); closeSheet(sheet);
 }
 $('send-cancel').addEventListener('click', cancelOrClose);
+// The in-app camera where the browser can film (live advice, 60 fps); the phone's own camera app otherwise.
+if (cameraSupported()) { $('cam-btn').hidden = false; $('record-label').hidden = true; }
+$('cam-btn').addEventListener('click', () => openCamera({ onUse: file => start([file]) }));
 for (const id of ['record', 'library']) $(id).addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) start(files); });
 
 async function start(files) {
@@ -410,7 +414,7 @@ function renderSplat(page, j) {
     top = '<div class="callout">This splat was never fully sent. Delete it and send the video again.</div>';
   }
   if (mineHere) note = `<div class="stage" id="live-slot" aria-label="The splat as it trains. Drag to turn it."><div class="loading">You can watch it train here once the cameras are placed.</div></div>
-    <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If splattle gets closed, it starts again next time you open it.</p>`;
+    <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If splattle gets closed, it starts again next time you open it. It gets warm; out of its case and off the charger it stays cooler, and a cooler phone trains faster.</p>`;
   else if (j.status === 'processing' && j.worker === 'phone') note = `<p class="fine">A phone is making this one. It's here when it's done.</p>`;
   else if (!failed && j.status !== 'uploading' && !(phoneMakes && j.status === 'queued')) note = '<p class="fine">You can close this page. Your splat keeps going on the Mac, and it\'s here when you come back.</p>';
   page.innerHTML = `<div class="pass">${head}${top}${j.status === 'uploading' ? '' : `<ol class="steps" aria-label="Progress">${steps}</ol>`}</div>${note}

@@ -126,7 +126,7 @@ async function processJob(job) {
 // Rough seconds left for each stage on this Mac, shown to the person waiting.
 // Seconds per training step, learned per preset (more gaussians make later presets slower per step).
 // Starting points measured on an M5 (sneaker, 120 frames, 2026-11-30 round 2 settings).
-const secPerStep = (preset = LIVE) => (typeof cfg.secPerStep === 'object' && cfg.secPerStep[preset]) || { v1: 0.029, v2fast: 0.035, v2: 0.033 }[preset] || 0.06;
+const secPerStep = (preset = LIVE) => (typeof cfg.secPerStep === 'object' && cfg.secPerStep[preset]) || { stamp: 0.029, chisel: 0.035, forge: 0.033 }[preset] || 0.06;
 
 // Minutes this Mac takes for a typical splat (a 100-frame video), shown in the app when choosing where to make one.
 const typicalMin = () => Math.ceil(estimate({ frames: 100, kind: 'video' }, 'download') / 60); // for the default version

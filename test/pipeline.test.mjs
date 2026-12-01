@@ -22,7 +22,7 @@ const s = cleanPly(src, dst);
 assert.equal(s.before, 5);
 assert.equal(s.gaussians, 3, 'fog and the faint needle are dropped; the disc stays');
 assert.equal(plyStats(dst).needlePct, 0, 'the kept needle is thickened to 20:1');
-for (const v of ['v1', 'v2fast', 'v2']) { // growth has to finish before training ends, so the last steps refine (v1's old flaw)
+for (const v of ['stamp', 'chisel', 'forge']) { // growth has to finish before training ends, so the last steps refine (the first v1's flaw)
   const f = PRESETS[v].flags, stop = f.includes('--growth-stop-iter') ? +f[f.indexOf('--growth-stop-iter') + 1] : 15000;
   assert.ok(stop < PRESETS[v].steps, `${v} stops growing before it stops training`);
 }
