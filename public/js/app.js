@@ -96,7 +96,7 @@ async function refreshMac() {
 function paintMac() {
   if (here && (running || !toMac())) {
     document.body.dataset.mac = running ? 'busy' : 'on';
-    $('mac-pill-text').textContent = running ? `Making one on this ${DEVICE}` : `Made on this ${DEVICE}`;
+    $('mac-pill-text').textContent = running ? `Making one on this ${DEVICE}` : `This ${DEVICE} makes your splats`; // the app's status, not where the splat on screen was made
     $('mac-note-title').textContent = `Made right here on your ${DEVICE}`;
     $('mac-note').querySelector('.mac-icon').innerHTML = PHONE ? '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>' : '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>'; // the device that makes it
     $('mac-note-text').textContent = `Your ${DEVICE} works out where each frame was taken and trains the splat itself, in about ten minutes. Keep splattle open with the screen on while it does. If it gets closed, it carries on next time you open splattle.`;

@@ -9,7 +9,7 @@
 import { createSession, solveTierOpts, extractSharpFrames } from '/vendor/splatjs-a84620c/index.js';
 import { deblurPicks } from '/js/deblur.js';
 import { walkAround, walkSpan } from '/js/walk.js';
-import { openVideo, videoFrames } from '/js/frames.js';
+import { openVideo, videoFrames, LIMITS } from '/js/frames.js';
 import { mountOrbit } from './orbit.js';
 
 const q = new URLSearchParams(location.search);
@@ -26,6 +26,7 @@ const BOOST = q.get('boost') === '1';     // low light: stretch each frame's lev
 const SOLVE_ONLY = q.get('solveonly') === '1'; // stop after placing cameras: no GPU training (this PC crashes on long runs)
 const PEAK = q.has('peak') ? +q.get('peak') : undefined;   // SIFT peak threshold scale: below 1 finds more, fainter features
 const THIN = q.get('thin') === '1';
+const SAVE = q.get('save');                 // name: keep the finished splat as a local job (see the end of run())
 const DEBLUR = q.get('deblur') === '1';     // second-pass motion-blur filter (js/deblur.js) on the sharp picker's picks
 const DIM = q.has('dim') ? +q.get('dim') : null;          // training size (long side, px); default 720 lean, 960 not
 let walkKeep = [];
@@ -153,6 +154,21 @@ async function run() {
     secPick: +(R.times.picked - R.times.start).toFixed(1), secSolve: +(R.times.solved - R.times.picked).toFixed(1),
     secTrain: +(R.times.trained - R.times.solved).toFixed(1),
   });
+  if (SAVE) { // keep the splat as a local job (dev server only), to view or copy out: /api/jobs/<id>/splat.ply
+    const { compressPlyBlob } = await import('/js/ply-compress.js?v=2'), { cameraView } = await import('./orbit.js');
+    const ply = await compressPlyBlob(await s.exportPlyBlob());
+    const api = (p, init) => fetch(`/api/jobs${p}`, init).then(r => r.json());
+    const n = LIMITS.min; // the API takes a job of at least this many frames, all sent, before it takes a splat
+    const job = await api('', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: SAVE, kind: 'video', frames: n }) });
+    if (!job.id) throw new Error(`save: ${job.error}`);
+    for (let i = 0; i < n; i++) await fetch(`/api/jobs/${job.id}/frames/${i}`, { method: 'PUT', headers: { 'content-type': 'image/jpeg' }, body: frames[i].source || frames[i] });
+    const { token, error } = await api(`/${job.id}/submit`, { method: 'POST', body: JSON.stringify({ phone: true }) });
+    if (!token) throw new Error(`save: ${error}`);
+    const put = (p, body) => fetch(`/api/jobs/${job.id}/${p}`, { method: 'PUT', body, headers: { 'x-phone-token': token } });
+    await put('view.json', JSON.stringify(cameraView(metas)));
+    await put('splat.ply', ply);
+    R.saved = { id: job.id, mb: +(ply.size / 1048576).toFixed(1) };
+  }
   window.benchResult = R;
   $('result').textContent = JSON.stringify(R, null, 1);
   say(`Done: ${R.registered}/${R.frames} placed, test PSNR ${R.psnrTest} dB`, 'ok');

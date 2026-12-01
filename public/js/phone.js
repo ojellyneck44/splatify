@@ -21,8 +21,8 @@ export const DEFAULT_VERSION = 'stamp';
 export function phoneMinutes(version) {
   const v = VERSIONS[version] || VERSIONS[DEFAULT_VERSION];
   const solve = +localStorage.getItem('splatlet.solveSec') || 180;
-  const base = +localStorage.getItem('splatlet.ips.720') || 16.7;
-  const ips = +localStorage.getItem(`splatlet.ips.${v.dim}`) || base * (720 / v.dim) ** 2;
+  const base = +localStorage.getItem('splatlet.speed.720') || 16.7;
+  const ips = +localStorage.getItem(`splatlet.speed.${v.dim}`) || base * (720 / v.dim) ** 2;
   return Math.max(1, Math.round((solve + v.iters / ips + 30) / 60));
 }
 const learn = (key, value) => { const old = +localStorage.getItem(key); localStorage.setItem(key, String(old ? old * 0.5 + value * 0.5 : value)); };
@@ -67,7 +67,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   const V = VERSIONS[version] || VERSIONS[DEFAULT_VERSION];
   const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = PHONE ? V.dim : 960;
   const estimate = phoneMinutes(version) * 60;
-  let tSolve = 0, lastIps = 0;
+  let tSolve = 0, lastIps = 0, from = null; // from: first step and time this session trained, for the phone's real speed
   const ctrl = { id, state: { stage: 'cameras', progress: 0, detail: 'Starting' }, live: null, stopped: false };
   let session = null, wake = null, lastSent = 0, sending = null;
   ctrl.debugSession = () => session; // for testing GPU loss from the console
@@ -164,10 +164,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const p = sp[0] + (sp[1] - sp[0]) * (e.total ? e.done / e.total : 0);
           set({ stage: 'cameras', progress: p, eta: Math.round(estimate * (1 - p)), detail: sp[2] + (e.total > 1 ? ` ${e.done} of ${e.total}` : '') });
         });
+        from = null; // a new session (after a lost GPU) starts its own count
         ses.on('metrics', m => {
-          if (m.itersPerSec) lastIps = m.itersPerSec;
+          from ??= { iter: m.iter, t: performance.now() };
+          // Splat.js's own itersPerSec counts every step since step 0 in its first reading after seedFrom, so a resumed forge run once
+          // saved about 74 it/s at 960 px and showed forge as 8 minutes. The phone measures steps over time itself.
+          if (m.iter - from.iter >= 1000) lastIps = (m.iter - from.iter) / ((performance.now() - from.t) / 1000);
           onIter(m.iter);
-          const left = m.itersPerSec ? (ITERS - m.iter) / m.itersPerSec : null;
+          const ips = lastIps || m.itersPerSec, left = ips ? (ITERS - m.iter) / ips : null;
           set({ stage: 'training', progress: 0.25 + 0.65 * Math.min(1, m.iter / ITERS), eta: left == null ? undefined : Math.round(left + 20), detail: `Step ${m.iter.toLocaleString()} of ${ITERS.toLocaleString()} · ${m.splats.toLocaleString()} splats` });
         });
         return ses;
@@ -307,7 +311,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         }
       };
       await put('view.json', JSON.stringify(view), 'application/json');
-      if (PHONE && lastIps && !localStorage.getItem('splatlet.iters')) learn(`splatlet.ips.${DIM}`, lastIps); // this phone's training speed at this size
+      if (PHONE && lastIps && !localStorage.getItem('splatlet.iters')) learn(`splatlet.speed.${DIM}`, lastIps); // this phone's training speed at this size
       await put('splat.ply', ply, 'application/octet-stream');
       set({ stage: 'ready', progress: 1, eta: 0, detail: 'Ready' });
       runs.delete(id);

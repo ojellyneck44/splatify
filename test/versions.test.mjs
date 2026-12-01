@@ -7,7 +7,7 @@ globalThis.localStorage = { store: {}, getItem(k) { return this.store[k] ?? null
 const { VERSIONS, phoneMinutes } = await import('../public/js/phone.js');
 for (const v of Object.keys(VERSIONS)) { assert.ok(SERVER.includes(v), `server knows ${v}`); assert.ok(PRESETS[v], `Mac knows ${v}`); }
 assert.deepEqual([phoneMinutes('stamp'), phoneMinutes('chisel'), phoneMinutes('forge')], [10, 18, 39], 'defaults from the measured iPhone time');
-localStorage.setItem('splatlet.ips.720', 33.4); // this phone trains twice as fast as the default
+localStorage.setItem('splatlet.speed.720', 33.4); // this phone trains twice as fast as the default
 assert.ok(phoneMinutes('chisel') < 12, 'a faster phone gets shorter estimates');
 assert.equal(versionOf('v2fast'), 'chisel', 'old jobs read as the new names');
 assert.equal(validateCreate({ name: 'a', kind: 'video', frames: 40, method: 'v1' }), null, 'an app still open on the old names can still send');
