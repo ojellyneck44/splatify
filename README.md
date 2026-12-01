@@ -7,7 +7,7 @@ Turn a short phone video into a 3D Gaussian splat you can spin around, from the 
 **On the phone first.** A phone (or computer) whose browser has WebGPU makes the splat itself: [Splat.js](https://github.com/arrival-space/splat.js) (MIT, vendored in `public/vendor/splatjs-a84620c/`) picks the sharpest frames, solves where each was taken, and trains the splat in the tab (`public/js/phone.js`). The result is packed into a compressed `.ply` (`public/js/ply-compress.js`, about 4 MB) and uploaded, so share links and the viewer work the same. Keep the page open with the screen on: about 10 minutes on an iPhone. If the tab is closed partway, the job is picked up again the next time splattle is open on that phone (up to 3 tries). Splats waiting in line are picked up the same way.
 
 **You choose the version.** The New splat sheet lists the splat versions with how long each takes on an iPhone:
-**stamp** (about 10 min), **chisel** and **forge** (about 16 min each; forge is on trial, see below). The
+**stamp** (about 10 min), **chisel** and **forge** (about 16 min each; on a phone they're the same, see below). The
 times start from the one measured iPhone run (stamp: about 10 minutes, 3 of them placing cameras) and then use each
 phone's own camera and training speeds (`phoneMinutes` in `public/js/phone.js`). On the phone the versions differ in
 training steps and size (`VERSIONS`); the job keeps its version (`method`), so if the Mac makes it, it trains the Mac
@@ -229,7 +229,7 @@ chisel's 33.5, losing almost 3 dB on 2 of its 7 test frames. With 12,000 steps a
 versions were retuned the same day: with the focal fix (above) all three train 7,000 steps, and differ in training size
 (stamp 720 px, chisel and forge 960). Longer training scored lower on the phone too (pink shoe, Mac frames: stamp 28.4,
 old chisel at 15,000 steps 27.1, 7,000 at 960 px 28.2, graded at 960; starting from 150k splats 27.0). Forge at 1200 px
-is on trial: only a phone opened with the test link trains it, until a real iPhone shows it fits in memory.
+was tried on an iPhone the same day and ran out of memory twice while loading the frames, so on a phone forge is chisel.
 
 Splats made on a phone score well below the Mac's (16 to 18 dB against 32 to 33 on the sneaker). For a few hours on
 2026-12-01 new splats went to the Mac whenever it was awake; that was reverted the same day, because the goal is splats

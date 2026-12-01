@@ -11,15 +11,15 @@ export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/M
 // Since 2026-12-01 they differ in training size only. A phone places 45-55 frames on a walk, and with good cameras more
 // steps or more splats only fit those frames tighter: on the pink shoe stamp scored 28.4 dB, chisel's old 15,000 steps
 // 27.1, 7,000 steps at 960 px 28.2 (graded at 960, so more detail), 10,000 at 960 28.3. (Was chisel 15,000 / 720 and
-// forge 20,000 / 960.) Forge's 1200 px is on trial: only a phone opened with the test link (#dev=) uses it, until a real
-// iPhone has shown it fits in memory; everyone else's forge trains at 960 like chisel.
+// forge 20,000 / 960.) Forge at 1200 px was tried on an iPhone the same day: iOS closed the tab for memory while the
+// frames were loading, twice, before the cameras were placed. So forge is chisel on a phone for now; on the Mac it
+// still trains longer and without a splat cap (mac/pipeline.mjs).
 export const VERSIONS = {
   stamp: { iters: 7000, dim: 720 },
   chisel: { iters: 7000, dim: 960 },
-  forge: { iters: 7000, dim: 960, trialDim: 1200 },
+  forge: { iters: 7000, dim: 960 },
 };
-const trial = () => !!globalThis.localStorage?.getItem('splatlet.dev'); // the test link's mark on this phone
-export const dimOf = v => (trial() && v.trialDim) || v.dim;
+export const dimOf = v => v.dim;
 export const DEFAULT_VERSION = 'stamp';
 
 // Minutes a version takes on this phone: placing the cameras plus training plus packing. Starts from the one iPhone
