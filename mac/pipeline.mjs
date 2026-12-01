@@ -1,11 +1,12 @@
 // The Mac's splat pipeline, shared by the worker (live jobs) and retrain.mjs (comparing settings on kept frames):
 // COLMAP (features → matches → global mapper → undistort) → Brush (training, Metal) → clean-up → splat-transform (.sog).
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync, createWriteStream } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, statSync, createWriteStream, copyFileSync } from 'node:fs';
 import { homedir, availableParallelism } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cameraView } from './view.mjs';
+import { walkSpan } from '../public/js/walk.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const SUPPORT = join(homedir(), 'Library/Application Support/Splatlet');
@@ -56,7 +57,7 @@ function biggestModel(sparse) {
 }
 
 // Frames in dir/images → camera poses in dir/und (undistorted, COLMAP text model) and the viewer's start view.
-export async function solveCameras({ dir, kind, frames, logFile, hooks, onStep = () => {} }) {
+export async function solveCameras({ dir, kind, frames, logFile, hooks, onStep = () => {}, strict = true }) {
   const images = join(dir, 'images'), db = join(dir, 'db.db'), sparse = join(dir, 'sparse'), und = join(dir, 'und');
   const o = { logFile, hooks };
   await colmap(['feature_extractor', '--database_path', db, '--image_path', images, '--ImageReader.single_camera', '1', '--ImageReader.camera_model', 'SIMPLE_RADIAL',
@@ -72,9 +73,42 @@ export async function solveCameras({ dir, kind, frames, logFile, hooks, onStep =
   await colmap(['image_undistorter', '--image_path', images, '--input_path', model, '--output_path', und, '--output_type', 'COLMAP'], o);
   await colmap(['model_converter', '--input_path', join(und, 'sparse'), '--output_path', join(und, 'sparse'), '--output_type', 'TXT'], o);
   const view = cameraView(readFileSync(join(und, 'sparse/images.txt'), 'utf8'));
-  if (view.registered < Math.max(15, frames * 0.5))
+  if (view.registered < (strict ? Math.max(15, frames * 0.5) : 15))
     throw new Friendly(`Only ${view.registered} of ${frames} frames lined up. Move slower and keep the subject in frame the whole time.`);
   return { und, view };
+}
+
+// COLMAP's text model as the cameras walk.js reads: R row-major world→camera, t, and imgIdx (position among `names`,
+// the frames in filming order), sorted by imgIdx.
+export function colmapCams(imagesTxt, names) {
+  const lines = imagesTxt.split('\n').filter(l => !l.startsWith('#')), cams = [];
+  for (let i = 0; i < lines.length; i += 2) {
+    const f = lines[i].trim().split(/\s+/);
+    if (f.length < 10) continue;
+    const [w, x, y, z] = f.slice(1, 5).map(Number);
+    const R = [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)];
+    cams.push({ R, t: f.slice(5, 8).map(Number), imgIdx: names.indexOf(f[9]) });
+  }
+  return cams.filter(c => c.imgIdx >= 0).sort((a, b) => a.imgIdx - b.imgIdx);
+}
+
+// solveCameras, and when the video is a walk around the subject plus close-ups, solved again on the walk's frames alone
+// (public/js/walk.js: a person video went from 14.5 to 20.4 dB). `trimmed` says which frames were kept.
+export async function solveWalk(o) {
+  const first = await solveCameras({ ...o, strict: false });
+  const names = readdirSync(join(o.dir, 'images')).filter(f => /\.jpe?g$/i.test(f)).sort();
+  const points = readFileSync(join(first.und, 'sparse/points3D.txt'), 'utf8').split('\n').filter(l => l && l[0] !== '#').map(l => l.split(' ').slice(1, 4).map(Number));
+  const span = walkSpan(colmapCams(readFileSync(join(first.und, 'sparse/images.txt'), 'utf8'), names), { points });
+  if (!span) {
+    if (first.view.registered < Math.max(15, o.frames * 0.5)) // the check solveCameras skipped
+      throw new Friendly(`Only ${first.view.registered} of ${o.frames} frames lined up. Move slower and keep the subject in frame the whole time.`);
+    return { ...first, trimmed: null };
+  }
+  const keep = names.slice(span[0], span[1] + 1), sub = join(o.dir, 'walk');
+  mkdirSync(join(sub, 'images'), { recursive: true });
+  for (const n of keep) copyFileSync(join(o.dir, 'images', n), join(sub, 'images', n));
+  const second = await solveCameras({ ...o, dir: sub, frames: keep.length });
+  return { ...second, trimmed: { first: span[0], last: span[1], of: names.length } };
 }
 
 // Trains with a preset; evalEvery holds back every nth frame and saves renders of them to out/eval_<steps>/ for scoring.

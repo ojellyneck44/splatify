@@ -181,6 +181,29 @@ JPEGs, the same frames (34 at full size, so it's the second lossy pass, not the 
   Tested: a reload at step ~2,600 carried on from 1,613; a lost GPU at step 4,319 carried on from the checkpoint near 3,100.
 - A run where fewer than half the frames line up stops with advice instead of training a smear (was 30%).
 
+### The walk around, and the Mac by default (2026-11-30)
+
+The same person video scored about 12 dB on the Mac and 14.5 on a phone however long it trained. The video was one
+walk around the subject, then close-ups of hair and face, then more passes; frames from such different distances don't
+make one scene. Its first walk alone, trimmed by hand, scored 18.5. Now `public/js/walk.js` finds the walk after a first
+camera solve: the longest run of consecutive cameras at a steady distance from the subject (0.8 to 1.6 times the
+median). When that's under three quarters of the placed cameras, the walk's frames are solved again on their own and
+trained. Training only on the walk's cameras with the first solve's poses wasn't enough (15.5 dB); solving again was:
+
+| clip (phone settings, 7,000 steps) | whole video | trimmed to the walk |
+|---|---|---|
+| person, 59 s | 14.5 dB | 20.4 dB (54 frames kept, 38 placed) |
+| sneaker, 32 s | 15.7 dB | 18.7 dB (60 frames kept, 56 placed) |
+
+The second solve needs the walk's frames dense, so phones now send 150 frames like everyone else (from 80 kept in a
+30-frame stretch, 10 placed). On the Mac `solveWalk` (`mac/pipeline.mjs`) does the same with COLMAP: on the person
+video it kept frames 1 to 28 of 74, and all 28 were placed. On a phone a first solve that places few frames can pick
+the wrong stretch, so the trimmed solve is kept only if it places a larger share than the whole video did.
+
+Splats made on a phone score well below the Mac's (16 to 18 dB against 32 to 33 on the sneaker), so new splats go to
+the Mac whenever it's awake, even busy or resting on battery (they wait in its line); a phone makes them only when the
+Mac is asleep or off.
+
 ### Tier names
 
 The version names are ours: **stamp**, **chisel** and **forge** (lowercase, case sensitive; called v1, v2fast and v2

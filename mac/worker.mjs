@@ -7,7 +7,7 @@ import { mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { decide } from './policy.mjs';
-import { SUPPORT, THREADS, PRESETS, LIVE, Friendly, solveCameras, train, pack } from './pipeline.mjs';
+import { SUPPORT, THREADS, PRESETS, LIVE, Friendly, solveWalk, train, pack } from './pipeline.mjs';
 
 const WORK = join(homedir(), 'Library/Caches/Splatlet');
 const CONFIG = join(SUPPORT, 'config.json');
@@ -86,9 +86,10 @@ async function processJob(job) {
     }));
 
     await report(id, { stage: 'cameras', progress: 0.05, eta: estimate(job, 'cameras') });
-    const { und, view } = await solveCameras({ dir, kind: job.kind, frames: job.frames, logFile, hooks, onStep: progress => report(id, { stage: 'cameras', progress }) });
+    const { und, view, trimmed } = await solveWalk({ dir, kind: job.kind, frames: job.frames, logFile, hooks, onStep: progress => report(id, { stage: 'cameras', progress }) });
+    if (trimmed) log(`job ${id}: kept the walk around, frames ${trimmed.first}-${trimmed.last} of ${trimmed.of}`);
 
-    await report(id, { stage: 'training', progress: 0.25, eta: estimate(job, 'training'), detail: `${view.registered} of ${job.frames} frames placed` });
+    await report(id, { stage: 'training', progress: 0.25, eta: estimate(job, 'training'), detail: trimmed ? `${view.registered} frames placed, from the walk around (frames ${trimmed.first + 1} to ${trimmed.last + 1} of ${trimmed.of})` : `${view.registered} of ${job.frames} frames placed` });
     const out = join(dir, 'out');
     const tTrain = Date.now();
     let expect = secPerStep(preset) * STEPS * 1000;

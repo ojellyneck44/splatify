@@ -3,7 +3,7 @@
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=2';
 import { cameraSupported, openCamera } from './capture.js?v=2';
-import { canTrainHere, makeSplat, PHONE, PHONE_MAX_FRAMES, VERSIONS, DEFAULT_VERSION, phoneMinutes } from './phone.js?v=2';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes } from './phone.js?v=2';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -85,12 +85,16 @@ function macWords(m, q) {
   if (m.reason === 'cooling') return ['busy', 'Mac cooling', 'The Mac is cooling down. Splats start again in a few minutes.'];
   return ['on', 'Mac ready', 'The Mac is awake and free, so a new splat starts as soon as it arrives. Most take about 15 minutes.'];
 }
+// Where a new splat is made. The Mac's are far better (32 to 33 dB on the sneaker test clip, against 16 to 18 made on a
+// phone), so it gets them whenever it's awake, even busy or resting on battery (they wait in its line); this device
+// makes them only when the Mac is asleep or off.
+const toMac = () => !here || !!mac?.online;
 async function refreshMac() {
   try { const s = await api('status'); mac = s.mac; queueLen = s.queue; } catch { mac = null; }
   paintMac();
 }
 function paintMac() {
-  if (here) {
+  if (here && (running || !toMac())) {
     document.body.dataset.mac = running ? 'busy' : 'on';
     $('mac-pill-text').textContent = running ? `Making one on this ${DEVICE}` : `Made on this ${DEVICE}`;
     $('mac-note-title').textContent = `Made right here on your ${DEVICE}`;
@@ -206,10 +210,13 @@ async function refreshRows() {
 // ── New splat: pick → frames → send ──
 const sheet = $('new-sheet');
 let sending = null;
-// Times shown are for this phone (an iPhone's, until this phone has made splats of its own).
+// Times shown are the Mac's when it will make the splat, otherwise this phone's (an iPhone's, until this phone has made
+// splats of its own). Mac: training (2.9, 6.9 and 8.3 min in the README's table) plus placing the cameras, twice when
+// the walk around is trimmed out; not counting splats ahead in its line.
+const MAC_MINUTES = { stamp: 5, chisel: 9, forge: 11 };
 function paintVersions() {
-  for (const el of document.querySelectorAll('[data-eta]')) el.textContent = `About ${phoneMinutes(el.dataset.eta)} min`;
-  $('versions-note').hidden = here;
+  for (const el of document.querySelectorAll('[data-eta]')) el.textContent = `About ${toMac() ? MAC_MINUTES[el.dataset.eta] : phoneMinutes(el.dataset.eta)} min`;
+  $('versions-note').hidden = !toMac();
   document.querySelector(`input[name=version][value=${chosenVersion()}]`).checked = true;
 }
 document.querySelectorAll('input[name=version]').forEach(r => r.addEventListener('change', () => localStorage.setItem(VERSION_KEY, r.value)));
@@ -244,6 +251,7 @@ async function start(files) {
     wake = await navigator.wakeLock?.request('screen').catch(() => null);
     let frames, count, kind, opened, how = 'photos';
     const version = chosenVersion();
+    await refreshMac(); const useMac = toMac();
     if (video) {
       label.textContent = 'Opening the video…';
       opened = await openVideo(video); // checks the length before the slower scan
@@ -254,7 +262,7 @@ async function start(files) {
           if (ctrl.signal.aborted) return;
           label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
           setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
-        }, here && PHONE && !running ? PHONE_MAX_FRAMES : LIMITS.max, seconds)); // a phone making it itself trains on 80: let the picker choose them, spread over the whole video
+        }, LIMITS.max, seconds)); // 150 even when a phone makes it: it trains on 80, but a walk-around kept on its own (js/walk.js) needs the density
       } catch (e) {
         if (e.message.startsWith('Only ')) throw e;
         // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
@@ -269,13 +277,13 @@ async function start(files) {
       if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: here ? 'phone' : undefined, method: version }), signal: ctrl.signal });
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: here ? (useMac ? 'mac' : 'phone') : undefined, method: version }), signal: ctrl.signal });
 
     // Read and send at the same time: up to 4 frames in flight while the next ones are cut.
     let read = 0, sent = 0, t0 = performance.now();
     const inflight = new Set();
     // Made here (unless this device is busy making another one): keep the frames, so they needn't come back down.
-    const local = here && !running, kept = local ? [] : null;
+    const local = here && !useMac && !running, kept = local ? [] : null;
     const show = () => {
       const base = kind === 'video' ? 0.15 : 0; // the first 15% of the bar is finding the sharp frames
       const p = base + (1 - base) * (read * 0.35 + sent * 0.65) / count;

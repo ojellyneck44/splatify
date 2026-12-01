@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, copyFi
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, basename, dirname } from 'node:path';
-import { SUPPORT, PRESETS, solveCameras, train, pack } from './pipeline.mjs';
+import { SUPPORT, PRESETS, solveWalk, train, pack } from './pipeline.mjs';
 
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : null; };
 const jobId = args[0] && !args[0].startsWith('--') ? args[0] : null, local = opt('images');
@@ -45,10 +45,12 @@ if (!frames && jobId) {
 }
 
 // 2. Cameras (cached)
-let und = join(dir, 'und'), view;
+let und = existsSync(join(dir, 'walk/und/sparse/images.txt')) ? join(dir, 'walk/und') : join(dir, 'und'), view; // walk/: solved again on the walk around
 if (!existsSync(join(und, 'sparse/images.txt'))) {
   log('solving cameras');
-  ({ und, view } = await solveCameras({ dir, kind, frames, logFile }));
+  let trimmed;
+  ({ und, view, trimmed } = await solveWalk({ dir, kind, frames, logFile }));
+  if (trimmed) log(`kept the walk around: frames ${trimmed.first}-${trimmed.last} of ${trimmed.of}`);
 } else log('cameras cached');
 
 // 3. Train and score each preset

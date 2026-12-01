@@ -3,6 +3,7 @@
 // share link and the list work exactly as they do for splats made on the Mac.
 // Settings are the lab's (public/lab/lab.js), measured on an iPhone and on the benchmark videos (test/BENCHMARK.md).
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
+import { walkSpan } from './walk.js?v=2';
 export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // Splat versions, matching the Mac's presets (mac/pipeline.mjs) by name. On an iPhone they differ in training steps and
 // training size; the splat ceiling and degree-1 colour stay, since iOS closes the tab for memory before the GPU runs out.
@@ -102,28 +103,32 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
     document.documentElement.classList.add('making'); // turns off the page's blur effects, which share the GPU (app.css)
     keepAwake();
     try {
-      // Which frames: all of them on a computer, an even 80 on a phone.
-      const pick = evenly(count, PHONE ? PHONE_MAX_FRAMES : count);
-      let files;
-      if (frames) files = pick.map(i => frames[i]);
-      else {
-        files = new Array(pick.length); let got = 0, next = 0;
-        set({ detail: `Getting the frames back 0 of ${pick.length}` }, true);
-        await Promise.all(Array.from({ length: 4 }, async () => {
-          while (next < pick.length) {
-            const k = next++, r = await fetch(`/api/jobs/${id}/frames/${pick[k]}`);
-            if (!r.ok) throw new Friendly('The frames for this splat are gone. Delete it and send the video again.');
-            files[k] = await r.blob();
-            set({ progress: 0.03 * ++got / pick.length, detail: `Getting the frames back ${got} of ${pick.length}` });
-          }
-        }));
+      // Frames by their number in the job, from the ones just sent or fetched back from the server.
+      async function getFiles(indices) {
+        let blobs;
+        if (frames) blobs = indices.map(i => frames[i]);
+        else {
+          blobs = new Array(indices.length); let got = 0, next = 0;
+          set({ detail: `Getting the frames back 0 of ${indices.length}` }, true);
+          await Promise.all(Array.from({ length: 4 }, async () => {
+            while (next < indices.length) {
+              const k = next++, r = await fetch(`/api/jobs/${id}/frames/${indices[k]}`);
+              if (!r.ok) throw new Friendly('The frames for this splat are gone. Delete it and send the video again.');
+              blobs[k] = await r.blob();
+              set({ progress: 0.03 * ++got / indices.length, detail: `Getting the frames back ${got} of ${indices.length}` });
+            }
+          }));
+        }
+        return blobs.map((b, i) => new File([b], `${String(i).padStart(4, '0')}.jpg`, { type: 'image/jpeg', lastModified: i }));
       }
-      files = files.map((b, i) => new File([b], `${String(i).padStart(4, '0')}.jpg`, { type: 'image/jpeg', lastModified: i }));
 
       const { createSession, solveTierOpts, undistortFrames } = await import(SPLATJS);
-      const tag = `${ITERS}/${DIM}/${files.length}`;
+      const tag = `${ITERS}/${DIM}/${count}`;
       let kept = await runs.get(id);
-      if (kept?.tag !== tag) kept = null;
+      if (kept?.tag !== tag || !kept.pick) kept = null;
+      // Which frames: all of them on a computer, an even 80 on a phone (or the ones a run carried on from used).
+      let pick = kept?.pick || evenly(count, PHONE ? PHONE_MAX_FRAMES : count);
+      let files = await getFiles(pick);
       // Leaving the app (a text, a call) takes the GPU from the tab on iOS. Nothing is lost that can't be rebuilt: the
       // frames and the solved cameras live on the CPU. So training pauses while the app is in the background, and
       // when the GPU has gone it's rebuilt from the solved cameras and the last checkpoint (reload() and plant() below;
@@ -181,25 +186,48 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (recon) { set({ stage: 'cameras', progress: 0.2, detail: 'Carrying on where it stopped' }, true); await reload(); }
 
       // Camera solve. If the GPU goes while it runs, solve again once the app is back (3 tries).
-      tSolve = performance.now();
-      for (let attempt = 1; !recon; attempt++) {
-        session = newSession();
-        try { check(); await session.load(files); check(); recon = await session.solve(); }
-        catch (e) { if (e.name === 'AbortError' || !session.deviceLost) throw e; }
-        check();
-        if (recon) break;
-        if (attempt >= 3) throw new Friendly('Your phone kept taking the graphics chip back while placing the cameras. Keep splattle open until it finishes, and close other apps first.');
-        try { session.dispose(); } catch {}
-        away(); await visible();
+      async function solve() {
+        for (let attempt = 1; ; attempt++) {
+          session = newSession();
+          let r = null;
+          try { check(); await session.load(files); check(); r = await session.solve(); }
+          catch (e) { if (e.name === 'AbortError' || !session.deviceLost) throw e; }
+          check();
+          if (r) return r;
+          if (attempt >= 3) throw new Friendly('Your phone kept taking the graphics chip back while placing the cameras. Keep splattle open until it finishes, and close other apps first.');
+          try { session.dispose(); } catch {}
+          away(); await visible();
+        }
       }
-      if (PHONE && !kept) learn('splatlet.solveSec', (performance.now() - tSolve) / 1000); // this phone's speed, for the next estimate
+      tSolve = performance.now();
+      if (!recon) {
+        recon = await solve();
+        // A walk around the subject plus close-ups: solved again on the walk's frames alone (js/walk.js).
+        const span = walkSpan(recon.cams, { points: recon.points.map(p => p.X) });
+        if (span) {
+          const from = pick[span[0]], to = pick[span[1]], first = { pick, files, recon };
+          keepLog(`walk around: frames ${from}-${to} of ${count}; placing the cameras again on those alone`);
+          pick = evenly(to - from + 1, PHONE ? PHONE_MAX_FRAMES : to - from + 1).map(i => from + i);
+          files = await getFiles(pick);
+          try { session.dispose(); } catch {}
+          set({ stage: 'cameras', progress: 0.05, detail: `Using the walk around you, frames ${from + 1} to ${to + 1}` }, true);
+          recon = await solve();
+          // A walk found from a sparse first solve can be the wrong stretch: keep whichever placed the larger share.
+          if (recon.cams.length / files.length < first.recon.cams.length / first.files.length) {
+            keepLog(`the walk placed ${recon.cams.length} of ${files.length}, the whole video ${first.recon.cams.length} of ${first.files.length}: using the whole video`);
+            try { session.dispose(); } catch {}
+            ({ pick, files, recon } = first);
+            await reload();
+          }
+        }
+      }
       const placed = recon?.cams?.length ?? 0;
       // Below half, the splat is a smear from the views that did line up (30 of 74 on a person, 2026-11-30).
       if (placed < Math.max(12, files.length * 0.5))
         throw new Friendly(`Only ${placed} of ${files.length} frames lined up, too few for a clean splat. The subject has to stay completely still while you walk all the way around it, slowly, at the same distance. If it moved or turned, or you went in close and back out, the frames don't line up. For a person: they stand still and you do the walking.`);
       set({ detail: `${placed} of ${files.length} frames placed` }, true);
       const solved = kept?.recon || { ...recon }; // seed() swaps recon.points for a filtered copy; this keeps the solve's
-      if (!kept) await runs.put(id, { tag, recon: solved });
+      if (!kept) await runs.put(id, { tag, pick, recon: solved });
 
       // Splats from the last checkpoint if there is one, otherwise seeded fresh from the solve. Only the step is held
       // here; the splats themselves (tens of MB) stay in IndexedDB until a rebuild needs them.
@@ -219,7 +247,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         try {
           const iter = ses.trainer.iter, state = await ses.exportRawState();
           if (ses !== session || ses.deviceLost || iter <= ckptIter) return;
-          await runs.put(id, { tag, recon: solved, iter, state });
+          await runs.put(id, { tag, pick, recon: solved, iter, state });
           ckptIter = iter;
         } catch {} finally { saving = false; } // a readback the lost GPU never finishes: the last checkpoint stands
       };

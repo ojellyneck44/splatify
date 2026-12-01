@@ -8,6 +8,7 @@
 //   ?frames=80                frame cap (the phone limit)
 import { createSession, solveTierOpts, extractSharpFrames } from '/vendor/splatjs-a84620c/index.js';
 import { deblurPicks } from '/js/deblur.js';
+import { walkAround, walkSpan } from '/js/walk.js';
 import { openVideo, videoFrames } from '/js/frames.js';
 import { mountOrbit } from './orbit.js';
 
@@ -27,10 +28,13 @@ const PEAK = q.has('peak') ? +q.get('peak') : undefined;   // SIFT peak threshol
 const THIN = q.get('thin') === '1';
 const DEBLUR = q.get('deblur') === '1';     // second-pass motion-blur filter (js/deblur.js) on the sharp picker's picks
 const DIM = q.has('dim') ? +q.get('dim') : null;          // training size (long side, px); default 720 lean, 960 not
+let walkKeep = [];
+const TRIM = q.get('trim') === '1'; // pick up to 150, solve 80 of them, keep the walk's span (js/walk.js walkSpan), solve again on up to 80 of it
+const WALK = q.has('walk') ? +q.get('walk') : 0;     // train only on the walk around: cameras at least this share of the median distance (js/walk.js), e.g. 0.6
 const TRAINER = q.has('trainer') ? JSON.parse(q.get('trainer')) : {}; // any Splat.js trainer options, e.g. {"needleReg":0.1}       // the app before 2026-11-30: sharp picker up to 150, then evenly down to the cap
 const $ = id => document.getElementById(id);
 const t0 = performance.now(), secs = () => +((performance.now() - t0) / 1000).toFixed(1);
-const R = { deblur: DEBLUR, dim: DIM, trainer: TRAINER, set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, thin: THIN, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
+const R = { walk: WALK, deblur: DEBLUR, dim: DIM, trainer: TRAINER, set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, thin: THIN, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
 window.benchResult = null;
 
 const log = m => { $('log').textContent += `[${secs()}s] ${m}\n`; };
@@ -86,6 +90,20 @@ async function run() {
   log(`picked ${frames.length} frames`);
 
   // The lab's phone settings, plus every 8th frame held out of training to score the splat on views it never saw.
+  const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
+  if (TRIM) {
+    const all = frames, idx = evenly(all.length, 80);
+    const probe = createSession({ sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true }, lowMem: true, frames: { trainMaxDim: 720 } });
+    probe.on('stage', e => say(`first solve: ${e.stage} ${e.total ? `${e.done} / ${e.total}` : ''}`));
+    await probe.load(idx.map(i => all[i]));
+    const r0 = await probe.solve(); probe.dispose();
+    const span = walkSpan(r0.cams);
+    R.trim = { first: `${r0.cams.length} / ${idx.length}`, span: span && [all[idx[span[0]]].t, all[idx[span[1]]].t].map(t => +(+t).toFixed(1)) };
+    if (span) { const sub = all.slice(idx[span[0]], idx[span[1]] + 1); frames = evenly(sub.length, 80).map(i => sub[i]); }
+    else frames = idx.map(i => all[i]);
+    R.frames = frames.length; mark('trimmed');
+    log(`trim: first solve placed ${R.trim.first}; ${span ? `kept ${R.trim.span[0]}-${R.trim.span[1]} s, ${frames.length} frames` : 'kept the whole video'}`);
+  }
   const s = createSession({
     maxIters: ITERS, evalSplit: EVAL_EVERY, holdout: -1,
     sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(PEAK != null ? { siftPeak: PEAK } : {}), ...(DIST ? {} : { refineDistortion: false }) },
@@ -110,6 +128,12 @@ async function run() {
     window.benchResult = R; $('result').textContent = JSON.stringify(R, null, 1);
     say(`Solved: ${R.registered}/${R.frames} placed`, 'ok'); s.dispose(); return;
   }
+  if (WALK) {
+    const w = walkAround(recon.cams, { near: WALK }); walkKeep = w.keep; R.walkRun = w.run;
+    s.opts.lossCams = (c, i) => w.keep[i];
+    R.walk = { near: WALK, dropped: w.dropped, of: recon.cams.length, dist: w.dist.map(d => +(d / w.median).toFixed(2)) };
+    log(`walk: ${w.dropped} of ${recon.cams.length} cameras out of the loss (closer than ${WALK} or further than 1.8 x the median)`);
+  }
   await s.seed();
   const metas = s.trainer.camMeta, canvas = document.createElement('canvas');
   canvas.width = metas[0].w; canvas.height = metas[0].h;
@@ -124,6 +148,8 @@ async function run() {
     psnrTrain: +(last.psnrTrain ?? NaN).toFixed(2),
     psnrTest: test ? +test.psnr.toFixed(2) : null, testFrames: test ? test.frames.length : 0,
     worstTest: test ? +Math.min(...test.frames.map(f => f.psnr)).toFixed(2) : null,
+    // the walk's own test frames only (close-ups out), to compare with a video trimmed to its walk
+    psnrTestWalk: test && R.walk ? (fs => fs.length ? +(fs.reduce((x, f) => x + f.psnr, 0) / fs.length).toFixed(2) : null)(test.frames.filter(f => walkKeep[f.cam])) : null,
     secPick: +(R.times.picked - R.times.start).toFixed(1), secSolve: +(R.times.solved - R.times.picked).toFixed(1),
     secTrain: +(R.times.trained - R.times.solved).toFixed(1),
   });
