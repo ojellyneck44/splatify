@@ -88,11 +88,11 @@
         <span class="m-title">stamp</span><span class="m-eta" data-eta="stamp">About 10 min</span>
         <span class="m-note">The best value on an iPhone, and the safest on older ones.</span></label>
       <label class="method-opt"><input type="radio" name="version" value="chisel">
-        <span class="m-title">chisel</span><span class="m-eta" data-eta="chisel">About 18 min</span>
-        <span class="m-note">Twice the training. On an iPhone the extra detail measured so far is small.</span></label>
+        <span class="m-title">chisel</span><span class="m-eta" data-eta="chisel">About 16 min</span>
+        <span class="m-note">Trained at a larger size: finer detail, a little longer.</span></label>
       <label class="method-opt"><input type="radio" name="version" value="forge">
-        <span class="m-title">forge</span><span class="m-eta" data-eta="forge">About 39 min</span>
-        <span class="m-note">Longest, at a larger size. Can run out of memory on older iPhones.</span></label>
+        <span class="m-title">forge</span><span class="m-eta" data-eta="forge">About 16 min</span>
+        <span class="m-note">The most detail. On an iPhone it's the same as chisel for now, while a larger size is tested.</span></label>
       <p class="fine" id="versions-note" hidden>This browser can't make splats itself, so the Mac makes it with the same version. You can close splattle once it's sent.</p>
     </fieldset>
     <label class="field">
@@ -154,7 +154,7 @@
   <p class="cam-advice glass" id="cam-advice" aria-live="polite">Starting the camera…</p>
   <div class="cam-bottom">
     <svg class="cam-ring" id="cam-ring" viewBox="0 0 120 120" aria-hidden="true" hidden>
-      <circle cx="60" cy="60" r="52" class="track"/><circle cx="60" cy="60" r="52" class="fill" id="cam-ring-fill"/>
+      <g id="cam-ring-segs"></g><circle r="6" class="dot" id="cam-ring-dot" cx="60" cy="8"/>
       <text x="60" y="66" text-anchor="middle" id="cam-ring-text">0°</text>
     </svg>
     <button class="cam-shutter" id="cam-shutter" aria-label="Start recording" disabled><i></i></button>

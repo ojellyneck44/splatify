@@ -71,12 +71,22 @@ export const turnRate = rot => Math.hypot(rot.alpha || 0, rot.beta || 0, rot.gam
 //   sharpness / best lately        normal 0.39 typical, 0.16 at its softest; motion 0.28     -> blurry below 0.2
 //   centre / edge sharpness        normal 16 typical, 6 at its lowest (subject sharp, floor soft) -> too close below 0.35
 // The gyroscope limit is a guess until measured on a phone: a slow orbit turns it 10-20°/s.
+// Coverage: the walk is split into 15° stretches; one counts as filmed when it held good, steady footage for 0.3 s.
+export const SECTORS = 24, SECTOR_GOOD = 3;
+const POOR = new Set(['dark', 'fast', 'close', 'blurry']); // footage problems; 'still' or 'go back' advice isn't one
+const sectorOf = yaw => ((Math.floor(yaw / (360 / SECTORS)) % SECTORS) + SECTORS) % SECTORS; // yaw 0-15 -> 0, -15-0 -> 23
+// Sectors as a clock face seen from above, 12 where recording started: '4 o'clock' or '4 to 6 o'clock'.
+export function clockAt(from, to) {
+  const h = k => ((Math.round((k + 0.5) * 12 / SECTORS) + 11) % 12) + 1, a = h(from), b = h(to);
+  return a === b ? `${a} o'clock` : `${a} to ${b} o'clock`;
+}
+
 export const LIMITS = { turnFast: 45, slideFast: 0.5, dark: 55, blurry: 0.2, closeRatio: 0.35, still: 25, stillAfter: 10, fullCircle: 330 };
 
 // Turns a stream of samples into advice. Each sample: { t (s), lum, sharp, sharpCenter, sharpEdge, slide (picture
 // widths a second), turn (°/s, or null without a gyroscope), yaw (°/s about the vertical, or null) }.
 export class Judge {
-  constructor() { this.samples = []; this.yaw = 0; this.peakSharp = 0; this.tally = { fast: 0, dark: 0, close: 0, blurry: 0, good: 0 }; this.start = null; }
+  constructor() { this.samples = []; this.yaw = 0; this.peakSharp = 0; this.tally = { fast: 0, dark: 0, close: 0, blurry: 0, good: 0 }; this.start = null; this.sectors = Array.from({ length: SECTORS }, () => ({ good: 0, bad: 0 })); }
 
   push(s) {
     const prev = this.samples[this.samples.length - 1];
@@ -85,7 +95,34 @@ export class Judge {
     if (this.start == null) this.start = s.t;
     if (prev && s.yaw != null) this.yaw += s.yaw * Math.min(0.5, s.t - prev.t);
     this.peakSharp = Math.max(this.peakSharp * 0.995, s.sharp); // the best this scene has looked lately
-    return this.advice(s.t);
+    const a = this.advice(s.t);
+    if (s.yaw != null) this.sectors[sectorOf(this.yaw)][POOR.has(a.key) ? 'bad' : 'good']++; // what this stretch of the walk got
+    return a;
+  }
+
+  // Each 15° of the way round: 'none' (not filmed), 'good' (enough steady, sharp moments) or 'weak' (filmed, but mostly
+  // too fast, blurry, too close or dark). Index 0 is where recording started; the index grows in the direction walked.
+  get coverage() {
+    const dir = this.yaw < 0 ? -1 : 1;
+    return Array.from({ length: SECTORS }, (_, k) => {
+      const c = this.sectors[dir > 0 ? k : SECTORS - 1 - k];
+      return c.good >= SECTOR_GOOD ? 'good' : c.good + c.bad ? 'weak' : 'none';
+    });
+  }
+
+  // Stretches to film again, as clock positions seen from above with 12 where recording started. Unfilmed stretches
+  // only count once the walk has gone most of the way round (before that they're just the part still to come).
+  get gaps() {
+    const cov = this.coverage, holes = this.around >= 270, bad = k => cov[k] === 'weak' || (holes && cov[k] === 'none');
+    if (cov.every((c, k) => !bad(k))) return [];
+    const start = cov.findIndex((c, k) => !bad(k)), out = []; // walk the circle from a good sector, so a gap across 12 o'clock stays one gap
+    let run = null;
+    for (let i = 1; i <= SECTORS; i++) {
+      const k = (start + i) % SECTORS;
+      if (bad(k)) { run ??= { from: k, to: k, none: 0, weak: 0 }; run.to = k; run[cov[k]]++; }
+      else if (run) { out.push(run); run = null; }
+    }
+    return out.map(r => ({ ...r, kind: r.weak >= r.none ? 'weak' : 'none', clock: clockAt(r.from, r.to) }));
   }
 
   // Averages over the last second or so, so one jolt doesn't flash a warning.
@@ -105,6 +142,7 @@ export class Judge {
     else if (r.edge > 20 && r.center < L.closeRatio * r.edge) a = { level: 'warn', key: 'close', text: 'Too close to focus. Step back a little.' };
     else if (this.peakSharp > 20 && r.sharp < L.blurry * this.peakSharp) a = { level: 'warn', key: 'blurry', text: 'Blurry. Slow down and hold steady.' };
     else if (r.turn != null && secs > L.stillAfter && this.around < L.still) a = { level: 'warn', key: 'still', text: 'Walk around it. The phone has barely turned.' };
+    else if (r.turn != null && this.around >= L.fullCircle && this.gaps.length) a = { level: 'warn', key: 'gaps', text: 'Full circle. Walk back over the amber part of the ring.' };
     else if (r.turn != null && this.around >= L.fullCircle) a = { level: 'good', key: 'done', text: 'Full circle. Stop, or go round once more a little lower.' };
     else a = { level: 'good', key: 'good', text: 'Good. Keep walking slowly around it.' };
     this.tally[a.key in this.tally ? a.key : 'good']++;
@@ -121,6 +159,7 @@ export class Judge {
     if (part('dark') > 0.2) notes.push(`Too dark for ${Math.round(part('dark') * 100)}% of it.`);
     if (part('close') > 0.2) notes.push(`Too close to focus for ${Math.round(part('close') * 100)}% of it.`);
     if (part('blurry') > 0.2) notes.push(`Blurry for ${Math.round(part('blurry') * 100)}% of it.`);
+    for (const g of this.gaps) notes.push(g.kind === 'weak' ? `Shaky or blurry around ${g.clock}. Film again and slow down there.` : `Not filmed around ${g.clock}.`);
     return notes;
   }
 }

@@ -31,6 +31,7 @@ const ASPECT = q.get('aspect') !== '0';     // let the solver stretch pixels (re
 const IMAGES = q.get('images');             // a folder in _bench/ with list.txt and JPEGs, used as the frames instead of a video
 const KNOWN = q.get('known') === '1';       // with images=: use the folder's cameras.json (COLMAP's cameras and points) instead of solving
 const FOCAL = q.has('focal') ? +q.get('focal') : 0; // starting focal, times the frame's long side (an iPhone's 1x camera in video: about 0.89)
+const INIT = +q.get('init') || 60000;      // splats to start from (the app's phone setting is 60,000)
 const focalPrior = ses => FOCAL ? { focalPrior: FOCAL * Math.max(ses.frames[0].fw, ses.frames[0].fh) } : {};
 const DEBLUR = q.get('deblur') === '1';     // second-pass motion-blur filter (js/deblur.js) on the sharp picker's picks
 const DIM = q.has('dim') ? +q.get('dim') : null;          // training size (long side, px); default 720 lean, 960 not
@@ -118,7 +119,7 @@ async function run() {
   const s = createSession({
     maxIters: ITERS, evalSplit: EVAL_EVERY, holdout: -1,
     sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(PEAK != null ? { siftPeak: PEAK } : {}), ...(DIST ? {} : { refineDistortion: false }), ...(ASPECT ? {} : { refineAspect: false }) },
-    ...(LEAN ? { initTarget: 60000, lowMem: true, frames: { trainMaxDim: DIM || 720 } } : { frames: { trainMaxDim: DIM || 960 } }),
+    ...(LEAN ? { initTarget: INIT, lowMem: true, frames: { trainMaxDim: DIM || 720 } } : { frames: { trainMaxDim: DIM || 960 } }),
     trainer: { ...(LEAN ? { maxSplats: 250000, shDeg: 1 } : {}), ...(EXP ? { expComp: true } : {}), ...(CAMOPT ? { camOpt: true } : {}), ...TRAINER },
   });
   s.on('log', m => log(`· ${m}`));

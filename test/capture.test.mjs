@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sharpness, shift1d, yawRate, Judge } from '../public/js/capture-analysis.js';
+import { sharpness, shift1d, yawRate, Judge, clockAt } from '../public/js/capture-analysis.js';
 
 // A checkerboard is sharp; a flat grey isn't.
 const w = 16, h = 16, flat = new Float32Array(w * h).fill(128), check = flat.map((_, i) => ((i % w) + Math.floor(i / w)) % 2 ? 255 : 0);
@@ -22,4 +22,19 @@ j = new Judge();
 for (let t = 0; t < 25; t += 0.1) j.push(sample(t));
 assert.ok(j.around > 330 && j.advice(25).key === 'done', 'a full circle at 15°/s takes about 24 s');
 assert.deepEqual(j.summary(25), [], 'a good take gets no notes');
+assert.ok(j.coverage.every(c => c === 'good') && j.gaps.length === 0, 'a steady full circle fills the whole ring');
+// Coverage: walking either way round, a blurry stretch from 90° to 135° shows as amber and is named as a clock position.
+for (const dir of [1, -1]) {
+  j = new Judge();
+  for (let t = 0; t < 26; t += 0.1) { const deg = j.around; j.push(sample(t, { yaw: dir * 15, sharp: deg >= 90 && deg < 135 ? 5 : 100 })); }
+  assert.deepEqual(j.gaps.map(g => [g.kind, g.clock]), [['weak', "4 o'clock"]], `blurry stretch found walking ${dir > 0 ? 'one way' : 'the other'}`);
+  assert.equal(j.advice(26).key, 'gaps', 'after a full circle with an amber stretch: go back over it');
+  assert.ok(j.summary(26).some(n => n.includes("4 o'clock")), 'the review names where to film again');
+}
+// Half way round: the rest isn't a gap yet, it's still to come.
+j = new Judge();
+for (let t = 0; t < 12; t += 0.1) j.push(sample(t));
+assert.deepEqual(j.gaps, [], 'the unwalked half is not a gap');
+assert.equal(j.coverage.filter(c => c === 'none').length, 12, 'half the ring still grey');
+assert.equal(clockAt(0, 0), "12 o'clock"); assert.equal(clockAt(0, 1), "12 to 1 o'clock"); assert.equal(clockAt(11, 12), "6 o'clock");
 console.log('capture ok');

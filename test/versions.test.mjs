@@ -6,7 +6,10 @@ import { PRESETS } from '../mac/pipeline.mjs';
 globalThis.localStorage = { store: {}, getItem(k) { return this.store[k] ?? null; }, setItem(k, v) { this.store[k] = String(v); } };
 const { VERSIONS, phoneMinutes, focalFor } = await import('../public/js/phone.js');
 for (const v of Object.keys(VERSIONS)) { assert.ok(SERVER.includes(v), `server knows ${v}`); assert.ok(PRESETS[v], `Mac knows ${v}`); }
-assert.deepEqual([phoneMinutes('stamp'), phoneMinutes('chisel'), phoneMinutes('forge')], [10, 18, 39], 'defaults from the measured iPhone time');
+assert.deepEqual([phoneMinutes('stamp'), phoneMinutes('chisel'), phoneMinutes('forge')], [10, 16, 16], 'defaults from the measured iPhone time');
+localStorage.setItem('splatlet.dev', 'token'); // the test link: forge trains at its trial size
+assert.ok(phoneMinutes('forge') > phoneMinutes('chisel'), 'forge on trial at 1200 px takes longer');
+localStorage.store = {};
 localStorage.setItem('splatlet.speed.720', 33.4); // this phone trains twice as fast as the default
 assert.ok(phoneMinutes('chisel') < 12, 'a faster phone gets shorter estimates');
 { // a video's solve starts at the iPhone's 1x focal; photos keep their EXIF focal

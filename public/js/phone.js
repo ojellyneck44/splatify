@@ -8,11 +8,18 @@ export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/M
 // Splat versions, matching the Mac's presets (mac/pipeline.mjs) by name. On an iPhone they differ in training steps and
 // training size; the splat ceiling and degree-1 colour stay, since iOS closes the tab for memory before the GPU runs out.
 // localStorage 'splatlet.iters' shortens any of them, for testing.
+// Since 2026-12-01 they differ in training size only. A phone places 45-55 frames on a walk, and with good cameras more
+// steps or more splats only fit those frames tighter: on the pink shoe stamp scored 28.4 dB, chisel's old 15,000 steps
+// 27.1, 7,000 steps at 960 px 28.2 (graded at 960, so more detail), 10,000 at 960 28.3. (Was chisel 15,000 / 720 and
+// forge 20,000 / 960.) Forge's 1200 px is on trial: only a phone opened with the test link (#dev=) uses it, until a real
+// iPhone has shown it fits in memory; everyone else's forge trains at 960 like chisel.
 export const VERSIONS = {
   stamp: { iters: 7000, dim: 720 },
-  chisel: { iters: 15000, dim: 720 },
-  forge: { iters: 20000, dim: 960 },
+  chisel: { iters: 7000, dim: 960 },
+  forge: { iters: 7000, dim: 960, trialDim: 1200 },
 };
+const trial = () => !!globalThis.localStorage?.getItem('splatlet.dev'); // the test link's mark on this phone
+export const dimOf = v => (trial() && v.trialDim) || v.dim;
 export const DEFAULT_VERSION = 'stamp';
 
 // Minutes a version takes on this phone: placing the cameras plus training plus packing. Starts from the one iPhone
@@ -22,7 +29,7 @@ export function phoneMinutes(version) {
   const v = VERSIONS[version] || VERSIONS[DEFAULT_VERSION];
   const solve = +localStorage.getItem('splatlet.solveSec') || 180;
   const base = +localStorage.getItem('splatlet.speed.720') || 16.7;
-  const ips = +localStorage.getItem(`splatlet.speed.${v.dim}`) || base * (720 / v.dim) ** 2;
+  const dim = dimOf(v), ips = +localStorage.getItem(`splatlet.speed.${dim}`) || base * (720 / dim) ** 2;
   return Math.max(1, Math.round((solve + v.iters / ips + 30) / 60));
 }
 const learn = (key, value) => { const old = +localStorage.getItem(key); localStorage.setItem(key, String(old ? old * 0.5 + value * 0.5 : value)); };
@@ -73,7 +80,7 @@ const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k
 // onState gets { stage, progress, eta, detail, live } as it goes; `live` is the element showing the splat as it trains.
 export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', onState = () => {} }) {
   const V = VERSIONS[version] || VERSIONS[DEFAULT_VERSION];
-  const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = PHONE ? V.dim : 960;
+  const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = PHONE ? dimOf(V) : 960;
   const estimate = phoneMinutes(version) * 60;
   let tSolve = 0, lastIps = 0, from = null; // from: first step and time this session trained, for the phone's real speed
   const ctrl = { id, state: { stage: 'cameras', progress: 0, detail: 'Starting' }, live: null, stopped: false };

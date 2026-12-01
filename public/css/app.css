@@ -23,7 +23,7 @@
   --control: 44px; --hair: 1.5px; --dur-pulse: 1.4s;
   /* Sizes used by components */
   --s0: 2px; --s1h: 6px; --s3h: 14px; --r-mark: 7px; --icon: 22px; --icon-sm: 18px; --step-h: 40px;
-  --shutter: 76px; --shutter-dot: 58px; --shutter-stop: 28px; --thumb: 52px; --thumb-lg: 64px; --control-lg: 54px; --bar-h: 56px; --row-h: 72px; --film-min: 80px;
+  --shutter: 76px; --coverage-ring: 84px; --shutter-dot: 58px; --shutter-stop: 28px; --thumb: 52px; --thumb-lg: 64px; --control-lg: 54px; --bar-h: 56px; --row-h: 72px; --film-min: 80px;
   --aura-blur: 60px; --toast-top: 76px; --dock-clear: 120px; --dock-w: 420px; --sheet-w: 520px; --page-w: 640px;
 
   --glass-fill: linear-gradient(180deg, rgba(48, 43, 38, .62), rgba(26, 23, 20, .58));
@@ -248,10 +248,11 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .cam-advice[data-level="warn"] { background: var(--lamp-soft); box-shadow: inset 0 0 0 1px var(--lamp); }
 .cam-advice[data-level="bad"] { background: var(--signal-soft); box-shadow: inset 0 0 0 1px var(--signal); }
 .cam-bottom { position: absolute; left: 0; right: 0; bottom: calc(var(--safe-b) + var(--s5)); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; justify-items: center; }
-.cam-ring { width: var(--s7); height: var(--s7); grid-column: 1; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .6)); } /* ds-allow-hardcode: a small shadow so the ring reads on any camera picture */
-.cam-ring circle { fill: none; stroke-width: 10; }
-.cam-ring .track { stroke: rgba(243, 236, 226, .25); }
-.cam-ring .fill { stroke: var(--accent); stroke-linecap: round; transform: rotate(-90deg); transform-origin: 60px 60px; /* ds-allow-hardcode: SVG viewBox units, the ring's centre */ stroke-dasharray: 327; stroke-dashoffset: 327; transition: stroke-dashoffset .3s; }
+.cam-ring { width: var(--coverage-ring); height: var(--coverage-ring); grid-column: 1; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .6)); } /* ds-allow-hardcode: a small shadow so the ring reads on any camera picture */
+.cam-ring path { fill: none; stroke-width: 10; stroke: rgba(243, 236, 226, .25); transition: stroke .3s; } /* ds-allow-hardcode: SVG viewBox units; the unfilmed colour, readable on any picture */
+.cam-ring path.good { stroke: var(--accent); }
+.cam-ring path.weak { stroke: var(--lamp); }
+.cam-ring .dot { fill: var(--paper); stroke: var(--ink-0); stroke-width: 2; } /* ds-allow-hardcode: SVG viewBox units */
 .cam-ring text { fill: var(--paper); font: 700 26px var(--font-text); } /* ds-allow-hardcode: SVG viewBox units, scales with the ring */
 .cam-shutter { grid-column: 2; width: var(--shutter); height: var(--shutter); border-radius: 50%; border: var(--s1) solid var(--paper); background: transparent; display: grid; place-items: center; padding: 0; }
 .cam-shutter i { width: var(--shutter-dot); height: var(--shutter-dot); border-radius: 50%; background: var(--signal); transition: all var(--dur) var(--ease-out); }

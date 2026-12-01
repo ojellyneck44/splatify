@@ -4,7 +4,7 @@
 // It asks for 60 fps, whatever the Camera app is set to: each frame's exposure is then at most 1/60 s instead of 1/30 s,
 // so indoors (where the phone otherwise uses the whole 1/30 s) a moving camera smears each frame half as far, and the
 // frame picker has twice as many frames to choose the sharpest from.
-import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge } from './capture-analysis.js?v=2';
+import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge, SECTORS } from './capture-analysis.js?v=2';
 
 const $ = id => document.getElementById(id);
 const MAX_SECONDS = 180, TICK_MS = 100, AW = 96; // analysis image width
@@ -23,7 +23,21 @@ const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(
 // onUse(file) gets the recorded video. Locally, ?fakecam=normal films a benchmark video instead of the camera.
 export async function openCamera({ onUse }) {
   const dlg = $('camera'), video = $('cam-video'), advice = $('cam-advice'), shutter = $('cam-shutter'), time = $('cam-time');
-  const ring = $('cam-ring'), ringFill = $('cam-ring-fill'), ringText = $('cam-ring-text'), review = $('cam-review');
+  // ring is an <svg>, which has no .hidden property (setting it did nothing, so the ring never showed): toggle the attribute
+  const ring = $('cam-ring'), ringText = $('cam-ring-text'), ringDot = $('cam-ring-dot'), review = $('cam-review');
+  // The ring: one arc per stretch of the walk (SECTORS), clockwise from the top in the direction walked, so it reads
+  // as a map seen from above. Grey: not filmed yet. Green: filmed well. Amber: filmed, but shaky or blurry: go back.
+  const segs = $('cam-ring-segs'), R = 52, at = deg => [60 + R * Math.sin(deg * Math.PI / 180), 60 - R * Math.cos(deg * Math.PI / 180)];
+  if (!segs.childElementCount) for (let k = 0; k < SECTORS; k++) {
+    const a0 = k * 360 / SECTORS + 1.5, a1 = (k + 1) * 360 / SECTORS - 1.5, [x0, y0] = at(a0), [x1, y1] = at(a1);
+    segs.append(Object.assign(document.createElementNS('http://www.w3.org/2000/svg', 'path'), {}));
+    segs.lastChild.setAttribute('d', `M${x0.toFixed(2)} ${y0.toFixed(2)}A${R} ${R} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`);
+  }
+  const paintRing = j => {
+    j.coverage.forEach((c, k) => segs.children[k].setAttribute('class', c === 'none' ? '' : c));
+    const [x, y] = at(j.around % 360); ringDot.setAttribute('cx', x.toFixed(2)); ringDot.setAttribute('cy', y.toFixed(2));
+    ringText.textContent = `${Math.round(j.around)}°`;
+  };
 
   // Motion first: Safari only shows its permission prompt during the tap.
   let gyro = null, lastMotion = 0;
@@ -31,16 +45,20 @@ export async function openCamera({ onUse }) {
   try { if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) await DeviceMotionEvent.requestPermission(); } catch {}
   addEventListener('devicemotion', onMotion);
 
-  dlg.showModal(); review.hidden = true; time.hidden = true; ring.hidden = true;
+  dlg.showModal(); review.hidden = true; time.hidden = true; ring.toggleAttribute('hidden', true);
   shutter.disabled = true; shutter.classList.remove('on'); shutter.setAttribute('aria-label', 'Start recording');
   advice.dataset.level = ''; advice.textContent = 'Starting the camera…';
 
-  let stream, fakeVideo = null;
+  let stream, fakeVideo = null, fakeGyro = null;
   const fake = LOCAL && new URLSearchParams(location.search).get('fakecam');
   try {
     if (fake) {
       fakeVideo = Object.assign(document.createElement('video'), { muted: true, loop: true, playsInline: true, src: `/lab/_bench/${fake}.mov` });
+      fakeVideo.style.cssText = 'position:fixed;left:0;bottom:0;width:160px;opacity:.01;pointer-events:none'; document.body.append(fakeVideo); // Chrome pauses a video-only clip it thinks nobody sees
       await fakeVideo.play(); stream = fakeVideo.captureStream();
+      // no gyroscope on a computer: a steady walk round at 12°/s (?fakeyaw=…), so the ring can be checked
+      const yaw = +new URLSearchParams(location.search).get('fakeyaw') || 12;
+      fakeGyro = setInterval(() => onMotion({ rotationRate: { alpha: 0, beta: 0, gamma: yaw }, accelerationIncludingGravity: { x: 0, y: 9.8, z: 0 } }), 50);
     } else {
       stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } } });
     }
@@ -83,7 +101,7 @@ export async function openCamera({ onUse }) {
     if (recorder) {
       const secs = t - recStart;
       time.textContent = clock(secs);
-      if (fresh) { ring.hidden = false; const p = Math.min(1, judge.around / 360); ringFill.style.strokeDashoffset = String(327 * (1 - p)); ringText.textContent = `${Math.round(judge.around)}°`; }
+      if (fresh) { ring.toggleAttribute('hidden', false); paintRing(judge); }
       if (secs >= MAX_SECONDS) stop();
     }
   }, TICK_MS);
@@ -122,7 +140,7 @@ export async function openCamera({ onUse }) {
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     };
-    $('cam-again').onclick = () => { review.hidden = true; shutter.disabled = false; ring.hidden = true; time.hidden = true; judge = new Judge(); lastKey = ''; };
+    $('cam-again').onclick = () => { review.hidden = true; shutter.disabled = false; ring.toggleAttribute('hidden', true); time.hidden = true; judge = new Judge(); lastKey = ''; };
   }
   shutter.onclick = () => (recorder ? stop() : startRec());
 
@@ -131,7 +149,7 @@ export async function openCamera({ onUse }) {
     if (recorder) { recorder.ondataavailable = null; try { recorder.stop(); } catch {} recorder = null; }
     wake?.release?.(); wake = null;
     removeEventListener('devicemotion', onMotion);
-    stream.getTracks().forEach(tr => tr.stop()); video.srcObject = null; fakeVideo?.pause();
+    stream.getTracks().forEach(tr => tr.stop()); video.srcObject = null; fakeVideo?.pause(); fakeVideo?.remove(); clearInterval(fakeGyro);
     dlg.close();
   }
   $('cam-close').onclick = () => { if (!recorder || confirm('Stop filming and throw this video away?')) close(); };
