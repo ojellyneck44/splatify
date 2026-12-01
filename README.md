@@ -200,6 +200,9 @@ The second solve needs the walk's frames dense, so phones now send 150 frames li
 video it kept frames 1 to 28 of 74, and all 28 were placed. On a phone a first solve that places few frames can pick
 the wrong stretch, so the trimmed solve is kept only if it places a larger share than the whole video did.
 
+On the Mac, trained on 150 frames of the person video trimmed to its first walk (frames 1 to 57, the first 22 s):
+stamp 28.9 dB in 4.1 min, chisel 29.2 in 9.0, forge 29.3 in 12.3 (training only; about 12 dB untrimmed).
+
 Splats made on a phone score well below the Mac's (16 to 18 dB against 32 to 33 on the sneaker), so new splats go to
 the Mac whenever it's awake, even busy or resting on battery (they wait in its line); a phone makes them only when the
 Mac is asleep or off.
