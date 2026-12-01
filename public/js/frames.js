@@ -98,6 +98,9 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
     how: `${how}, ${r.frames.length} of ${r.sampled} frames, ${r.videoW}x${r.videoH}${blur}`,
     frames: (async function* () {
       for (const f of r.frames) {
+        // The picker's own JPEG goes as it is: saving it again at 1600 px placed 23 of 74 frames of a person video against
+        // 53 for the originals (2026-11-30). Only frames bigger than 1080p (4K video) are made smaller to send.
+        if (Math.max(r.videoW, r.videoH) <= 1920) { yield f.source; f.source = null; continue; }
         const bmp = await createImageBitmap(f.source);
         try { yield await toJpeg(bmp, bmp.width, bmp.height); } finally { bmp.close(); f.source = null; }
       }

@@ -8,7 +8,7 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync, readdirSync, copyFileSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join, basename } from 'node:path';
+import { join, basename, dirname } from 'node:path';
 import { SUPPORT, PRESETS, solveCameras, train, pack } from './pipeline.mjs';
 
 const args = process.argv.slice(2), opt = k => { const i = args.indexOf(`--${k}`); return i >= 0 ? args[i + 1] : null; };
@@ -20,7 +20,9 @@ const cfg = JSON.parse(readFileSync(join(SUPPORT, 'config.json'), 'utf8'));
 const api = (path, init = {}) => fetch(`${cfg.api.replace(/\/$/, '')}/api/worker/${path}`, { ...init, headers: { authorization: `Bearer ${cfg.token}`, ...init.headers } })
   .then(async r => { if (!r.ok) throw new Error(`${path}: ${r.status} ${await r.text()}`); return r; });
 
-const dir = join(homedir(), 'Library/Caches/Splatlet/retrain', jobId || basename(local)), images = join(dir, 'images'), logFile = join(dir, 'log.txt');
+// A local folder's cache is named after the folder and its parent: two folders both called 'images' once shared one, and
+// the second run silently reused the first one's frames and cameras.
+const dir = join(homedir(), 'Library/Caches/Splatlet/retrain', jobId || `${basename(dirname(local))}-${basename(local)}`), images = join(dir, 'images'), logFile = join(dir, 'log.txt');
 mkdirSync(images, { recursive: true });
 const log = (...a) => console.log(new Date().toTimeString().slice(0, 8), ...a);
 // Same battery rules as the worker: on battery it won't start below 50% and stops below 20% (--force skips the start check).

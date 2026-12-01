@@ -166,6 +166,21 @@ time, and a moving camera smears each frame half as far at 60 fps (some extra no
 a real 60 fps capture. The in-app camera asks for 60 fps; a website can't change the Camera app's own setting, so the
 New splat sheet tells people where it is.
 
+### Closing the app mid-run, and frames sent as they are (2026-11-30)
+
+A forge splat of a person (59 s video, 74 frames) came out as a smear after the app was closed once near the end. Two
+causes. Coming back after iOS took the GPU crashed: on a phone Splat.js frees the frames' pixels once training starts,
+and `recover()` rebuilt from those freed frames. Then a full new run started on the next visit, with a fresh camera solve
+that placed only 30 of 74 frames. That low count wasn't bad luck. The app saved each picked frame again at 1600 px before
+sending it, and that second JPEG pass placed 23 of 74 frames of this video every time, against 53 for the picker's own
+JPEGs, the same frames (34 at full size, so it's the second lossy pass, not the size; colour was unchanged). Now:
+
+- Frames up to 1080p are sent exactly as the picker saved them (`frames.js`).
+- The solved cameras and a checkpoint of the training every 1,500 steps (and on leaving the app) are kept on the phone
+  in IndexedDB (`phone.js`, `runs`). A lost GPU or a closed tab carries on from the last checkpoint without re-solving.
+  Tested: a reload at step ~2,600 carried on from 1,613; a lost GPU at step 4,319 carried on from the checkpoint near 3,100.
+- A run where fewer than half the frames line up stops with advice instead of training a smear (was 30%).
+
 ### Tier names
 
 The version names are ours: **stamp**, **chisel** and **forge** (lowercase, case sensitive; called v1, v2fast and v2

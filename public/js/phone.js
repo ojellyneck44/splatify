@@ -38,6 +38,26 @@ export function canTrainHere() {
 
 export class Friendly extends Error {}
 
+// A run in progress, kept on the phone (IndexedDB) so closing splattle costs minutes, not the run: the solved cameras
+// (no second solve) and the trained splats every CHECKPOINT_STEPS. Before 2026-11-30 a closed app meant a whole new run. Keyed by job id; `tag` throws away a run made with other settings.
+// shortcut: a run for a splat deleted before it finished stays until the browser clears it; prune by job list if it matters.
+const CHECKPOINT_STEPS = 1500;
+const idb = (mode, f) => new Promise((res, rej) => {
+  const o = indexedDB.open('splattle', 1);
+  o.onupgradeneeded = () => o.result.createObjectStore('runs');
+  o.onerror = () => rej(o.error);
+  o.onsuccess = () => {
+    const d = o.result, t = d.transaction('runs', mode), q = f(t.objectStore('runs'));
+    t.oncomplete = () => { d.close(); res(q.result); };
+    t.onerror = t.onabort = () => { d.close(); rej(t.error); };
+  };
+});
+export const runs = {
+  get: id => idb('readonly', s => s.get(id)).catch(() => null),
+  put: (id, v) => idb('readwrite', s => s.put(v, id)).catch(e => console.warn('could not keep the run', e)),
+  delete: id => idb('readwrite', s => s.delete(id)).catch(() => {}),
+};
+
 const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
 
 // Trains one job. `frames` are the JPEG blobs just sent (null for a job picked up later: they're fetched back).
@@ -50,7 +70,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   const ctrl = { id, state: { stage: 'cameras', progress: 0, detail: 'Starting' }, live: null, stopped: false };
   let session = null, wake = null, lastSent = 0, sending = null;
   ctrl.debugSession = () => session; // for testing GPU loss from the console
-  let onEnd = () => {}, onLost = () => {};
+  let onEnd = () => {}, onLost = () => {}, onIter = () => {};
   // Splat.js's own log (which frames failed to line up, and why), kept to upload with a failure.
   const logLines = [`device: ${navigator.userAgent}`, `job: ${count} frames${frames ? ' (just sent)' : ' (fetched back)'}`];
   const keepLog = m => { logLines.push(String(m).slice(0, 400)); if (logLines.length > 600) logLines.splice(2, logLines.length - 600); };
@@ -100,10 +120,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       }
       files = files.map((b, i) => new File([b], `${String(i).padStart(4, '0')}.jpg`, { type: 'image/jpeg', lastModified: i }));
 
-      const { createSession, solveTierOpts } = await import(SPLATJS);
+      const { createSession, solveTierOpts, undistortFrames } = await import(SPLATJS);
+      const tag = `${ITERS}/${DIM}/${files.length}`;
+      let kept = await runs.get(id);
+      if (kept?.tag !== tag) kept = null;
       // Leaving the app (a text, a call) takes the GPU from the tab on iOS. Nothing is lost that can't be rebuilt: the
       // frames and the solved cameras live on the CPU. So training pauses while the app is in the background, and
-      // when the GPU has gone it's rebuilt from the solved cameras and training starts again (Splat.js recover()).
+      // when the GPU has gone it's rebuilt from the solved cameras and the last checkpoint (reload() and plant() below;
+      // Splat.js's recover() can't be used on a phone, it rebuilds from frames whose pixels lowMem has already freed).
       // Only a GPU lost again and again, with the page open, ends the run.
       const visible = () => new Promise(res => {
         if (document.visibilityState === 'visible') return res();
@@ -137,14 +161,26 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         });
         ses.on('metrics', m => {
           if (m.itersPerSec) lastIps = m.itersPerSec;
+          onIter(m.iter);
           const left = m.itersPerSec ? (ITERS - m.iter) / m.itersPerSec : null;
           set({ stage: 'training', progress: 0.25 + 0.65 * Math.min(1, m.iter / ITERS), eta: left == null ? undefined : Math.round(left + 20), detail: `Step ${m.iter.toLocaleString()} of ${ITERS.toLocaleString()} · ${m.splats.toLocaleString()} splats` });
         });
         return ses;
       }
 
+      // A fresh session on cameras already solved, for a run carried on after a closed tab or a lost GPU. The frames are
+      // decoded again: on a phone (lowMem) Splat.js drops their pixels once training starts, so the old ones are gone.
+      let recon = kept?.recon || null;
+      async function reload() {
+        session = newSession();
+        await session.load(files); check();
+        session.useReconstruction(recon);
+        undistortFrames(session.frames, session.recon);
+        if (PHONE) for (const f of session.frames) f.gray = null; // solve-only, as lowMem frees after a solve
+      }
+      if (recon) { set({ stage: 'cameras', progress: 0.2, detail: 'Carrying on where it stopped' }, true); await reload(); }
+
       // Camera solve. If the GPU goes while it runs, solve again once the app is back (3 tries).
-      let recon = null;
       tSolve = performance.now();
       for (let attempt = 1; !recon; attempt++) {
         session = newSession();
@@ -156,12 +192,38 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         try { session.dispose(); } catch {}
         away(); await visible();
       }
-      if (PHONE) learn('splatlet.solveSec', (performance.now() - tSolve) / 1000); // this phone's speed, for the next estimate
+      if (PHONE && !kept) learn('splatlet.solveSec', (performance.now() - tSolve) / 1000); // this phone's speed, for the next estimate
       const placed = recon?.cams?.length ?? 0;
-      if (placed < Math.max(12, files.length * 0.3))
-        throw new Friendly(`Only ${placed} of ${files.length} frames lined up. The subject has to stay completely still while you walk all the way around it. If it moved or turned, or the camera stayed in one place, nothing lines up. For a person: they stand still and you do the walking.`);
+      // Below half, the splat is a smear from the views that did line up (30 of 74 on a person, 2026-11-30).
+      if (placed < Math.max(12, files.length * 0.5))
+        throw new Friendly(`Only ${placed} of ${files.length} frames lined up, too few for a clean splat. The subject has to stay completely still while you walk all the way around it, slowly, at the same distance. If it moved or turned, or you went in close and back out, the frames don't line up. For a person: they stand still and you do the walking.`);
       set({ detail: `${placed} of ${files.length} frames placed` }, true);
-      await session.seed(); check();
+      const solved = kept?.recon || { ...recon }; // seed() swaps recon.points for a filtered copy; this keeps the solve's
+      if (!kept) await runs.put(id, { tag, recon: solved });
+
+      // Splats from the last checkpoint if there is one, otherwise seeded fresh from the solve. Only the step is held
+      // here; the splats themselves (tens of MB) stay in IndexedDB until a rebuild needs them.
+      let ckptIter = kept?.state ? kept.iter : 0;
+      const plant = async () => {
+        const k = ckptIter ? await runs.get(id) : null;
+        if (k?.state) { await session.seedFrom(k.state, { iter: k.iter }); keepLog(`carried on from step ${k.iter}`); }
+        else await session.seed();
+      };
+      await plant(); check();
+      // Every CHECKPOINT_STEPS, and on leaving the app: the trainer's exact state, for plant() after a closed tab or lost GPU.
+      let saving = false;
+      const checkpoint = async () => {
+        const ses = session;
+        if (saving || !ses.trainer || ses.deviceLost) return;
+        saving = true;
+        try {
+          const iter = ses.trainer.iter, state = await ses.exportRawState();
+          if (ses !== session || ses.deviceLost || iter <= ckptIter) return;
+          await runs.put(id, { tag, recon: solved, iter, state });
+          ckptIter = iter;
+        } catch {} finally { saving = false; } // a readback the lost GPU never finishes: the last checkpoint stands
+      };
+      onIter = it => { if (it - ckptIter >= CHECKPOINT_STEPS) checkpoint(); };
 
       // Show it training: a canvas the splat page can hold, with the same orbit as the lab.
       const { mountOrbit, cameraView } = await import('/lab/orbit.js?v=2');
@@ -172,7 +234,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         live.replaceChildren(canvas); session.view.attach(canvas);
       };
       attach();
-      const orbit = mountOrbit(live, session.view, metas, { w: metas[0].w, h: metas[0].h });
+      const orbit = mountOrbit(live, { setCamera: c => session.view.setCamera(c) }, metas, { w: metas[0].w, h: metas[0].h }); // follows a rebuilt session
       ctrl.live = live;
 
       // Train, pausing in the background and rebuilding after a lost GPU.
@@ -186,13 +248,15 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           if (++rebuilds > 3) return end(() => reject(new Friendly('Your phone kept taking the graphics chip back, usually from running low on memory. Close other apps and try again.')));
           busy = true;
           try {
-            set({ stage: 'training', progress: 0.25, detail: 'Starting training again' }, true);
-            await session.recover(); metas = session.trainer.camMeta;
+            set({ stage: 'training', detail: ckptIter ? `Carrying on from step ${ckptIter.toLocaleString()}` : 'Starting training again' }, true);
+            try { session.dispose(); } catch {}
+            await reload(); check(); await plant(); check();
+            metas = session.trainer.camMeta;
             attach(); orbit.place();
             session.start();
           } catch (e) { end(() => reject(e)); } finally { busy = false; }
         }
-        function onVisible() { if (document.visibilityState === 'hidden') { if (session.training) { session.pause(); away(); } } else carryOn(); }
+        function onVisible() { if (document.visibilityState === 'hidden') { if (session.training) { session.pause(); checkpoint(); away(); } } else carryOn(); }
         onLost = () => { if (document.visibilityState === 'hidden') away(); carryOn(); };
         document.addEventListener('visibilitychange', onVisible);
         set({ stage: 'training', progress: 0.25, detail: 'Training' }, true);
@@ -210,7 +274,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const r = await api(path, { method: 'PUT', body, headers: { 'content-type': type } }).catch(() => null);
           if (r?.ok) return;
           if (r && r.status < 500) throw new Error((await r.json().catch(() => ({}))).error || 'The splat was refused.');
-          if (a >= 3) throw new Friendly('The connection dropped while uploading the splat. Check your signal and open splattle again to retry.');
+          if (a >= 3) throw new Error('The connection dropped while uploading the splat.'); // not Friendly: the run is kept, and the next visit carries on from its last checkpoint
           await new Promise(res => setTimeout(res, 1500 * (a + 1)));
         }
       };
@@ -218,8 +282,11 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (PHONE && lastIps && !localStorage.getItem('splatlet.iters')) learn(`splatlet.ips.${DIM}`, lastIps); // this phone's training speed at this size
       await put('splat.ply', ply, 'application/octet-stream');
       set({ stage: 'ready', progress: 1, eta: 0, detail: 'Ready' });
+      runs.delete(id);
     } catch (e) {
       // A clear reason (bad video, lost GPU) fails the job; anything else leaves it to be picked up again next time.
+      // A run that can't go on (a bad video, a deleted splat) is thrown away; anything else is kept to carry on next time.
+      if (e instanceof Friendly || ctrl.stopped) runs.delete(id);
       if (e instanceof Friendly && !ctrl.stopped) {
         ctrl.state.error = e.message;
         await api('progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'failed', error: e.message, log: logLines.join('\n') }) }).catch(() => {});
