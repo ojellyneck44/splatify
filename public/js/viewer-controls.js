@@ -1,0 +1,174 @@
+// Camera controls for a splat viewer (PlayCanvas). Shared by the app (viewer.js) and the scans page.
+//   Desktop: drag to orbit · right-drag or Shift-drag to pan · scroll to zoom · W A S D / arrows to move · Q E down and
+//            up · double-click to reset.
+//   Touch:   one finger orbits · two fingers pinch to zoom and drag to pan · double-tap resets.
+//   Bar:     auto-orbit on/off and its speed, "Clear view" (hides splats close to the camera, so floaters in front of
+//            the subject stop covering it), and reset.
+// The camera orbits a target point; panning and moving shift the target, so you can go anywhere in the scene and
+// still turn around whatever is in front of you. Up comes from the capture (view.up), so it starts the right way up.
+const STYLE = `
+.sv-bar { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px;
+  padding: 6px 10px; border-radius: 999px; background: rgba(11, 10, 9, .72); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(243, 236, 226, .12); color: #f3ece2; font: 500 12px/1 system-ui, sans-serif; touch-action: none; max-width: calc(100% - 20px); }
+.sv-bar button { all: unset; box-sizing: border-box; width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; cursor: pointer; color: inherit; flex: none; }
+.sv-bar button:hover { background: rgba(243, 236, 226, .1); }
+.sv-bar button:focus-visible { outline: 2px solid #c6f24e; outline-offset: 1px; }
+.sv-bar button[aria-pressed="true"] { background: #c6f24e; color: #1e2a00; }
+.sv-bar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.sv-bar label { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: rgba(243, 236, 226, .75); }
+.sv-bar input[type=range] { width: 76px; accent-color: #c6f24e; margin: 0; height: 28px; }
+.sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 10px; border-radius: 999px; background: rgba(11, 10, 9, .6);
+  color: rgba(243, 236, 226, .8); font: 400 11px/1.3 system-ui, sans-serif; pointer-events: none; transition: opacity .6s; white-space: nowrap; max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 420px) { .sv-bar input[type=range] { width: 54px; } .sv-bar .sv-word { display: none; } }
+`; // ds-allow-hardcode: this module also runs on the scans page, which doesn't share the app's design tokens
+const ICONS = {
+  play: '<svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
+  reset: '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>',
+  speed: '<svg viewBox="0 0 24 24"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/></svg>',
+  eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+};
+// PlayCanvas draws a splat whose centre is nearer than the camera's near plane anyway (its shader clamps the depth
+// instead of dropping it), so a larger nearClip alone hides nothing. One added line in its splat-centre shader piece,
+// in both its WebGL (GLSL) and WebGPU (WGSL) versions, drops those splats; that is what "Clear view" moves.
+// camera_params is [1/far, far, near, ortho]. Patched before any splat shader is built.
+function patchNearCut(pc, device) {
+  for (const [lang, anchor, line] of [
+    [pc.SHADERLANGUAGE_GLSL, 'vec4 centerView = modelView * vec4(modelCenter, 1.0);', 'if (camera_params.w != 1.0 && -centerView.z < camera_params.z) { return false; }'],
+    [pc.SHADERLANGUAGE_WGSL, 'let centerView: vec4f = modelView * vec4f(modelCenter, 1.0);', 'if (uniform.camera_params.w != 1.0 && -centerView.z < uniform.camera_params.z) { return false; }'],
+  ]) {
+    const chunks = pc.ShaderChunks?.get(device, lang), src = chunks?.get('gsplatCenterVS');
+    if (!src || src.includes('svNearCut') || !src.includes(anchor)) continue; // another PlayCanvas version: Clear view just does nothing
+    chunks.set('gsplatCenterVS', src.replace(anchor, `${anchor}\n#ifndef GSPLAT_CENTER_NOPROJ\n\t${line} // svNearCut\n#endif`));
+  }
+}
+const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, String(v)); } catch { return null; } };
+
+// pc: the PlayCanvas module. app, cam: its Application and camera entity. stage: the element holding the canvas.
+// view: { target, eye, up } (view.json). Returns { reset, destroy, state }.
+export function mountControls(pc, app, cam, stage, view, { bar = true, help = true } = {}) {
+  patchNearCut(pc, app.graphicsDevice);
+  if (bar && !document.getElementById('sv-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'sv-style', textContent: STYLE }));
+  const V = a => new pc.Vec3(a[0], a[1], a[2]);
+  const U = V(view.up).normalize(), T0 = V(view.target), toEye = V(view.eye).sub(T0), dist0 = Math.max(0.3, toEye.length());
+  // Orbit basis: a and b span the ground plane under "up".
+  const a = toEye.clone().sub(U.clone().mulScalar(toEye.dot(U))).normalize(), b = new pc.Vec3().cross(U, a).normalize();
+  const el0 = Math.asin(Math.max(-1, Math.min(1, toEye.dot(U) / dist0)));
+  const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: store('splatlet.orbit') !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? 0.35) };
+  const home = () => Object.assign(st, { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0 });
+  const minEl = Math.min(-0.2, el0 - 0.5); // a little below the filming height; much lower and splats fall apart
+
+  const place = () => {
+    const ce = Math.cos(st.el), p = st.T.clone()
+      .add(a.clone().mulScalar(Math.cos(st.az) * ce * st.dist))
+      .add(b.clone().mulScalar(Math.sin(st.az) * ce * st.dist))
+      .add(U.clone().mulScalar(Math.sin(st.el) * st.dist));
+    cam.setPosition(p); cam.lookAt(st.T, U);
+    // Clear view: nothing nearer the camera than this share of the way to the target is drawn.
+    cam.camera.nearClip = Math.max(dist0 / 300, st.dist * st.clear);
+    cam.camera.farClip = dist0 * 80;
+  };
+  // Shift the target in the camera's own right / up / forward directions (in units of the current distance).
+  const shift = (dx, dy, dz) => {
+    const right = cam.right.clone(), upv = cam.up.clone(), fwd = cam.forward.clone();
+    st.T.add(right.mulScalar(dx * st.dist)).add(upv.mulScalar(dy * st.dist)).add(fwd.mulScalar(dz * st.dist));
+  };
+  const keys = new Set();
+  const onUpdate = dt => {
+    if (st.auto) st.az += dt * st.speed;
+    else { st.az += st.vaz; st.el += st.vel; st.vaz *= 0.9; st.vel *= 0.9; }
+    if (keys.size) {
+      const k = c => keys.has(c), s = dt * 0.6 * (k('ShiftLeft') || k('ShiftRight') ? 2.5 : 1);
+      shift(((k('KeyD') || k('ArrowRight')) - (k('KeyA') || k('ArrowLeft'))) * s, ((k('KeyE')) - (k('KeyQ'))) * s, ((k('KeyW') || k('ArrowUp')) - (k('KeyS') || k('ArrowDown'))) * s);
+    }
+    st.el = Math.max(minEl, Math.min(1.45, st.el));
+    place();
+  };
+  app.on('update', onUpdate); place();
+
+  // ── Pointer: orbit, pan, pinch ──
+  const pts = new Map(); let pinch = 0, mid = null, lastTap = 0, panning = false;
+  const stopAuto = () => { if (st.auto) setAuto(false); st.vaz = st.vel = 0; };
+  const onDown = e => {
+    if (e.target.closest('button, input, .sv-bar')) return;
+    stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, e); stopAuto();
+    panning = e.button === 2 || e.button === 1 || e.shiftKey;
+    if (pts.size === 2) { const [p, q] = [...pts.values()]; pinch = Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY); mid = [(p.clientX + q.clientX) / 2, (p.clientY + q.clientY) / 2]; }
+    const now = performance.now();
+    if (pts.size === 1 && e.pointerType !== 'mouse' && now - lastTap < 300) home();
+    lastTap = now;
+  };
+  const onMove = e => {
+    const prev = pts.get(e.pointerId); if (!prev) return;
+    pts.set(e.pointerId, e);
+    const h = stage.clientHeight || 1;
+    if (pts.size === 1 && !panning) {
+      st.vaz = -(e.clientX - prev.clientX) * 0.006; st.vel = (e.clientY - prev.clientY) * 0.006;
+      st.az += st.vaz; st.el += st.vel; st.vaz *= 0.5; st.vel *= 0.5;
+    } else if (pts.size === 1) {
+      shift(-(e.clientX - prev.clientX) / h * 1.1, (e.clientY - prev.clientY) / h * 1.1, 0);
+    } else if (pts.size === 2) {
+      const [p, q] = [...pts.values()], d = Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY), m = [(p.clientX + q.clientX) / 2, (p.clientY + q.clientY) / 2];
+      if (pinch) st.dist = Math.max(dist0 * 0.04, Math.min(dist0 * 6, st.dist * pinch / d));
+      if (mid) shift(-(m[0] - mid[0]) / h * 1.1, (m[1] - mid[1]) / h * 1.1, 0);
+      pinch = d; mid = m;
+    }
+  };
+  const onEnd = e => { pts.delete(e.pointerId); pinch = 0; mid = null; if (!pts.size) panning = false; };
+  const onWheel = e => { e.preventDefault(); stopAuto(); st.dist = Math.max(dist0 * 0.04, Math.min(dist0 * 6, st.dist * Math.exp(e.deltaY * 0.0012))); };
+  const onDbl = e => { if (!e.target.closest('.sv-bar')) home(); };
+  const noMenu = e => e.preventDefault();
+  stage.addEventListener('pointerdown', onDown); stage.addEventListener('pointermove', onMove);
+  stage.addEventListener('pointerup', onEnd); stage.addEventListener('pointercancel', onEnd);
+  stage.addEventListener('wheel', onWheel, { passive: false }); stage.addEventListener('dblclick', onDbl); stage.addEventListener('contextmenu', noMenu);
+  // Keys only while the pointer is over the viewer or it has focus, so typing elsewhere on the page is left alone.
+  if (!stage.hasAttribute('tabindex')) stage.tabIndex = 0;
+  let over = false;
+  const enter = () => { over = true; }, leave = () => { over = false; keys.clear(); };
+  const MOVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
+  const onKey = e => {
+    if (!(over || stage.contains(document.activeElement)) || e.target.matches?.('input[type=text], textarea')) return;
+    if (!MOVE.includes(e.code)) return;
+    if (e.type === 'keydown') { keys.add(e.code); if (!e.code.startsWith('Shift')) { stopAuto(); e.preventDefault(); } } else keys.delete(e.code);
+  };
+  stage.addEventListener('pointerenter', enter); stage.addEventListener('pointerleave', leave);
+  addEventListener('keydown', onKey); addEventListener('keyup', onKey); addEventListener('blur', leave);
+
+  // ── The bar ──
+  let ui = null, setAuto = on => { st.auto = on; store('splatlet.orbit', on ? 1 : 0); };
+  if (bar) {
+    ui = document.createElement('div'); ui.className = 'sv-bar';
+    ui.innerHTML = `<button type="button" class="sv-play" aria-label="Auto-orbit" aria-pressed="false"></button>
+      <label title="Auto-orbit speed">${ICONS.speed}<span class="sv-word">Speed</span><input type="range" class="sv-speed" min="0.05" max="1" step="0.05" aria-label="Auto-orbit speed"></label>
+      <label title="Clear view: hide splats close to the camera">${ICONS.eye}<span class="sv-word">Clear view</span><input type="range" class="sv-clear" min="0" max="0.85" step="0.05" aria-label="Clear view: hide splats close to the camera"></label>
+      <button type="button" class="sv-reset" aria-label="Back to the start">${ICONS.reset}</button>`;
+    stage.append(ui);
+    const play = ui.querySelector('.sv-play'), speed = ui.querySelector('.sv-speed'), clear = ui.querySelector('.sv-clear');
+    const paint = () => { play.setAttribute('aria-pressed', String(st.auto)); play.innerHTML = st.auto ? ICONS.pause : ICONS.play; play.setAttribute('aria-label', st.auto ? 'Stop auto-orbit' : 'Start auto-orbit'); };
+    setAuto = on => { st.auto = on; store('splatlet.orbit', on ? 1 : 0); paint(); };
+    play.addEventListener('click', () => setAuto(!st.auto));
+    speed.value = st.speed; speed.addEventListener('input', () => { st.speed = +speed.value; store('splatlet.orbitSpeed', st.speed); if (!st.auto) setAuto(true); });
+    clear.value = st.clear; clear.addEventListener('input', () => { st.clear = +clear.value; store('splatlet.clear', st.clear); });
+    ui.querySelector('.sv-reset').addEventListener('click', () => home());
+    for (const el of ui.querySelectorAll('button, input')) el.addEventListener('pointerdown', e => e.stopPropagation());
+    paint();
+  }
+  let tip = null;
+  if (help) {
+    const touch = matchMedia('(pointer: coarse)').matches;
+    tip = Object.assign(document.createElement('div'), { className: 'sv-help', textContent: touch ? 'Drag to turn · two fingers to zoom and move · double-tap to reset' : 'Drag to turn · right-drag to move · scroll to zoom · W A S D to fly · Q E down/up' });
+    stage.append(tip); setTimeout(() => { tip.style.opacity = '0'; }, 6000);
+  }
+
+  return {
+    state: st,
+    reset: home,
+    setAuto: on => setAuto(on),
+    destroy: () => {
+      app.off('update', onUpdate);
+      for (const [t, f] of [['pointerdown', onDown], ['pointermove', onMove], ['pointerup', onEnd], ['pointercancel', onEnd], ['wheel', onWheel], ['dblclick', onDbl], ['contextmenu', noMenu], ['pointerenter', enter], ['pointerleave', leave]]) stage.removeEventListener(t, f);
+      removeEventListener('keydown', onKey); removeEventListener('keyup', onKey); removeEventListener('blur', leave);
+      ui?.remove(); tip?.remove();
+    },
+  };
+}

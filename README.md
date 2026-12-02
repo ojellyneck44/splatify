@@ -266,6 +266,14 @@ everything in on portrait video. Splat.js can also train on per-frame subject ma
 carved from them), which would isolate more cleanly; that needs a segmentation model in the browser (BiRefNet MIT,
 SAM 2 Apache, U2-Net-p Apache; not RMBG-1.4, non-commercial).
 
+**Viewer controls** (`public/js/viewer-controls.js`, shared by the app and the scans page). Desktop: drag to orbit,
+right-drag or Shift-drag to pan, scroll to zoom, W A S D / arrows to move through the scene, Q E down and up,
+double-click to reset. Touch: one finger orbits, two fingers pinch to zoom and drag to pan, double-tap resets. A bar
+on the view has auto-orbit play/pause and its speed, Clear view and reset (all remembered). Clear view hides splats
+nearer the camera than a share of the distance to what it's turned around (default 0.35), so floaters in front of the
+subject stop covering it. PlayCanvas clamps a splat in front of the near plane instead of dropping it, so the camera's
+nearClip alone does nothing; one added line in its `gsplatCenterVS` shader piece (GLSL and WGSL) drops them.
+
 ### Tier names
 
 The version names are ours: **stamp**, **chisel** and **forge** (lowercase, case sensitive; called v1, v2fast and v2

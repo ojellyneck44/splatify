@@ -406,10 +406,9 @@ function renderSplat(page, j) {
     page.dataset.state = 'ready';
     page.innerHTML = `
       <div class="pass">${head}</div>
-      <div class="stage" id="stage" aria-label="3D view of ${esc(j.name)}. Drag to turn it, pinch to zoom, double-tap to reset." role="img">
+      <div class="stage" id="stage" role="group" aria-label="3D view of ${esc(j.name)}. Drag to turn it, pinch to zoom, double-tap to reset; the bar below has auto-orbit and Clear view.">
         <div class="loading" id="stage-loading">Loading the splat…</div>
         <button class="icon-btn glass fs-btn" id="fs" aria-label="Full screen">${ICON.expand}</button>
-        <span class="hint glass" id="hint">Drag to spin · pinch to zoom</span>
       </div>
       <div class="tools">
         <button class="btn big" id="share">${ICON.share}Share link</button>
@@ -520,7 +519,7 @@ async function wireReady(j) {
     const { mountViewer } = await import('./viewer.js?v=2');
     viewer = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}`, filename: `splat.${ext(j)}`, viewUrl: `/api/jobs/${j.id}/view.json`,
-      onReady: () => { $('stage-loading')?.remove(); setTimeout(() => $('hint') && ($('hint').style.opacity = 0), 4000); },
+      onReady: () => { $('stage-loading')?.remove(); },
       onError: () => { const l = $('stage-loading'); if (l) l.textContent = "This splat couldn't be shown here. Download it and open it in SuperSplat instead."; },
     });
   } catch {
