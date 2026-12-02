@@ -248,6 +248,24 @@ chisel 7,000 at 1280, forge 10,000 at 1600. On the pink shoe (the Mac's walk fra
 steps overfit there too. Tested end to end with headless Chrome as two devices (an iPhone user agent on localhost
 sending with Another device, a computer on 127.0.0.1 opening the link): stamp made and shown on the phone in 3.2 min.
 
+**Computers make their own; photo sets go to a computer.** On a computer the sheet doesn't offer Another device: it
+makes splats on its own GPU, and a browser without WebGPU is told to open splattle in Chrome or Edge. Photo sets (20 to
+160 photos) picked on a phone always go to another device: the phone sends them and gives the link, and a phone that
+opens such a link is refused. Dozens of full photos need more memory than a phone browser gets.
+
+**Isolate the object** (a switch in New splat, kept with the job so a device that takes it over by link does the
+same) keeps only the thing that was walked around: no floor, walls or things nearby. It works from the camera solve
+alone, on any device, with no download (`public/js/isolate.js`): the object's middle is where the cameras look
+(`lookTarget` in walk.js), up is the phones' own up, the floor is the densest thin layer of sparse points below the
+middle (measured away from the object, so its bottom doesn't thicken it), and the object is the points on the floor
+that stay in the middle 40% of the frame's width in at least 60% of the views (from each camera's own focal length:
+a portrait iPhone video is only about 35 degrees wide). Splats outside that footprint and height are dropped before
+packing. On the pink shoe (computer settings) it keeps 27k of 70k splats: the shoe alone, a faint halo where it met the
+floor. A blob-growing version joined everything through stray points just above the floor; a fixed 15-degree cone let
+everything in on portrait video. Splat.js can also train on per-frame subject masks (frames `{source, mask}`, a hull
+carved from them), which would isolate more cleanly; that needs a segmentation model in the browser (BiRefNet MIT,
+SAM 2 Apache, U2-Net-p Apache; not RMBG-1.4, non-commercial).
+
 ### Tier names
 
 The version names are ours: **stamp**, **chisel** and **forge** (lowercase, case sensitive; called v1, v2fast and v2

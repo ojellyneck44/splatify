@@ -20,12 +20,13 @@ export function validateCreate(b) {
   if (b.kind !== 'video' && b.kind !== 'photos') return 'Kind must be video or photos.';
   if (b.method !== undefined && !VERSIONS.includes(versionOf(b.method))) return `method must be one of ${VERSIONS.join(', ')}.`;
   if (b.prefer !== undefined && !['mac', 'phone', 'link'].includes(b.prefer)) return 'prefer must be phone, link or mac.';
+  if (b.isolate !== undefined && typeof b.isolate !== 'boolean') return 'isolate must be true or false.';
   if (!Number.isInteger(b.frames) || b.frames < LIMITS.minFrames || b.frames > LIMITS.maxFrames)
     return `Use between ${LIMITS.minFrames} and ${LIMITS.maxFrames} frames.`;
   return null;
 }
 
-const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size', 'worker', 'format', 'updatedAt', 'pick', 'hasLog', 'keepFrames', 'prefer', 'method'];
+const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size', 'worker', 'format', 'updatedAt', 'pick', 'hasLog', 'keepFrames', 'prefer', 'method', 'isolate'];
 export const publicJob = j => Object.fromEntries(PUBLIC.filter(k => j[k] !== undefined).map(k => [k, j[k]]));
 
 export function macState(hb, now) {

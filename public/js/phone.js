@@ -95,7 +95,7 @@ const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k
 
 // Trains one job. `frames` are the JPEG blobs just sent (null for a job picked up later: they're fetched back).
 // onState gets { stage, progress, eta, detail, live } as it goes; `live` is the element showing the splat as it trains.
-export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', onState = () => {} }) {
+export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', isolate = false, onState = () => {} }) {
   const V = (PHONE ? VERSIONS : COMPUTER)[version] || (PHONE ? VERSIONS : COMPUTER)[DEFAULT_VERSION];
   const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = V.dim;
   const estimate = phoneMinutes(version) * 60;
@@ -331,7 +331,13 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       set({ stage: 'packing', progress: 0.9, eta: 15, detail: 'Packing it to view on a phone' }, true);
       const view = cameraView(metas);
       const { compressPlyBlob } = await import('./ply-compress.js?v=2');
-      const ply = await compressPlyBlob(await session.exportPlyBlob());
+      let raw = await session.exportPlyBlob();
+      if (isolate) { // only the filmed object: no floor, walls or things around it (js/isolate.js)
+        const { isolationBox, isolatePly } = await import('./isolate.js?v=1'), box = isolationBox(recon.cams, recon.points.map(p => p.X));
+        if (box) { const o = await isolatePly(raw, box); raw = o.blob; keepLog(`isolated the object: kept ${o.kept} of ${o.of} splats`); }
+        else keepLog('isolation: too little to find the object by, so the whole scene is kept');
+      }
+      const ply = await compressPlyBlob(raw);
       set({ progress: 0.94, detail: `Uploading ${(ply.size / 1048576).toFixed(1)} MB` }, true);
       const put = async (path, body, type) => {
         for (let a = 0; ; a++) {

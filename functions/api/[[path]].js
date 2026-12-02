@@ -43,7 +43,7 @@ export async function onRequest({ request, env, params }) {
       const body = await request.json().catch(() => null), bad = validateCreate(body);
       if (bad) return err(400, bad);
       if ((await listAll(B, 'queue/')).length >= LIMITS.queue) return err(429, 'The line is full right now. Try again in a little while.');
-      const job = { id: newId(), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
+      const job = { id: newId(), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), isolate: body.isolate === true || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
       await putJob(B, job);
       return json(publicJob(job), 201);
     }

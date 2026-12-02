@@ -4,7 +4,7 @@
 // each camera's distance to the subject tells the two apart: the circle's cameras sit near the median distance,
 // close-ups well inside it. Used by the phone (js/phone.js) and the Mac (mac/pipeline.mjs solveWalk).
 // Poses are OpenCV world-to-camera (x_cam = R·X + t, R row-major), as Splat.js and COLMAP both give them.
-const center = ({ R, t }) => [0, 1, 2].map(j => -(R[j] * t[0] + R[3 + j] * t[1] + R[6 + j] * t[2]));
+export const center = ({ R, t }) => [0, 1, 2].map(j => -(R[j] * t[0] + R[3 + j] * t[1] + R[6 + j] * t[2]));
 
 const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 
@@ -12,7 +12,7 @@ const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length 
 // ahead of it (within about 25°), and the subject is the middle of those spots, as mac/view.mjs does for the start view.
 // Lines of sight alone can meet far away when the camera moves in and out (on a Mac solve of a person video every
 // camera came out the same distance from such a point), so they're only the fallback.
-function lookTarget(cams, points = []) {
+export function lookTarget(cams, points = []) {
   if (points.length >= 20) {
     const cos = Math.cos(25 * Math.PI / 180), spots = [];
     for (const c of cams) {

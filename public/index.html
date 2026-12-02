@@ -91,6 +91,12 @@
         <span class="m-title">Another device</span><span class="m-eta" id="where-link-eta"></span>
         <span class="m-note">You get a link to open on a computer with Chrome or Edge, which makes a more detailed splat. This phone can close splattle once it's sent.</span></label>
     </fieldset>
+    <label class="toggle">
+      <input type="checkbox" id="isolate" role="switch">
+      <span class="toggle-text"><span class="m-title">Isolate the object</span>
+        <span class="m-note">Keeps only the thing you walked around: no floor, walls or things nearby. Best for one object on a floor or table.</span></span>
+      <span class="toggle-track" aria-hidden="true"><i></i></span>
+    </label>
     <fieldset class="method" id="versions">
       <legend>Splat version <span class="legend-note" id="versions-where">times on this phone</span></legend>
       <label class="method-opt"><input type="radio" name="version" value="stamp">
@@ -107,6 +113,7 @@
       <span>Name</span>
       <input id="name" maxlength="60" autocomplete="off" placeholder="Splat 1" enterkeyhint="done">
     </label>
+    <p class="callout bad" id="no-gpu" hidden>This browser can't make splats. Open splattle in Chrome or Edge on this computer.</p>
     <div class="actions">
       <button class="btn primary big" id="cam-btn" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg>Film with guidance
@@ -120,7 +127,7 @@
         <input type="file" id="library" accept="video/*,image/*" multiple>
       </label>
     </div>
-    <p class="fine">Use one video, or 20 to 160 photos taken while walking around. Filming in the Camera app? Set Settings › Camera › Record Video to 1080p at 60 fps: indoors, each frame comes out sharper. Your frames are deleted from the server once the splat is made.</p>
+    <p class="fine">Use one video, or 20 to 160 photos taken while walking around (photo sets are made on a computer: from a phone you get a link to open on one). Filming in the Camera app? Set Settings › Camera › Record Video to 1080p at 60 fps: indoors, each frame comes out sharper. Your frames are deleted from the server once the splat is made.</p>
   </div>
 
   <div id="send" class="sheet-body" hidden>

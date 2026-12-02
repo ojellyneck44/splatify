@@ -23,7 +23,7 @@
   --control: 44px; --hair: 1.5px; --dur-pulse: 1.4s;
   /* Sizes used by components */
   --s0: 2px; --s1h: 6px; --s3h: 14px; --r-mark: 7px; --icon: 22px; --icon-sm: 18px; --step-h: 40px;
-  --shutter: 76px; --coverage-ring: 84px; --shutter-dot: 58px; --shutter-stop: 28px; --thumb: 52px; --thumb-lg: 64px; --control-lg: 54px; --bar-h: 56px; --row-h: 72px; --film-min: 80px;
+  --shutter: 76px; --coverage-ring: 84px; --toggle-w: 46px; --toggle-h: 28px; --toggle-knob: 22px; --shutter-dot: 58px; --shutter-stop: 28px; --thumb: 52px; --thumb-lg: 64px; --control-lg: 54px; --bar-h: 56px; --row-h: 72px; --film-min: 80px;
   --aura-blur: 60px; --toast-top: 76px; --dock-clear: 120px; --dock-w: 420px; --sheet-w: 520px; --page-w: 640px;
 
   --glass-fill: linear-gradient(180deg, rgba(48, 43, 38, .62), rgba(26, 23, 20, .58));
@@ -213,6 +213,15 @@ dialog::backdrop { background: var(--scrim); -webkit-backdrop-filter: blur(var(-
 .install-steps svg { display: inline-block; width: var(--icon-sm); height: var(--icon-sm); vertical-align: text-bottom; color: var(--accent); }
 .method { border: 0; margin: 0; padding: 0; display: grid; gap: var(--s2); }
 .method legend { font: 600 var(--t-sm)/1 var(--font-text); color: var(--paper-2); padding: 0; margin-bottom: var(--s2); }
+.toggle { display: grid; grid-template-columns: 1fr auto; column-gap: var(--s3); align-items: center; padding: var(--s3); border-radius: var(--r-row); background: var(--ink-2); border: var(--hair) solid var(--line); cursor: pointer; min-height: var(--control); }
+.toggle input { position: absolute; opacity: 0; pointer-events: none; }
+.toggle-text { display: grid; gap: var(--s1); }
+.toggle-track { width: var(--toggle-w); height: var(--toggle-h); border-radius: var(--r-full); background: var(--ink-3); border: var(--hair) solid var(--line); position: relative; transition: background var(--dur) var(--ease-out); }
+.toggle-track i { position: absolute; top: 50%; left: var(--s0); width: var(--toggle-knob); height: var(--toggle-knob); border-radius: 50%; background: var(--paper-2); transform: translateY(-50%); transition: transform var(--dur) var(--ease-out), background var(--dur) var(--ease-out); }
+.toggle:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.toggle:has(input:checked) .toggle-track { background: var(--accent); }
+.toggle:has(input:checked) .toggle-track i { transform: translate(calc(var(--toggle-w) - var(--toggle-knob) - 2 * var(--s0) - 2 * var(--hair)), -50%); background: var(--accent-ink); }
+.toggle:has(input:focus-visible) { outline: var(--s0) solid var(--accent); outline-offset: var(--s0); }
 .method-opt { position: relative; display: grid; grid-template-columns: 1fr auto; column-gap: var(--s3); row-gap: var(--s1); align-items: baseline; padding: var(--s3); border-radius: var(--r-row); background: var(--ink-2); border: var(--hair) solid var(--line); cursor: pointer; min-height: var(--control); }
 .method-opt input { position: absolute; opacity: 0; pointer-events: none; }
 .method-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }

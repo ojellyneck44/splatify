@@ -31,6 +31,7 @@ const ASPECT = q.get('aspect') !== '0';     // let the solver stretch pixels (re
 const IMAGES = q.get('images');             // a folder in _bench/ with list.txt and JPEGs, used as the frames instead of a video
 const KNOWN = q.get('known') === '1';       // with images=: use the folder's cameras.json (COLMAP's cameras and points) instead of solving
 const FOCAL = q.has('focal') ? +q.get('focal') : 0; // starting focal, times the frame's long side (an iPhone's 1x camera in video: about 0.89)
+const ISOLATE = q.get('isolate') === '1';   // keep only the object (js/isolate.js) in the saved splat
 const INIT = +q.get('init') || 60000;      // splats to start from (the app's phone setting is 60,000)
 const focalPrior = ses => FOCAL ? { focalPrior: FOCAL * Math.max(ses.frames[0].fw, ses.frames[0].fh) } : {};
 const DEBLUR = q.get('deblur') === '1';     // second-pass motion-blur filter (js/deblur.js) on the sharp picker's picks
@@ -170,7 +171,13 @@ async function run() {
   });
   if (SAVE) { // keep the splat as a local job (dev server only), to view or copy out: /api/jobs/<id>/splat.ply
     const { compressPlyBlob } = await import('/js/ply-compress.js?v=2'), { cameraView } = await import('./orbit.js');
-    const ply = await compressPlyBlob(await s.exportPlyBlob());
+    let raw = await s.exportPlyBlob();
+    if (ISOLATE) {
+      const { isolationBox, isolatePly } = await import('/js/isolate.js'), box = isolationBox(recon.cams, recon.points.map(p => p.X));
+      R.isolate = box ? { floor: box.floor != null ? +(box.floor / box.reach).toFixed(3) : null, r: +(box.r / box.reach).toFixed(2), top: +(box.top / box.reach).toFixed(2) } : 'no box';
+      if (box) { const o = await isolatePly(raw, box); raw = o.blob; R.isolate.kept = `${o.kept} of ${o.of}`; }
+    }
+    const ply = await compressPlyBlob(raw);
     const api = (p, init) => fetch(`/api/jobs${p}`, init).then(r => r.json());
     const n = LIMITS.min; // the API takes a job of at least this many frames, all sent, before it takes a splat
     const job = await api('', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: SAVE, kind: 'video', frames: n }) });
