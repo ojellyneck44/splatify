@@ -5,13 +5,32 @@
 //   jobs/<id>/splat.sog (made on the Mac) or jobs/<id>/splat.ply (compressed PLY, made on a phone)
 //   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
 //   mac.json            (the worker's last heartbeat)
-import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES } from '../_lib/jobs.js';
+import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, message) => json({ error: message }, status);
 
 const getJob = async (B, id) => { const o = await B.get(`jobs/${id}/job.json`); const j = o ? await o.json() : null; if (j?.method) j.method = versionOf(j.method); return j; };
-const putJob = (B, job) => B.put(`jobs/${job.id}/job.json`, JSON.stringify({ ...job, updatedAt: Date.now() }));
+// live/<id>: a small index of the jobs waiting or being made, for the live count (/api/status `live`). It changes only
+// when a job's status does (job.liveAs remembers what the index holds), so progress posts cost no extra writes.
+const LIVE = new Set(['queued', 'processing']);
+const putJob = async (B, job) => {
+  const live = LIVE.has(job.status) ? job.status : null;
+  if ((job.liveAs ?? null) !== live) { job.liveAs = live; await (live ? B.put(`live/${job.id}`, '') : B.delete(`live/${job.id}`)); }
+  return B.put(`jobs/${job.id}/job.json`, JSON.stringify({ ...job, updatedAt: Date.now() }));
+};
+// How many splats are being made right now and how many wait for their device, across everyone. A phone that went
+// quiet (closed tab) past PHONE_STALE_MS isn't counted as making one; a job that's gone or finished leaves the index.
+async function liveCount(B) {
+  const now = Date.now(), counts = { making: 0, waiting: 0 };
+  for (const key of await listAll(B, 'live/')) {
+    const o = await B.get(`jobs/${key.slice(5)}/job.json`), j = o ? await o.json() : null;
+    if (!j || !LIVE.has(j.status)) { await B.delete(key); continue; }
+    if (j.status === 'queued') counts.waiting++;
+    else if (j.worker !== 'phone' || now - (j.updatedAt || 0) < PHONE_STALE_MS) counts.making++;
+  }
+  return counts;
+}
 const getMac = async B => { const o = await B.get('mac.json'); return macState(o ? await o.json() : null, Date.now()); };
 
 async function listAll(B, prefix) {
@@ -33,7 +52,7 @@ export async function onRequest({ request, env, params }) {
     if (p[0] === 'worker') return await worker(request, env, p.slice(1));
 
     if (p[0] === 'status' && m === 'GET') {
-      return json({ mac: await getMac(B), queue: (await listAll(B, 'queue/')).length });
+      return json({ mac: await getMac(B), queue: (await listAll(B, 'queue/')).length, live: await liveCount(B) });
     }
 
     if (p[0] !== 'jobs') return err(404, 'Not found');
@@ -59,7 +78,7 @@ export async function onRequest({ request, env, params }) {
     }
 
     if (!sub && m === 'DELETE') {
-      await deletePrefix(B, `jobs/${id}/`);
+      await deletePrefix(B, `jobs/${id}/`); await B.delete(`live/${id}`);
       if (job.queueKey) await B.delete(job.queueKey);
       return json({ ok: true });
     }
