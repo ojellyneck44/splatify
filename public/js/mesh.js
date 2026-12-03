@@ -206,7 +206,7 @@ function surfaceNets(field, NX, NY, NZ, lo, h, iso, colorOf) {
 // cams: [{ R, t, f, fy?, cx, cy, w, h }] (OpenCV world-to-camera, f and cx/cy in pixels of a w x h image).
 
 // Each splat's 3D covariance (6 numbers: xx xy xz yy yz zz), and the splats to draw.
-function covariances(s, ids) {
+export function covariances(s, ids) {
   const cov = new Float32Array(6 * ids.length);
   ids.forEach((i, k) => {
     const [w, x, y, z] = [s.rot[4 * i], s.rot[4 * i + 1], s.rot[4 * i + 2], s.rot[4 * i + 3]];
@@ -233,7 +233,7 @@ export function renderView(s, ids, cov, cam, W = 256) {
     const q = (A, B) => { let r = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) r += A[a] * S(a, b) * B[b]; return r; };
     const a = q(T0, T0) + 0.3, bb = q(T0, T1), c = q(T1, T1) + 0.3, det = a * c - bb * bb;
     if (!(det > 0)) continue;
-    const rad = Math.min(32, Math.ceil(3 * Math.sqrt(Math.max(a, c))));
+    const rad = Math.min(Math.max(32, w >> 4), Math.ceil(3 * Math.sqrt(Math.max(a, c)))); // big renders (textures) let near splats reach further
     if (u + rad < 0 || v + rad < 0 || u - rad >= w || v - rad >= h) continue;
     vis.push({ i, z, u, v, ia: c / det, ib: -bb / det, ic: a / det, rad });
   }
@@ -258,17 +258,38 @@ export function renderView(s, ids, cov, cam, W = 256) {
   return { w, h, depth, rgb, fx, fy, cx, cy, R, t };
 }
 
+// A camera narrowed to the window its picture of `pts` (3D points) fills, drawn `size` pixels on the long side there:
+// a subject small in the frame still gets every pixel. Null when the points are behind it or off its picture.
+export function windowed(cam, pts, size) {
+  const { R, t } = cam, fy = cam.fy ?? cam.f; let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity, front = 0;
+  for (const [X, Y, Z] of pts) {
+    const z = R[6] * X + R[7] * Y + R[8] * Z + t[2]; if (z < 1e-3) continue;
+    const u = cam.f * (R[0] * X + R[1] * Y + R[2] * Z + t[0]) / z + cam.cx, v = fy * (R[3] * X + R[4] * Y + R[5] * Z + t[1]) / z + cam.cy;
+    front++; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
+  }
+  if (front < pts.length / 2) return null;
+  u0 = Math.max(0, u0 - 4); v0 = Math.max(0, v0 - 4); u1 = Math.min(cam.w, u1 + 4); v1 = Math.min(cam.h, v1 + 4);
+  if (u1 - u0 < 16 || v1 - v0 < 16) return null;
+  const k = size / Math.max(u1 - u0, v1 - v0);
+  return { R, t, f: cam.f * k, fy: fy * k, cx: (cam.cx - u0) * k, cy: (cam.cy - v0) * k, w: Math.ceil((u1 - u0) * k), h: Math.ceil((v1 - v0) * k), C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) };
+}
+
 // { positions, colors, indices } from the splat and its filming cameras. res: cells along the longest side; views: how
 // many cameras (spread through the list) are drawn; box: the subject's box (view.json), to fuse the subject alone.
-export function tsdfMesh(s, cams, { box = null, res = 160, views = 40, imgW = 256, smooth = 4, onProgress = () => {} } = {}) {
+// Each camera is narrowed to where the subject is in its picture and drawn imgW pixels across there (whole frames at
+// 256 px gave a shoe about 90 px of depth: a blob, 2026-12-03).
+export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 512, smooth = 8, onProgress = () => {} } = {}) {
   const inside = box ? insideOf(box) : null, ids = [];
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]))) ids.push(i);
   if (ids.length < 50) throw new Error('Too few splats to make a mesh from');
-  const cov = covariances(s, ids), pick = cams.length <= views ? cams : Array.from({ length: views }, (_, k) => cams[Math.round(k * (cams.length - 1) / (views - 1))]);
-  const maps = pick.map((c, k) => { const m = renderView(s, ids, cov, c, imgW); onProgress(0.5 * (k + 1) / pick.length); return m; });
   // the grid: the middle 98% of the solid splats, plus a margin
   const solid = ids.filter(i => s.alpha[i] > 0.3);
   const lo = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), 0.01)), hi = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), 0.99));
+  const corners = Array.from({ length: 8 }, (_, c) => [0, 1, 2].map(a => ((c >> a) & 1 ? hi[a] : lo[a])));
+  const cov = covariances(s, ids), all = cams.map(c => windowed(c, corners, imgW)).filter(Boolean);
+  const pick = all.length <= views ? all : Array.from({ length: views }, (_, k) => all[Math.round(k * (all.length - 1) / (views - 1))]);
+  if (pick.length < 4) throw new Error('Too few cameras see the subject to make a mesh');
+  const maps = pick.map((c, k) => { const m = renderView(s, ids, cov, c, c.w); onProgress(0.5 * (k + 1) / pick.length); return m; });
   const ext0 = Math.max(...hi.map((v, a) => v - lo[a])), h = 1.2 * ext0 / res, tau = 3 * h, pad = 0.1 * ext0 + 3 * h;
   for (let a = 0; a < 3; a++) { lo[a] -= pad; hi[a] += pad; }
   const NX = Math.ceil((hi[0] - lo[0]) / h) + 1, NY = Math.ceil((hi[1] - lo[1]) / h) + 1, NZ = Math.ceil((hi[2] - lo[2]) / h) + 1, NXY = NX * NY;
@@ -276,7 +297,7 @@ export function tsdfMesh(s, cams, { box = null, res = 160, views = 40, imgW = 25
   for (let zi = 0; zi < NZ; zi++) {
     for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
       const X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h;
-      let sum = 0, wsum = 0;
+      let sum = 0, wsum = 0, hidden = 0;
       if (!inside || inside(X, Y, Z)) for (const m of maps) {
         const R = m.R, z = R[6] * X + R[7] * Y + R[8] * Z + m.t[2];
         if (z < 1e-3) continue;
@@ -285,16 +306,20 @@ export function tsdfMesh(s, cams, { box = null, res = 160, views = 40, imgW = 25
         const d = m.depth[(v | 0) * m.w + (u | 0)];
         if (d === 0) { sum += tau; wsum += 1; continue; } // nothing there in this view: empty space
         const sdf = d - z;
-        if (sdf < -tau) continue; // behind the surface this view sees: it can't tell
+        if (sdf < -tau) { hidden++; continue; } // behind the surface this view sees: it can't tell
         sum += Math.min(sdf, tau); wsum += 1;
       }
-      field[xi + yi * NX + zi * NXY] = wsum ? -sum / wsum : -tau; // inside positive; never seen counts as outside
+      // inside positive. Hidden behind the surface from every view that has it in the picture is inside (counted as
+      // outside, a body came out hollow: a second, inside-out skin a fifth of the mesh, 2026-12-03); never seen is outside.
+      field[xi + yi * NX + zi * NXY] = wsum ? -sum / wsum : hidden ? tau : -tau;
     }
     onProgress(0.5 + 0.35 * (zi + 1) / NZ);
   }
   const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]);
   const piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) });
   if (smooth > 0) taubin(piece, smooth);
+  piece.cell = h; // the grid's spacing: how far the surface may sit from what a view drew (js/texture.js)
+  piece.outward = windsOutward(piece, field, NX, NY, NZ, lo, h); // which way the triangles face, read off the grid itself
   // colour: what the views that see each vertex drew there
   const p = piece.positions, col = piece.colors;
   for (let i = 0; i < p.length / 3; i++) {
@@ -311,6 +336,20 @@ export function tsdfMesh(s, cams, { box = null, res = 160, views = 40, imgW = 25
   }
   onProgress(1);
   return piece;
+}
+
+// Whether the triangles' right-hand normals point out of the solid (field > 0 inside): a vote over up to 2,000
+// triangles, each comparing the field a cell along its normal with a cell against it.
+function windsOutward({ positions: p, indices: t }, field, NX, NY, NZ, lo, h) {
+  const at = (x, y, z) => { const i = Math.round((x - lo[0]) / h), j = Math.round((y - lo[1]) / h), k = Math.round((z - lo[2]) / h); return i < 0 || j < 0 || k < 0 || i >= NX || j >= NY || k >= NZ ? 0 : field[i + j * NX + k * NX * NY]; };
+  let vote = 0;
+  for (let f = 0; f < t.length / 3; f += Math.max(1, Math.floor(t.length / 3 / 2000))) {
+    const [a, b, c] = [t[3 * f], t[3 * f + 1], t[3 * f + 2]], e1 = [0, 1, 2].map(i => p[3 * b + i] - p[3 * a + i]), e2 = [0, 1, 2].map(i => p[3 * c + i] - p[3 * a + i]);
+    const n = norm(cross(e1, e2)), g = [0, 1, 2].map(i => (p[3 * a + i] + p[3 * b + i] + p[3 * c + i]) / 3);
+    const ahead = at(g[0] + n[0] * h, g[1] + n[1] * h, g[2] + n[2] * h), behind = at(g[0] - n[0] * h, g[1] - n[1] * h, g[2] - n[2] * h);
+    vote += ahead < behind ? 1 : ahead > behind ? -1 : 0;
+  }
+  return vote >= 0;
 }
 
 // Only the biggest connected piece (by triangle count), re-indexed.
@@ -414,17 +453,22 @@ export function toAmf({ positions: p, colors: c, indices: t }, name = 'splattle'
 // A zip of text files, stored without compression (all a .3mf needs).
 const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 const crc32 = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-export function zip(files, type = 'application/zip') {
+// align: each file's data starts at a multiple of this many bytes (.usdz needs 64), padded with an extra field.
+export function zip(files, type = 'application/zip', align = 0) {
   const enc = new TextEncoder(), out = [], dir = []; let off = 0;
   for (const [name, text] of files) {
     const nb = enc.encode(name), data = typeof text === 'string' ? enc.encode(text) : text, crc = crc32(data);
-    const h = new DataView(new ArrayBuffer(30));
-    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nb.length, true);
-    out.push(new Uint8Array(h.buffer), nb, data);
+    let pad = align ? (align - ((off + 30 + nb.length) % align)) % align : 0;
+    if (pad && pad < 4) pad += align;
+    const h = new DataView(new ArrayBuffer(30 + pad));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nb.length, true); h.setUint16(28, pad, true);
+    if (pad) { h.setUint16(30, 0x1986, true); h.setUint16(32, pad - 4, true); }
+    const head = new Uint8Array(h.buffer), before = head.subarray(0, 30), extra = head.subarray(30);
+    out.push(before, nb, extra, data);
     const d = new DataView(new ArrayBuffer(46));
     d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); d.setUint16(6, 20, true); d.setUint32(16, crc, true); d.setUint32(20, data.length, true); d.setUint32(24, data.length, true); d.setUint16(28, nb.length, true); d.setUint32(42, off, true);
     dir.push(new Uint8Array(d.buffer), nb);
-    off += 30 + nb.length + data.length;
+    off += 30 + nb.length + pad + data.length;
   }
   const size = dir.reduce((s, b) => s + b.length, 0), e = new DataView(new ArrayBuffer(22));
   e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);

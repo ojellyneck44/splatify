@@ -1,28 +1,71 @@
-// Makes a splat's mesh off the page's thread (js/mesh.js): { url, viewUrl, format, name } in, { progress } along the
-// way, then { blob } or { error }. The mesh is made once and kept for the other formats.
-import { readSplats, splatMesh, tsdfMesh, placeMesh, toObj, toStl, to3mf, toAmf } from './mesh.js?v=2';
+// Makes a splat's 3D model off the page's thread: { url, viewUrl, format, name, scope ('subject' | 'scene') } in,
+// { progress } along the way, then { blob } or { error }. The textured mesh is made once per scope and kept for the
+// other formats.
+//   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
+//          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
+//   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
+import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, toAmf } from './mesh.js?v=3';
+import { ringCams, textureMesh } from './texture.js?v=1';
+import { toGlb, toObjZip, toUsdz } from './model-files.js?v=1';
+import { isolationBox } from './isolate.js?v=3';
 
-const WRITE = { obj: toObj, stl: toStl, '3mf': to3mf, amf: toAmf };
-let made = null; // { url, mesh, view }
+const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
+let splat = null, made = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
 
-onmessage = async ({ data: { url, viewUrl, format, name } }) => {
+onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) => {
   try {
-    if (made?.url !== url) {
+    if (splat?.url !== url) {
       const [buf, view] = await Promise.all([
         fetch(url).then(r => { if (!r.ok) throw new Error(`The splat couldn't be fetched (${r.status})`); return r.arrayBuffer(); }),
         fetch(viewUrl).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
       ]);
-      postMessage({ progress: 0.05 });
-      // with the filming cameras: depth fused from each view (clean, floaters carved away); without (splats made before
-      // 2026-12-03): the splats' own density
-      const splats = readSplats(buf), onProgress = p => postMessage({ progress: 0.05 + 0.9 * p });
-      const mesh = view.cams?.length >= 8 ? tsdfMesh(splats, view.cams, { box: view.box || null, onProgress }) : splatMesh(splats, { box: view.box || null, onProgress });
-      made = { url, mesh, view };
+      splat = { url, s: readSplats(buf), view }; made = new Map();
     }
-    // printing formats: Z up, 100 mm tall, on the plate; .obj: Y up, 1 unit tall (3D apps scale it to taste)
-    const zUp = format !== 'obj', placed = placeMesh({ ...made.mesh, positions: made.mesh.positions.slice() }, { up: made.view.up || [0, -1, 0], zUp, heightMm: zUp ? 100 : 1 });
-    postMessage({ blob: WRITE[format](placed, name) });
+    const { s, view } = splat, key = `${url} ${scope}`;
+    if (!made.has(key)) {
+      postMessage({ progress: 0.02 });
+      const cams = view.cams?.length >= 8 ? view.cams : view.target && view.eye ? ringCams(view) : null;
+      if (!cams) throw new Error('This splat has no cameras to make a model from');
+      let box = null;
+      if (scope === 'subject') {
+        box = view.box || isolationBox(cams, solidPoints(s));
+        if (!box) throw new Error("The subject couldn't be found on its own: try the whole scene");
+      }
+      const mesh = tsdfMesh(s, cams, { box, onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
+      const tex = textureMesh(s, mesh, cams, { up: view.up, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
+      const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
+      c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
+      const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
+      made.set(key, { mesh: { ...mesh, colors: tex.colors, outward: tex.outward }, tex, jpeg, box });
+      postMessage({ progress: 0.96 });
+    }
+    const { mesh, tex, jpeg, box } = made.get(key), up = view.up || [0, -1, 0];
+    let blob;
+    if (TEXTURED[format]) { // y up, in metres where the floor and the filming height say how big it is, else 1 m tall
+      const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: realHeight(mesh, view, box) });
+      blob = TEXTURED[format](placed, tex.uv, jpeg, name);
+    } else { // printing formats: Z up, 100 mm tall, on the plate, a colour on each vertex (from the texture)
+      blob = PRINTED[format](placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: true, heightMm: 100 }), name);
+    }
+    postMessage({ blob });
   } catch (e) {
     postMessage({ error: e.message || String(e) });
   }
 };
+
+function solidPoints(s) {
+  const pts = []; for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.3) pts.push([s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]]);
+  return pts;
+}
+
+// The model's height in metres: a phone is held about 1.4 m above the floor while filming, so the filming height over
+// the box's floor sets the scale (a shoe comes out shoe-sized in AR). Without a floor: 1 m.
+function realHeight(mesh, view, box) {
+  const up = norm(view.up || [0, -1, 0]), p = mesh.positions; let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < p.length; i += 3) { const h = p[i] * up[0] + p[i + 1] * up[1] + p[i + 2] * up[2]; if (h < lo) lo = h; if (h > hi) hi = h; }
+  if (!box || box.floor == null || !view.eye) return 1;
+  const bu = norm(box.up), eyeOverFloor = [0, 1, 2].reduce((a, k) => a + (view.eye[k] - box.c[k]) * bu[k], 0) - box.floor;
+  const m = eyeOverFloor > 0 ? 1.4 / eyeOverFloor : 0;
+  return m > 0 ? Math.min(5, Math.max(0.05, (hi - lo) * m)) : 1;
+}
+const norm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };

@@ -1,0 +1,44 @@
+// A ball of splats, red above and blue below, through the 3D model path: shape, texture, and the three textured files.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { tsdfMesh, placeMesh } from '../public/js/mesh.js';
+import { ringCams, textureMesh } from '../public/js/texture.js';
+import { toGlb, toObjZip, toUsdz } from '../public/js/model-files.js';
+
+const N = 4000, s = { n: N, pos: new Float32Array(3 * N), scale: new Float32Array(3 * N).fill(0.06), rot: new Float32Array(4 * N), rgb: new Float32Array(3 * N), alpha: new Float32Array(N).fill(0.95) };
+for (let i = 0; i < N; i++) { // even points on the unit sphere; up is -y, so "above" is y < 0
+  const y = 1 - 2 * (i + 0.5) / N, r = Math.sqrt(1 - y * y), th = i * 2.399963;
+  s.pos.set([r * Math.cos(th), y, r * Math.sin(th)], 3 * i); s.rot[4 * i] = 1; s.rgb.set(y < 0 ? [0.9, 0.1, 0.1] : [0.1, 0.1, 0.9], 3 * i);
+}
+const view = { target: [0, 0, 0], eye: [0, -1, -4], up: [0, -1, 0] }, cams = ringCams(view, 16);
+const mesh = tsdfMesh(s, cams, { res: 60, imgW: 192 }), tex = textureMesh(s, mesh, cams, { up: view.up, size: 256, atlasSize: 1024 });
+
+test('the ball comes out one closed solid, facing out', () => {
+  const nt = mesh.indices.length / 3, P = mesh.positions;
+  assert.ok(nt > 1000, `${nt} triangles`);
+  for (let i = 0; i < P.length; i += 3) { const r = Math.hypot(P[i], P[i + 1], P[i + 2]); assert.ok(r > 0.8 && r < 1.35, `vertex at radius ${r}`); }
+  assert.equal(tex.outward, mesh.outward);
+});
+
+test('nearly every triangle gets a picture, and the colours land where they belong', () => {
+  const nt = mesh.indices.length / 3;
+  assert.ok(tex.stats.unseen < 0.1 * nt, `${tex.stats.unseen} of ${nt} unseen`);
+  for (const v of tex.uv) assert.ok(v >= 0 && v <= 1);
+  let right = 0, n = 0; const P = mesh.positions, c = tex.colors;
+  for (let i = 0; i < P.length / 3; i++) { const y = P[3 * i + 1]; if (Math.abs(y) < 0.3) continue; n++; if ((y < 0) === (c[3 * i] > c[3 * i + 2])) right++; }
+  assert.ok(right > 0.95 * n, `${right} of ${n} vertices the right colour`);
+});
+
+test('.glb, .zip (obj) and .usdz are well formed', async () => {
+  const placed = { ...placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up: view.up, heightMm: 1 }), outward: tex.outward }, jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+  const glb = new DataView(await toGlb(placed, tex.uv, jpeg).arrayBuffer());
+  assert.equal(glb.getUint32(0, true), 0x46546c67); assert.equal(glb.getUint32(8, true), glb.byteLength);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(glb.buffer, 20, glb.getUint32(12, true))));
+  assert.equal(json.accessors[3].count, mesh.indices.length);
+  const names = async blob => { const b = new Uint8Array(await blob.arrayBuffer()), dv = new DataView(b.buffer), out = []; let o = 0;
+    while (dv.getUint32(o, true) === 0x04034b50) { const nl = dv.getUint16(o + 26, true), xl = dv.getUint16(o + 28, true), size = dv.getUint32(o + 18, true), name = new TextDecoder().decode(b.subarray(o + 30, o + 30 + nl)); out.push({ name, data: o + 30 + nl + xl }); o += 30 + nl + xl + size; } return out; };
+  assert.deepEqual((await names(toObjZip(placed, tex.uv, jpeg, 'ball'))).map(f => f.name), ['ball.obj', 'ball.mtl', 'ball.jpg']);
+  const usdz = await names(toUsdz(placed, tex.uv, jpeg, 'ball'));
+  assert.deepEqual(usdz.map(f => f.name), ['model.usda', 'texture.jpg']);
+  for (const f of usdz) assert.equal(f.data % 64, 0, `${f.name} data at ${f.data}`);
+});

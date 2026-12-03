@@ -184,7 +184,8 @@ body.has-splats .how { display: none; }
 .models { display: grid; gap: var(--s2); margin-top: var(--s4); }
 .models-title { margin: 0; font: 600 var(--t-sm)/1.4 var(--font-text); color: var(--paper-2); }
 .models-title span { display: block; font-weight: 400; color: var(--paper-3); }
-.models-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s2); }
+.models-scope { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.models-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); }
 .models-row .btn { padding: 0; font-variant-numeric: tabular-nums; }
 .models-row .btn:disabled { opacity: .6; cursor: progress; }
 
