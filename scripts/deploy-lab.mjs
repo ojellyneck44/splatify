@@ -11,7 +11,8 @@ import { execSync } from 'node:child_process';
 const branch = process.argv[2] || 'lab-phone-training';
 const rev = execSync('git rev-parse --short HEAD').toString().trim() + (execSync('git status --porcelain').toString().trim() ? `-${Date.now().toString(36)}` : '');
 const out = mkdtempSync(join(tmpdir(), 'splatlet-deploy-'));
-const localOnly = src => { const parts = relative('public', src).split(sep); return parts[0] === 'lab' && ['_scene', '_bench', '_mesh', '_art'].includes(parts[1]); };
+// vendor/brush-js: Brush's WebAssembly (35.6 MB) is over Pages' 25 MiB a file; a lab experiment until it ships split
+const localOnly = src => { const parts = relative('public', src).split(sep); return (parts[0] === 'lab' && ['_scene', '_bench', '_mesh', '_art'].includes(parts[1])) || (parts[0] === 'vendor' && parts[1] === 'brush-js'); };
 cpSync('public', out, { recursive: true, filter: src => !localOnly(src) });
 
 let stamped = 0;
