@@ -50,6 +50,22 @@ const SAMPLE_KEY = 'splatlet.sample';
     addEventListener('load', () => toast(m[1] === 'off' ? 'Sample mode off' : 'Sample mode on: each video you make a splat of is also sent whole for testing'));
   }
 }
+// Each video is kept on this device (the browser's private file storage) until its splat is ready, so Try again can make
+// it again from the same video in one tap. At most three are kept; a ready splat's goes at once.
+const videoDir = () => navigator.storage?.getDirectory?.().then(r => r.getDirectoryHandle('videos', { create: true }));
+async function keepVideo(id, file) {
+  try {
+    const d = await videoDir(); if (!d) return;
+    const w = await (await d.getFileHandle(id, { create: true })).createWritable(); await w.write(file); await w.close();
+    localStorage.setItem(`splatlet.video.${id}`, JSON.stringify({ name: file.name, type: file.type, at: Date.now() }));
+    const kept = Object.keys(localStorage).filter(k => k.startsWith('splatlet.video.')).map(k => ({ id: k.slice(15), at: JSON.parse(localStorage.getItem(k)).at })).sort((a, b) => b.at - a.at);
+    for (const old of kept.slice(3)) dropVideo(old.id);
+  } catch {} // no room or no private storage: Try again picks a video instead
+}
+async function keptVideo(id) {
+  try { const meta = JSON.parse(localStorage.getItem(`splatlet.video.${id}`) || 'null'); if (!meta) return null; const f = await (await (await videoDir()).getFileHandle(id)).getFile(); return new File([f], meta.name, { type: meta.type }); } catch { return null; }
+}
+function dropVideo(id) { localStorage.removeItem(`splatlet.video.${id}`); videoDir()?.then(d => d.removeEntry(id)).catch(() => {}); }
 const mine = () => JSON.parse(localStorage.getItem(KEY) || '[]');
 const saveMine = list => localStorage.setItem(KEY, JSON.stringify(list));
 // Entries are splats made on this phone, or (saved: true) ones someone shared that were saved here: those can be
@@ -344,6 +360,7 @@ async function start(files) {
     opened?.close();
     const done = await api(`jobs/${job.id}/submit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: local }), signal: ctrl.signal });
     remember({ ...job, status: done.status, prefer: done.prefer });
+    if (video) keepVideo(job.id, video);
     if (local && done.token) makeHere(done, done.token, kept);
     else if (done.token) { localStorage.setItem(tokenKey(job.id), done.token); localStorage.setItem(intentKey(job.id), where); } // its link's key, and whether this device makes it once free
     setMeter(meter, 1);
@@ -418,6 +435,7 @@ function renderSplat(page, j) {
     <div><h1>${esc(j.name)}</h1><p class="meta">${date} · ${j.frames} frames${j.method ? ` · ${j.method}` : ''}${j.keepFrames ? ' · frames kept for testing' : ''}${j.size ? ` · ${(j.size / 1048576).toFixed(1)} MB` : ''}</p></div></div>`;
 
   if (j.status === 'ready') {
+    if (localStorage.getItem(`splatlet.video.${j.id}`)) dropVideo(j.id);
     if (page.dataset.state === 'ready') return;
     page.dataset.state = 'ready';
     page.innerHTML = `
@@ -480,7 +498,16 @@ function renderSplat(page, j) {
   page.innerHTML = `<div class="pass">${head}${top}${j.status === 'uploading' ? '' : `<ol class="steps" aria-label="Progress">${steps}</ol>`}</div>${note}
     <div class="tools">${failed ? `<button class="btn big primary" id="again">${ICON.redo}Try again</button>` : ''}
     ${ownButton(j, failed ? '' : 'wide', failed || j.status === 'uploading' ? 'Delete' : 'Cancel and delete')}</div>`;
-  $('again')?.addEventListener('click', () => $('new-btn').click());
+  $('again')?.addEventListener('click', async () => {
+    const file = await keptVideo(j.id); // the same video again, same name and version, when this device kept it
+    if (!file) return $('new-btn').click();
+    $('name').value = j.name;
+    const v = document.querySelector(`input[name=version][value=${j.method || ''}]`); if (v) v.checked = true;
+    $('new-btn').click(); // the sheet the send shows its progress in, with this device's last choices
+    $('name').value = j.name;
+    const v2 = document.querySelector(`input[name=version][value=${j.method || ''}]`); if (v2) v2.checked = true;
+    dropVideo(j.id); start([file]);
+  });
   wireOwn(j);
   // The phone's solve log, to paste into a bug report. Safari keeps the tap's permission to copy only if the
   // clipboard write starts during the tap, so the fetch goes inside the ClipboardItem; failing that, it's shown selected.
