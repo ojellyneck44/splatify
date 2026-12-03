@@ -39,6 +39,17 @@ const DEV_KEY = 'splatlet.dev';
     addEventListener('load', () => toast(m[1] === 'off' ? 'Test mode off' : 'Test mode on: frames are kept'));
   }
 }
+// Sample mode (js/sample.js): opening splattle once with #sample=<key> makes this phone also send each video it makes a
+// splat of, whole, to the developer's test set; #sample=off stops it. The server checks the key.
+const SAMPLE_KEY = 'splatlet.sample';
+{
+  const m = location.hash.match(/^#sample=([\w-]+)$/);
+  if (m) {
+    if (m[1] === 'off') localStorage.removeItem(SAMPLE_KEY); else localStorage.setItem(SAMPLE_KEY, m[1]);
+    history.replaceState(null, '', location.pathname);
+    addEventListener('load', () => toast(m[1] === 'off' ? 'Sample mode off' : 'Sample mode on: each video you make a splat of is also sent whole for testing'));
+  }
+}
 const mine = () => JSON.parse(localStorage.getItem(KEY) || '[]');
 const saveMine = list => localStorage.setItem(KEY, JSON.stringify(list));
 // Entries are splats made on this phone, or (saved: true) ones someone shared that were saved here: those can be
@@ -265,6 +276,11 @@ async function start(files) {
   const name = $('name').value.trim() || $('name').placeholder;
   const video = files.find(f => f.type.startsWith('video/'));
   const photos = files.filter(f => f.type.startsWith('image/'));
+  const sampleKey = localStorage.getItem(SAMPLE_KEY);
+  if (sampleKey && video) { // sent alongside, whole: the splat goes on as usual whether or not this finishes
+    import('./sample.js?v=1').then(({ sendSample }) => sendSample(video, sampleKey, { note: `${name} · ${chosenVersion()} · ${PHONE ? 'phone' : 'computer'}` }))
+      .then(() => toast('Test video sent'), e => toast(`The test video wasn't sent: ${e.message}`));
+  }
   $('pick').hidden = true; $('send').hidden = false; err.hidden = true; film.innerHTML = ''; setMeter(meter, 0);
   $('send-cancel').textContent = 'Cancel';
   const ctrl = new AbortController(); sending = ctrl;

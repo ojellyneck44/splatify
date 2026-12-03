@@ -5,6 +5,7 @@
 //   jobs/<id>/splat.sog (made on the Mac) or jobs/<id>/splat.ply (compressed PLY, made on a phone)
 //   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
 //   mac.json            (the worker's last heartbeat)
+//   samples/<id>.json, samples/<id>.<ext>  (whole test videos sent from a phone in sample mode, for the developer)
 import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
 import { repackOldRotations } from '../../public/js/ply-rot.js';
 
@@ -51,6 +52,7 @@ export async function onRequest({ request, env, params }) {
   const B = env.BUCKET, m = request.method, p = params.path || [];
   try {
     if (p[0] === 'worker') return await worker(request, env, p.slice(1));
+    if (p[0] === 'samples') return await samples(request, env, p.slice(1));
 
     if (p[0] === 'status' && m === 'GET') {
       return json({ mac: await getMac(B), queue: (await listAll(B, 'queue/')).length, live: await liveCount(B) });
@@ -235,6 +237,50 @@ async function worker(request, env, p) {
       await dropFrames(B, job); // frames are only needed to train; keep just the splat and thumbnail
     }
     return json({ ok: true });
+  }
+  return err(405, 'Not allowed');
+}
+
+// Sample mode: a phone opened with #sample=<key> (env.SAMPLE_KEY) also sends each video it makes a splat of, whole and
+// as filmed, so the pipeline can be tested on more than one capture. In pieces (R2 multipart; a request body is capped
+// at 100 MB): POST samples { name, type, size, note } -> { id, uploadId }; PUT samples/<id>/<n>?u=<uploadId> (5 MB or
+// more but the last) -> { etag }; POST samples/<id>/done { uploadId, parts } -> { ok }. GET samples lists them;
+// GET samples/<id> streams one. All with the key in x-sample-key.
+async function samples(request, env, [id, sub]) {
+  const B = env.BUCKET, m = request.method, url = new URL(request.url);
+  if (!env.SAMPLE_KEY || request.headers.get('x-sample-key') !== env.SAMPLE_KEY) return err(401, 'Unauthorized');
+  const ext = t => (/quicktime/.test(t) ? 'mov' : /webm/.test(t) ? 'webm' : 'mp4');
+  if (!id && m === 'POST') {
+    const b = await request.json().catch(() => ({}));
+    if (!(b.size > 0) || b.size > 4e9) return err(400, 'A video of up to 4 GB, please.');
+    const sid = `${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}-${newId().slice(0, 8)}`, key = `samples/${sid}.${ext(b.type || '')}`;
+    const up = await B.createMultipartUpload(key, { httpMetadata: { contentType: b.type || 'video/mp4' } });
+    const meta = { id: sid, key, name: String(b.name || 'video').slice(0, 120), note: String(b.note || '').slice(0, 2000), type: b.type, size: b.size, ua: request.headers.get('user-agent')?.slice(0, 300), status: 'uploading', createdAt: Date.now() };
+    await B.put(`samples/${sid}.json`, JSON.stringify(meta));
+    return json({ id: sid, uploadId: up.uploadId });
+  }
+  if (!id && m === 'GET') {
+    const out = [];
+    for (const k of (await listAll(B, 'samples/')).filter(k => k.endsWith('.json'))) { const o = await B.get(k); if (o) out.push(await o.json()); }
+    return json({ samples: out.sort((a, b) => b.createdAt - a.createdAt) });
+  }
+  if (!/^[\w-]+$/.test(id || '')) return err(404, 'Not found');
+  const mo = await B.get(`samples/${id}.json`), meta = mo ? await mo.json() : null;
+  if (!meta) return err(404, 'Not found');
+  if (m === 'PUT' && /^\d+$/.test(sub || '')) {
+    const part = await B.resumeMultipartUpload(meta.key, url.searchParams.get('u') || '').uploadPart(+sub, request.body);
+    return json({ etag: part.etag });
+  }
+  if (m === 'POST' && sub === 'done') {
+    const b = await request.json().catch(() => ({}));
+    await B.resumeMultipartUpload(meta.key, b.uploadId || '').complete((b.parts || []).map(x => ({ partNumber: +x.partNumber, etag: String(x.etag) })));
+    await B.put(`samples/${id}.json`, JSON.stringify({ ...meta, status: 'sent', sentAt: Date.now() }));
+    return json({ ok: true });
+  }
+  if (m === 'GET' && !sub) {
+    const o = await B.get(meta.key); if (!o) return err(404, 'Not sent yet.');
+    const h = new Headers(); o.writeHttpMetadata(h); h.set('content-disposition', `attachment; filename="${id}.${meta.key.split('.').pop()}"`);
+    return new Response(o.body, { headers: h });
   }
   return err(405, 'Not allowed');
 }
