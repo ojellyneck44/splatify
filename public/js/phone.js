@@ -3,7 +3,7 @@
 // share link and the list work exactly as they do for splats made on the Mac.
 // Settings are the lab's (public/lab/lab.js), measured on an iPhone and on the benchmark videos (test/BENCHMARK.md).
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
-import { walkSpan } from './walk.js?v=2';
+import { walkSpan } from './walk.js?v=3';
 export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // Splat versions, matching the Mac's presets (mac/pipeline.mjs) by name. On an iPhone they differ in training steps and
 // training size; the splat ceiling and degree-1 colour stay, since iOS closes the tab for memory before the GPU runs out.
@@ -32,11 +32,12 @@ export const COMPUTER = {
   forge: { iters: 10000, dim: 1600, maxSplats: 1000000 },
 };
 // Training steps a second at each size, measured in Chrome on an Apple M5 (same runs): a gaming PC is faster, an older
-// laptop slower. Fetching the frames and placing the cameras take about a minute.
+// laptop slower. Fetching the frames and placing the cameras take about six minutes (COLMAP in the browser, twice:
+// js/colmap.js; a person's 59 s video, chisel, was ready in 8.0 minutes on an M5, 2026-12-02).
 const COMPUTER_SPEED = { 960: 62, 1280: 41, 1600: 29 };
 export function computerMinutes(version) {
   const v = COMPUTER[version] || COMPUTER[DEFAULT_VERSION];
-  return Math.max(1, Math.round((60 + v.iters / (COMPUTER_SPEED[v.dim] || 40) + 20) / 60));
+  return Math.max(1, Math.round((360 + v.iters / (COMPUTER_SPEED[v.dim] || 40) + 20) / 60));
 }
 
 // Minutes a version takes on this phone: placing the cameras plus training plus packing. Starts from the one iPhone
@@ -50,6 +51,10 @@ export function phoneMinutes(version) {
   return Math.max(1, Math.round((solve + v.iters / ips + 30) / 60));
 }
 const learn = (key, value) => { const old = +localStorage.getItem(key); localStorage.setItem(key, String(old ? old * 0.5 + value * 0.5 : value)); };
+// A computer reads at most this many frames; COLMAP measures the lens on COLMAP_PROBE of them spread over the video,
+// then places at most COLMAP_MAX of the walk around (its mapping in the browser grows fast with the count: 57 frames
+// 85 s, 120 frames 284 s on an M5; the Mac's walk was 57 of 150).
+export const COMPUTER_MAX_FRAMES = 120, COLMAP_PROBE = 60, COLMAP_MAX = 80;
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
 
 let can = null;
@@ -91,6 +96,13 @@ export const runs = {
 export const VIDEO_FOCAL = 0.89;
 export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDEO_FOCAL * Math.max(session.frames[0].fw, session.frames[0].fh) } : {};
 
+// The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
+async function prepared(files, { lens, windows = [] }) {
+  const { straighten } = await import('./colmap.js?v=1'), { cutWindows } = await import('./head.js?v=1');
+  const straight = lens && Math.abs(lens.k1) >= 0.005 ? await Promise.all(files.map(f => straighten(f, lens))) : files;
+  return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
+}
+
 const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
 
 // Trains one job. `frames` are the JPEG blobs just sent (null for a job picked up later: they're fetched back).
@@ -107,6 +119,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   // Splat.js's own log (which frames failed to line up, and why), kept to upload with a failure.
   const logLines = [`device: ${navigator.userAgent}`, `job: ${count} frames${frames ? ' (just sent)' : ' (fetched back)'}`];
   const keepLog = m => { logLines.push(String(m).slice(0, 400)); if (logLines.length > 600) logLines.splice(2, logLines.length - 600); };
+  ctrl.log = logLines; // readable while it runs (tests, the console)
   // The splat was deleted, or the server gave it to someone else. With the GPU gone, finish() would wait on a readback
   // that never comes, so the run is just ended.
   ctrl.stop = () => { ctrl.stopped = true; if (session?.deviceLost) onEnd(); else session?.finish(); };
@@ -159,8 +172,12 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       let kept = await runs.get(id);
       if (kept?.tag !== tag || !kept.pick) kept = null;
       // Which frames: all of them on a computer, an even 80 on a phone (or the ones a run carried on from used).
-      let pick = kept?.pick || evenly(count, PHONE ? PHONE_MAX_FRAMES : count);
+      let pick = kept?.pick || evenly(count, PHONE ? PHONE_MAX_FRAMES : COMPUTER_MAX_FRAMES);
       let files = await getFiles(pick);
+      // Computers solve with COLMAP (js/colmap.js): the frames are straightened for the lens it measured, and full-
+      // resolution head crops join them (js/head.js). A run carried on rebuilds the same frames from what was kept.
+      let colmapInfo = kept?.colmap || null;
+      if (colmapInfo) files = await prepared(files, colmapInfo);
       // Leaving the app (a text, a call) takes the GPU from the tab on iOS. Nothing is lost that can't be rebuilt: the
       // frames and the solved cameras live on the CPU. So training pauses while the app is in the background, and
       // when the GPU has gone it's rebuilt from the solved cameras and the last checkpoint (reload() and plant() below;
@@ -236,10 +253,44 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         }
       }
       tSolve = performance.now();
+      if (!recon && !PHONE && localStorage.getItem('splatlet.solver') !== 'splatjs') {
+        try {
+          const { colmapCameras, lensPass } = await import('./colmap.js?v=1'), ck = kind === 'photos' ? 'photos' : 'video';
+          let lastStage = '';
+          // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
+          const progress = (from, to) => (p, words, st) => { const at = 0.03 + 0.21 * (from + (to - from) * p); set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
+          // 1. The lens, and where the walk around is, from 60 frames spread over the whole video.
+          const probe = evenly(files.length, COLMAP_PROBE).map(i => files[i]);
+          const first = await lensPass(probe, { kind: ck, log: keepLog, onProgress: progress(0, 0.45) });
+          if (ck === 'video' && first.cams.length >= 12) { // close-ups placed too: keep the walk around alone (js/walk.js)
+            const idx = new Map(files.map((f, i) => [f.name, i]));
+            const span = walkSpan(first.cams.map(k => ({ ...k, imgIdx: idx.get(k.name) })).sort((a, b) => a.imgIdx - b.imgIdx), { points: first.points.map(p => p.X), frames: files.length });
+            if (span) { keepLog(`walk around: frames ${pick[span[0]]}-${pick[span[1]]} of ${count}`); pick = pick.slice(span[0], span[1] + 1); files = files.slice(span[0], span[1] + 1); }
+          }
+          // 2. Up to 80 of those frames, straightened for the lens, solved again.
+          const sel = evenly(files.length, COLMAP_MAX); pick = sel.map(i => pick[i]); files = sel.map(i => files[i]);
+          const c = await colmapCameras(files, { kind: ck, lens: first.lens || { f: 1, k1: 0 }, log: keepLog, onProgress: progress(0.45, 1) });
+          if (c.placed >= Math.max(12, files.length * 0.5)) {
+            const { headCrops } = await import('./head.js?v=1');
+            let train = c.files, cams = c.cams;
+            const hc = await headCrops(c.files, c.cams, c.points.map(p => p.X)).catch(e => { keepLog(`head crops failed: ${e.message}`); return null; });
+            if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); keepLog(`head: ${hc.files.length} full-resolution head crops`); }
+            colmapInfo = { lens: c.lens, windows: hc?.windows || [] };
+            files = train;
+            session = newSession();
+            await session.load(files); check();
+            recon = session.useKnownCameras(cams, { points: c.points });
+          } else keepLog(`COLMAP placed ${c.placed} of ${files.length}: placing them with Splat.js instead`);
+        } catch (e) {
+          if (e.name === 'AbortError') throw e;
+          keepLog(`COLMAP failed (${e.message}): placing the cameras with Splat.js instead`);
+          colmapInfo = null; files = await getFiles(pick);
+        }
+      }
       if (!recon) {
         recon = await solve();
         // A walk around the subject plus close-ups: solved again on the walk's frames alone (js/walk.js).
-        const span = walkSpan(recon.cams, { points: recon.points.map(p => p.X) });
+        const span = walkSpan(recon.cams, { points: recon.points.map(p => p.X), frames: pick.length });
         if (span) {
           const from = pick[span[0]], to = pick[span[1]], first = { pick, files, recon };
           keepLog(`walk around: frames ${from}-${to} of ${count}; placing the cameras again on those alone`);
@@ -263,12 +314,38 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         throw new Friendly(`Only ${placed} of ${files.length} frames lined up, too few for a clean splat. The subject has to stay completely still while you walk all the way around it, slowly, at the same distance. If it moved or turned, or you went in close and back out, the frames don't line up. For a person: they stand still and you do the walking.`);
       set({ detail: `${placed} of ${files.length} frames placed` }, true);
       const solved = kept?.recon || { ...recon }; // seed() swaps recon.points for a filtered copy; this keeps the solve's
-      if (!kept) await runs.put(id, { tag, pick, recon: solved });
+      if (!kept) await runs.put(id, { tag, pick, recon: solved, colmap: colmapInfo });
 
       // Splats from the last checkpoint if there is one, otherwise seeded fresh from the solve. Only the step is held
       // here; the splats themselves (tens of MB) stay in IndexedDB until a rebuild needs them.
       let ckptIter = kept?.state ? kept.iter : 0;
+      // Isolate the object: the model's cut-outs mask every frame before seeding (js/cutout.js, then
+      // js/isolate.js maskFrames), so training spends its splats on the object and treats the rest as empty. Everywhere,
+      // the crop after training removes what's left outside the object's box.
+      let isoBox;
+      // the cameras of whole frames (head crops are cameras too, with their principal point moved off the frame's middle)
+      const frameCams = () => recon.cams.filter(c => !/-head\.jpg$/.test(session?.frames?.[c.imgIdx]?.name || ''));
       const plant = async () => {
+        if (isolate) {
+          const { isolationBox, maskFrames, boxAlphas } = await import('./isolate.js?v=3');
+          isoBox ??= isolationBox(frameCams(), recon.points.map(p => p.X));
+          let cutouts = null;
+          // Each frame also has the object cut out (js/cutout.js, U2-Net-p, 4.6 MB): what's behind it inside the box goes too.
+          // Phones as well since the model got small (BiRefNet-lite was 115 MB); if it fails, the box's outline stays.
+          if (isoBox) {
+            try {
+              const { cutoutFrames } = await import('./cutout.js?v=1');
+              set({ stage: 'cameras', detail: 'Getting the cut-out model ready' }, true);
+              ({ cutouts } = await cutoutFrames(session.frames, recon.cams, boxAlphas(session.frames, recon.cams, isoBox), {
+                onDownload: f => set({ detail: `Downloading the cut-out model (once): ${Math.round(f * 100)}%` }),
+                onProgress: (d, n) => set({ detail: `Cutting the object out of each frame: ${d} of ${n}` }),
+              }));
+            } catch (e) { keepLog(`cut-outs failed (${e.message}): using the box's outline`); }
+          }
+          // Only with real cut-outs: training on the box's outline alone was worse than cropping afterwards (the trainer
+          // still sees the room behind the object inside the outline and fakes it with haze; pink shoe, 2026-12-02).
+          if (isoBox && cutouts) keepLog(`isolate: masked ${maskFrames(session.frames, recon.cams, isoBox, { cutouts })} frames with cut-outs`);
+        }
         const k = ckptIter ? await runs.get(id) : null;
         if (k?.state) { await session.seedFrom(k.state, { iter: k.iter }); keepLog(`carried on from step ${k.iter}`); }
         else await session.seed();
@@ -283,14 +360,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         try {
           const iter = ses.trainer.iter, state = await ses.exportRawState();
           if (ses !== session || ses.deviceLost || iter <= ckptIter) return;
-          await runs.put(id, { tag, pick, recon: solved, iter, state });
+          await runs.put(id, { tag, pick, recon: solved, colmap: colmapInfo, iter, state });
           ckptIter = iter;
         } catch {} finally { saving = false; } // a readback the lost GPU never finishes: the last checkpoint stands
       };
       onIter = it => { if (it - ckptIter >= CHECKPOINT_STEPS) checkpoint(); };
 
       // Show it training: a canvas the splat page can hold, with the same orbit as the lab.
-      const { mountOrbit, cameraView } = await import('/lab/orbit.js?v=2');
+      const { mountOrbit, cameraView } = await import('/lab/orbit.js?v=3');
       let metas = session.trainer.camMeta;
       const live = document.createElement('div'); live.className = 'live';
       const attach = () => {
@@ -330,10 +407,22 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
 
       set({ stage: 'packing', progress: 0.9, eta: 15, detail: 'Packing it to view on a phone' }, true);
       const view = cameraView(metas);
+      // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
+      try {
+        const { isolationBox } = await import('./isolate.js?v=3'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
+        if (box) view.box = { c: box.c, up: box.up, floor: box.floor, r: box.r, top: box.top };
+      } catch (e) { keepLog(`subject box not saved: ${e.message}`); }
+      try { // and the filming cameras (whole frames, at most 60), so a mesh can be fused from depth drawn from each of them
+        const fc = frameCams(), every = Math.max(1, Math.ceil(fc.length / 60)), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        view.cams = fc.filter((_, i) => i % every === 0).map(c => {
+          const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh;
+          return { R: Array.from(c.R, v => r5(v)), t: Array.from(c.t, v => r5(v)), f: r5(c.f), fy: r5(c.fy ?? c.f), cx: r5(c.cx ?? w / 2), cy: r5(c.cy ?? h / 2), w, h };
+        }).filter(c => c.w && c.h && Number.isFinite(c.f));
+      } catch (e) { view.camsError = e.message; keepLog(`cameras not saved with the view: ${e.message}`); }
       const { compressPlyBlob } = await import('./ply-compress.js?v=2');
       let raw = await session.exportPlyBlob();
       if (isolate) { // only the filmed object: no floor, walls or things around it (js/isolate.js)
-        const { isolationBox, isolatePly } = await import('./isolate.js?v=1'), box = isolationBox(recon.cams, recon.points.map(p => p.X));
+        const { isolationBox, isolatePly } = await import('./isolate.js?v=3'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
         if (box) { const o = await isolatePly(raw, box); raw = o.blob; keepLog(`isolated the object: kept ${o.kept} of ${o.of} splats`); }
         else keepLog('isolation: too little to find the object by, so the whole scene is kept');
       }

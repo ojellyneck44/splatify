@@ -1,6 +1,29 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "splatlet", "runtimeExecutable": "npx", "runtimeArgs": ["wrangler", "pages", "dev", "--port", "8788"], "port": 8788 }
+    {
+      "name": "splatlet",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "wrangler",
+        "pages",
+        "dev",
+        "--port",
+        "8788"
+      ],
+      "port": 8788
+    },
+    {
+      "name": "splatlet-8797",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "wrangler",
+        "pages",
+        "dev",
+        "--port",
+        "8797"
+      ],
+      "port": 8797
+    }
   ]
 }

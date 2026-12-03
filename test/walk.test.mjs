@@ -17,6 +17,17 @@ const walk = [2, 2, 2, 2, 2, 1.2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2], close = [0.7, 0
 const w = walkAround(ring([...walk, ...close, ...tail]), { points });
 assert.deepEqual(w.run, [0, 15]);
 assert.deepEqual(walkSpan(ring([...walk, ...close, ...tail]), { points }), [0, 30], 'span in frame numbers (imgIdx)');
+// With the frame count, unplaced frames stay: the span stops one frame short of the first close-up (imgIdx 32), not at
+// the walk's last placed camera.
+assert.deepEqual(walkSpan(ring([...walk, ...close, ...tail]), { points, frames: 50 }), [0, 31]);
+// What cut off a person's back (2026-12-02): close-ups, then the part of the walk the first solve placed, then the rest
+// of the walk it couldn't place (frames 43-99, no cameras). The old rule kept [12, 42]; the rest of the walk stays now.
+const at = (radii, from) => ring(radii).map((c, k) => ({ ...c, imgIdx: from + 2 * k }));
+const partial = [...at(close, 0), ...at(walk, 12)];
+assert.deepEqual(walkSpan(partial, { points }), [12, 42], 'without the frame count: the old rule');
+assert.deepEqual(walkSpan(partial, { points, frames: 100 }), [11, 99], 'the unplaced rest of the walk is kept');
+// Nothing placed outside the walk but unplaced frames on both sides: keep everything.
+assert.equal(walkSpan([...at(walk, 20), ...at([0.7, 0.7, 0.6, 0.7, 0.7], 52)].slice(0, 16), { points, frames: 80 }), null);
 // A video that is all walk is left whole.
 assert.equal(walkSpan(ring(Array(20).fill(2)), { points }), null);
 // Without points, the cameras' lines of sight find the subject.

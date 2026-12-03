@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { isolationBox, insideBox } from '../public/js/isolate.js';
+import { isolationBox, insideBox, maskFrames } from '../public/js/isolate.js';
 
 // A made-up capture: 40 cameras walking a circle (radius 3, at height 0.6) round a small box on a floor, all looking
 // at its middle; a floor that runs under everything, and a wall all round at radius 6. World up is +y.
@@ -27,4 +27,13 @@ assert.equal(keep(wall), 0, 'drops the wall');
 assert.equal(keep(clutter), 0, 'drops the other thing on the floor');
 assert.ok(box.r < 0.45, `the footprint fits the object (${box.r.toFixed(2)})`);
 assert.equal(isolationBox(cams.slice(0, 3), object), null, 'too few cameras: no isolation');
+// Masks: each camera's frame gets the box's outline. Cameras here are 160 x 120 pixels, focal 120, looking at the middle.
+const W = 160, H = 120, camsK = cams.map((k, i) => ({ ...k, imgIdx: i, f: 120, cx: W / 2, cy: H / 2 }));
+const frames = camsK.map(() => ({ tw: W, th: H, fw: W, fh: H, rgb: new Float32Array(W * H * 3) }));
+assert.equal(maskFrames(frames, camsK, box), 40, 'every placed frame masked');
+const f0 = frames[0], at = (x, y) => f0.alpha[y * W + x];
+assert.equal(at(W / 2, H / 2 + 10), 255, 'the object (just below the middle of the picture) is inside the outline');
+assert.equal(at(2, 2) + at(W - 3, 2), 0, 'the corners are outside it');
+assert.ok(f0.emptyFrac > 0.5 && f0.emptyFrac < 0.98, `most of the frame is background (${f0.emptyFrac.toFixed(2)})`);
+assert.ok(f0.rgb.some((v, i) => i % 3 === 0 && v === -1), 'a guard ring of no-loss pixels round the outline');
 console.log('isolate ok');

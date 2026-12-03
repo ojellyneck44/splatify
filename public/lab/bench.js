@@ -14,9 +14,13 @@ import { mountOrbit } from './orbit.js';
 
 const q = new URLSearchParams(location.search);
 const SET = q.get('set') || 'normal', PICK = q.get('pick') || 'ours';
-const ITERS = +q.get('iters') || 3000, MAX_FRAMES = +q.get('frames') || 80, EVAL_EVERY = 8;
+// engine=phone|computer with version=stamp|chisel|forge: the app's own settings for that device (js/phone.js VERSIONS and
+// COMPUTER), so tests run the way a user's splat is made; iters=, dim= and lean= override.
+const ENGINE = q.get('engine'), VERSION = q.get('version') || 'stamp';
+const ENGV = ENGINE ? (m => (ENGINE === 'phone' ? m.VERSIONS : m.COMPUTER)[VERSION])(await import('/js/phone.js')) : null;
+const ITERS = +q.get('iters') || ENGV?.iters || 3000, MAX_FRAMES = +q.get('frames') || 80, EVAL_EVERY = 8;
 const SOLVE = q.get('solve') || 'quick'; // Splat.js solve tier: quick (phone default) | standard
-const LEAN = q.get('lean') !== '0';       // the lab's iPhone memory settings (default) or Splat.js's desktop defaults
+const LEAN = ENGINE ? ENGINE === 'phone' : q.get('lean') !== '0';       // the lab's iPhone memory settings (default) or Splat.js's desktop defaults
 const DIST = q.get('dist') !== '0';       // let the solver estimate lens distortion (iPhone video is already corrected)
 const EXP = q.get('exp') === '1';         // per-frame exposure compensation (iPhone auto-exposure drifts as you move)
 const CAMOPT = q.get('camopt') === '1';   // refine camera poses during training
@@ -31,23 +35,91 @@ const ASPECT = q.get('aspect') !== '0';     // let the solver stretch pixels (re
 const IMAGES = q.get('images');             // a folder in _bench/ with list.txt and JPEGs, used as the frames instead of a video
 const KNOWN = q.get('known') === '1';       // with images=: use the folder's cameras.json (COLMAP's cameras and points) instead of solving
 const FOCAL = q.has('focal') ? +q.get('focal') : 0; // starting focal, times the frame's long side (an iPhone's 1x camera in video: about 0.89)
-const ISOLATE = q.get('isolate') === '1';   // keep only the object (js/isolate.js) in the saved splat
+const ISOLATE = ['train', 'cutout'].includes(q.get('isolate')) ? q.get('isolate') : q.get('isolate') === '1' || q.get('isolate') === 'crop' ? 'crop' : null; // keep only the object (js/isolate.js): crop after training, or train on box masks too
 const INIT = +q.get('init') || 60000;      // splats to start from (the app's phone setting is 60,000)
 const focalPrior = ses => FOCAL ? { focalPrior: FOCAL * Math.max(ses.frames[0].fw, ses.frames[0].fh) } : {};
 const DEBLUR = q.get('deblur') === '1';     // second-pass motion-blur filter (js/deblur.js) on the sharp picker's picks
-const DIM = q.has('dim') ? +q.get('dim') : null;          // training size (long side, px); default 720 lean, 960 not
+const DIM = q.has('dim') ? +q.get('dim') : ENGV?.dim || null;          // training size (long side, px); default 720 lean, 960 not
 let walkKeep = [];
 const TRIM = q.get('trim') === '1'; // pick up to 150, solve 80 of them, keep the walk's span (js/walk.js walkSpan), solve again on up to 80 of it
 const WALK = q.has('walk') ? +q.get('walk') : 0;     // train only on the walk around: cameras at least this share of the median distance (js/walk.js), e.g. 0.6
 const TRAINER = q.has('trainer') ? JSON.parse(q.get('trainer')) : {}; // any Splat.js trainer options, e.g. {"needleReg":0.1}       // the app before 2026-11-30: sharp picker up to 150, then evenly down to the cap
+const FEATDIM = q.has('featdim') ? { featMaxDim: +q.get('featdim') } : {}; // the frame size features are found at (Splat.js default 960)
+const SOLVER = q.get('solver') || 'splatjs'; // splatjs | colmap (colmap-wasm: COLMAP 4.2.1 SIFT + GLOMAP global mapper, in the browser)
+const PAIRS = q.get('pairs') || 'seq';        // colmap: seq (video order, a window plus long jumps, closed loop) | all (every pair)
+const EVAL_NAMES = q.get('evalframes')?.split(','); // a fixed test set by frame name, so runs on different frame sets share one ruler
+const UNDIST = q.has('undist') ? +q.get('undist') : 0; // straighten every frame with this radial k1 first (COLMAP SIMPLE_RADIAL, f = focal x long side)
+const BA = q.get('ba') === '1'; // colmap: then Splat.js's bundle adjustment over colmap-wasm's tracks, refining poses, focal and lens (k1, k2); frames straightened with the measured lens
+const HEAD = q.get('head'); // colmap: full-resolution head crops (js/head.js) as extra cameras. train: every frame's crop trains; eval: only the held-out frames' crops, to score the face region (R.psnrHead) without training on any
+const SCORE = q.get('score'); // a finished .ply to score on this run's held-out frames instead of training (use with images=&known=1)
+const SFMX = q.has('sfm') ? JSON.parse(q.get('sfm')) : {}; // any other Splat.js solver options, as JSON (e.g. {"graph":"orbit","globalInit":true})
 const $ = id => document.getElementById(id);
 const t0 = performance.now(), secs = () => +((performance.now() - t0) / 1000).toFixed(1);
-const R = { walk: WALK, deblur: DEBLUR, dim: DIM, trainer: TRAINER, set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, thin: THIN, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
+const R = { engine: ENGINE, version: ENGINE ? VERSION : undefined, isolateMode: ISOLATE, walk: WALK, deblur: DEBLUR, dim: DIM, trainer: TRAINER, set: SET, pick: PICK, solve: SOLVE, lean: LEAN, dist: DIST, exp: EXP, camopt: CAMOPT, overlap: OVERLAP, outlier: OUTLIER, boost: BOOST, thin: THIN, iters: ITERS, maxFrames: MAX_FRAMES, times: {} };
 window.benchResult = null;
 
 const log = m => { $('log').textContent += `[${secs()}s] ${m}\n`; };
 const say = (m, cls = '') => { $('status').textContent = m; $('status').className = cls; };
 const mark = k => { R.times[k] = secs(); };
+
+// COLMAP's cameras, solved in this browser by colmap-wasm (public/vendor/colmap-wasm-0.1.0): { cams, points } as
+// Session.useKnownCameras takes them, plus the measured lens { f, k1, k2 } when BA refined it.
+async function colmapSolve(frames) {
+  const { estimatePoses, sequentialPairs, exhaustivePairs } = await import('/vendor/colmap-wasm-0.1.0/dist/index.js');
+  const n = frames.length, pairs = PAIRS === 'all' ? exhaustivePairs(n) : sequentialPairs(n, { window: +q.get('pwin') || 10, jumps: [16, 32, 64, 128], loop: q.get('loop') !== '0' });
+  log(`colmap-wasm: ${n} frames, ${pairs.length} pairs (${PAIRS})`);
+  const { reconstruction: rc, features, timings } = await estimatePoses(frames, {
+    pairs, onLog: m => log(`· colmap: ${m}`), onProgress: e => say(`COLMAP: ${e.stage} ${e.done} / ${e.total}`),
+  });
+  let { focal } = rc.camera; const { cx, cy, width, height } = rc.camera;
+  // drop a camera the mapper threw far off (the straightened person walk: one at 40x the others' distance)
+  const centre = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
+  const reg = rc.images.filter(im => im.registered), C = reg.map(centre);
+  const med = a => [...a].sort((x, y) => x - y)[a.length >> 1], mid = [0, 1, 2].map(k => med(C.map(c => c[k])));
+  const dist = C.map(c => Math.hypot(c[0] - mid[0], c[1] - mid[1], c[2] - mid[2])), cut = 3 * med(dist);
+  const placed = reg.filter((_, i) => dist[i] <= cut);
+  if (placed.length < reg.length) log(`colmap-wasm: dropped ${reg.length - placed.length} camera(s) placed far from the rest`);
+  R.colmap = { placed: placed.length, dropped: reg.length - placed.length, of: n, points: rc.points.length, sec: Object.fromEntries(Object.entries(timings).map(([k, v]) => [k, +(v / 1000).toFixed(1)])) };
+  log(`colmap-wasm: placed ${placed.length} / ${n}, ${rc.points.length} points, ${JSON.stringify(R.colmap.sec)} s`);
+  let poses = placed.map(im => ({ R: Array.from(im.R), t: [...im.t] })), points = rc.points.map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255) })), lens = null;
+  if (BA) { // every observation of every point (colmap-wasm's tracks: [frame, keypoint]) in pixels, as Splat.js's BA takes them
+    const { bundleAdjust } = await import('/vendor/splatjs-a84620c/sfm/ba.js');
+    const ciOf = new Map(placed.map((im, i) => [rc.images.indexOf(im), i])), pts = [], rgb = [], obs = [];
+    for (const p of rc.points) {
+      const seen = p.track.filter(([img]) => ciOf.has(img)); if (seen.length < 2) continue;
+      const pi = pts.length; pts.push([...p.xyz]); rgb.push(p.color.map(c => c / 255));
+      for (const [img, kp] of seen) { const k = features[img].keypoints; obs.push({ ci: ciOf.get(img), pi, u: k[6 * kp], v: k[6 * kp + 1] }); }
+    }
+    const problem = { cams: poses, points: pts, obs, f: focal, cx, cy }, t0 = performance.now();
+    const ba = await bundleAdjust(problem, { refineDistortion: true, refineK2: q.get('bak2') === '1', refineF: true, maxIters: 40, log: m => log(`· ba: ${m}`) }); // k1 alone unless bak2=1
+    focal = ba.f; lens = { f: ba.f, k1: ba.k1, k2: ba.k2 }; poses = problem.cams; points = problem.points.map((X, i) => ({ X, rgb: rgb[i] }));
+    R.ba = { f: +(ba.f / Math.max(width, height)).toFixed(4), k1: +ba.k1.toFixed(4), k2: +ba.k2.toFixed(4), rmsBefore: +ba.rmsBefore.toFixed(3), rmsAfter: +ba.rmsAfter.toFixed(3), obs: obs.length, sec: +((performance.now() - t0) / 1000).toFixed(1) };
+    log(`bundle adjustment: ${JSON.stringify(R.ba)}`);
+  }
+  const cams = parseCameras({ cameras: placed.map((im, i) => ({ image: im.name, R_w2c_rowmajor: poses[i].R, t_w2c: poses[i].t, fx: focal, fy: focal, cx, cy, width, height })) });
+  return { cams, points, lens };
+}
+
+// A frame with radial distortion (x_d = x_u (1 + k1 r^2 + k2 r^4), normalised by f: COLMAP's RADIAL, Splat.js's BA)
+// redrawn as a pinhole frame of the same size and focal: each output pixel samples the source where the lens put it
+// (bilinear). focal: pixels, or a share of the long side when under 10.
+async function undistortFile(file, k1, focal, k2 = 0) {
+  const bmp = await createImageBitmap(file), W = bmp.width, H = bmp.height, f = focal < 10 ? focal * Math.max(W, H) : focal, cx = W / 2, cy = H / 2;
+  const c = new OffscreenCanvas(W, H), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close();
+  const src = g.getImageData(0, 0, W, H).data, out = new ImageData(W, H), o = out.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const u = (x + 0.5 - cx) / f, v = (y + 0.5 - cy) / f, r2 = u * u + v * v, k = 1 + k1 * r2 + k2 * r2 * r2;
+    const sx = Math.min(W - 1.001, Math.max(0, u * k * f + cx - 0.5)), sy = Math.min(H - 1.001, Math.max(0, v * k * f + cy - 0.5));
+    const x0 = sx | 0, y0 = sy | 0, ax = sx - x0, ay = sy - y0, i = (y * W + x) * 4;
+    for (let ch = 0; ch < 3; ch++) {
+      const p = (yy, xx) => src[(yy * W + xx) * 4 + ch];
+      o[i + ch] = (p(y0, x0) * (1 - ax) + p(y0, x0 + 1) * ax) * (1 - ay) + (p(y0 + 1, x0) * (1 - ax) + p(y0 + 1, x0 + 1) * ax) * ay;
+    }
+    o[i + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+  return new File([await c.convertToBlob({ type: 'image/jpeg', quality: 0.95 })], file.name, { type: 'image/jpeg' });
+}
 
 async function pickFrames(file) {
   if (PICK === 'ours') {
@@ -99,6 +171,7 @@ async function run() {
     frames = await pickFrames(new File([blob], `${SET}.mov`, { type: 'video/quicktime' }));
   }
   if (BOOST) { frames = await Promise.all(frames.map(boostLevels)); log('boosted levels'); }
+  if (UNDIST) { frames = await Promise.all(frames.map(f => undistortFile(f, UNDIST, FOCAL || 0.876))); log(`undistorted every frame (k1 ${UNDIST})`); }
   R.frames = frames.length; mark('picked');
   log(`picked ${frames.length} frames`);
 
@@ -106,11 +179,11 @@ async function run() {
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   if (TRIM) {
     const all = frames, idx = evenly(all.length, 80);
-    const probe = createSession({ sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true }, lowMem: true, frames: { trainMaxDim: 720 } });
+    const probe = createSession({ sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...SFMX }, lowMem: true, frames: { trainMaxDim: 720 } });
     probe.on('stage', e => say(`first solve: ${e.stage} ${e.total ? `${e.done} / ${e.total}` : ''}`));
     await probe.load(idx.map(i => all[i]));
     const r0 = await probe.solve(focalPrior(probe)); probe.dispose();
-    const span = walkSpan(r0.cams);
+    const span = walkSpan(r0.cams, { frames: idx.length });
     R.trim = { first: `${r0.cams.length} / ${idx.length}`, span: span && [all[idx[span[0]]].t, all[idx[span[1]]].t].map(t => +(+t).toFixed(1)) };
     if (span) { const sub = all.slice(idx[span[0]], idx[span[1]] + 1); frames = evenly(sub.length, 80).map(i => sub[i]); }
     else frames = idx.map(i => all[i]);
@@ -118,10 +191,10 @@ async function run() {
     log(`trim: first solve placed ${R.trim.first}; ${span ? `kept ${R.trim.span[0]}-${R.trim.span[1]} s, ${frames.length} frames` : 'kept the whole video'}`);
   }
   const s = createSession({
-    maxIters: ITERS, evalSplit: EVAL_EVERY, holdout: -1,
-    sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(PEAK != null ? { siftPeak: PEAK } : {}), ...(DIST ? {} : { refineDistortion: false }), ...(ASPECT ? {} : { refineAspect: false }) },
-    ...(LEAN ? { initTarget: INIT, lowMem: true, frames: { trainMaxDim: DIM || 720 } } : { frames: { trainMaxDim: DIM || 960 } }),
-    trainer: { ...(LEAN ? { maxSplats: 250000, shDeg: 1 } : {}), ...(EXP ? { expComp: true } : {}), ...(CAMOPT ? { camOpt: true } : {}), ...TRAINER },
+    maxIters: ITERS, evalSplit: EVAL_EVERY, holdout: -1, ...(EVAL_NAMES ? { evalFrames: EVAL_NAMES } : {}),
+    sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(PEAK != null ? { siftPeak: PEAK } : {}), ...(DIST ? {} : { refineDistortion: false }), ...(ASPECT ? {} : { refineAspect: false }), ...SFMX },
+    ...(LEAN ? { initTarget: INIT, lowMem: true, frames: { trainMaxDim: DIM || 720, ...FEATDIM } } : { ...(q.has('init') ? { initTarget: INIT } : {}), frames: { trainMaxDim: DIM || 960, ...FEATDIM } }),
+    trainer: { ...(LEAN ? { maxSplats: 250000, shDeg: 1 } : ENGV?.maxSplats ? { maxSplats: ENGV.maxSplats } : {}), ...(EXP ? { expComp: true } : {}), ...(CAMOPT ? { camOpt: true } : {}), ...TRAINER },
   });
   s.on('log', m => log(`· ${m}`));
   s.on('stage', e => say(`${e.stage} ${e.total ? `${e.done} / ${e.total}` : ''}`));
@@ -132,15 +205,44 @@ async function run() {
     if (e.kind === 'device-lost') rej(new Error('GPU device lost'));
   }));
 
+  let pre = null; // colmap-wasm solves the frames as filmed; with BA the frames are then straightened with the lens it measured
+  if (SOLVER === 'colmap' && !KNOWN) {
+    pre = await colmapSolve(frames);
+    if (pre.lens) { frames = await Promise.all(frames.map(f => undistortFile(f, pre.lens.k1, pre.lens.f, pre.lens.k2))); log(`straightened every frame with the measured lens`); }
+    if (HEAD) {
+      const { headSphere, headWindows, windowCamera } = await import('/js/head.js'), head = headSphere(pre.cams, pre.points.map(p => p.X));
+      if (!head) log('head: not found');
+      else {
+        const byName = new Map(frames.map(f => [f.name, f])), wins = headWindows(pre.cams, head), crops = [], cams = [];
+        for (const w of wins) {
+          const k = pre.cams[w.i], held = EVAL_NAMES?.includes(k.name);
+          if (HEAD === 'eval' && !held) continue;
+          const name = k.name.replace(/\.\w+$/, '') + '-head.jpg';
+          const bmp = await createImageBitmap(byName.get(k.name), w.x0, w.y0, w.w, w.h), c = new OffscreenCanvas(w.w, w.h);
+          c.getContext('2d').drawImage(bmp, 0, 0); bmp.close();
+          crops.push(new File([await c.convertToBlob({ type: 'image/jpeg', quality: 0.95 })], name, { type: 'image/jpeg' }));
+          cams.push(windowCamera(k, w, name));
+          if (held) EVAL_NAMES.push(name); // a held-out frame's crop is held out too
+        }
+        frames = frames.concat(crops); pre.cams = pre.cams.concat(cams);
+        R.head = { seen: wins.length, crops: cams.length, px: Math.round(cams.map(c => c.w).sort((a, b) => a - b)[cams.length >> 1] || 0), r: +(head.r).toFixed(3) };
+        log(`head: ${wins.length} frames see the whole head; ${cams.length} crops of about ${R.head.px} px added`);
+      }
+    }
+  }
   await s.load(frames); mark('decoded');
   let recon;
   if (KNOWN) { const j = await fetch(`_bench/${IMAGES}/cameras.json`).then(r => r.json()); recon = s.useKnownCameras(parseCameras(j), { points: j.points }); }
+  else if (SOLVER === 'colmap') recon = s.useKnownCameras(pre.cams, { points: pre.points });
   else recon = await s.solve(focalPrior(s));
   mark('solved');
   R.registered = recon.cams.length; R.points = recon.points.length; R.rms = +(recon.rmsBA ?? NaN).toFixed(3);
   log(`solve: ${R.registered} / ${R.frames} placed, ${R.points} points`);
   if (SOLVE_ONLY) {
     Object.assign(R, { peak: PEAK, placedPct: Math.round(100 * R.registered / R.frames), secSolve: +(R.times.solved - R.times.picked).toFixed(1) });
+    // the placed cameras (world-to-camera), so a solve can be compared with COLMAP's for the same frames
+    R.log = $('log').textContent.split('\n').filter(l => /registration|registered|connect|component|reject|pair|gate|retry|bridge|init|seed/i.test(l)).slice(-80);
+    R.cams = recon.cams.map(c => ({ name: frames[c.imgIdx]?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f }));
     window.benchResult = R; $('result').textContent = JSON.stringify(R, null, 1);
     say(`Solved: ${R.registered}/${R.frames} placed`, 'ok'); s.dispose(); return;
   }
@@ -149,6 +251,27 @@ async function run() {
     s.opts.lossCams = (c, i) => w.keep[i];
     R.walk = { near: WALK, dropped: w.dropped, of: recon.cams.length, dist: w.dist.map(d => +(d / w.median).toFixed(2)) };
     log(`walk: ${w.dropped} of ${recon.cams.length} cameras out of the loss (closer than ${WALK} or further than 1.8 x the median)`);
+  }
+  let isoBox = null;
+  if (ISOLATE) {
+    const { isolationBox, maskFrames } = await import('/js/isolate.js');
+    isoBox = isolationBox(recon.cams, recon.points.map(p => p.X));
+    if (isoBox && ISOLATE === 'train') log(`isolate: masked ${maskFrames(s.frames, recon.cams, isoBox)} frames with the box's outline`);
+    if (isoBox && ISOLATE === 'cutout') { // computers: the model's cut-outs, inside the box's outline (js/cutout.js)
+      const { boxAlphas } = await import('/js/isolate.js'), { cutoutFrames } = await import('/js/cutout.js');
+      const { cutouts, seconds, ep } = await cutoutFrames(s.frames, recon.cams, boxAlphas(s.frames, recon.cams, isoBox), { url: q.get('model') || undefined, onProgress: (d, n) => say(`cut-outs ${d} / ${n}`) });
+      R.cutoutSec = +seconds.toFixed(1); R.cutoutOn = ep;
+      log(`isolate: cut out ${maskFrames(s.frames, recon.cams, isoBox, { cutouts })} frames in ${seconds.toFixed(1)} s`);
+    }
+  }
+  if (SCORE) { // score a splat made elsewhere (the Mac's Brush) with the same ruler: no opacity compensation, as Brush renders
+    const { plyToGaussians } = await import('./ply-read.js');
+    const g = plyToGaussians(await fetch(SCORE).then(r => { if (!r.ok) throw new Error(`${SCORE}: ${r.status}`); return r.arrayBuffer(); }));
+    await s.seedFrom(g, { trainer: { mipComp: false } });
+    const test = await s.evalTestPsnr();
+    Object.assign(R, { splats: g.n, psnrTest: test ? +test.psnr.toFixed(2) : null, testFrames: test ? test.frames.length : 0, worstTest: test ? +Math.min(...test.frames.map(f => f.psnr)).toFixed(2) : null });
+    window.benchResult = R; $('result').textContent = JSON.stringify(R, null, 1);
+    say(`Scored: ${R.psnrTest} dB on ${R.testFrames} held-out frames`, 'ok'); s.dispose(); return;
   }
   await s.seed();
   const metas = s.trainer.camMeta, canvas = document.createElement('canvas');
@@ -159,6 +282,12 @@ async function run() {
   const end = await done; mark('trained');
 
   const test = await s.evalTestPsnr();
+  if (test && HEAD) { // full frames and head crops scored apart, so psnrTest stays comparable with runs that have no crops
+    const isCrop = f => /-head\.jpg$/.test(s.frames[f.imgIdx].name), avg = a => a.length ? a.reduce((x, f) => x + f.psnr, 0) / a.length : null;
+    const crops = test.frames.filter(isCrop), whole = test.frames.filter(f => !isCrop(f));
+    R.psnrHead = crops.length ? +avg(crops).toFixed(2) : null; R.headTestFrames = crops.length;
+    test.frames = whole; test.psnr = avg(whole);
+  }
   Object.assign(R, {
     placedPct: Math.round(100 * R.registered / R.frames), splats: end.splats,
     psnrTrain: +(last.psnrTrain ?? NaN).toFixed(2),
@@ -173,7 +302,7 @@ async function run() {
     const { compressPlyBlob } = await import('/js/ply-compress.js?v=2'), { cameraView } = await import('./orbit.js');
     let raw = await s.exportPlyBlob();
     if (ISOLATE) {
-      const { isolationBox, isolatePly } = await import('/js/isolate.js'), box = isolationBox(recon.cams, recon.points.map(p => p.X));
+      const { isolatePly } = await import('/js/isolate.js'), box = isoBox;
       R.isolate = box ? { floor: box.floor != null ? +(box.floor / box.reach).toFixed(3) : null, r: +(box.r / box.reach).toFixed(2), top: +(box.top / box.reach).toFixed(2) } : 'no box';
       if (box) { const o = await isolatePly(raw, box); raw = o.blob; R.isolate.kept = `${o.kept} of ${o.of}`; }
     }

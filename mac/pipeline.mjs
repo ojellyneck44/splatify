@@ -102,7 +102,7 @@ export async function solveWalk(o) {
   const first = await solveCameras({ ...o, strict: false });
   const names = readdirSync(join(o.dir, 'images')).filter(f => /\.jpe?g$/i.test(f)).sort();
   const points = readFileSync(join(first.und, 'sparse/points3D.txt'), 'utf8').split('\n').filter(l => l && l[0] !== '#').map(l => l.split(' ').slice(1, 4).map(Number));
-  const span = walkSpan(colmapCams(readFileSync(join(first.und, 'sparse/images.txt'), 'utf8'), names), { points });
+  const span = walkSpan(colmapCams(readFileSync(join(first.und, 'sparse/images.txt'), 'utf8'), names), { points, frames: names.length });
   if (!span) {
     if (first.view.registered < Math.max(15, o.frames * 0.5)) // the check solveCameras skipped
       throw new Friendly(`Only ${first.view.registered} of ${o.frames} frames lined up. Move slower and keep the subject in frame the whole time.`);

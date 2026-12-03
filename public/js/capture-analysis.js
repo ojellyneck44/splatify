@@ -144,7 +144,7 @@ export class Judge {
     else if (r.turn != null && secs > L.stillAfter && this.around < L.still) a = { level: 'warn', key: 'still', text: 'Walk around it. The phone has barely turned.' };
     else if (r.turn != null && this.around >= L.fullCircle && this.gaps.length) a = { level: 'warn', key: 'gaps', text: 'Full circle. Walk back over the amber part of the ring.' };
     else if (r.turn != null && this.around >= L.fullCircle) a = { level: 'good', key: 'done', text: 'Full circle. Stop, or go round once more a little lower.' };
-    else a = { level: 'good', key: 'good', text: 'Good. Keep walking slowly around it.' };
+    else a = { level: 'good', key: 'good', text: 'Good. Keep walking slowly, all of it in the frame.' };
     this.tally[a.key in this.tally ? a.key : 'good']++;
     return a;
   }

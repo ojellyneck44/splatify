@@ -1,6 +1,6 @@
 // Free orbit camera for a Splat.js session view. Splat.js poses are OpenCV world-to-camera: x_cam = R·X + t, R row-major,
 // rows are the camera's right / down / forward axes. The orbit circles the point the filmed cameras all looked at,
-// with "up" averaged from the cameras, and starts at the first camera so the first view matches the video.
+// with "up" level to the cameras' sideways axes (sceneUp), and starts at the first camera so the first view matches the video.
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
@@ -8,6 +8,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = a => mul(a, 1 / (Math.hypot(...a) || 1));
 const row = (R, i) => [R[3 * i], R[3 * i + 1], R[3 * i + 2]];
+import { sceneUp } from '../js/walk.js?v=3';
 const center = ({ R, t }) => mul([R[0] * t[0] + R[3] * t[1] + R[6] * t[2], R[1] * t[0] + R[4] * t[1] + R[7] * t[2], R[2] * t[0] + R[5] * t[1] + R[8] * t[2]], -1);
 
 // The point nearest to every camera's line of sight (least squares), i.e. what was being filmed.
@@ -36,8 +37,9 @@ function lookTarget(cams) {
 // The starting view the splat page's viewer reads (view.json): same rules as the Mac's mac/view.mjs, from Splat.js
 // cameras. Orbit around what was filmed, up from the cameras, starting where the first frame was taken at the typical
 // camera distance.
+export { sceneUp };
 export function cameraView(cams) {
-  const target = lookTarget(cams), up = norm(cams.map(c => mul(row(c.R, 1), -1)).reduce(add));
+  const target = lookTarget(cams), up = sceneUp(cams);
   const dists = cams.map(c => Math.hypot(...sub(center(c), target))).sort((a, b) => a - b);
   const dir = sub(center(cams[0]), target);
   const eye = add(target, mul(norm(Math.hypot(...dir) > 1e-6 ? dir : mul(row(cams[0].R, 2), -1)), dists[dists.length >> 1]));
@@ -47,7 +49,7 @@ export function cameraView(cams) {
 
 export function mountOrbit(stage, view, cams, { w, h }) {
   const T = lookTarget(cams);
-  const U = norm(cams.map(c => mul(row(c.R, 1), -1)).reduce(add)); // camera "down" is +y, so up is -y
+  const U = sceneUp(cams);
   const toEye = sub(center(cams[0]), T), dist0 = Math.max(1e-3, Math.hypot(...toEye));
   const A = norm(sub(toEye, mul(U, dot(toEye, U)))), B = cross(U, A); // ground-plane basis under "up"
   const f = cams[0].f * (w / cams[0].w);

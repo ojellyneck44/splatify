@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>splattle lab: mesh</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14120f; color: #ddd; font: 13px system-ui, sans-serif; } /* ds-allow-hardcode: lab page */
+  canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  #info { position: fixed; left: 12px; top: 10px; pointer-events: none; } /* ds-allow-hardcode: lab page */
+</style>
+</head>
+<body>
+<div id="info">Loading…</div>
+<canvas id="c"></canvas>
+<script type="module">
+// A mesh from js/mesh.js, lit so its shape reads, its colours on the vertices. ?src= a .json of { positions, colors,
+// indices } (Y up, as placeMesh writes for .obj). Drag to turn, wheel to zoom, ?unlit=1 for colour only.
+import * as pc from 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/build/playcanvas.mjs';
+const q = new URLSearchParams(location.search), info = document.getElementById('info');
+const m = await fetch(q.get('src')).then(r => r.json());
+const canvas = document.getElementById('c'), app = new pc.Application(canvas, {});
+app.setCanvasFillMode(pc.FILLMODE_FILL_WINDOW); app.setCanvasResolution(pc.RESOLUTION_AUTO); app.start();
+addEventListener('resize', () => app.resizeCanvas());
+const pos = Float32Array.from(m.positions), idx = Uint32Array.from(m.indices), n = pos.length / 3, col = new Float32Array(4 * n);
+for (let i = 0; i < n; i++) { col[4 * i] = m.colors[3 * i]; col[4 * i + 1] = m.colors[3 * i + 1]; col[4 * i + 2] = m.colors[3 * i + 2]; col[4 * i + 3] = 1; }
+const mesh = new pc.Mesh(app.graphicsDevice);
+mesh.setPositions(pos); mesh.setNormals(pc.calculateNormals(pos, idx)); mesh.setColors(col); mesh.setIndices(idx); mesh.update();
+const mat = new pc.StandardMaterial();
+if (q.get('unlit') === '1') { mat.useLighting = false; mat.emissiveVertexColor = true; mat.emissive = new pc.Color(1, 1, 1); mat.diffuse = new pc.Color(0, 0, 0); }
+else { mat.diffuseVertexColor = true; mat.diffuse = new pc.Color(1, 1, 1); }
+mat.cull = pc.CULLFACE_NONE; mat.update();
+const ent = new pc.Entity(); ent.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, mat)] }); app.root.addChild(ent);
+app.scene.ambientLight = new pc.Color(0.45, 0.45, 0.45);
+const light = new pc.Entity(); light.addComponent('light', { type: 'directional', intensity: 0.9 }); light.setEulerAngles(45, 30, 0); app.root.addChild(light);
+let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], pos[3 * i + k]); hi[k] = Math.max(hi[k], pos[3 * i + k]); }
+const C = lo.map((v, k) => (v + hi[k]) / 2), size = Math.max(...hi.map((v, k) => v - lo[k]));
+const cam = new pc.Entity(); cam.addComponent('camera', { clearColor: new pc.Color(0.078, 0.071, 0.063), fov: 40, nearClip: size / 500, farClip: size * 20 }); app.root.addChild(cam);
+const st = { az: +(q.get('az') || 0), el: +(q.get('el') || 0.15), d: size * 1.6 };
+const place = () => { const ce = Math.cos(st.el); cam.setPosition(C[0] + st.d * ce * Math.sin(st.az), C[1] + st.d * Math.sin(st.el), C[2] + st.d * ce * Math.cos(st.az)); cam.lookAt(C[0], C[1], C[2]); };
+place();
+let drag = null;
+canvas.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => { if (!drag) return; st.az -= (e.clientX - drag[0]) * 0.008; st.el = Math.max(-1.4, Math.min(1.4, st.el + (e.clientY - drag[1]) * 0.008)); drag = [e.clientX, e.clientY]; place(); });
+canvas.addEventListener('pointerup', () => { drag = null; });
+canvas.addEventListener('wheel', e => { e.preventDefault(); st.d *= Math.exp(e.deltaY * 0.001); place(); }, { passive: false });
+window.view = (az, el, d) => { if (az != null) st.az = az; if (el != null) st.el = el; if (d != null) st.d = size * d; place(); };
+info.textContent = `${n.toLocaleString()} vertices, ${(idx.length / 3).toLocaleString()} triangles`;
+</script>
+</body>
+</html>

@@ -64,6 +64,9 @@ export async function bundleAdjust(problem, opts = {}) {
   const maxIters = opts.maxIters ?? 25;
   const huber = opts.huberPx ?? 1.5;
   const doK = opts.refineDistortion ?? true;
+  // splatlet patch (2026-12-02): refineK2 false fits k1 alone (COLMAP's SIMPLE_RADIAL). With points only near the frame
+  // centre (a walk around one subject) k2 bent the corners away from the true lens.
+  const doK2 = doK && opts.refineK2 !== false;
   const doF = opts.refineF ?? true;
   const doA = opts.refineAspect ?? false; // fy = f * aspect (non-square pixels)
   const log = opts.log || (() => {});
@@ -271,11 +274,11 @@ export async function bundleAdjust(problem, opts = {}) {
       const xd = pr.xp * pr.D, yd = pr.yp * pr.D;
       Jg[o * 8 + 0] = doF ? sw * f * xd : 0;
       Jg[o * 8 + 1] = doK ? sw * f * pr.xp * pr.r2 : 0;
-      Jg[o * 8 + 2] = doK ? sw * f * pr.xp * pr.r2 * pr.r2 : 0;
+      Jg[o * 8 + 2] = doK2 ? sw * f * pr.xp * pr.r2 * pr.r2 : 0;
       Jg[o * 8 + 3] = 0;                                     // du/dloga = 0
       Jg[o * 8 + 4] = doF ? sw * fy * yd : 0;
       Jg[o * 8 + 5] = doK ? sw * fy * pr.yp * pr.r2 : 0;
-      Jg[o * 8 + 6] = doK ? sw * fy * pr.yp * pr.r2 * pr.r2 : 0;
+      Jg[o * 8 + 6] = doK2 ? sw * fy * pr.yp * pr.r2 * pr.r2 : 0;
       Jg[o * 8 + 7] = doA ? sw * fy * yd : 0;                // dv/dloga = v - cy
       Rres[o * 2] = sw * ru;
       Rres[o * 2 + 1] = sw * rv;
@@ -426,7 +429,7 @@ export async function bundleAdjust(problem, opts = {}) {
       writeRig(st);
     }
     if (doF) f = f * Math.exp(delta[nCamParams]);
-    if (doK) { k1 += delta[nCamParams + 1]; k2 += delta[nCamParams + 2]; }
+    if (doK) { k1 += delta[nCamParams + 1]; if (doK2) k2 += delta[nCamParams + 2]; }
     if (doA) aspect = aspect * Math.exp(delta[nCamParams + 3]);
 
     // back-substitute points: dp = -Vinv (gp + W^T dc)  where

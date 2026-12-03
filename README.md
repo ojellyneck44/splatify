@@ -13,6 +13,31 @@ phone's own camera and training speeds (`phoneMinutes` in `public/js/phone.js`).
 training steps and size (`VERSIONS`); the job keeps its version (`method`), so if the Mac makes it, it trains the Mac
 preset of the same name. Browsers without WebGPU send it to the Mac; the picker shows no Mac times.
 
+**On a computer: COLMAP in the browser.** A computer (a splat's link opened in Chrome or Edge, or splattle opened on
+one) places the cameras with COLMAP 4.2.1 itself, compiled to WebAssembly ([colmap-wasm](https://github.com/obraia/colmap-wasm),
+BSD-3, vendored in `public/vendor/colmap-wasm-0.1.0/`), as the Mac does, then trains with Splat.js (`public/js/colmap.js`).
+Splat.js's own solve placed 20 to 40 of the 57 frames of a walk around a person (the back missing); COLMAP places them all.
+Two passes, because a phone's lens bends the frame about 2% at the corners and colmap-wasm only knows a pinhole lens:
+60 frames spread over the video are solved, Splat.js's bundle adjustment measures the lens from that solve, the walk
+around is kept (`public/js/walk.js`), and up to 80 of its frames are straightened for the lens and solved again. On the
+Mac's own walk frames of a person, scored on the 8 frames the Mac held out: stamp 25.6 dB against the Mac's 25.4, forge
+27.1 against 26.9, chisel 26.5 against 28.2. Phones keep Splat.js (COLMAP's memory and minutes don't fit a phone tab).
+`localStorage 'splatlet.solver' = 'splatjs'` makes a computer use Splat.js too.
+
+**Faces.** Every frame that shows a person's whole head adds a crop of it at the resolution it was filmed
+(`public/js/head.js`), trained as one more camera: the head is found from the scan itself (the top of the subject). On
+held-out frames of a person the face region went from 21.6 to 23.5 dB on a computer (chisel) and 20.5 to 22.6 on the
+phone engine (stamp), the whole frame no worse. Computers only for now (on a phone the crops need memory a phone tab
+may not have; not yet tried on an iPhone). The camera screen asks for space above a person's head: in front-on
+frames the head was often cut off, which left a white haze above it.
+
+**3D models.** A splat's page offers it as a solid mesh: OBJ (with colour), STL, 3MF (with colour) and AMF (with
+colour), made in the browser (`public/js/mesh.js`, in a worker). The splat is drawn as depth from each camera that
+filmed it and the depth maps are fused (TSDF): every view votes for where the surface is and for the space in front of it
+being empty, so floaters and haze are carved away, and only the subject's box (saved with the splat) is meshed. Printing
+formats come out 100 mm tall on the plate, the OBJ 1 unit tall. Splats made before the cameras were saved with them fall
+back to the splats' own density, which is rougher.
+
 **Filming in the app.** Where the browser can film (getUserMedia and MediaRecorder: Safari on iPhone does), New splat
 opens splattle's own camera (`public/js/capture.js`, checks in `capture-analysis.js`): live advice (too dark, too fast,
 too close to focus, blurry), a ring showing how far around you've walked, then use the video or save a copy. It films at
@@ -54,6 +79,9 @@ All of these are open source:
 | Training | [Brush](https://github.com/ArthurBrussee/brush) 0.3 | Apache-2.0 |
 | Compression | [splat-transform](https://github.com/playcanvas/splat-transform) (`.sog`) | MIT |
 | Viewer | [PlayCanvas engine](https://github.com/playcanvas/engine) | MIT |
+| Camera poses on a computer | [colmap-wasm](https://github.com/obraia/colmap-wasm) 0.1.0 (COLMAP 4.2.1) | BSD-3 |
+| Training in the browser | [Splat.js](https://github.com/arrival-space/splat.js) | MIT |
+| Object cut-outs | [U²-Net-p](https://github.com/xuebinqin/U-2-Net) via [onnxruntime-web](https://onnxruntime.ai) | Apache-2.0, MIT |
 | Motion | GSAP 3.15 + Flip, Animate.css 4.1 (from Any Day Now) | GSAP standard licence, MIT |
 | Type | Geist, Geist Mono (Vercel; one family since 2026-11-30) | OFL |
 

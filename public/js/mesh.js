@@ -1,0 +1,430 @@
+// A splat as a solid mesh, for 3D apps and printers: .obj (with colour), .stl, .3mf (with colour) and .amf (with colour).
+// Every splat is a soft, semi-transparent blob, so together they say how solid each point in space is. That density is
+// sampled on a grid (each splat adds its opacity-weighted Gaussian), the surface is pulled out where the scene turns
+// solid (surface nets: one vertex per cell the surface crosses, a quad per crossing grid edge), and only the largest
+// connected piece is kept. Faint floaters fall below the threshold and loose debris goes with the small pieces, so a
+// mesh is cleaner than the splat it comes from; fuzz (hair) comes out solid and smoother. Each vertex takes the colour
+// of the splats around it.
+// Works on the files splattle stores: a standard float 3DGS .ply and the compressed .ply (js/ply-compress.js).
+const SH_C0 = 0.28209479177387814;
+const sig = v => 1 / (1 + Math.exp(-v));
+
+// ── Reading ──
+function header(buf) {
+  const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 1 << 16)));
+  const end = head.indexOf('end_header\n');
+  if (!head.startsWith('ply') || end < 0 || !/binary_little_endian/.test(head)) throw new Error('Not a binary .ply');
+  const elements = [];
+  for (const l of head.slice(0, end).split('\n')) {
+    const w = l.trim().split(/\s+/);
+    if (w[0] === 'element') elements.push({ name: w[1], count: +w[2], props: [] });
+    else if (w[0] === 'property') elements.at(-1).props.push({ type: w[1], name: w[2] });
+  }
+  return { elements, start: end + 'end_header\n'.length };
+}
+
+// { n, pos (xyz), scale (linear, xyz), rot (w x y z, unit), rgb (0..1), alpha }
+export function readSplats(buf) {
+  const { elements, start } = header(buf), vert = elements.find(e => e.name === 'vertex');
+  if (!vert) throw new Error('.ply has no vertices');
+  const n = vert.count, pos = new Float32Array(3 * n), scale = new Float32Array(3 * n), rot = new Float32Array(4 * n), rgb = new Float32Array(3 * n), alpha = new Float32Array(n);
+  const chunk = elements.find(e => e.name === 'chunk');
+  if (chunk) { // compressed: 18 floats a chunk of 256, then 4 uints a splat (positions and scales within the chunk's bounds)
+    const cd = new Float32Array(buf.slice(start, start + chunk.count * 72)), v = new Uint32Array(buf.slice(start + chunk.count * 72, start + chunk.count * 72 + n * 16));
+    const un = (x, bits) => x / ((1 << bits) - 1), lerp = (a, b, t) => a + (b - a) * t;
+    for (let i = 0; i < n; i++) {
+      const c = (i >> 8) * 18, p = v[4 * i], r = v[4 * i + 1], s = v[4 * i + 2], col = v[4 * i + 3];
+      pos[3 * i] = lerp(cd[c], cd[c + 3], un(p >>> 21, 11)); pos[3 * i + 1] = lerp(cd[c + 1], cd[c + 4], un((p >>> 11) & 1023, 10)); pos[3 * i + 2] = lerp(cd[c + 2], cd[c + 5], un(p & 2047, 11));
+      scale[3 * i] = Math.exp(lerp(cd[c + 6], cd[c + 9], un(s >>> 21, 11))); scale[3 * i + 1] = Math.exp(lerp(cd[c + 7], cd[c + 10], un((s >>> 11) & 1023, 10))); scale[3 * i + 2] = Math.exp(lerp(cd[c + 8], cd[c + 11], un(s & 2047, 11)));
+      // smallest three: the largest of (x, y, z, w) dropped; its index in the top two bits
+      const big = r >>> 30, q = [0, 0, 0, 0], rest = [(r >>> 20) & 1023, (r >>> 10) & 1023, r & 1023].map(x => (un(x, 10) - 0.5) / Math.SQRT1_2);
+      let k = 0, ss = 0; for (let j = 0; j < 4; j++) if (j !== big) { q[j] = rest[k++]; ss += q[j] * q[j]; }
+      q[big] = Math.sqrt(Math.max(0, 1 - ss));
+      rot[4 * i] = q[3]; rot[4 * i + 1] = q[0]; rot[4 * i + 2] = q[1]; rot[4 * i + 3] = q[2];
+      rgb[3 * i] = lerp(cd[c + 12], cd[c + 15], un(col >>> 24, 8)); rgb[3 * i + 1] = lerp(cd[c + 13], cd[c + 16], un((col >>> 16) & 255, 8)); rgb[3 * i + 2] = lerp(cd[c + 14], cd[c + 17], un((col >>> 8) & 255, 8));
+      alpha[i] = un(col & 255, 8);
+    }
+  } else { // float 3DGS .ply, any property order
+    if (vert.props.some(p => p.type !== 'float')) throw new Error('Only float .ply properties are supported');
+    const P = vert.props.length, at = name => { const i = vert.props.findIndex(p => p.name === name); if (i < 0) throw new Error(`.ply has no ${name}`); return i; };
+    const d = new Float32Array(buf.slice(start, start + n * P * 4));
+    const X = at('x'), Y = at('y'), Z = at('z'), S = [at('scale_0'), at('scale_1'), at('scale_2')], R = [at('rot_0'), at('rot_1'), at('rot_2'), at('rot_3')], D = [at('f_dc_0'), at('f_dc_1'), at('f_dc_2')], O = at('opacity');
+    for (let i = 0; i < n; i++) {
+      const b = i * P;
+      pos[3 * i] = d[b + X]; pos[3 * i + 1] = d[b + Y]; pos[3 * i + 2] = d[b + Z];
+      for (let a = 0; a < 3; a++) { scale[3 * i + a] = Math.exp(d[b + S[a]]); rgb[3 * i + a] = d[b + D[a]] * SH_C0 + 0.5; }
+      const q = R.map(j => d[b + j]), l = Math.hypot(...q) || 1;
+      for (let a = 0; a < 4; a++) rot[4 * i + a] = q[a] / l;
+      alpha[i] = sig(d[b + O]);
+    }
+  }
+  for (let i = 0; i < 3 * n; i++) rgb[i] = Math.max(0, Math.min(1, rgb[i]));
+  return { n, pos, scale, rot, rgb, alpha };
+}
+
+// ── Surface ──
+// Whether a point is in the subject's box: within r of the axis through c along up, between the floor and the top.
+export const insideOf = ({ c, up, floor, r, top }) => (x, y, z) => {
+  const v = [x - c[0], y - c[1], z - c[2]], h = v[0] * up[0] + v[1] * up[1] + v[2] * up[2];
+  return Math.hypot(v[0] - up[0] * h, v[1] - up[1] * h, v[2] - up[2] * h) <= r && h <= top && (floor == null || h >= floor);
+};
+const pct = (a, q) => { const s = Float32Array.from(a).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.floor(q * s.length)))]; };
+
+// { positions, colors (0..1), indices } in the splat's own units. res: grid cells along the longest side. box: limits
+// to an isolation box (js/isolate.js insideBox) when given as a function (x, y, z) => bool.
+// blur: the density is blurred by this many cells first, so the gaps between thin splats close and the surface reads
+// as one solid; smooth: Taubin passes over the mesh afterwards (smooths without shrinking).
+// box: the subject's box from the splat's view.json (js/isolate.js isolationBox), to mesh the subject alone.
+export function splatMesh(s, { res = 200, iso = 0.3, blur = 1.2, smooth = 8, needle = 4, box = null, inside = box ? insideOf(box) : null, onProgress = () => {} } = {}) {
+  const solid = []; for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.1 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]))) solid.push(i);
+  if (solid.length < 50) throw new Error('Too few solid splats to make a mesh from');
+  // bounds: the middle 98% of the solid splats on each axis, plus a margin (a few far floaters would waste the grid)
+  const lo = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), 0.01)), hi = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), 0.99));
+  // the surface sits outside the outermost splats' centres (each has width): a margin of a tenth of the size, so it never
+  // meets the grid's border, where no faces can form
+  const ext0 = Math.max(...hi.map((v, a) => v - lo[a])), h = 1.2 * ext0 / res, pad = 0.1 * ext0 + 3 * h;
+  for (let a = 0; a < 3; a++) { lo[a] -= pad; hi[a] += pad; }
+  const N = [0, 1, 2].map(a => Math.max(2, Math.ceil((hi[a] - lo[a]) / h) + 1)), NX = N[0], NY = N[1], NZ = N[2], NXY = NX * NY;
+  const dens = new Float32Array(NX * NY * NZ), col = new Float32Array(3 * NX * NY * NZ), wsum = new Float32Array(NX * NY * NZ);
+  const maxR = 6; // a splat reaches at most this many cells: bigger ones are background haze, not surface
+  for (let k = 0; k < solid.length; k++) {
+    const i = solid[k], a = s.alpha[i];
+    let sx = s.scale[3 * i], sy = s.scale[3 * i + 1], sz = s.scale[3 * i + 2];
+    // needles (one axis far longer than the other two) are how a splat fakes a view-dependent streak, not a surface: at
+    // full length they became spikes, left out they took the head with them. Kept, cut to `needle` times their middle.
+    const mid = [sx, sy, sz].sort((a, b) => a - b)[1], cap = needle * mid;
+    sx = Math.min(sx, cap); sy = Math.min(sy, cap); sz = Math.min(sz, cap);
+    const reach = 3 * Math.max(sx, sy, sz);
+    if (reach > maxR * h * 2) continue;
+    const [w, x, y, z] = [s.rot[4 * i], s.rot[4 * i + 1], s.rot[4 * i + 2], s.rot[4 * i + 3]];
+    const R = [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)];
+    // inverse covariance = R diag(1/s^2) R^T, with each scale kept at least a third of a cell so thin splats still land
+    const iv = [sx, sy, sz].map(v => 1 / Math.max(v, h / 3) ** 2), M = new Float64Array(9);
+    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) M[3 * r + c] = R[3 * r] * iv[0] * R[3 * c] + R[3 * r + 1] * iv[1] * R[3 * c + 1] + R[3 * r + 2] * iv[2] * R[3 * c + 2];
+    const px = s.pos[3 * i], py = s.pos[3 * i + 1], pz = s.pos[3 * i + 2], cr = Math.min(maxR, Math.ceil(Math.max(reach, h) / h));
+    const gx = Math.round((px - lo[0]) / h), gy = Math.round((py - lo[1]) / h), gz = Math.round((pz - lo[2]) / h);
+    for (let zz = Math.max(0, gz - cr); zz <= Math.min(NZ - 1, gz + cr); zz++) {
+      const dz = lo[2] + zz * h - pz;
+      for (let yy = Math.max(0, gy - cr); yy <= Math.min(NY - 1, gy + cr); yy++) {
+        const dy = lo[1] + yy * h - py;
+        for (let xx = Math.max(0, gx - cr); xx <= Math.min(NX - 1, gx + cr); xx++) {
+          const dx = lo[0] + xx * h - px;
+          const q = dx * (M[0] * dx + M[1] * dy + M[2] * dz) + dy * (M[3] * dx + M[4] * dy + M[5] * dz) + dz * (M[6] * dx + M[7] * dy + M[8] * dz);
+          if (q > 9) continue;
+          const g = a * Math.exp(-0.5 * q), v = xx + yy * NX + zz * NXY;
+          dens[v] += g; wsum[v] += g; col[3 * v] += g * s.rgb[3 * i]; col[3 * v + 1] += g * s.rgb[3 * i + 1]; col[3 * v + 2] += g * s.rgb[3 * i + 2];
+        }
+      }
+    }
+    if ((k & 16383) === 0) onProgress(0.7 * k / solid.length);
+  }
+  onProgress(0.7);
+  if (blur > 0) { blur3(dens, NX, NY, NZ, blur); for (let c = 0; c < 3; c++) { const ch = new Float32Array(NX * NY * NZ); for (let v = 0; v < ch.length; v++) ch[v] = col[3 * v + c]; blur3(ch, NX, NY, NZ, blur); for (let v = 0; v < ch.length; v++) col[3 * v + c] = ch[v]; } blur3(wsum, NX, NY, NZ, blur); }
+  // colour: the density-weighted colour of the cell's corners
+  const colorOf = base => {
+    let r = 0, g = 0, bl = 0, ww = 0;
+    for (let c = 0; c < 8; c++) { const v = base + (c & 1) + ((c >> 1) & 1) * NX + ((c >> 2) & 1) * NXY; r += col[3 * v]; g += col[3 * v + 1]; bl += col[3 * v + 2]; ww += wsum[v]; }
+    return ww ? [r / ww, g / ww, bl / ww] : [0.5, 0.5, 0.5];
+  };
+  const { P, C, T } = surfaceNets(dens, NX, NY, NZ, lo, h, iso, colorOf);
+  onProgress(0.95);
+  const piece = largestPiece({ positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T) });
+  if (smooth > 0) taubin(piece, smooth);
+  return piece;
+}
+
+// A separable Gaussian blur of a grid, in place (sigma in cells).
+function blur3(a, NX, NY, NZ, sigma) {
+  const r = Math.ceil(2.5 * sigma), k = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-0.5 * ((i - r) / sigma) ** 2)), ks = k.reduce((x, y) => x + y, 0), w = k.map(v => v / ks);
+  const tmp = new Float32Array(Math.max(NX, NY, NZ));
+  const pass = (len, stride, count, start) => {
+    for (let s = 0; s < count; s++) {
+      const b = start(s);
+      for (let i = 0; i < len; i++) { let acc = 0; for (let j = -r; j <= r; j++) { const ii = Math.min(len - 1, Math.max(0, i + j)); acc += w[j + r] * a[b + ii * stride]; } tmp[i] = acc; }
+      for (let i = 0; i < len; i++) a[b + i * stride] = tmp[i];
+    }
+  };
+  pass(NX, 1, NY * NZ, s => s * NX);
+  pass(NY, NX, NX * NZ, s => (s % NX) + Math.floor(s / NX) * NX * NY);
+  pass(NZ, NX * NY, NX * NY, s => s);
+}
+
+// Taubin smoothing (lambda then mu steps over each vertex's neighbours), in place.
+function taubin({ positions: p, indices: t }, iters, lambda = 0.5, mu = -0.53) {
+  const n = p.length / 3, nb = Array.from({ length: n }, () => new Set());
+  for (let k = 0; k < t.length; k += 3) for (let j = 0; j < 3; j++) { const a = t[k + j], b = t[k + (j + 1) % 3]; nb[a].add(b); nb[b].add(a); }
+  const adj = nb.map(s => Int32Array.from(s)), d = new Float32Array(p.length);
+  for (let it = 0; it < 2 * iters; it++) {
+    const f = it % 2 ? mu : lambda;
+    for (let i = 0; i < n; i++) {
+      const A = adj[i]; if (!A.length) { d[3 * i] = d[3 * i + 1] = d[3 * i + 2] = 0; continue; }
+      let x = 0, y = 0, z = 0; for (const j of A) { x += p[3 * j]; y += p[3 * j + 1]; z += p[3 * j + 2]; }
+      d[3 * i] = x / A.length - p[3 * i]; d[3 * i + 1] = y / A.length - p[3 * i + 1]; d[3 * i + 2] = z / A.length - p[3 * i + 2];
+    }
+    for (let i = 0; i < p.length; i++) p[i] += f * d[i];
+  }
+}
+
+// Surface nets over a grid `field` (inside where field > iso): a vertex in every cell the surface crosses, at the average
+// of its edges' crossings, and a quad for every grid edge it crosses, joining the four cells around it, wound so it faces
+// outward. colorOf(cell index) gives each vertex's colour. Returns plain arrays { P, C, T }.
+function surfaceNets(field, NX, NY, NZ, lo, h, iso, colorOf) {
+  const NXY = NX * NY, vid = new Int32Array(NX * NY * NZ).fill(-1), P = [], C = [];
+  const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const corner = c => [c & 1, (c >> 1) & 1, (c >> 2) & 1];
+  for (let z = 0; z < NZ - 1; z++) for (let y = 0; y < NY - 1; y++) for (let x = 0; x < NX - 1; x++) {
+    const vals = [], base = x + y * NX + z * NXY; let mask = 0;
+    for (let c = 0; c < 8; c++) { const [ox, oy, oz] = corner(c), v = field[base + ox + oy * NX + oz * NXY] - iso; vals.push(v); if (v > 0) mask |= 1 << c; }
+    if (mask === 0 || mask === 255) continue;
+    let sx = 0, sy = 0, sz = 0, m = 0;
+    for (const [a, b] of E) {
+      if ((vals[a] > 0) === (vals[b] > 0)) continue;
+      const t = vals[a] / (vals[a] - vals[b]), A = corner(a), B = corner(b);
+      sx += A[0] + t * (B[0] - A[0]); sy += A[1] + t * (B[1] - A[1]); sz += A[2] + t * (B[2] - A[2]); m++;
+    }
+    vid[base] = P.length / 3;
+    P.push(lo[0] + (x + sx / m) * h, lo[1] + (y + sy / m) * h, lo[2] + (z + sz / m) * h);
+    C.push(...colorOf(base, P.length / 3 - 1));
+  }
+  const T = [], quad = (a, b, c, d, flip) => { if (a < 0 || b < 0 || c < 0 || d < 0) return; if (flip) T.push(a, c, b, a, d, c); else T.push(a, b, c, a, c, d); };
+  for (let z = 1; z < NZ - 1; z++) for (let y = 1; y < NY - 1; y++) for (let x = 1; x < NX - 1; x++) {
+    const v = x + y * NX + z * NXY, inV = field[v] > iso;
+    if (inV !== (field[v + 1] > iso)) quad(vid[v], vid[v - NX], vid[v - NX - NXY], vid[v - NXY], !inV);            // x edge
+    if (inV !== (field[v + NX] > iso)) quad(vid[v], vid[v - NXY], vid[v - 1 - NXY], vid[v - 1], !inV);              // y edge
+    if (inV !== (field[v + NXY] > iso)) quad(vid[v], vid[v - 1], vid[v - 1 - NX], vid[v - NX], !inV);               // z edge
+  }
+  return { P, C, T };
+}
+
+// ── From the filming cameras: depth fusion ──
+// The better way when the cameras are known (view.json `cams`): the splat is drawn from each filming camera as a depth
+// map (where the view turns half opaque), and the maps are fused into one signed distance volume (TSDF): every view
+// votes for where the surface is, and also for the space in front of it being empty, which carves floaters and haze
+// away. The surface is where the fused distance crosses zero; each vertex takes the colour the views drew there.
+// cams: [{ R, t, f, fy?, cx, cy, w, h }] (OpenCV world-to-camera, f and cx/cy in pixels of a w x h image).
+
+// Each splat's 3D covariance (6 numbers: xx xy xz yy yz zz), and the splats to draw.
+function covariances(s, ids) {
+  const cov = new Float32Array(6 * ids.length);
+  ids.forEach((i, k) => {
+    const [w, x, y, z] = [s.rot[4 * i], s.rot[4 * i + 1], s.rot[4 * i + 2], s.rot[4 * i + 3]];
+    const R = [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)];
+    const sc = [s.scale[3 * i] ** 2, s.scale[3 * i + 1] ** 2, s.scale[3 * i + 2] ** 2], at = (r, c) => R[3 * r] * sc[0] * R[3 * c] + R[3 * r + 1] * sc[1] * R[3 * c + 1] + R[3 * r + 2] * sc[2] * R[3 * c + 2];
+    cov.set([at(0, 0), at(0, 1), at(0, 2), at(1, 1), at(1, 2), at(2, 2)], 6 * k);
+  });
+  return cov;
+}
+
+// One view: { w, h, depth (0 where the view never turns half opaque), rgb } at width W, front-to-back alpha blending.
+export function renderView(s, ids, cov, cam, W = 256) {
+  const k = W / cam.w, w = W, h = Math.max(1, Math.round(cam.h * k)), fx = cam.f * k, fy = (cam.fy ?? cam.f) * k, cx = cam.cx * k, cy = cam.cy * k, R = cam.R, t = cam.t;
+  const vis = [];
+  for (let n = 0; n < ids.length; n++) {
+    const i = ids[n], X = s.pos[3 * i], Y = s.pos[3 * i + 1], Z = s.pos[3 * i + 2];
+    const x = R[0] * X + R[1] * Y + R[2] * Z + t[0], y = R[3] * X + R[4] * Y + R[5] * Z + t[1], z = R[6] * X + R[7] * Y + R[8] * Z + t[2];
+    if (z < 1e-3) continue;
+    const u = fx * x / z + cx, v = fy * y / z + cy;
+    // 2D covariance: J W Σ Wᵀ Jᵀ, J the projection's Jacobian
+    const j0 = [fx / z, 0, -fx * x / (z * z)], j1 = [0, fy / z, -fy * y / (z * z)];
+    const T0 = [0, 1, 2].map(c => j0[0] * R[c] + j0[1] * R[3 + c] + j0[2] * R[6 + c]), T1 = [0, 1, 2].map(c => j1[0] * R[c] + j1[1] * R[3 + c] + j1[2] * R[6 + c]);
+    const C = cov.subarray(6 * n, 6 * n + 6), S = (a, b) => [[C[0], C[1], C[2]], [C[1], C[3], C[4]], [C[2], C[4], C[5]]][a][b];
+    const q = (A, B) => { let r = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) r += A[a] * S(a, b) * B[b]; return r; };
+    const a = q(T0, T0) + 0.3, bb = q(T0, T1), c = q(T1, T1) + 0.3, det = a * c - bb * bb;
+    if (!(det > 0)) continue;
+    const rad = Math.min(32, Math.ceil(3 * Math.sqrt(Math.max(a, c))));
+    if (u + rad < 0 || v + rad < 0 || u - rad >= w || v - rad >= h) continue;
+    vis.push({ i, z, u, v, ia: c / det, ib: -bb / det, ic: a / det, rad });
+  }
+  vis.sort((p, q) => p.z - q.z);
+  const T = new Float32Array(w * h).fill(1), depth = new Float32Array(w * h), rgb = new Float32Array(3 * w * h);
+  for (const g of vis) {
+    const o = s.alpha[g.i], r = s.rgb[3 * g.i], gg = s.rgb[3 * g.i + 1], bl = s.rgb[3 * g.i + 2];
+    for (let py = Math.max(0, Math.floor(g.v - g.rad)); py <= Math.min(h - 1, Math.ceil(g.v + g.rad)); py++) {
+      const dy = py + 0.5 - g.v;
+      for (let px = Math.max(0, Math.floor(g.u - g.rad)); px <= Math.min(w - 1, Math.ceil(g.u + g.rad)); px++) {
+        const p = py * w + px; if (T[p] < 0.004) continue;
+        const dx = px + 0.5 - g.u, al = Math.min(0.99, o * Math.exp(-0.5 * (g.ia * dx * dx + 2 * g.ib * dx * dy + g.ic * dy * dy)));
+        if (al < 1 / 255) continue;
+        const wgt = al * T[p];
+        rgb[3 * p] += wgt * r; rgb[3 * p + 1] += wgt * gg; rgb[3 * p + 2] += wgt * bl;
+        if (T[p] > 0.5 && T[p] * (1 - al) <= 0.5) depth[p] = g.z; // the median depth: where the view turns half opaque
+        T[p] *= 1 - al;
+      }
+    }
+  }
+  for (let p = 0; p < w * h; p++) { const a = 1 - T[p]; if (a > 0.01) { rgb[3 * p] /= a; rgb[3 * p + 1] /= a; rgb[3 * p + 2] /= a; } }
+  return { w, h, depth, rgb, fx, fy, cx, cy, R, t };
+}
+
+// { positions, colors, indices } from the splat and its filming cameras. res: cells along the longest side; views: how
+// many cameras (spread through the list) are drawn; box: the subject's box (view.json), to fuse the subject alone.
+export function tsdfMesh(s, cams, { box = null, res = 160, views = 40, imgW = 256, smooth = 4, onProgress = () => {} } = {}) {
+  const inside = box ? insideOf(box) : null, ids = [];
+  for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]))) ids.push(i);
+  if (ids.length < 50) throw new Error('Too few splats to make a mesh from');
+  const cov = covariances(s, ids), pick = cams.length <= views ? cams : Array.from({ length: views }, (_, k) => cams[Math.round(k * (cams.length - 1) / (views - 1))]);
+  const maps = pick.map((c, k) => { const m = renderView(s, ids, cov, c, imgW); onProgress(0.5 * (k + 1) / pick.length); return m; });
+  // the grid: the middle 98% of the solid splats, plus a margin
+  const solid = ids.filter(i => s.alpha[i] > 0.3);
+  const lo = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), 0.01)), hi = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), 0.99));
+  const ext0 = Math.max(...hi.map((v, a) => v - lo[a])), h = 1.2 * ext0 / res, tau = 3 * h, pad = 0.1 * ext0 + 3 * h;
+  for (let a = 0; a < 3; a++) { lo[a] -= pad; hi[a] += pad; }
+  const NX = Math.ceil((hi[0] - lo[0]) / h) + 1, NY = Math.ceil((hi[1] - lo[1]) / h) + 1, NZ = Math.ceil((hi[2] - lo[2]) / h) + 1, NXY = NX * NY;
+  const field = new Float32Array(NX * NY * NZ);
+  for (let zi = 0; zi < NZ; zi++) {
+    for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
+      const X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h;
+      let sum = 0, wsum = 0;
+      if (!inside || inside(X, Y, Z)) for (const m of maps) {
+        const R = m.R, z = R[6] * X + R[7] * Y + R[8] * Z + m.t[2];
+        if (z < 1e-3) continue;
+        const u = m.fx * (R[0] * X + R[1] * Y + R[2] * Z + m.t[0]) / z + m.cx, v = m.fy * (R[3] * X + R[4] * Y + R[5] * Z + m.t[1]) / z + m.cy;
+        if (u < 0 || v < 0 || u >= m.w || v >= m.h) continue;
+        const d = m.depth[(v | 0) * m.w + (u | 0)];
+        if (d === 0) { sum += tau; wsum += 1; continue; } // nothing there in this view: empty space
+        const sdf = d - z;
+        if (sdf < -tau) continue; // behind the surface this view sees: it can't tell
+        sum += Math.min(sdf, tau); wsum += 1;
+      }
+      field[xi + yi * NX + zi * NXY] = wsum ? -sum / wsum : -tau; // inside positive; never seen counts as outside
+    }
+    onProgress(0.5 + 0.35 * (zi + 1) / NZ);
+  }
+  const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]);
+  const piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) });
+  if (smooth > 0) taubin(piece, smooth);
+  // colour: what the views that see each vertex drew there
+  const p = piece.positions, col = piece.colors;
+  for (let i = 0; i < p.length / 3; i++) {
+    const X = p[3 * i], Y = p[3 * i + 1], Z = p[3 * i + 2]; let r = 0, g = 0, b = 0, n = 0;
+    for (const m of maps) {
+      const R = m.R, z = R[6] * X + R[7] * Y + R[8] * Z + m.t[2]; if (z < 1e-3) continue;
+      const u = m.fx * (R[0] * X + R[1] * Y + R[2] * Z + m.t[0]) / z + m.cx, v = m.fy * (R[3] * X + R[4] * Y + R[5] * Z + m.t[1]) / z + m.cy;
+      if (u < 0 || v < 0 || u >= m.w || v >= m.h) continue;
+      const q = (v | 0) * m.w + (u | 0), d = m.depth[q];
+      if (!d || Math.abs(d - z) > 2 * h) continue; // hidden, or not the surface in this view
+      r += m.rgb[3 * q]; g += m.rgb[3 * q + 1]; b += m.rgb[3 * q + 2]; n++;
+    }
+    col[3 * i] = n ? r / n : 0.5; col[3 * i + 1] = n ? g / n : 0.5; col[3 * i + 2] = n ? b / n : 0.5;
+  }
+  onProgress(1);
+  return piece;
+}
+
+// Only the biggest connected piece (by triangle count), re-indexed.
+export function largestPiece({ positions, colors, indices }) {
+  const nv = positions.length / 3, parent = Int32Array.from({ length: nv }, (_, i) => i);
+  const find = a => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };
+  for (let t = 0; t < indices.length; t += 3) { const a = find(indices[t]); parent[find(indices[t + 1])] = a; parent[find(indices[t + 2])] = a; }
+  const count = new Map(); for (let t = 0; t < indices.length; t += 3) { const r = find(indices[t]); count.set(r, (count.get(r) || 0) + 1); }
+  let best = -1, bc = 0; for (const [r, c] of count) if (c > bc) { bc = c; best = r; }
+  const map = new Int32Array(nv).fill(-1), P = [], C = [], T = [];
+  for (let t = 0; t < indices.length; t += 3) {
+    if (find(indices[t]) !== best) continue;
+    for (let k = 0; k < 3; k++) {
+      const v = indices[t + k];
+      if (map[v] < 0) { map[v] = P.length / 3; P.push(positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]); C.push(colors[3 * v], colors[3 * v + 1], colors[3 * v + 2]); }
+      T.push(map[v]);
+    }
+  }
+  return { positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T) };
+}
+
+// ── Orientation and size ──
+// The scene's up (view.json, -y is up in COLMAP's world) becomes the format's up (+y for .obj, +z for the printing
+// formats), the mesh sits on z = 0 / y = 0, centred, and is scaled so its height is `heightMm` millimetres.
+export function placeMesh(mesh, { up = [0, -1, 0], zUp = false, heightMm = 100 } = {}) {
+  const u = norm(up), a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm(cross(a, u)), y = cross(u, x); // x, y across, u up
+  const p = mesh.positions, n = p.length / 3, out = new Float32Array(p.length);
+  let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < n; i++) {
+    const v = [p[3 * i], p[3 * i + 1], p[3 * i + 2]], q = [dot(v, x), dot(v, y), dot(v, u)]; // across, across, up
+    for (let k = 0; k < 3; k++) { out[3 * i + k] = q[k]; if (q[k] < lo[k]) lo[k] = q[k]; if (q[k] > hi[k]) hi[k] = q[k]; }
+  }
+  const s = heightMm / ((hi[2] - lo[2]) || 1), mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
+  for (let i = 0; i < n; i++) {
+    const a0 = (out[3 * i] - mid[0]) * s, a1 = (out[3 * i + 1] - mid[1]) * s, h = (out[3 * i + 2] - lo[2]) * s;
+    if (zUp) { out[3 * i] = a0; out[3 * i + 1] = a1; out[3 * i + 2] = h; } else { out[3 * i] = a0; out[3 * i + 1] = h; out[3 * i + 2] = -a1; }
+  }
+  return { ...mesh, positions: out };
+}
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+
+// ── Files ──
+const f6 = v => (Math.round(v * 1e4) / 1e4).toString();
+
+// Wavefront .obj with a colour on each vertex ("v x y z r g b": Blender, MeshLab and most 3D apps read it). Y up.
+export function toObj({ positions: p, colors: c, indices: t }, name = 'splattle') {
+  const lines = [`# ${name}, made by splattle from a Gaussian splat`, `o ${name.replace(/\s+/g, '_')}`];
+  for (let i = 0; i < p.length / 3; i++) lines.push(`v ${f6(p[3 * i])} ${f6(p[3 * i + 1])} ${f6(p[3 * i + 2])} ${f6(c[3 * i])} ${f6(c[3 * i + 1])} ${f6(c[3 * i + 2])}`);
+  for (let k = 0; k < t.length; k += 3) lines.push(`f ${t[k] + 1} ${t[k + 1] + 1} ${t[k + 2] + 1}`);
+  return new Blob([lines.join('\n') + '\n'], { type: 'text/plain' });
+}
+
+// Binary .stl (shape only; printers have no colour in it). Z up, millimetres.
+export function toStl({ positions: p, indices: t }, name = 'splattle') {
+  const nt = t.length / 3, buf = new ArrayBuffer(84 + nt * 50), dv = new DataView(buf);
+  new Uint8Array(buf, 0, 80).set(new TextEncoder().encode(`splattle: ${name}`.slice(0, 79)));
+  dv.setUint32(80, nt, true);
+  for (let k = 0; k < nt; k++) {
+    const o = 84 + k * 50, v = [0, 1, 2].map(j => [p[3 * t[3 * k + j]], p[3 * t[3 * k + j] + 1], p[3 * t[3 * k + j] + 2]]);
+    const nrm = norm(cross([v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]], [v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]]));
+    for (let j = 0; j < 3; j++) dv.setFloat32(o + 4 * j, nrm[j], true);
+    for (let a = 0; a < 3; a++) for (let j = 0; j < 3; j++) dv.setFloat32(o + 12 + 12 * a + 4 * j, v[a][j], true);
+  }
+  return new Blob([buf], { type: 'model/stl' });
+}
+
+const hex = (r, g, b) => '#' + [r, g, b].map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('').toUpperCase();
+const esc = s => s.replace(/[<>&"']/g, ch => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[ch]));
+
+// .3mf (the 3D printing consortium's format: a zip of XML), with a colour on each vertex (a colour group, each
+// triangle naming its three corners' colours). Z up, millimetres.
+export function to3mf({ positions: p, colors: c, indices: t }, name = 'splattle') {
+  const nv = p.length / 3, parts = [];
+  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">\n<metadata name="Title">${esc(name)}</metadata>\n<metadata name="Application">splattle</metadata>\n<resources>\n<m:colorgroup id="1">\n`);
+  for (let i = 0; i < nv; i++) parts.push(`<m:color color="${hex(c[3 * i], c[3 * i + 1], c[3 * i + 2])}"/>\n`);
+  parts.push('</m:colorgroup>\n<object id="2" type="model" pid="1" pindex="0">\n<mesh>\n<vertices>\n');
+  for (let i = 0; i < nv; i++) parts.push(`<vertex x="${f6(p[3 * i])}" y="${f6(p[3 * i + 1])}" z="${f6(p[3 * i + 2])}"/>\n`);
+  parts.push('</vertices>\n<triangles>\n');
+  for (let k = 0; k < t.length; k += 3) parts.push(`<triangle v1="${t[k]}" v2="${t[k + 1]}" v3="${t[k + 2]}" pid="1" p1="${t[k]}" p2="${t[k + 1]}" p3="${t[k + 2]}"/>\n`);
+  parts.push('</triangles>\n</mesh>\n</object>\n</resources>\n<build>\n<item objectid="2"/>\n</build>\n</model>\n');
+  return zip([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],
+    ['3D/3dmodel.model', parts.join('')],
+  ], 'model/3mf');
+}
+
+// .amf (Additive Manufacturing File Format, XML), with a colour on each vertex. Z up, millimetres.
+export function toAmf({ positions: p, colors: c, indices: t }, name = 'splattle') {
+  const parts = [`<?xml version="1.0" encoding="UTF-8"?>\n<amf unit="millimeter" version="1.1">\n<metadata type="name">${esc(name)}</metadata>\n<object id="0">\n<mesh>\n<vertices>\n`];
+  for (let i = 0; i < p.length / 3; i++)
+    parts.push(`<vertex><coordinates><x>${f6(p[3 * i])}</x><y>${f6(p[3 * i + 1])}</y><z>${f6(p[3 * i + 2])}</z></coordinates><color><r>${f6(c[3 * i])}</r><g>${f6(c[3 * i + 1])}</g><b>${f6(c[3 * i + 2])}</b></color></vertex>\n`);
+  parts.push('</vertices>\n<volume>\n');
+  for (let k = 0; k < t.length; k += 3) parts.push(`<triangle><v1>${t[k]}</v1><v2>${t[k + 1]}</v2><v3>${t[k + 2]}</v3></triangle>\n`);
+  parts.push('</volume>\n</mesh>\n</object>\n</amf>\n');
+  return new Blob(parts, { type: 'application/x-amf' });
+}
+
+// A zip of text files, stored without compression (all a .3mf needs).
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+export function zip(files, type = 'application/zip') {
+  const enc = new TextEncoder(), out = [], dir = []; let off = 0;
+  for (const [name, text] of files) {
+    const nb = enc.encode(name), data = typeof text === 'string' ? enc.encode(text) : text, crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nb.length, true);
+    out.push(new Uint8Array(h.buffer), nb, data);
+    const d = new DataView(new ArrayBuffer(46));
+    d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); d.setUint16(6, 20, true); d.setUint32(16, crc, true); d.setUint32(20, data.length, true); d.setUint32(24, data.length, true); d.setUint16(28, nb.length, true); d.setUint32(42, off, true);
+    dir.push(new Uint8Array(d.buffer), nb);
+    off += 30 + nb.length + data.length;
+  }
+  const size = dir.reduce((s, b) => s + b.length, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
+  return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type });
+}

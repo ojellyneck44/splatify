@@ -4,7 +4,7 @@
 // It asks for 60 fps, whatever the Camera app is set to: each frame's exposure is then at most 1/60 s instead of 1/30 s,
 // so indoors (where the phone otherwise uses the whole 1/30 s) a moving camera smears each frame half as far, and the
 // frame picker has twice as many frames to choose the sharpest from.
-import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge, SECTORS } from './capture-analysis.js?v=2';
+import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge, SECTORS } from './capture-analysis.js?v=3';
 
 const $ = id => document.getElementById(id);
 const MAX_SECONDS = 180, TICK_MS = 100, AW = 96; // analysis image width
@@ -96,7 +96,7 @@ export async function openCamera({ onUse }) {
       turn: fresh ? turnRate(gyro.rot) : null, yaw: fresh && recorder ? yawRate(gyro.rot, gyro.grav) : fresh ? 0 : null,
     });
     // Before recording only the picture checks matter (light, focus); while recording, everything.
-    const show = recorder || ['dark', 'close'].includes(a.key) ? a : { level: 'good', key: 'ready', text: 'Point at the subject, then tap record and walk slowly around it.' };
+    const show = recorder || ['dark', 'close'].includes(a.key) ? a : { level: 'good', key: 'ready', text: 'Fit all of it in the frame, with space above a person\'s head. Then tap record and walk slowly around.' };
     if (show.key !== lastKey) { advice.dataset.level = show.level; advice.textContent = show.text; lastKey = show.key; }
     if (recorder) {
       const secs = t - recStart;

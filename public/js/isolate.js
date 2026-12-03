@@ -4,7 +4,7 @@
 // under the object; the object is what stands on it near the middle, and its footprint and height come from those
 // points. Every splat outside that space (below the floor, beyond the footprint, above the top) is dropped.
 // Poses are OpenCV world-to-camera (x_cam = R·X + t, R row-major), as Splat.js and COLMAP both give them.
-import { lookTarget, center } from './walk.js?v=2';
+import { lookTarget, center, sceneUp } from './walk.js?v=3';
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -16,7 +16,7 @@ const pct = (a, q) => { if (!a.length) return 0; const s = [...a].sort((x, y) =>
 export function isolationBox(cams, points) {
   if (cams.length < 6 || points.length < 50) return null;
   const c = lookTarget(cams, points);
-  const up = norm(cams.reduce((s, k) => [s[0] - k.R[3], s[1] - k.R[4], s[2] - k.R[5]], [0, 0, 0])); // camera y points down
+  const up = sceneUp(cams); // level with the frames' sideways axes (averaging their own up leaned with the phone's tilt)
   const reach = pct(cams.map(k => { const v = sub(center(k), c), h = dot(v, up); return Math.hypot(...sub(v, up.map(u => u * h))); }), 0.5);
   const at = points.map((P, i) => { const v = sub(P, c), h = dot(v, up); return { i, h, r: Math.hypot(...sub(v, up.map(u => u * h))) }; });
   const inner = at.filter(p => p.r < 0.7 * reach); // inside the cameras' circle; walls and the room lie beyond it
@@ -75,4 +75,79 @@ export async function isolatePly(blob, box) {
   const kept = keep.reduce((a, b) => a + b, 0), out = new Float32Array(kept * stride);
   for (let i = 0, w = 0; i < n; i++) if (keep[i]) out.set(data.subarray(i * stride, (i + 1) * stride), w++ * stride);
   return { blob: new Blob([header.replace(/element vertex \d+/, `element vertex ${kept}`), out.buffer], { type: 'application/octet-stream' }), kept, of: n };
+}
+
+// Masks for training (Splat.js's subject recipe): each placed frame gets the box's outline as its alpha, so the
+// trainer treats everything outside as empty (trained transparent against a random background), seeds only from
+// points inside, carves a hull from the outlines and kills splats that grow outside it. Call after the cameras are
+// placed (and the frames undistorted), before seeding. A computer can pass a model's cut-outs instead (`cutouts`,
+// one alpha per frame), which also hides what's behind the object inside the box.
+// frames: session.frames (tw x th training pixels, fw x fh feature pixels); cams: recon.cams (f, cx, cy in feature pixels).
+// The box's outline in each placed frame: alpha (Uint8, tw x th, 255 inside) per frame index.
+export function boxAlphas(frames, cams, box) {
+  const { c, up, floor, r, top } = box, bottom = floor ?? -r;
+  // two rings (bottom and top) of a cylinder round the up axis
+  const ax = Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], e1 = norm(sub(ax, up.map(u => u * dot(ax, up)))), e2 = [up[1] * e1[2] - up[2] * e1[1], up[2] * e1[0] - up[0] * e1[2], up[0] * e1[1] - up[1] * e1[0]];
+  const ring = [];
+  for (const h of [bottom, top]) for (let k = 0; k < 48; k++) {
+    const a = k / 48 * 2 * Math.PI, ca = Math.cos(a) * r, sa = Math.sin(a) * r;
+    ring.push([0, 1, 2].map(d => c[d] + up[d] * h + e1[d] * ca + e2[d] * sa));
+  }
+  const out = [];
+  for (const cam of cams) {
+    const im = frames[cam.imgIdx]; if (!im) continue;
+    const { tw, th } = im, sx = tw / im.fw, sy = th / im.fh, { R, t } = cam, fy = cam.fy ?? cam.f, pts = [];
+    for (const X of ring) {
+      const z = R[6] * X[0] + R[7] * X[1] + R[8] * X[2] + t[2];
+      if (z <= 1e-6) continue;
+      pts.push([(cam.f * (R[0] * X[0] + R[1] * X[1] + R[2] * X[2] + t[0]) / z + cam.cx) * sx, (fy * (R[3] * X[0] + R[4] * X[1] + R[5] * X[2] + t[1]) / z + cam.cy) * sy]);
+    }
+    if (pts.length >= 3) out[cam.imgIdx] = fillPolygon(convexHull(pts), tw, th);
+  }
+  return out;
+}
+
+export function maskFrames(frames, cams, box, { guard = 3, cutouts = null } = {}) {
+  const alphas = cutouts || boxAlphas(frames, cams, box);
+  let done = 0;
+  for (const cam of cams) {
+    const im = frames[cam.imgIdx], alpha = alphas[cam.imgIdx]; if (!im || !im.rgb || !alpha) continue;
+    const { tw, th } = im;
+    // guard ring: empty pixels just outside the outline get no loss either way (Splat.js's maskGuard, 3 px)
+    let empty = 0;
+    for (let i = 0; i < tw * th; i++) if (alpha[i] <= 64) empty++;
+    if (guard > 0) for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) {
+      const i = y * tw + x; if (alpha[i] > 64) continue;
+      let near = false;
+      for (let dy = -guard; dy <= guard && !near; dy++) for (let dx = -guard; dx <= guard && !near; dx++) {
+        const xx = x + dx, yy = y + dy; if (xx >= 0 && yy >= 0 && xx < tw && yy < th && alpha[yy * tw + xx] > 64) near = true;
+      }
+      if (near) im.rgb[i * 3] = -1; // the trainer's "no loss" sentinel
+    }
+    im.alpha = alpha; im.emptyFrac = empty / (tw * th); im.maskedFrac = 0;
+    done++;
+  }
+  return done;
+}
+
+// Andrew's monotone chain; points [[x, y]] -> hull in order.
+function convexHull(p) {
+  const s = [...p].sort((a, b) => a[0] - b[0] || a[1] - b[1]), cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], hi = [];
+  for (const q of s) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of s.reverse()) { while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], q) <= 0) hi.pop(); hi.push(q); }
+  return lo.slice(0, -1).concat(hi.slice(0, -1));
+}
+// A convex polygon filled into a w x h alpha (255 inside).
+function fillPolygon(poly, w, h) {
+  const a = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const yc = y + 0.5; let x0 = Infinity, x1 = -Infinity;
+    for (let i = 0; i < poly.length; i++) {
+      const [ax_, ay] = poly[i], [bx, by] = poly[(i + 1) % poly.length];
+      if ((ay <= yc && by > yc) || (by <= yc && ay > yc)) { const x = ax_ + (yc - ay) / (by - ay) * (bx - ax_); x0 = Math.min(x0, x); x1 = Math.max(x1, x); }
+    }
+    for (let x = Math.max(0, Math.ceil(x0 - 0.5)); x <= Math.min(w - 1, Math.floor(x1 - 0.5)); x++) a[y * w + x] = 255;
+  }
+  return a;
 }

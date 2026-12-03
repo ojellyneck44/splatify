@@ -1,0 +1,102 @@
+// Cameras for a computer's splat, solved in the browser the way the Mac solves them: COLMAP 4.2.1 (colmap-wasm,
+// BSD-3, unofficial WebAssembly build, vendored in /vendor/colmap-wasm-0.1.0): SIFT, matching on the GPU, the global
+// mapper. Splat.js's own solve placed 20-40 of the Mac's 57 walk frames of a person (the back missing) where COLMAP
+// places them all; colmap-wasm placed 53, within 0.4-0.7 degrees of the Mac's cameras (2026-12-02).
+// Two passes, because colmap-wasm only knows a pinhole lens and a phone's lens bends the frame about 2% at the corners:
+//   1. solve the frames as filmed, then Splat.js's bundle adjustment over colmap-wasm's tracks measures the lens (one
+//      radial term, as COLMAP's SIMPLE_RADIAL: a second term bent the corners wrong when every point sits near the
+//      middle of the frame);
+//   2. straighten every frame with that lens and solve again.
+// Trained on the straightened frames, chisel scored 26.1 dB on held-out frames of a person, as with the Mac's own lens
+// (26.0); on the bent frames 25.5, and the adjusted cameras handed straight to the trainer 25.4.
+// Poses are OpenCV world-to-camera (x_cam = R·X + t, R row-major), as Splat.js and COLMAP both give them.
+const COLMAP = '/vendor/colmap-wasm-0.1.0/dist/index.js';
+const SPLATJS = '/vendor/splatjs-a84620c/index.js';
+const BA = '/vendor/splatjs-a84620c/sfm/ba.js';
+
+// One solve: { cams (the form Session.useKnownCameras takes), points ({ X, rgb }), placed, features, rc }.
+// kind 'video': each frame is matched with its next 15 and with frames 16, 32, 64 and 128 on (the Mac's sequential
+// matcher, overlap 15); 'photos': every pair. A camera the mapper threw far off (40x the others' distance once) is
+// dropped: it would pull the viewer's orbit point across the room and train a wrong view.
+async function solveOnce(files, { kind = 'video', log = () => {}, onProgress = () => {} } = {}) {
+  const { estimatePoses, sequentialPairs, exhaustivePairs } = await import(COLMAP), { parseCameras } = await import(SPLATJS);
+  const n = files.length, pairs = kind === 'video' ? sequentialPairs(n, { window: 15, jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
+  const { reconstruction: rc, features, timings } = await estimatePoses(files, { pairs, onLog: m => log(`colmap: ${m}`), onProgress });
+  const { focal, cx, cy, width, height } = rc.camera;
+  const centre = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
+  const reg = rc.images.filter(im => im.registered), C = reg.map(centre);
+  const med = a => [...a].sort((x, y) => x - y)[a.length >> 1], mid = [0, 1, 2].map(k => med(C.map(c => c[k])));
+  const dist = C.map(c => Math.hypot(c[0] - mid[0], c[1] - mid[1], c[2] - mid[2])), cut = 3 * med(dist);
+  const placed = reg.filter((_, i) => dist[i] <= cut);
+  log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off)` : ''}, ${rc.points.length} points, ` +
+    `${Object.entries(timings).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)} s`).join(', ')}`);
+  const cams = parseCameras({ cameras: placed.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: [...im.t], fx: focal, fy: focal, cx, cy, width, height })) });
+  return { cams, points: rc.points.map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255) })), placed, features, rc };
+}
+
+// The lens, measured by Splat.js's bundle adjustment over a solve's tracks: { f (pixels), k1 }.
+async function measureLens(s) {
+  const { bundleAdjust } = await import(BA), { rc, features, placed } = s;
+  const { focal, cx, cy } = rc.camera, ciOf = new Map(placed.map((im, i) => [rc.images.indexOf(im), i])), pts = [], obs = [];
+  for (const p of rc.points) {
+    const seen = p.track.filter(([img]) => ciOf.has(img)); if (seen.length < 2) continue;
+    const pi = pts.length; pts.push([...p.xyz]);
+    for (const [img, kp] of seen) { const k = features[img].keypoints; obs.push({ ci: ciOf.get(img), pi, u: k[6 * kp], v: k[6 * kp + 1] }); }
+  }
+  const cams = placed.map(im => ({ R: Array.from(im.R), t: [...im.t] }));
+  const ba = await bundleAdjust({ cams, points: pts, obs, f: focal, cx, cy }, { refineDistortion: true, refineK2: false, refineF: true, maxIters: 40 });
+  return { f: ba.f, k1: ba.k1, rms: ba.rmsAfter };
+}
+
+// A frame with radial distortion (x_d = x_u (1 + k1 r^2), r normalised by f, as COLMAP's SIMPLE_RADIAL and Splat.js's
+// bundle adjustment model it) redrawn as a pinhole frame of the same size and focal: each output pixel samples the
+// source where the lens put it (bilinear). Corners whose source falls outside the frame repeat its edge.
+export async function straighten(file, { f, k1 }) {
+  const bmp = await createImageBitmap(file), W = bmp.width, H = bmp.height, cx = W / 2, cy = H / 2;
+  const c = new OffscreenCanvas(W, H), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close();
+  const src = g.getImageData(0, 0, W, H).data, out = new ImageData(W, H), o = out.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const u = (x + 0.5 - cx) / f, v = (y + 0.5 - cy) / f, k = 1 + k1 * (u * u + v * v);
+    const sx = Math.min(W - 1.001, Math.max(0, u * k * f + cx - 0.5)), sy = Math.min(H - 1.001, Math.max(0, v * k * f + cy - 0.5));
+    const x0 = sx | 0, y0 = sy | 0, ax = sx - x0, ay = sy - y0, i = (y * W + x) * 4, j = (y0 * W + x0) * 4, jd = j + W * 4;
+    for (let ch = 0; ch < 3; ch++)
+      o[i + ch] = (src[j + ch] * (1 - ax) + src[j + 4 + ch] * ax) * (1 - ay) + (src[jd + ch] * (1 - ax) + src[jd + 4 + ch] * ax) * ay;
+    o[i + 3] = 255;
+  }
+  g.putImageData(out, 0, 0);
+  return new File([await c.convertToBlob({ type: 'image/jpeg', quality: 0.95 })], file.name, { type: 'image/jpeg' });
+}
+
+// The first pass alone: the frames as filmed, solved, and the lens measured over that solve. { lens, cams, points,
+// placed }. Its cameras also show where the walk around is (js/walk.js walkSpan); 60 frames spread over the video do
+// for both (COLMAP's mapping in the browser grows fast: 57 frames 85 s, 120 frames 284 s on an M5).
+export async function lensPass(files, { kind = 'video', log = () => {}, onProgress = () => {} } = {}) {
+  const s = await solveOnce(files, { kind, log, onProgress: stageProgress(0, 1, 'Measuring the lens', onProgress) });
+  if (s.placed.length < 8) return { lens: null, cams: s.cams, points: s.points, placed: s.placed.length };
+  const lens = await measureLens(s);
+  log(`lens: focal ${(lens.f / Math.max(s.rc.camera.width, s.rc.camera.height)).toFixed(3)} of the frame, k1 ${lens.k1.toFixed(4)} (rms ${lens.rms.toFixed(2)} px)`);
+  return { lens, cams: s.cams, points: s.points, placed: s.placed.length };
+}
+
+// colmap-wasm's progress ({ stage: features | matching | mapping, done, total }) as a fraction of [from, to] and words.
+// Mapping says nothing until it's done (minutes on a long video), so its words go out as it starts.
+const stageProgress = (from, to, what, onProgress) => e => {
+  const at = { features: [0, 0.45], matching: [0.45, 0.6], mapping: [0.6, 1] }[e.stage] || [0, 1];
+  onProgress(from + (to - from) * (at[0] + (at[1] - at[0]) * (e.total ? e.done / e.total : 0)),
+    `${what}: ${e.stage === 'features' ? 'finding features' : e.stage === 'matching' ? 'matching frames' : 'placing cameras (a few minutes)'}${e.stage !== 'mapping' && e.total > 1 ? ` ${e.done} of ${e.total}` : ''}`, e.stage);
+};
+
+// Both passes. lens: one measured before (lensPass, or a run carried on), to skip the first. Returns { files (straightened when the
+// lens bends enough to matter), cams, points, lens, placed }. onProgress(fraction 0..1, words).
+export async function colmapCameras(files, { kind = 'video', lens = null, log = () => {}, onProgress = () => {} } = {}) {
+  if (!lens) {
+    const first = await lensPass(files, { kind, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
+    if (!first.lens) return { files, cams: first.cams, points: first.points, lens: null, placed: first.placed };
+    lens = first.lens;
+  }
+  const bends = Math.abs(lens.k1) >= 0.005; // below this the corners move under a pixel: resampling would only soften
+  const straight = bends ? await Promise.all(files.map(f => straighten(f, lens))) : files;
+  onProgress(0.5, bends ? 'Straightened the frames' : 'Lens is straight enough');
+  const second = await solveOnce(straight, { kind, log, onProgress: stageProgress(0.5, 1, 'Placing cameras', onProgress) });
+  return { files: straight, cams: second.cams, points: second.points, lens, placed: second.placed.length };
+}

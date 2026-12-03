@@ -46,7 +46,8 @@ const store = (k, v) => { try { if (v === undefined) return localStorage.getItem
 
 // pc: the PlayCanvas module. app, cam: its Application and camera entity. stage: the element holding the canvas.
 // view: { target, eye, up } (view.json). Returns { reset, destroy, state }.
-export function mountControls(pc, app, cam, stage, view, { bar = true, help = true } = {}) {
+// start: { az, el, zoom } to open at the same angle as another scan (zoom = distance / its start distance).
+export function mountControls(pc, app, cam, stage, view, { bar = true, help = true, start = null } = {}) {
   patchNearCut(pc, app.graphicsDevice);
   if (bar && !document.getElementById('sv-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'sv-style', textContent: STYLE }));
   const V = a => new pc.Vec3(a[0], a[1], a[2]);
@@ -56,6 +57,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const el0 = Math.asin(Math.max(-1, Math.min(1, toEye.dot(U) / dist0)));
   const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: store('splatlet.orbit') !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? 0.35) };
   const home = () => Object.assign(st, { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0 });
+  if (start) Object.assign(st, { az: start.az, el: start.el, dist: dist0 * start.zoom });
   const minEl = Math.min(-0.2, el0 - 0.5); // a little below the filming height; much lower and splats fall apart
 
   const place = () => {
@@ -115,12 +117,16 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     }
   };
   const onEnd = e => { pts.delete(e.pointerId); pinch = 0; mid = null; if (!pts.size) panning = false; };
-  const onWheel = e => { e.preventDefault(); stopAuto(); st.dist = Math.max(dist0 * 0.04, Math.min(dist0 * 6, st.dist * Math.exp(e.deltaY * 0.0012))); };
+  const onWheel = e => { e.preventDefault(); e.stopPropagation(); stopAuto(); st.dist = Math.max(dist0 * 0.04, Math.min(dist0 * 6, st.dist * Math.exp(e.deltaY * 0.0012))); };
   const onDbl = e => { if (!e.target.closest('.sv-bar')) home(); };
   const noMenu = e => e.preventDefault();
   stage.addEventListener('pointerdown', onDown); stage.addEventListener('pointermove', onMove);
   stage.addEventListener('pointerup', onEnd); stage.addEventListener('pointercancel', onEnd);
-  stage.addEventListener('wheel', onWheel, { passive: false }); stage.addEventListener('dblclick', onDbl); stage.addEventListener('contextmenu', noMenu);
+  stage.addEventListener('wheel', onWheel, { passive: false });
+  // A host page that sizes this page to its content (an artifact frame) scrolls itself on the wheel: claim the wheel
+  // over the viewer before anything else sees it, and keep scroll from chaining out of the viewer.
+  const guard = e => { if (stage.contains(e.target)) e.preventDefault(); };
+  addEventListener('wheel', guard, { capture: true, passive: false }); stage.style.overscrollBehavior = 'contain'; stage.addEventListener('dblclick', onDbl); stage.addEventListener('contextmenu', noMenu);
   // Keys only while the pointer is over the viewer or it has focus, so typing elsewhere on the page is left alone.
   if (!stage.hasAttribute('tabindex')) stage.tabIndex = 0;
   let over = false;
@@ -162,11 +168,13 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
 
   return {
     state: st,
+    angle: () => ({ az: st.az, el: st.el, zoom: st.dist / dist0 }),
     reset: home,
     setAuto: on => setAuto(on),
     destroy: () => {
       app.off('update', onUpdate);
       for (const [t, f] of [['pointerdown', onDown], ['pointermove', onMove], ['pointerup', onEnd], ['pointercancel', onEnd], ['wheel', onWheel], ['dblclick', onDbl], ['contextmenu', noMenu], ['pointerenter', enter], ['pointerleave', leave]]) stage.removeEventListener(t, f);
+      removeEventListener('wheel', guard, { capture: true });
       removeEventListener('keydown', onKey); removeEventListener('keyup', onKey); removeEventListener('blur', leave);
       ui?.remove(); tip?.remove();
     },

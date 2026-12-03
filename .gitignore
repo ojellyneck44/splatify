@@ -5,3 +5,4 @@ node_modules/
 target/
 public/lab/_scene/
 public/lab/_bench/
+public/lab/_mesh/

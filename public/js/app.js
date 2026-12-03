@@ -2,8 +2,8 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=2';
-import { cameraSupported, openCamera } from './capture.js?v=2';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=2';
+import { cameraSupported, openCamera } from './capture.js?v=3';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=3';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -369,7 +369,7 @@ function setMeter(m, p) { m.querySelector('i').style.width = `${Math.round(p * 1
 let poll = null, viewer = null, shownId = null;
 async function showSplat(id, fromRect) {
   const page = $('splat');
-  if (shownId !== id) { viewer?.destroy(); viewer = null; page.innerHTML = ''; }
+  if (shownId !== id) { viewer?.destroy(); viewer = null; page.innerHTML = ''; page.dataset.state = ''; } // a new splat draws from scratch (left 'ready', going from one ready splat to another showed a blank page)
   shownId = id;
   let job;
   try { job = await api(`jobs/${id}`); }
@@ -414,7 +414,11 @@ function renderSplat(page, j) {
         <button class="btn big" id="share">${ICON.share}Share link</button>
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
         ${ownButton(j, 'wide', 'Delete')}
-      </div>`;
+      </div>
+      ${ext(j) === 'ply' ? `<div class="models" role="group" aria-labelledby="models-title">
+        <p class="models-title" id="models-title">3D model <span>A solid copy for 3D apps and printers. Hair and fine detail come out smoother.</span></p>
+        <div class="models-row">${['obj', 'stl', '3mf', 'amf'].map(f => `<button class="btn" type="button" data-model="${f}">${f.toUpperCase()}</button>`).join('')}</div>
+      </div>` : ''}`;
     wireReady(j);
     return;
   }
@@ -508,6 +512,23 @@ async function wireReady(j) {
   $('share').addEventListener('click', async () => {
     const url = `${location.origin}/#/s/${j.id}`;
     try { if (navigator.share) await navigator.share({ title: j.name, text: `${j.name}: a 3D splat`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch {}
+  });
+  // 3D model downloads: the mesh is made in a worker (js/mesh-worker.js) from the splat and its view, once per page
+  let meshWorker = null, busy = false;
+  for (const b of document.querySelectorAll('[data-model]')) b.addEventListener('click', () => {
+    if (busy) return;
+    busy = true;
+    const format = b.dataset.model, label = b.textContent, all = document.querySelectorAll('[data-model]');
+    all.forEach(x => { x.disabled = true; });
+    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=1', import.meta.url), { type: 'module' });
+    meshWorker.onmessage = ({ data }) => {
+      if (data.progress != null) { b.textContent = `${Math.round(100 * data.progress)}%`; return; }
+      busy = false; b.textContent = label; all.forEach(x => { x.disabled = false; });
+      if (data.error) { toast(`The 3D model couldn't be made: ${data.error}`); return; }
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(data.blob), download: `${j.name}.${format}` });
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    };
+    meshWorker.postMessage({ url: `/api/jobs/${j.id}/splat.ply`, viewUrl: `/api/jobs/${j.id}/view.json`, format, name: j.name });
   });
   $('fs').addEventListener('click', () => {
     const full = !stage.classList.contains('full');

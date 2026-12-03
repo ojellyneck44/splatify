@@ -6,6 +6,35 @@
 // Poses are OpenCV world-to-camera (x_cam = R·X + t, R row-major), as Splat.js and COLMAP both give them.
 export const center = ({ R, t }) => [0, 1, 2].map(j => -(R[j] * t[0] + R[3 + j] * t[1] + R[6 + j] * t[2]));
 
+const row = (R, i) => [R[3 * i], R[3 * i + 1], R[3 * i + 2]];
+const dotv = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+
+// Up, as the Mac's mac/view.mjs works it out: phones are held without much roll, so each frame's sideways axis is level
+// even when it tilts down at the subject; up is the direction perpendicular to all of them (the eigenvector of the
+// sideways axes' scatter with the smallest eigenvalue), on the side the frames' tops point to. Averaging the frames' own
+// up tipped every scan by the phone's downward tilt (16-24 degrees on the person walk, 2026-12-02).
+export function sceneUp(cams) {
+  const a = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const c of cams) { const r = row(c.R, 0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) a[i][j] += r[i] * r[j]; }
+  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 50; sweep++) { // Jacobi rotations: a -> diagonal, v -> its eigenvectors (columns)
+    let off = 0; for (let p = 0; p < 2; p++) for (let q = p + 1; q < 3; q++) off += a[p][q] ** 2;
+    if (off < 1e-18) break;
+    for (let p = 0; p < 2; p++) for (let q = p + 1; q < 3; q++) {
+      if (Math.abs(a[p][q]) < 1e-15) continue;
+      const th = (a[q][q] - a[p][p]) / (2 * a[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1));
+      const c = 1 / Math.sqrt(t * t + 1), s = t * c;
+      for (let k = 0; k < 3; k++) { const x = a[k][p], y = a[k][q]; a[k][p] = c * x - s * y; a[k][q] = s * x + c * y; }
+      for (let k = 0; k < 3; k++) { const x = a[p][k], y = a[q][k]; a[p][k] = c * x - s * y; a[q][k] = s * x + c * y; }
+      for (let k = 0; k < 3; k++) { const x = v[k][p], y = v[k][q]; v[k][p] = c * x - s * y; v[k][q] = s * x + c * y; }
+    }
+  }
+  const m = [0, 1, 2].reduce((b, k) => (a[k][k] < a[b][b] ? k : b), 0);
+  const up = unit([v[0][m], v[1][m], v[2][m]]), avgUp = cams.reduce((s, c) => [s[0] - c.R[3], s[1] - c.R[4], s[2] - c.R[5]], [0, 0, 0]); // camera "down" is +y
+  return dotv(up, avgUp) < 0 ? up.map(x => -x) : up;
+}
+
 const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 
 // What was filmed. With sparse points (the usual case): each camera looks at the typical depth of the points straight
@@ -67,10 +96,17 @@ export function walkAround(cams, { points = [], near = 0.8, far = 1.6, gap = 2 }
 // walk's frames are solved again on their own (20.4 dB), so this gives the span of frames to keep. That needs them
 // dense: 54 frames of the walk (of 150 sent) placed 38, 30 (of 80) placed only 10.
 // cams: solved cameras, each with imgIdx (position in the frames that were solved), in filming order.
+// frames: how many frames were solved. Frames the solve couldn't place say nothing about being walk or close-up, so
+// the span only stops at a placed camera that isn't the walk, and otherwise runs to the video's start or end. Without
+// this, a first solve that placed half the walk cut the rest away as if it were close-ups: the back of a person,
+// gone (Splat.js placed 28-36 of 80 frames, the trim kept 0.8-21.6 s of a 50 s walk, 2026-12-02).
 // Returns [first, last] positions in those frames, or null to keep them all (the walk is most of the video already).
-export function walkSpan(cams, { points = [], keepAll = 0.75, minCams = 12 } = {}) {
+export function walkSpan(cams, { points = [], keepAll = 0.75, minCams = 12, frames = 0 } = {}) {
   if (cams.length < minCams) return null;
   const w = walkAround(cams, { points }), n = w.run[1] - w.run[0] + 1;
   if (n >= keepAll * cams.length || n < minCams) return null;
-  return [cams[w.run[0]].imgIdx, cams[w.run[1]].imgIdx];
+  if (!frames) return [cams[w.run[0]].imgIdx, cams[w.run[1]].imgIdx];
+  const first = w.run[0] > 0 ? cams[w.run[0] - 1].imgIdx + 1 : 0;
+  const last = w.run[1] < cams.length - 1 ? cams[w.run[1] + 1].imgIdx - 1 : frames - 1;
+  return first === 0 && last === frames - 1 ? null : [first, last];
 }

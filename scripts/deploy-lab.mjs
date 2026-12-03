@@ -1,6 +1,6 @@
 // Deploys the site to Cloudflare Pages: the lab-phone-training preview by default, or production with `main`
 // (npm run deploy). It uploads a copy of public/ without the local-only test folders (public/lab/_scene, _bench: big,
-// git-ignored), with every "?v=2" in the app's script and style links swapped for the current commit: splattle.com's
+// git-ignored), with every "?v=N" in the app's script and style links swapped for the current commit: splattle.com's
 // Cloudflare zone tells browsers to cache scripts for 4 hours whatever public/_headers says, so phones would keep
 // running the old app after a deploy unless the URLs change.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { execSync } from 'node:child_process';
 const branch = process.argv[2] || 'lab-phone-training';
 const rev = execSync('git rev-parse --short HEAD').toString().trim() + (execSync('git status --porcelain').toString().trim() ? `-${Date.now().toString(36)}` : '');
 const out = mkdtempSync(join(tmpdir(), 'splatlet-deploy-'));
-const localOnly = src => { const parts = relative('public', src).split(sep); return parts[0] === 'lab' && (parts[1] === '_scene' || parts[1] === '_bench'); };
+const localOnly = src => { const parts = relative('public', src).split(sep); return parts[0] === 'lab' && ['_scene', '_bench', '_mesh', '_art'].includes(parts[1]); };
 cpSync('public', out, { recursive: true, filter: src => !localOnly(src) });
 
 let stamped = 0;
@@ -20,7 +20,7 @@ let stamped = 0;
     const p = join(dir, name);
     if (statSync(p).isDirectory()) { if (relative(out, p) !== 'vendor') walk(p); continue; }
     if (!/\.(html|js|css)$/.test(name)) continue;
-    const s = readFileSync(p, 'utf8'), t = s.replaceAll('?v=2', `?v=${rev}`);
+    const s = readFileSync(p, 'utf8'), t = s.replace(/\?v=\d+(?=['"`)])/g, `?v=${rev}`);
     if (t !== s) { writeFileSync(p, t); stamped++; }
   }
 })(out);
