@@ -123,6 +123,13 @@ async function undistortFile(file, k1, focal, k2 = 0) {
   return new File([await c.convertToBlob({ type: 'image/jpeg', quality: 0.95 })], file.name, { type: 'image/jpeg' });
 }
 
+// a tiny IndexedDB key-value store: idb(key) reads, idb(key, value) writes
+function idb(key, value) {
+  return new Promise((res, rej) => { const o = indexedDB.open('bench', 1); o.onupgradeneeded = () => o.result.createObjectStore('kv'); o.onerror = () => rej(o.error);
+    o.onsuccess = () => { const tx = o.result.transaction('kv', value === undefined ? 'readonly' : 'readwrite'), st = tx.objectStore('kv');
+      const r = value === undefined ? st.get(key) : st.put(value, key); r.onsuccess = () => res(r.result ?? null); r.onerror = () => rej(r.error); }; });
+}
+
 async function pickFrames(file) {
   if (PICK === 'ours') {
     const v = await openVideo(file);
@@ -187,7 +194,11 @@ async function run() {
       frames.splice(k, 0, new File([await fetch(`_bench/${APPFLOW}/${n}`).then(r => r.blob())], `mac-${n}`, { type: 'image/jpeg' })); ts.splice(k, 0, t);
     }
     const { appCameras } = await import('/js/colmap.js'), keep = EVAL_NAMES.slice();
-    const c = await appCameras(frames, { keep, log: m => log(`· ${m}`), onProgress: (p, w) => say(w) });
+    // ?reuse=1: the cameras from an earlier run of the same query in this browser profile, so variants of training share one solve
+    const key = `appflow:${SET}:${APPFLOW}:${EVAL_NAMES.join(',')}:${q.get('lens') || ''}`, cache = q.get('reuse') === '1' ? await idb(key) : null;
+    const lensQ = q.get('lens')?.split(',').map(Number), c = cache || await appCameras(frames, { keep, ...(lensQ ? { lens: { f: lensQ[0], k1: lensQ[1] } } : {}), log: m => log(`· ${m}`), onProgress: (p, w) => say(w) });
+    if (cache) log('app route: cameras reused from an earlier run'); else if (q.get('reuse') === '1' && c.cams) await idb(key, c);
+    if (q.get('nohead') === '1' && c.cams) { const crop = n => /-head\.jpg$/.test(n); c.files = c.files.filter(f => !crop(f.name)); c.cams = c.cams.filter(k => !crop(k.name)); c.windows = []; log('app route: head crops left out'); }
     if (!c.cams) throw new Error(`COLMAP placed ${c.placed} of ${c.of}`);
     for (const w of c.windows) if (keep.includes(w.frame)) EVAL_NAMES.push(w.name); // a scored frame's head crop is scored too
     const used = c.sel.map(i => frames[i].name);
@@ -320,7 +331,7 @@ async function run() {
     secTrain: +(R.times.trained - R.times.solved).toFixed(1),
   });
   if (SAVE) { // keep the splat as a local job (dev server only), to view or copy out: /api/jobs/<id>/splat.ply
-    const { compressPlyBlob } = await import('/js/ply-compress.js?v=2'), { cameraView } = await import('./orbit.js');
+    const { compressPlyBlob } = await import('/js/ply-compress.js?v=3'), { cameraView } = await import('./orbit.js');
     let raw = await s.exportPlyBlob();
     if (ISOLATE) {
       const { isolatePly } = await import('/js/isolate.js'), box = isoBox;

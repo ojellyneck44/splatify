@@ -26,9 +26,11 @@ export const DEFAULT_VERSION = 'stamp';
 // memory limit, so full colour and larger training sizes. On a computer size is what pays (pink shoe, the Mac's walk
 // frames, Chrome on an M5, 2026-12-01): 7,000 steps at 960 px 28.0 dB, at 1280 30.3, 12,000 at 1280 30.0 (more steps
 // overfit here too), 10,000 at 1600 30.5 (graded at 1600). Aimed at the Mac's three versions (Brush, mac/pipeline.mjs).
+// Chisel takes 12,000 steps like the Mac's since 2026-12-03: a person's video through the whole app route, scored on
+// the frames the Mac held out, 27.97 dB at 7,000 and 29.43 at 12,000 (face 26.83 -> 27.35; TTTW chisel 28.16).
 export const COMPUTER = {
   stamp: { iters: 7000, dim: 960, maxSplats: 600000 },
-  chisel: { iters: 7000, dim: 1280, maxSplats: 600000 },
+  chisel: { iters: 12000, dim: 1280, maxSplats: 600000 },
   forge: { iters: 10000, dim: 1600, maxSplats: 1000000 },
 };
 // Training steps a second at each size, measured in Chrome on an Apple M5 (same runs): a gaming PC is faster, an older
@@ -407,7 +409,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           return { R: Array.from(c.R, v => r5(v)), t: Array.from(c.t, v => r5(v)), f: r5(c.f), fy: r5(c.fy ?? c.f), cx: r5(c.cx ?? w / 2), cy: r5(c.cy ?? h / 2), w, h };
         }).filter(c => c.w && c.h && Number.isFinite(c.f));
       } catch (e) { view.camsError = e.message; keepLog(`cameras not saved with the view: ${e.message}`); }
-      const { compressPlyBlob } = await import('./ply-compress.js?v=2');
+      const { compressPlyBlob } = await import('./ply-compress.js?v=3');
       let raw = await session.exportPlyBlob();
       if (isolate) { // only the filmed object: no floor, walls or things around it (js/isolate.js)
         const { isolationBox, isolatePly } = await import('./isolate.js?v=3'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));

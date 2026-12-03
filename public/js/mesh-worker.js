@@ -1,6 +1,6 @@
 // Makes a splat's mesh off the page's thread (js/mesh.js): { url, viewUrl, format, name } in, { progress } along the
 // way, then { blob } or { error }. The mesh is made once and kept for the other formats.
-import { readSplats, splatMesh, tsdfMesh, placeMesh, toObj, toStl, to3mf, toAmf } from './mesh.js?v=1';
+import { readSplats, splatMesh, tsdfMesh, placeMesh, toObj, toStl, to3mf, toAmf } from './mesh.js?v=2';
 
 const WRITE = { obj: toObj, stl: toStl, '3mf': to3mf, amf: toAmf };
 let made = null; // { url, mesh, view }

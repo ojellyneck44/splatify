@@ -31,6 +31,7 @@ assert.match(text, /element sh 999\n/);
 assert.ok(bytes.length < src.byteLength / 3, `compressed to ${bytes.length} of ${src.byteLength} bytes`);
 
 // Decode, as PlayCanvas's GSplatCompressedData does.
+assert.match(text, /comment splattle, rotations w x y z\n/);
 const body = bytes.buffer.slice(bytes.byteOffset + hEnd, bytes.byteOffset + bytes.length);
 const ch = new Float32Array(body, 0, chunks * 18), vt = new Uint32Array(body, chunks * 72, m * 4), shb = new Uint8Array(body, chunks * 72 + m * 16, m * K);
 const un = (v, bits) => (v & ((1 << bits) - 1)) / ((1 << bits) - 1), lerp = (a, b, t) => a + (b - a) * t;
@@ -41,7 +42,7 @@ for (let k = 0; k < m; k++) {
   const sc = [lerp(c[6], c[9], un(s >>> 21, 11)), lerp(c[7], c[10], un(s >>> 11, 10)), lerp(c[8], c[11], un(s, 11))];
   const norm = 1 / (Math.SQRT2 * 0.5), a = (un(r >>> 20, 10) - 0.5) * norm, b = (un(r >>> 10, 10) - 0.5) * norm, cc = (un(r, 10) - 0.5) * norm;
   const mm = Math.sqrt(Math.max(0, 1 - (a * a + b * b + cc * cc)));
-  const xyzw = [[mm, a, b, cc], [a, mm, b, cc], [a, b, mm, cc], [a, b, cc, mm]][r >>> 30];
+  const xyzw = [[a, b, cc, mm], [mm, b, cc, a], [b, mm, cc, a], [b, cc, mm, a]][r >>> 30]; // PlayCanvas 2.24's unpackRot, case for case
   const rgb = [lerp(c[12], c[15], un(col >>> 24, 8)), lerp(c[13], c[16], un(col >>> 16, 8)), lerp(c[14], c[17], un(col >>> 8, 8))];
   decoded.push({ pos, sc, q: [xyzw[3], xyzw[0], xyzw[1], xyzw[2]], dc: rgb.map(v => (v - 0.5) / SH_C0), alpha: un(col, 8), sh: [...shb.subarray(k * K, k * K + K)].map(v => (v / 255 - 0.5) * 8) });
 }
@@ -67,3 +68,19 @@ assert.ok(worst.dc < 0.03, `colour error ${worst.dc}`);
 assert.ok(worst.alpha < 0.003, `opacity error ${worst.alpha}`);
 assert.ok(worst.sh < 0.02, `sh error ${worst.sh}`);
 console.log('ply-compress ok', Object.fromEntries(Object.entries(worst).map(([k, v]) => [k, +v.toExponential(2)])));
+
+// A file from before 2026-12-03 (rotations packed x, y, z, w) is repacked to exactly what the fixed compressor writes.
+{
+  const { repackOldRotations, OLD_COMMENT, NEW_COMMENT } = await import('../public/js/ply-rot.js');
+  const fixed = new Uint8Array(bytes), old = new Uint8Array(bytes), dv = new DataView(old.buffer);
+  for (let i = 0; i < m; i++) { // the old packing, written from the new: index back one, w to the end of the three
+    const o = hEnd + chunks * 72 + i * 16 + 4, r = dv.getUint32(o, true), big = r >>> 30, a = (r >>> 20) & 1023, b = (r >>> 10) & 1023, c = r & 1023;
+    const [p, q, s] = big === 0 ? [a, b, c] : [b, c, a];
+    dv.setUint32(o, (((big + 3) & 3) << 30 | p << 20 | q << 10 | s) >>> 0, true);
+  }
+  const at = text.indexOf(NEW_COMMENT); old.set(new TextEncoder().encode(OLD_COMMENT), at);
+  assert.ok(repackOldRotations(old), 'an old file is recognised');
+  assert.deepEqual(old, fixed);
+  assert.equal(repackOldRotations(fixed), false, 'a new file is left alone');
+  console.log('ply-rot ok');
+}

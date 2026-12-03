@@ -3,7 +3,7 @@
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=3';
 import { cameraSupported, openCamera } from './capture.js?v=3';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=3';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=4';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -412,7 +412,7 @@ function renderSplat(page, j) {
       </div>
       <div class="tools">
         <button class="btn big" id="share">${ICON.share}Share link</button>
-        <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
+        <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
         ${ownButton(j, 'wide', 'Delete')}
       </div>
       ${ext(j) === 'ply' ? `<div class="models" role="group" aria-labelledby="models-title">
@@ -520,7 +520,7 @@ async function wireReady(j) {
     busy = true;
     const format = b.dataset.model, label = b.textContent, all = document.querySelectorAll('[data-model]');
     all.forEach(x => { x.disabled = true; });
-    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=1', import.meta.url), { type: 'module' });
+    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=2', import.meta.url), { type: 'module' });
     meshWorker.onmessage = ({ data }) => {
       if (data.progress != null) { b.textContent = `${Math.round(100 * data.progress)}%`; return; }
       busy = false; b.textContent = label; all.forEach(x => { x.disabled = false; });
@@ -528,7 +528,7 @@ async function wireReady(j) {
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(data.blob), download: `${j.name}.${format}` });
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     };
-    meshWorker.postMessage({ url: `/api/jobs/${j.id}/splat.ply`, viewUrl: `/api/jobs/${j.id}/view.json`, format, name: j.name });
+    meshWorker.postMessage({ url: `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl: `/api/jobs/${j.id}/view.json`, format, name: j.name });
   });
   $('fs').addEventListener('click', () => {
     const full = !stage.classList.contains('full');

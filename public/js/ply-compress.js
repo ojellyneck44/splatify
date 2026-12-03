@@ -1,4 +1,5 @@
 // Packs a standard 3DGS .ply (float32, INRIA layout) into PlayCanvas's compressed .ply, the one SuperSplat writes:
+import { NEW_COMMENT } from './ply-rot.js';
 // splats sorted along a Morton curve and cut into chunks of 256, each chunk storing its own min/max bounds, so a
 // splat's position, scale, rotation and colour fit in four 32-bit words and its view-dependent colour in a byte per
 // coefficient. About 6x smaller than the float file (250,000 splats: 26 MB down to about 6 MB), so a phone can
@@ -78,10 +79,12 @@ export function compressPly({ n: n0, props, data }) {
     for (let k = from; k < to; k++) {
       const i = order[k], o = k * 4;
       verts[o] = (unorm(frac(val(i, X), mn[0], mx[0]), 11) << 21 | unorm(frac(val(i, Y), mn[1], mx[1]), 10) << 11 | unorm(frac(val(i, Z), mn[2], mx[2]), 11)) >>> 0;
-      // Rotation, "smallest three": drop the largest of (x, y, z, w), store its index and the other three in 10 bits.
-      let q = [val(i, ROT[1]), val(i, ROT[2]), val(i, ROT[3]), val(i, ROT[0])];
+      // Rotation, "smallest three": drop the largest of (w, x, y, z) (rot_0..rot_3, the format's order: before
+      // 2026-12-03 this packed (x, y, z, w) and every splat rendered turned the wrong way, see ply-rot.js), store its
+      // index and the other three in 10 bits.
+      let q = [val(i, ROT[0]), val(i, ROT[1]), val(i, ROT[2]), val(i, ROT[3])];
       const ql = Math.hypot(...q) || 1; q = q.map(v => v / ql);
-      if (!q.every(Number.isFinite)) q = [0, 0, 0, 1];
+      if (!q.every(Number.isFinite)) q = [1, 0, 0, 0];
       let big = 0; for (let j = 1; j < 4; j++) if (Math.abs(q[j]) > Math.abs(q[big])) big = j;
       if (q[big] < 0) q = q.map(v => -v);
       let r = big;
@@ -95,7 +98,7 @@ export function compressPly({ n: n0, props, data }) {
   }
 
   const f = s => `property float ${s}\n`;
-  const header = 'ply\nformat binary_little_endian 1.0\ncomment made on a phone by splattle\n'
+  const header = `ply\nformat binary_little_endian 1.0\n${NEW_COMMENT}\n`
     + `element chunk ${chunks}\n`
     + ['min_x', 'min_y', 'min_z', 'max_x', 'max_y', 'max_z', 'min_scale_x', 'min_scale_y', 'min_scale_z', 'max_scale_x', 'max_scale_y', 'max_scale_z', 'min_r', 'min_g', 'min_b', 'max_r', 'max_g', 'max_b'].map(f).join('')
     + `element vertex ${n}\n` + ['packed_position', 'packed_rotation', 'packed_scale', 'packed_color'].map(s => `property uint ${s}\n`).join('')

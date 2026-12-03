@@ -6,6 +6,7 @@
 //   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
 //   mac.json            (the worker's last heartbeat)
 import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
+import { repackOldRotations } from '../../public/js/ply-rot.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, message) => json({ error: message }, status);
@@ -169,8 +170,14 @@ export async function onRequest({ request, env, params }) {
       const o = await B.get(`jobs/${id}/${sub}`);
       if (!o) return err(404, 'Not ready yet.');
       const h = new Headers(); o.writeHttpMetadata(h);
-      h.set('cache-control', sub === 'view.json' || sub === 'log.txt' ? 'no-cache' : 'public, max-age=86400');
+      // splat.ply revalidates: its bytes can change as served (old rotations put right, below)
+      h.set('cache-control', sub === 'view.json' || sub === 'log.txt' || sub === 'splat.ply' ? 'no-cache' : 'public, max-age=86400');
       if (sub.startsWith('splat.')) h.set('content-disposition', `inline; filename="${(job.name || 'splat').replace(/[^\w .-]/g, '')}.${sub.slice(6)}"`);
+      if (sub === 'splat.ply') { // splats saved before 2026-12-03 carry their rotations in the wrong order: put right as they're served
+        const bytes = new Uint8Array(await o.arrayBuffer());
+        repackOldRotations(bytes);
+        return new Response(bytes, { headers: h });
+      }
       return new Response(o.body, { headers: h });
     }
     return err(405, 'Not allowed');

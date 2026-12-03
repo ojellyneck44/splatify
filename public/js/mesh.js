@@ -24,7 +24,9 @@ function header(buf) {
 }
 
 // { n, pos (xyz), scale (linear, xyz), rot (w x y z, unit), rgb (0..1), alpha }
+import { repackOldRotations } from './ply-rot.js';
 export function readSplats(buf) {
+  repackOldRotations(new Uint8Array(buf)); // splattle's files before 2026-12-03 packed rotations in the wrong order
   const { elements, start } = header(buf), vert = elements.find(e => e.name === 'vertex');
   if (!vert) throw new Error('.ply has no vertices');
   const n = vert.count, pos = new Float32Array(3 * n), scale = new Float32Array(3 * n), rot = new Float32Array(4 * n), rgb = new Float32Array(3 * n), alpha = new Float32Array(n);
@@ -40,7 +42,7 @@ export function readSplats(buf) {
       const big = r >>> 30, q = [0, 0, 0, 0], rest = [(r >>> 20) & 1023, (r >>> 10) & 1023, r & 1023].map(x => (un(x, 10) - 0.5) / Math.SQRT1_2);
       let k = 0, ss = 0; for (let j = 0; j < 4; j++) if (j !== big) { q[j] = rest[k++]; ss += q[j] * q[j]; }
       q[big] = Math.sqrt(Math.max(0, 1 - ss));
-      rot[4 * i] = q[3]; rot[4 * i + 1] = q[0]; rot[4 * i + 2] = q[1]; rot[4 * i + 3] = q[2];
+      rot[4 * i] = q[0]; rot[4 * i + 1] = q[1]; rot[4 * i + 2] = q[2]; rot[4 * i + 3] = q[3]; // (w, x, y, z), as rot_0..rot_3
       rgb[3 * i] = lerp(cd[c + 12], cd[c + 15], un(col >>> 24, 8)); rgb[3 * i + 1] = lerp(cd[c + 13], cd[c + 16], un((col >>> 16) & 255, 8)); rgb[3 * i + 2] = lerp(cd[c + 14], cd[c + 17], un((col >>> 8) & 255, 8));
       alpha[i] = un(col & 255, 8);
     }

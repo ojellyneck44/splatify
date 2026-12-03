@@ -113,7 +113,7 @@ export async function colmapCameras(files, { kind = 'video', lens = null, log = 
 // files: the frames in filming order. keep: names of frames that must stay in (the bench's scored frames). Returns
 // { sel (indices into files, the frames used), files (straightened, then the head crops), cams, points, lens, windows,
 // placed } or { placed, of } when too few were placed to use.
-export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], log = () => {}, onProgress = () => {} } = {}) {
+export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
   const { walkSpan } = await import('./walk.js?v=3'), { headCrops } = await import('./head.js?v=1');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
@@ -133,7 +133,7 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   const w1 = walkOf(first, probeSel);
   if (w1) { [from, to] = w1; log(`walk around: frames ${from}-${to} of ${files.length}`); }
   // 2
-  const lens = first.lens || { f: 1, k1: 0 };
+  const lens = lensGiven || first.lens || { f: 1, k1: 0 }; // lensGiven: the lab's way to try a known lens
   let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, lens, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
   // 3
   const w2 = walkOf(c, sel);
