@@ -204,7 +204,7 @@ async function run() {
     const used = c.sel.map(i => frames[i].name);
     R.app = { used: c.sel.length, placed: c.placed, crops: c.windows.length, k1: +c.lens.k1.toFixed(4), scoredIn: keep.filter(n => c.cams.some(k => k.name === n)).length, span: [used.find(n => !n.startsWith('mac-')), [...used].reverse().find(n => !n.startsWith('mac-'))] };
     log(`app route: ${JSON.stringify(R.app)}`);
-    R.appLog = $('log').textContent.split('\n').filter(l => /colmap: placed|walk|lens|dropped|second look|last look|walk detail/i.test(l)).slice(-30); // why frames were or weren't used
+    R.appLog = $('log').textContent.split('\n').filter(l => /colmap: placed|walk|lens|dropped|second look|last look|walk detail|depth/i.test(l)).slice(-30); // why frames were or weren't used
     frames = c.files; pre = { cams: c.cams, points: c.points };
     if (q.has('depthseed')) { // dense starting points from estimated depth (js/depth.js), added to the solve's
       const { depthPoints } = await import('/js/depth.js'), dense = await depthPoints(c.files, c.cams, c.points, { frames: +q.get('depthseed') || 16, max: +q.get('depthmax') || 60000, log: m => log(`· ${m}`), onProgress: p => say(`depth ${Math.round(100 * p)}%`) });

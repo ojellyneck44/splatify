@@ -1389,6 +1389,8 @@ async function runSfMOnce(images, log, sampleColor, opts = {}) {
           refineF: !sfmOpts.lockIntrinsics,
           refineDistortion: sfmOpts.lockIntrinsics ? false : (o.refineDistortion ?? (sfmOpts.refineDistortion ?? true)),
           refineAspect: sfmOpts.lockIntrinsics ? false : (sfmOpts.refineAspect ?? false),
+          // splatlet patch (2026-12-03): sfmOpts.refineK2 false fits k1 alone (see ba.js); two terms bent a phone's corners
+          refineK2: sfmOpts.refineK2,
           // phones: yield the main thread between LM iterations (uiYield);
           // desktop stays a straight synchronous burn
           yieldFn: sfmOpts.uiYield ? tick : undefined,

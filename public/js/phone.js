@@ -203,7 +203,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // Phones: at most 2 batches of about 120 ms queued on the GPU (Splat.js's phone pacing; its defaults are for
           // desktops and queue up to 4 x 400 ms, which leaves the whole phone stuttering behind the training).
           ...(PHONE ? { lowMem: true, fenceRing: 2, gpuChunkMs: 120 } : {}),
-          sfm: { ...solveTierOpts('standard'), ...(PHONE ? { workers: 3, uiYield: true } : {}) },
+          // refineK2 false: one lens term, as COLMAP's SIMPLE_RADIAL. With two, Nick's video came out k1 0.088, k2 -0.129 (an
+          // iPhone's lens is about 0.03) and the splat smeared everywhere even though 76 of 80 frames were placed (2026-12-03)
+          sfm: { ...solveTierOpts('standard'), refineK2: false, ...(PHONE ? { workers: 3, uiYield: true } : {}) },
           frames: { trainMaxDim: DIM },
           trainer: PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats },
         });
