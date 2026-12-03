@@ -51,10 +51,11 @@ export function phoneMinutes(version) {
   return Math.max(1, Math.round((solve + v.iters / ips + 30) / 60));
 }
 const learn = (key, value) => { const old = +localStorage.getItem(key); localStorage.setItem(key, String(old ? old * 0.5 + value * 0.5 : value)); };
-// A computer reads at most this many frames; COLMAP measures the lens on COLMAP_PROBE of them spread over the video,
-// then places at most COLMAP_MAX of the walk around (its mapping in the browser grows fast with the count: 57 frames
-// 85 s, 120 frames 284 s on an M5; the Mac's walk was 57 of 150).
-export const COMPUTER_MAX_FRAMES = 120, COLMAP_PROBE = 60, COLMAP_MAX = 80;
+// A computer reads every frame sent (at most 150): COLMAP measures the lens on COLMAP_PROBE of them spread over the
+// video, then places at most COLMAP_MAX of the walk around (its mapping in the browser grows fast with the count: 57
+// frames 85 s, 120 frames 284 s on an M5). Thinning to 120 first left a person's 22 s walk 34 frames, and COLMAP placed
+// 17 (2026-12-02); the Mac's walk was 57 of 150.
+export const COLMAP_PROBE = 60, COLMAP_MAX = 80;
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
 
 let can = null;
@@ -172,7 +173,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       let kept = await runs.get(id);
       if (kept?.tag !== tag || !kept.pick) kept = null;
       // Which frames: all of them on a computer, an even 80 on a phone (or the ones a run carried on from used).
-      let pick = kept?.pick || evenly(count, PHONE ? PHONE_MAX_FRAMES : COMPUTER_MAX_FRAMES);
+      let pick = kept?.pick || evenly(count, PHONE ? PHONE_MAX_FRAMES : count);
       let files = await getFiles(pick);
       // Computers solve with COLMAP (js/colmap.js): the frames are straightened for the lens it measured, and full-
       // resolution head crops join them (js/head.js). A run carried on rebuilds the same frames from what was kept.
@@ -255,32 +256,19 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       tSolve = performance.now();
       if (!recon && !PHONE && localStorage.getItem('splatlet.solver') !== 'splatjs') {
         try {
-          const { colmapCameras, lensPass } = await import('./colmap.js?v=1'), ck = kind === 'photos' ? 'photos' : 'video';
+          const { appCameras } = await import('./colmap.js?v=1');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
-          const progress = (from, to) => (p, words, st) => { const at = 0.03 + 0.21 * (from + (to - from) * p); set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
-          // 1. The lens, and where the walk around is, from 60 frames spread over the whole video.
-          const probe = evenly(files.length, COLMAP_PROBE).map(i => files[i]);
-          const first = await lensPass(probe, { kind: ck, log: keepLog, onProgress: progress(0, 0.45) });
-          if (ck === 'video' && first.cams.length >= 12) { // close-ups placed too: keep the walk around alone (js/walk.js)
-            const idx = new Map(files.map((f, i) => [f.name, i]));
-            const span = walkSpan(first.cams.map(k => ({ ...k, imgIdx: idx.get(k.name) })).sort((a, b) => a.imgIdx - b.imgIdx), { points: first.points.map(p => p.X), frames: files.length });
-            if (span) { keepLog(`walk around: frames ${pick[span[0]]}-${pick[span[1]]} of ${count}`); pick = pick.slice(span[0], span[1] + 1); files = files.slice(span[0], span[1] + 1); }
-          }
-          // 2. Up to 80 of those frames, straightened for the lens, solved again.
-          const sel = evenly(files.length, COLMAP_MAX); pick = sel.map(i => pick[i]); files = sel.map(i => files[i]);
-          const c = await colmapCameras(files, { kind: ck, lens: first.lens || { f: 1, k1: 0 }, log: keepLog, onProgress: progress(0.45, 1) });
-          if (c.placed >= Math.max(12, files.length * 0.5)) {
-            const { headCrops } = await import('./head.js?v=1');
-            let train = c.files, cams = c.cams;
-            const hc = await headCrops(c.files, c.cams, c.points.map(p => p.X)).catch(e => { keepLog(`head crops failed: ${e.message}`); return null; });
-            if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); keepLog(`head: ${hc.files.length} full-resolution head crops`); }
-            colmapInfo = { lens: c.lens, windows: hc?.windows || [] };
-            files = train;
+          const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
+          const c = await appCameras(files, { kind: kind === 'photos' ? 'photos' : 'video', probe: COLMAP_PROBE, max: COLMAP_MAX, log: keepLog, onProgress: progress });
+          if (c.cams) {
+            pick = c.sel.map(i => pick[i]);
+            colmapInfo = { lens: c.lens, windows: c.windows };
+            files = c.files;
             session = newSession();
             await session.load(files); check();
-            recon = session.useKnownCameras(cams, { points: c.points });
-          } else keepLog(`COLMAP placed ${c.placed} of ${files.length}: placing them with Splat.js instead`);
+            recon = session.useKnownCameras(c.cams, { points: c.points });
+          } else { keepLog(`COLMAP placed ${c.placed} of ${c.of}: placing them with Splat.js instead`); }
         } catch (e) {
           if (e.name === 'AbortError') throw e;
           keepLog(`COLMAP failed (${e.message}): placing the cameras with Splat.js instead`);

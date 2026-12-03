@@ -28,6 +28,17 @@ assert.deepEqual(walkSpan(partial, { points }), [12, 42], 'without the frame cou
 assert.deepEqual(walkSpan(partial, { points, frames: 100 }), [11, 99], 'the unplaced rest of the walk is kept');
 // Nothing placed outside the walk but unplaced frames on both sides: keep everything.
 assert.equal(walkSpan([...at(walk, 20), ...at([0.7, 0.7, 0.6, 0.7, 0.7], 52)].slice(0, 16), { points, frames: 80 }), null);
+// A full circle, then round again a little closer (inside the distance band, like a person's second pass down at the
+// legs): the walk ends where the first circle closes.
+{
+  const step = 0.3, loopCams = Math.ceil(2 * Math.PI / step); // 21 steps make a circle
+  const cams = [...Array(loopCams + 1)].map((_, k) => ({ ...look([2 * Math.cos(k * step), 0.3, 2 * Math.sin(k * step)]), imgIdx: k }))
+    .concat([...Array(15)].map((_, k) => ({ ...look([1.7 * Math.cos((k + 1) * step), 0.3, 1.7 * Math.sin((k + 1) * step)]), imgIdx: loopCams + 1 + k })));
+  const run = walkAround(cams, { points }).run;
+  assert.equal(run[0], 0);
+  assert.ok(run[1] >= loopCams - 1 && run[1] <= loopCams + 1, `run ends at ${run[1]}, the circle closes at ${loopCams}`);
+  assert.deepEqual(walkAround(cams, { points, loop: 0 }).run, [0, cams.length - 1], 'without the circle rule the second pass stays');
+}
 // A video that is all walk is left whole.
 assert.equal(walkSpan(ring(Array(20).fill(2)), { points }), null);
 // Without points, the cameras' lines of sight find the subject.

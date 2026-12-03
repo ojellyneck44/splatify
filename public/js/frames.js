@@ -22,7 +22,7 @@ export async function openVideo(file) {
   const d = v.duration;
   if (!isFinite(d) || d < LIMITS.minSeconds) throw new Error(`That video is ${Math.round(d || 0)} seconds. Film for at least 20 seconds, walking all the way around.`);
   if (d > LIMITS.maxSeconds) throw new Error('That video is over 3 minutes. Trim it to the part where you walk around the subject.');
-  return { video: v, count: frameCount(d), duration: d, close: () => URL.revokeObjectURL(v.src) };
+  return { video: v, file, count: frameCount(d), duration: d, close: () => URL.revokeObjectURL(v.src) };
 }
 
 const seek = (v, t) => new Promise(res => {
@@ -32,10 +32,12 @@ const seek = (v, t) => new Promise(res => {
   v.currentTime = t;
 });
 
-export async function* videoFrames({ video, count, duration }) {
+export async function* videoFrames({ video, count, duration, file }) {
+  const hlg = file && tonemapsHlg() && await isHlg(file);
   for (let i = 0; i < count; i++) {
     await seek(video, Math.min(duration - 0.05, (i + 0.5) * duration / count));
-    yield toJpeg(video, video.videoWidth, video.videoHeight);
+    const jpg = await toJpeg(video, video.videoWidth, video.videoHeight);
+    yield hlg ? undoChromeHlg(jpg, QUALITY) : jpg;
   }
 }
 
@@ -51,6 +53,7 @@ export async function* videoFrames({ video, count, duration }) {
 // too, the caller falls back to the even sampler above, which also reads through a <video> element.
 const SPLATJS_VIDEO = '/vendor/splatjs-a84620c/io/video.js';
 import { deblurPicks } from './deblur.js?v=2';
+import { tonemapsHlg, isHlg, undoChromeHlg } from './hdr.js?v=3';
 
 // Brightness of a frame, shrunk to 32x32: [mean, spread], 0-255. (Shrunk by drawImage: Safari has no
 // createImageBitmap resize options, and an earlier version that used them called every iPhone frame blank.)
@@ -92,6 +95,8 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
     check = r.frames.length ? await framesLookBlank(r.frames) : { blank: false };
     if (check.blank) throw new Error(`${how} looked blank too (${check.tones})`);
   }
+  const hlg = tonemapsHlg() && await isHlg(file); // Chrome's HDR frames back to what an iPhone sends (hdr.js)
+  if (hlg) how += ', HLG undone';
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
   return {
     count: r.frames.length,
@@ -100,6 +105,7 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
       for (const f of r.frames) {
         // The picker's own JPEG goes as it is: saving it again at 1600 px placed 23 of 74 frames of a person video against
         // 53 for the originals (2026-11-30). Only frames bigger than 1080p (4K video) are made smaller to send.
+        if (hlg) f.source = await undoChromeHlg(f.source);
         if (Math.max(r.videoW, r.videoH) <= 1920) { yield f.source; f.source = null; continue; }
         const bmp = await createImageBitmap(f.source);
         try { yield await toJpeg(bmp, bmp.width, bmp.height); } finally { bmp.close(); f.source = null; }

@@ -77,7 +77,7 @@ function raysTarget(cams) {
 // judged one by one (dropping the 5 closest of 59 changed nothing): the walk is the longest run of consecutive cameras
 // at a steady distance (near..far times the median), allowing `gap` stray ones inside it.
 // points: the sparse points' positions ([x, y, z]), for finding the subject.
-export function walkAround(cams, { points = [], near = 0.8, far = 1.6, gap = 2 } = {}) {
+export function walkAround(cams, { points = [], near = 0.8, far = 1.6, gap = 2, loop = 360 } = {}) {
   const T = lookTarget(cams, points);
   const dist = cams.map(c => Math.hypot(...center(c).map((v, k) => v - T[k])));
   const med = median(dist), ok = dist.map(d => d >= near * med && d <= far * med);
@@ -88,8 +88,27 @@ export function walkAround(cams, { points = [], near = 0.8, far = 1.6, gap = 2 }
     if (start >= 0 && last - start > best[1] - best[0]) best = [start, last];
     start = -1; miss = 0;
   }
+  // One time around: the run ends where the camera has gone a full circle about the subject. A person's 59 s video went
+  // round once at chest height (22 s), then again closer, down at the legs and over the top of the head: those cameras
+  // sat at 0.8-0.9 of the walk's distance, inside the band above, and the app trained on all 37 s (23.0 dB on the frames
+  // the Mac held out, against 26.4 for the Mac's own 22 s walk; 2026-12-02).
+  let looped = false;
+  if (loop && best[1] > best[0]) {
+    const up = sceneUp(cams), ax = Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const e1 = unit([ax[1] * up[2] - ax[2] * up[1], ax[2] * up[0] - ax[0] * up[2], ax[0] * up[1] - ax[1] * up[0]]);
+    const e2 = [up[1] * e1[2] - up[2] * e1[1], up[2] * e1[0] - up[0] * e1[2], up[0] * e1[1] - up[1] * e1[0]];
+    let turned = 0, prev = null;
+    for (let i = best[0]; i <= best[1]; i++) {
+      const d = center(cams[i]).map((v, k) => v - T[k]), a = Math.atan2(dotv(d, e2), dotv(d, e1));
+      if (prev != null) { let da = a - prev; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI; turned += da; }
+      prev = a;
+      // only a real second pass is cut (a quarter of the run or more after the circle closes): a little overlap at the end
+      // of one walk around is normal, and helps close the loop
+      if (Math.abs(turned) >= loop * Math.PI / 180) { if (best[1] - i >= 0.25 * (best[1] - best[0] + 1)) { looped = true; best = [best[0], i]; } break; }
+    }
+  }
   const keep = ok.map((_, i) => i >= best[0] && i <= best[1]);
-  return { target: T, dist, median: med, keep, run: best, dropped: keep.filter(k => !k).length };
+  return { target: T, dist, median: med, keep, run: best, looped, dropped: keep.filter(k => !k).length };
 }
 
 // Training only on the walk's cameras isn't enough (15.5 dB): their poses were solved together with the close-ups. The
@@ -104,7 +123,8 @@ export function walkAround(cams, { points = [], near = 0.8, far = 1.6, gap = 2 }
 export function walkSpan(cams, { points = [], keepAll = 0.75, minCams = 12, frames = 0 } = {}) {
   if (cams.length < minCams) return null;
   const w = walkAround(cams, { points }), n = w.run[1] - w.run[0] + 1;
-  if (n >= keepAll * cams.length || n < minCams) return null;
+  // most of the video is the walk: keep it all, unless the walk closed its circle before the frames ran out
+  if ((n >= keepAll * cams.length && !w.looped) || n < minCams) return null;
   if (!frames) return [cams[w.run[0]].imgIdx, cams[w.run[1]].imgIdx];
   const first = w.run[0] > 0 ? cams[w.run[0] - 1].imgIdx + 1 : 0;
   const last = w.run[1] < cams.length - 1 ? cams[w.run[1] + 1].imgIdx - 1 : frames - 1;

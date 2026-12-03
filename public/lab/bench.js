@@ -10,6 +10,7 @@ import { createSession, solveTierOpts, extractSharpFrames, parseCameras } from '
 import { deblurPicks } from '/js/deblur.js';
 import { walkAround, walkSpan } from '/js/walk.js';
 import { openVideo, videoFrames, LIMITS } from '/js/frames.js';
+import { tonemapsHlg, isHlg, undoChromeHlg } from '/js/hdr.js?v=3';
 import { mountOrbit } from './orbit.js';
 
 const q = new URLSearchParams(location.search);
@@ -51,6 +52,7 @@ const EVAL_NAMES = q.get('evalframes')?.split(','); // a fixed test set by frame
 const UNDIST = q.has('undist') ? +q.get('undist') : 0; // straighten every frame with this radial k1 first (COLMAP SIMPLE_RADIAL, f = focal x long side)
 const BA = q.get('ba') === '1'; // colmap: then Splat.js's bundle adjustment over colmap-wasm's tracks, refining poses, focal and lens (k1, k2); frames straightened with the measured lens
 const HEAD = q.get('head'); // colmap: full-resolution head crops (js/head.js) as extra cameras. train: every frame's crop trains; eval: only the held-out frames' crops, to score the face region (R.psnrHead) without training on any
+const APPFLOW = q.get('appflow'); // a _bench folder: the app's own camera route (js/colmap.js appCameras) on the picked frames, with that folder's frames named in evalframes (as mac-<name>) slotted in by time, never trained on, and scored
 const SCORE = q.get('score'); // a finished .ply to score on this run's held-out frames instead of training (use with images=&known=1)
 const SFMX = q.has('sfm') ? JSON.parse(q.get('sfm')) : {}; // any other Splat.js solver options, as JSON (e.g. {"graph":"orbit","globalInit":true})
 const $ = id => document.getElementById(id);
@@ -137,7 +139,8 @@ async function pickFrames(file) {
     // Always measure how blurry the picks are; swap the blurry ones only with ?deblur=1.
     review: ({ frames, picks }) => { const d = deblurPicks(frames, picks); R.blur = { blurryPicks: +d.before.toFixed(2), afterFilter: +d.after.toFixed(2), swapped: d.swapped, dropped: d.dropped }; return DEBLUR ? { picks: d.picks } : { picks }; },
   });
-  R.video = { w: r.videoW, h: r.videoH, fps: r.fps, scanned: r.sampled, engine: r.engine, picked: r.frames.length };
+  R.video = { w: r.videoW, h: r.videoH, fps: r.fps, scanned: r.sampled, engine: r.engine, picked: r.frames.length, duration: r.duration };
+  if (q.get('hlg') !== '0' && tonemapsHlg() && await isHlg(file)) { for (const f of r.frames) f.source = await undoChromeHlg(f.source); R.video.hlgUndone = true; } // as js/frames.js does
   if (THIN && r.frames.length > MAX_FRAMES) return Array.from({ length: MAX_FRAMES }, (_, i) => r.frames[Math.round(i * (r.frames.length - 1) / (MAX_FRAMES - 1))]);
   return r.frames;
 }
@@ -174,6 +177,24 @@ async function run() {
   if (UNDIST) { frames = await Promise.all(frames.map(f => undistortFile(f, UNDIST, FOCAL || 0.876))); log(`undistorted every frame (k1 ${UNDIST})`); }
   R.frames = frames.length; mark('picked');
   log(`picked ${frames.length} frames`);
+  let pre = null; // the cameras placed before Splat.js sees the frames (COLMAP in the browser)
+  if (APPFLOW) { // what a computer does with a video sent from a phone, scored on frames from elsewhere (the Mac's held-out walk frames)
+    const ts = frames.map(f => f.t ?? 0), D = R.video?.duration || ts.at(-1) || 1;
+    frames = frames.map((f, i) => (f instanceof File ? f : new File([f.source], `${String(i).padStart(4, '0')}.jpg`, { type: 'image/jpeg', lastModified: i })));
+    const scored = IMAGES ? [] : EVAL_NAMES.map(n => n.replace(/^mac-/, '')); // a frame folder (images=) already holds the scored frames
+    for (const n of scored) { // the Mac's 150 frames were spread evenly over the video: frame k sits at (k - 1) / 149 of it
+      const t = (parseInt(n, 10) - 1) / 149 * D, at = ts.findIndex(x => x > t), k = at < 0 ? frames.length : at;
+      frames.splice(k, 0, new File([await fetch(`_bench/${APPFLOW}/${n}`).then(r => r.blob())], `mac-${n}`, { type: 'image/jpeg' })); ts.splice(k, 0, t);
+    }
+    const { appCameras } = await import('/js/colmap.js'), keep = EVAL_NAMES.slice();
+    const c = await appCameras(frames, { keep, log: m => log(`· ${m}`), onProgress: (p, w) => say(w) });
+    if (!c.cams) throw new Error(`COLMAP placed ${c.placed} of ${c.of}`);
+    for (const w of c.windows) if (keep.includes(w.frame)) EVAL_NAMES.push(w.name); // a scored frame's head crop is scored too
+    const used = c.sel.map(i => frames[i].name);
+    R.app = { used: c.sel.length, placed: c.placed, crops: c.windows.length, k1: +c.lens.k1.toFixed(4), scoredIn: keep.filter(n => c.cams.some(k => k.name === n)).length, span: [used.find(n => !n.startsWith('mac-')), [...used].reverse().find(n => !n.startsWith('mac-'))] };
+    log(`app route: ${JSON.stringify(R.app)}`);
+    frames = c.files; pre = { cams: c.cams, points: c.points };
+  }
 
   // The lab's phone settings, plus every 8th frame held out of training to score the splat on views it never saw.
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
@@ -205,8 +226,8 @@ async function run() {
     if (e.kind === 'device-lost') rej(new Error('GPU device lost'));
   }));
 
-  let pre = null; // colmap-wasm solves the frames as filmed; with BA the frames are then straightened with the lens it measured
-  if (SOLVER === 'colmap' && !KNOWN) {
+  // colmap-wasm solves the frames as filmed; with BA the frames are then straightened with the lens it measured
+  if (SOLVER === 'colmap' && !KNOWN && !APPFLOW) {
     pre = await colmapSolve(frames);
     if (pre.lens) { frames = await Promise.all(frames.map(f => undistortFile(f, pre.lens.k1, pre.lens.f, pre.lens.k2))); log(`straightened every frame with the measured lens`); }
     if (HEAD) {
@@ -233,7 +254,7 @@ async function run() {
   await s.load(frames); mark('decoded');
   let recon;
   if (KNOWN) { const j = await fetch(`_bench/${IMAGES}/cameras.json`).then(r => r.json()); recon = s.useKnownCameras(parseCameras(j), { points: j.points }); }
-  else if (SOLVER === 'colmap') recon = s.useKnownCameras(pre.cams, { points: pre.points });
+  else if (SOLVER === 'colmap' || APPFLOW) recon = s.useKnownCameras(pre.cams, { points: pre.points });
   else recon = await s.solve(focalPrior(s));
   mark('solved');
   R.registered = recon.cams.length; R.points = recon.points.length; R.rms = +(recon.rmsBA ?? NaN).toFixed(3);
@@ -241,7 +262,7 @@ async function run() {
   if (SOLVE_ONLY) {
     Object.assign(R, { peak: PEAK, placedPct: Math.round(100 * R.registered / R.frames), secSolve: +(R.times.solved - R.times.picked).toFixed(1) });
     // the placed cameras (world-to-camera), so a solve can be compared with COLMAP's for the same frames
-    R.log = $('log').textContent.split('\n').filter(l => /registration|registered|connect|component|reject|pair|gate|retry|bridge|init|seed/i.test(l)).slice(-80);
+    R.log = $('log').textContent.split('\n').filter(l => /registration|registered|connect|component|reject|pair|gate|retry|bridge|init|seed|walk|app route|lens|placed/i.test(l)).slice(-80);
     R.cams = recon.cams.map(c => ({ name: frames[c.imgIdx]?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f }));
     window.benchResult = R; $('result').textContent = JSON.stringify(R, null, 1);
     say(`Solved: ${R.registered}/${R.frames} placed`, 'ok'); s.dispose(); return;
@@ -282,7 +303,7 @@ async function run() {
   const end = await done; mark('trained');
 
   const test = await s.evalTestPsnr();
-  if (test && HEAD) { // full frames and head crops scored apart, so psnrTest stays comparable with runs that have no crops
+  if (test && (HEAD || APPFLOW)) { // full frames and head crops scored apart, so psnrTest stays comparable with runs that have no crops
     const isCrop = f => /-head\.jpg$/.test(s.frames[f.imgIdx].name), avg = a => a.length ? a.reduce((x, f) => x + f.psnr, 0) / a.length : null;
     const crops = test.frames.filter(isCrop), whole = test.frames.filter(f => !isCrop(f));
     R.psnrHead = crops.length ? +avg(crops).toFixed(2) : null; R.headTestFrames = crops.length;

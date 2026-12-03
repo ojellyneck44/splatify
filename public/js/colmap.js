@@ -100,3 +100,68 @@ export async function colmapCameras(files, { kind = 'video', lens = null, log = 
   const second = await solveOnce(straight, { kind, log, onProgress: stageProgress(0.5, 1, 'Placing cameras', onProgress) });
   return { files: straight, cams: second.cams, points: second.points, lens, placed: second.placed.length };
 }
+
+// The whole camera route a computer runs for a video (js/phone.js), shared with the lab bench so the bench measures
+// exactly what users get:
+//   1. the lens, and where the walk around is, from `probe` frames spread over the whole video (lensPass);
+//   2. up to `max` frames of the walk, straightened for the lens, solved again (colmapCameras);
+//   3. the first pass can't place most close-ups, so it can't tell them from the walk and they stay (js/walk.js keeps
+//      frames it knows nothing about); this pass places them, so if it finds the walk now, the walk alone is solved
+//      again with up to `max` frames from just that stretch (a person's 59 s video: a 22 s walk, then close-ups that
+//      the app trained on, smearing the splat, 2026-12-02);
+//   4. full-resolution head crops (js/head.js).
+// files: the frames in filming order. keep: names of frames that must stay in (the bench's scored frames). Returns
+// { sel (indices into files, the frames used), files (straightened, then the head crops), cams, points, lens, windows,
+// placed } or { placed, of } when too few were placed to use.
+export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], log = () => {}, onProgress = () => {} } = {}) {
+  const { walkSpan } = await import('./walk.js?v=3'), { headCrops } = await import('./head.js?v=1');
+  const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
+  const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
+  const choose = (from, to) => [...new Set([...evenly(to - from + 1, max).map(i => from + i), ...[...must].filter(i => i >= from && i <= to)])].sort((a, b) => a - b);
+  const walkOf = (c, sel) => { // [from, to] in `files`, or null
+    if (kind !== 'video' || c.cams.length < 12) return null;
+    const idx = new Map(sel.map(i => [files[i].name, i]));
+    const cams = c.cams.map(k => ({ ...k, imgIdx: idx.get(k.name) })).filter(k => k.imgIdx != null).sort((a, b) => a.imgIdx - b.imgIdx);
+    // walkSpan counts in positions of the frames it was given: solve positions, mapped back to `files`
+    const pos = new Map(sel.map((i, p) => [i, p])), span = walkSpan(cams.map(k => ({ ...k, imgIdx: pos.get(k.imgIdx) })), { points: c.points.map(p => p.X), frames: sel.length });
+    return span && [sel[span[0]], sel[span[1]]];
+  };
+  // 1
+  const probeSel = evenly(files.length, probe);
+  const first = await lensPass(probeSel.map(i => files[i]), { kind, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
+  let from = 0, to = files.length - 1;
+  const w1 = walkOf(first, probeSel);
+  if (w1) { [from, to] = w1; log(`walk around: frames ${from}-${to} of ${files.length}`); }
+  // 2
+  const lens = first.lens || { f: 1, k1: 0 };
+  let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, lens, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
+  // 3
+  const w2 = walkOf(c, sel);
+  if (w2 && (w2[0] > from || w2[1] < to)) {
+    [from, to] = w2; log(`walk around (second look): frames ${from}-${to} of ${files.length}; placing the cameras again on those alone`);
+    sel = choose(from, to); c = await colmapCameras(sel.map(i => files[i]), { kind, lens, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
+  }
+  if (c.placed < Math.max(12, sel.length * 0.5)) return { placed: c.placed, of: sel.length };
+  // 4. A last look at the walk on the final cameras, the first with enough placed to tell it apart, and nothing solved
+  // again: training keeps the walk's stretch and, inside it, only cameras at walking distance. On a person's video the
+  // pass before placed 35 of 83 and kept 37 s; on the final 70 cameras the walk ended at 22 s (where the Mac's does),
+  // with two cameras placed at nearly twice the walk's distance in it (2026-12-02).
+  if (kind === 'video' && c.cams.length >= 12) {
+    const { walkAround } = await import('./walk.js?v=3');
+    const pos = new Map(sel.map((i, p) => [files[i].name, p]));
+    const ord = c.cams.map(k => ({ ...k, imgIdx: pos.get(k.name) })).filter(k => k.imgIdx != null).sort((a, b) => a.imgIdx - b.imgIdx);
+    const w = walkAround(ord, { points: c.points.map(p => p.X) }), span = walkSpan(ord, { points: c.points.map(p => p.X), frames: sel.length });
+    const [a, b] = span || [0, sel.length - 1];
+    const keepNames = new Set(ord.filter((k, i) => (k.imgIdx >= a && k.imgIdx <= b && w.dist[i] >= 0.8 * w.median && w.dist[i] <= 1.6 * w.median) || must.has(sel[k.imgIdx])).map(k => k.name));
+    if (keepNames.size >= 12 && keepNames.size < c.cams.length) {
+      log(`walk around (last look): training on ${keepNames.size} of ${c.cams.length} placed frames${span ? `, frames ${sel[a]}-${sel[b]}` : ''}`);
+      c = { ...c, cams: c.cams.filter(k => keepNames.has(k.name)), files: c.files.filter(f => keepNames.has(f.name)) };
+      sel = sel.filter(i => keepNames.has(files[i].name));
+    }
+  }
+  // 5
+  let train = c.files, cams = c.cams, windows = [];
+  const hc = await headCrops(c.files, c.cams, c.points.map(p => p.X)).catch(e => { log(`head crops failed: ${e.message}`); return null; });
+  if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; log(`head: ${hc.files.length} full-resolution head crops`); }
+  return { sel, files: train, cams, points: c.points, lens: c.lens, windows, placed: c.placed };
+}
