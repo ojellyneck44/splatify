@@ -113,7 +113,9 @@ export async function colmapCameras(files, { kind = 'video', lens = null, log = 
 // files: the frames in filming order. keep: names of frames that must stay in (the bench's scored frames). Returns
 // { sel (indices into files, the frames used), files (straightened, then the head crops), cams, points, lens, windows,
 // placed } or { placed, of } when too few were placed to use.
-export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
+async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
+
+export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], crops = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
   const { walkSpan, walkAround } = await import('./walk.js?v=3'), { headCrops } = await import('./head.js?v=1');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
@@ -137,7 +139,13 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   const w1 = walkOf(first, probeSel);
   if (w1) { [from, to] = w1; log(`walk around: frames ${from}-${to} of ${files.length}`); }
   // 2
-  const lens = lensGiven || first.lens || { f: 1, k1: 0 }; // lensGiven: the lab's way to try a known lens
+  // The lens measured from a weak first pass (under half its frames placed) or outside a phone camera's range is worse
+  // than a typical one: Thomas's phone run placed 16 of 40 and measured k1 0.078, and every frame was straightened wrong
+  // (iPhone main cameras measured 0.015-0.030 on good passes, 2026-12-03). Then: k1 0.03 at the pass's focal, or 0.8 of
+  // the long side. lensGiven: the lab's way to try a known lens.
+  const measured = first.lens, weak = !measured || first.placed < 0.5 * probeSel.length || !(measured.k1 > -0.01 && measured.k1 < 0.06);
+  const lens = lensGiven || (weak ? { f: measured?.f && first.placed >= 8 ? measured.f : 0.8 * (await longSide(files[0])), k1: 0.03 } : measured);
+  if (!lensGiven && weak) log(`lens: the measurement ${measured ? `(k1 ${measured.k1.toFixed(3)}, ${first.placed} of ${probeSel.length} placed)` : '(none)'} is not trusted; using k1 0.03, a phone camera's usual`);
   let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, lens, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
   // 3
   const w2 = walkOf(c, sel);
@@ -165,7 +173,7 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   }
   // 5
   let train = c.files, cams = c.cams, windows = [];
-  const hc = await headCrops(c.files, c.cams, c.points.map(p => p.X)).catch(e => { log(`head crops failed: ${e.message}`); return null; });
+  const hc = crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X)).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null; // crops false: phones, until their memory is known to take them
   if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; log(`head: ${hc.files.length} full-resolution head crops`); }
   return { sel, files: train, cams, points: c.points, lens: c.lens, windows, placed: c.placed };
 }

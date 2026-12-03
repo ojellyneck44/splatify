@@ -47,7 +47,9 @@ function fitScale(samples) {
 
 // files: the frames (as placed: straightened); cams: their cameras ({ name, R, t, f, fy?, cx, cy } in the files' pixels);
 // points: the solve's [{ X }]. Returns [{ X, rgb }], one per small cube of space, at most `max`.
-export async function depthPoints(files, cams, points, { frames = 16, stride = 4, max = 60000, log = () => {}, onProgress = () => {} } = {}) {
+// away: a test (x, y, z) => true for where points may go (the background, away from the subject: estimated depth is
+// worst at a person's outline, and points there hazed Thomas's head, 2026-12-03); everywhere when absent.
+export async function depthPoints(files, cams, points, { frames = 16, stride = 4, max = 60000, away = null, log = () => {}, onProgress = () => {} } = {}) {
   const model = await loadDepth(), byName = new Map(files.map(f => [f.name, f]));
   const usable = cams.filter(c => byName.has(c.name) && !/-head\.jpg$/.test(c.name));
   const pick = usable.length <= frames ? usable : Array.from({ length: frames }, (_, k) => usable[Math.round(k * (usable.length - 1) / (frames - 1))]);
@@ -76,7 +78,8 @@ export async function depthPoints(files, cams, points, { frames = 16, stride = 4
       const inv = fit.a * dv + fit.b; if (!(inv > 0)) continue;
       const z = 1 / inv; if (z > 2 * zmax) continue;
       const u = (x + 0.5) / sx, v = (y + 0.5) / sy, rx = (u - cam.cx) / fx * z, ry = (v - cam.cy) / fy * z;
-      out.push({ X: [0, 1, 2].map(j => C[j] + R[j] * rx + R[3 + j] * ry + R[6 + j] * z), rgb: [est.rgb[4 * i] / 255, est.rgb[4 * i + 1] / 255, est.rgb[4 * i + 2] / 255] });
+      const X = [0, 1, 2].map(j => C[j] + R[j] * rx + R[3 + j] * ry + R[6 + j] * z); if (away && !away(X[0], X[1], X[2])) continue;
+      out.push({ X, rgb: [est.rgb[4 * i] / 255, est.rgb[4 * i + 1] / 255, est.rgb[4 * i + 2] / 255] });
     }
   }
   // one point per cube, the cube sized so at most `max` remain

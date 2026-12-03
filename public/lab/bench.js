@@ -207,7 +207,10 @@ async function run() {
     R.appLog = $('log').textContent.split('\n').filter(l => /colmap: placed|walk|lens|dropped|second look|last look|walk detail|depth/i.test(l)).slice(-30); // why frames were or weren't used
     frames = c.files; pre = { cams: c.cams, points: c.points };
     if (q.has('depthseed')) { // dense starting points from estimated depth (js/depth.js), added to the solve's
-      const { depthPoints } = await import('/js/depth.js'), dense = await depthPoints(c.files, c.cams, c.points, { frames: +q.get('depthseed') || 16, max: +q.get('depthmax') || 60000, log: m => log(`· ${m}`), onProgress: p => say(`depth ${Math.round(100 * p)}%`) });
+      // depthaway=1: none on or near the subject (its box from js/isolate.js, grown by a half)
+      let away = null;
+      if (q.get('depthaway') === '1') { const { isolationBox } = await import('/js/isolate.js'), box = isolationBox(c.cams, c.points.map(p => p.X)); if (box) { const { insideOf } = await import('/js/mesh.js'), inside = insideOf({ ...box, r: box.r * 1.5, top: box.top * 1.2, floor: null }); away = (x, y, z) => !inside(x, y, z); } }
+      const { depthPoints } = await import('/js/depth.js'), dense = await depthPoints(c.files, c.cams, c.points, { frames: +q.get('depthseed') || 16, max: +q.get('depthmax') || 60000, away, log: m => log(`· ${m}`), onProgress: p => say(`depth ${Math.round(100 * p)}%`) });
       pre.points = c.points.concat(dense); R.depthSeed = { added: dense.length, solvePoints: c.points.length };
     }
   }

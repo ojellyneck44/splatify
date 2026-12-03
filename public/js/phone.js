@@ -59,6 +59,7 @@ const learn = (key, value) => { const old = +localStorage.getItem(key); localSto
 // 17 (2026-12-02); the Mac's walk was 57 of 150. COLMAP_MAX 150 since 2026-12-03 (was 80): with 240 frames picked the
 // walk had 79, and a cap of 80 would have cut the extra views of the face that lifted it 1.4 dB.
 export const COLMAP_PROBE = 60, COLMAP_MAX = 150;
+export const PHONE_COLMAP_MAX = 70; // frames of the walk a phone trains on after COLMAP places them (under PHONE_MAX_FRAMES, for memory)
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
 
 let can = null;
@@ -259,15 +260,19 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         }
       }
       tSolve = performance.now();
-      if (!recon && !PHONE && localStorage.getItem('splatlet.solver') !== 'splatjs') {
+      // Phones too since 2026-12-03 (Splat.js's own solve, the phone's before, misjudged the lens on Nick and the zoom on
+      // Thomas: 28 of 80 frames lined up): COLMAP over every picked frame, so the walk is found in the whole video, then
+      // training on at most PHONE_COLMAP_MAX frames of it and no head crops; Splat.js stays the fallback.
+      if (!recon && localStorage.getItem('splatlet.solver') !== 'splatjs') {
+        const all = PHONE ? evenly(count, count) : pick, allFiles = PHONE ? await getFiles(all) : files;
         try {
           const { appCameras } = await import('./colmap.js?v=1');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
-          const c = await appCameras(files, { kind: kind === 'photos' ? 'photos' : 'video', probe: COLMAP_PROBE, max: COLMAP_MAX, log: keepLog, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : COLMAP_MAX, crops: !PHONE, log: keepLog, onProgress: progress });
           if (c.cams) {
-            pick = c.sel.map(i => pick[i]);
+            pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };
             files = c.files;
             session = newSession();
