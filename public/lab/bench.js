@@ -188,19 +188,19 @@ async function run() {
   if (APPFLOW) { // what a computer does with a video sent from a phone, scored on frames from elsewhere (the Mac's held-out walk frames)
     const ts = frames.map(f => f.t ?? 0), D = R.video?.duration || ts.at(-1) || 1;
     frames = frames.map((f, i) => (f instanceof File ? f : new File([f.source], `${String(i).padStart(4, '0')}.jpg`, { type: 'image/jpeg', lastModified: i })));
-    const scored = IMAGES ? [] : EVAL_NAMES.map(n => n.replace(/^mac-/, '')); // a frame folder (images=) already holds the scored frames
+    const scored = IMAGES || !EVAL_NAMES ? [] : EVAL_NAMES.map(n => n.replace(/^mac-/, '')); // a frame folder (images=) already holds the scored frames; without evalframes every 8th frame is held out
     for (const n of scored) { // the Mac's 150 frames were spread evenly over the video: frame k sits at (k - 1) / 149 of it
       const t = (parseInt(n, 10) - 1) / 149 * D, at = ts.findIndex(x => x > t), k = at < 0 ? frames.length : at;
       frames.splice(k, 0, new File([await fetch(`_bench/${APPFLOW}/${n}`).then(r => r.blob())], `mac-${n}`, { type: 'image/jpeg' })); ts.splice(k, 0, t);
     }
-    const { appCameras } = await import('/js/colmap.js'), keep = EVAL_NAMES.slice();
+    const { appCameras } = await import('/js/colmap.js'), keep = EVAL_NAMES ? EVAL_NAMES.slice() : [];
     // ?reuse=1: the cameras from an earlier run of the same query in this browser profile, so variants of training share one solve
-    const key = `appflow:${SET}:${APPFLOW}:${EVAL_NAMES.join(',')}:${q.get('lens') || ''}`, cache = q.get('reuse') === '1' ? await idb(key) : null;
-    const lensQ = q.get('lens')?.split(',').map(Number), c = cache || await appCameras(frames, { keep, ...(lensQ ? { lens: { f: lensQ[0], k1: lensQ[1] } } : {}), log: m => log(`· ${m}`), onProgress: (p, w) => say(w) });
+    const key = `appflow:${SET}:${APPFLOW}:${(EVAL_NAMES || []).join(',')}:${q.get('lens') || ''}:${q.get('amax') || ''}`, cache = q.get('reuse') === '1' ? await idb(key) : null;
+    const lensQ = q.get('lens')?.split(',').map(Number), c = cache || await appCameras(frames, { keep, ...(q.has('amax') ? { max: +q.get('amax') } : {}), ...(lensQ ? { lens: { f: lensQ[0], k1: lensQ[1] } } : {}), log: m => log(`· ${m}`), onProgress: (p, w) => say(w) });
     if (cache) log('app route: cameras reused from an earlier run'); else if (q.get('reuse') === '1' && c.cams) await idb(key, c);
     if (q.get('nohead') === '1' && c.cams) { const crop = n => /-head\.jpg$/.test(n); c.files = c.files.filter(f => !crop(f.name)); c.cams = c.cams.filter(k => !crop(k.name)); c.windows = []; log('app route: head crops left out'); }
     if (!c.cams) throw new Error(`COLMAP placed ${c.placed} of ${c.of}`);
-    for (const w of c.windows) if (keep.includes(w.frame)) EVAL_NAMES.push(w.name); // a scored frame's head crop is scored too
+    if (EVAL_NAMES) for (const w of c.windows) if (keep.includes(w.frame)) EVAL_NAMES.push(w.name); // a scored frame's head crop is scored too
     const used = c.sel.map(i => frames[i].name);
     R.app = { used: c.sel.length, placed: c.placed, crops: c.windows.length, k1: +c.lens.k1.toFixed(4), scoredIn: keep.filter(n => c.cams.some(k => k.name === n)).length, span: [used.find(n => !n.startsWith('mac-')), [...used].reverse().find(n => !n.startsWith('mac-'))] };
     log(`app route: ${JSON.stringify(R.app)}`);

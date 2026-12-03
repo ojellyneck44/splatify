@@ -1,5 +1,5 @@
 // Pure helpers for the API, kept apart so they can be tested without Cloudflare.
-export const LIMITS = { minFrames: 20, maxFrames: 160, frameBytes: 6 * 1024 * 1024, queue: 12, nameLen: 60 };
+export const LIMITS = { minFrames: 20, maxFrames: 250, frameBytes: 6 * 1024 * 1024, queue: 12, nameLen: 60 };
 // Splat versions a job can ask for (phone.js VERSIONS, mac/pipeline.mjs PRESETS).
 export const VERSIONS = ['stamp', 'chisel', 'forge'];
 // Their names before 2026-11-30; jobs made then still say these, and are read as the new names.

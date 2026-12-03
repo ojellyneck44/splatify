@@ -53,11 +53,12 @@ export function phoneMinutes(version) {
   return Math.max(1, Math.round((solve + v.iters / ips + 30) / 60));
 }
 const learn = (key, value) => { const old = +localStorage.getItem(key); localStorage.setItem(key, String(old ? old * 0.5 + value * 0.5 : value)); };
-// A computer reads every frame sent (at most 150): COLMAP measures the lens on COLMAP_PROBE of them spread over the
+// A computer reads every frame sent (at most 240): COLMAP measures the lens on COLMAP_PROBE of them spread over the
 // video, then places at most COLMAP_MAX of the walk around (its mapping in the browser grows fast with the count: 57
 // frames 85 s, 120 frames 284 s on an M5). Thinning to 120 first left a person's 22 s walk 34 frames, and COLMAP placed
-// 17 (2026-12-02); the Mac's walk was 57 of 150.
-export const COLMAP_PROBE = 60, COLMAP_MAX = 80;
+// 17 (2026-12-02); the Mac's walk was 57 of 150. COLMAP_MAX 150 since 2026-12-03 (was 80): with 240 frames picked the
+// walk had 79, and a cap of 80 would have cut the extra views of the face that lifted it 1.4 dB.
+export const COLMAP_PROBE = 60, COLMAP_MAX = 150;
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
 
 let can = null;

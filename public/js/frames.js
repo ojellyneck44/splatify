@@ -1,6 +1,8 @@
 // Turns a video (or a set of photos) into JPEG frames on the phone, so only the frames travel, not a 300 MB video.
 const MAX_SIDE = 1600, QUALITY = 0.88;
-export const LIMITS = { min: 20, max: 150, minSeconds: 6, maxSeconds: 180 };
+// max 240 since 2026-12-03 (was 150): a 59 s video with a 22 s walk-around kept 64 frames of the walk at 150 and 79
+// at 240, and the face went from 27.85 to 29.26 dB on the Mac's held-out frames (more views of a face, sharper face).
+export const LIMITS = { min: 20, max: 240, minSeconds: 6, maxSeconds: 180 };
 
 // About 2.5 frames a second, 30 to 150 in all: enough overlap for COLMAP, few enough to send fast on cellular.
 export const frameCount = seconds => Math.max(30, Math.min(LIMITS.max, Math.round(seconds * 2.5)));
