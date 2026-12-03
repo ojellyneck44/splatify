@@ -77,7 +77,10 @@ function raysTarget(cams) {
 // judged one by one (dropping the 5 closest of 59 changed nothing): the walk is the longest run of consecutive cameras
 // at a steady distance (near..far times the median), allowing `gap` stray ones inside it.
 // points: the sparse points' positions ([x, y, z]), for finding the subject.
-export function walkAround(cams, { points = [], near = 0.8, far = 1.6, gap = 2, loop = 360 } = {}) {
+// near 0.6 since 2026-12-03 (was 0.8): squeezing past a kitchen island put 14 frames of Gabe's walk at 0.65-0.80 of the
+// usual distance, which broke the walk in two and kept a third of it; close-ups are caught by the one-circle rule below
+// (Thomas's sat at 0.8-0.9, inside the old band anyway).
+export function walkAround(cams, { points = [], near = 0.6, far = 1.6, gap = 2, loop = 360 } = {}) {
   const T = lookTarget(cams, points);
   const dist = cams.map(c => Math.hypot(...center(c).map((v, k) => v - T[k])));
   const med = median(dist), ok = dist.map(d => d >= near * med && d <= far * med);

@@ -114,7 +114,7 @@ export async function colmapCameras(files, { kind = 'video', lens = null, log = 
 // { sel (indices into files, the frames used), files (straightened, then the head crops), cams, points, lens, windows,
 // placed } or { placed, of } when too few were placed to use.
 export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
-  const { walkSpan } = await import('./walk.js?v=3'), { headCrops } = await import('./head.js?v=1');
+  const { walkSpan, walkAround } = await import('./walk.js?v=3'), { headCrops } = await import('./head.js?v=1');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
   const choose = (from, to) => [...new Set([...evenly(to - from + 1, max).map(i => from + i), ...[...must].filter(i => i >= from && i <= to)])].sort((a, b) => a - b);
@@ -123,7 +123,11 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
     const idx = new Map(sel.map(i => [files[i].name, i]));
     const cams = c.cams.map(k => ({ ...k, imgIdx: idx.get(k.name) })).filter(k => k.imgIdx != null).sort((a, b) => a.imgIdx - b.imgIdx);
     // walkSpan counts in positions of the frames it was given: solve positions, mapped back to `files`
-    const pos = new Map(sel.map((i, p) => [i, p])), span = walkSpan(cams.map(k => ({ ...k, imgIdx: pos.get(k.imgIdx) })), { points: c.points.map(p => p.X), frames: sel.length });
+    const pos = new Map(sel.map((i, p) => [i, p])), placed = cams.map(k => ({ ...k, imgIdx: pos.get(k.imgIdx) })), pts = c.points.map(p => p.X), span = walkSpan(placed, { points: pts, frames: sel.length });
+    if (span) { // why the walk was cut, for the log: the distance band (each placed camera's distance over the median) or one circle closed
+      const w = walkAround(placed, { points: pts }), r = w.dist.map(d => d / w.median);
+      log(`walk detail: run ${w.run[0]}-${w.run[1]} of ${placed.length} placed, ${w.looped ? 'closed a circle' : 'no full circle'}; outside 0.6-1.6 of the median distance: ${r.map((v, i) => (v < 0.6 || v > 1.6 ? `${i}:${v.toFixed(2)}` : '')).filter(Boolean).join(' ') || 'none'}`);
+    }
     return span && [sel[span[0]], sel[span[1]]];
   };
   // 1
@@ -152,7 +156,7 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
     const ord = c.cams.map(k => ({ ...k, imgIdx: pos.get(k.name) })).filter(k => k.imgIdx != null).sort((a, b) => a.imgIdx - b.imgIdx);
     const w = walkAround(ord, { points: c.points.map(p => p.X) }), span = walkSpan(ord, { points: c.points.map(p => p.X), frames: sel.length });
     const [a, b] = span || [0, sel.length - 1];
-    const keepNames = new Set(ord.filter((k, i) => (k.imgIdx >= a && k.imgIdx <= b && w.dist[i] >= 0.8 * w.median && w.dist[i] <= 1.6 * w.median) || must.has(sel[k.imgIdx])).map(k => k.name));
+    const keepNames = new Set(ord.filter((k, i) => (k.imgIdx >= a && k.imgIdx <= b && w.dist[i] >= 0.6 * w.median && w.dist[i] <= 1.6 * w.median) || must.has(sel[k.imgIdx])).map(k => k.name));
     if (keepNames.size >= 12 && keepNames.size < c.cams.length) {
       log(`walk around (last look): training on ${keepNames.size} of ${c.cams.length} placed frames${span ? `, frames ${sel[a]}-${sel[b]}` : ''}`);
       c = { ...c, cams: c.cams.filter(k => keepNames.has(k.name)), files: c.files.filter(f => keepNames.has(f.name)) };

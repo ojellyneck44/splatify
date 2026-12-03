@@ -44,3 +44,8 @@ assert.equal(walkSpan(ring(Array(20).fill(2)), { points }), null);
 // Without points, the cameras' lines of sight find the subject.
 assert.deepEqual(walkAround(ring([...walk, ...close, ...tail])).run, [0, 15]);
 console.log('walk ok');
+
+// Squeezing past furniture: six frames in a row at 0.7 of the walk's distance are still the walk (Gabe, 2026-12-03:
+// 14 frames at 0.65-0.80 broke his walk in two and the app trained on a third of it)
+assert.deepEqual(walkAround(ring([2, 2, 2, 2, 1.4, 1.4, 1.4, 1.4, 1.4, 1.4, 2, 2, 2, 2, 2]), { points }).run, [0, 14], 'a squeeze is not a gap');
+console.log('walk squeeze ok');
