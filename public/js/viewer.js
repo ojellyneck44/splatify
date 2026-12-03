@@ -19,7 +19,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', viewU
   const cam = new pc.Entity('camera');
   cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 60 });
   app.root.addChild(cam);
-  const { mountControls } = await import('./viewer-controls.js?v=1');
+  const { mountControls } = await import('./viewer-controls.js?v=2');
   const controls = mountControls(pc, app, cam, stage, view);
 
   const asset = new pc.Asset('splat', 'gsplat', { url: sogUrl, filename });
