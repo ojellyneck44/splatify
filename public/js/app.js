@@ -574,7 +574,7 @@ async function wireReady(j) {
     busy = true;
     const format = b.dataset.model, label = b.textContent, all = document.querySelectorAll('[data-model]');
     all.forEach(x => { x.disabled = true; });
-    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=11', import.meta.url), { type: 'module' });
+    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=12', import.meta.url), { type: 'module' });
     meshWorker.onmessage = ({ data }) => {
       if (data.progress != null) { b.textContent = `${Math.round(100 * data.progress)}%`; return; }
       busy = false; b.textContent = label; all.forEach(x => { x.disabled = false; });

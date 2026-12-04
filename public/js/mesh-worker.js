@@ -44,7 +44,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
       let mesh = tsdfMesh(s, cams, { box, onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
       // a person's face: the face model (public/models/face) fitted to the head and its detail drawn on (js/face.js)
       if (scope === 'subject') try {
-        const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json').then(r => r.json()), fetch('/models/face/face.bin').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
+        const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
         mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace)).mesh, cell: mesh.cell, outward: mesh.outward };
       } catch { /* the face stays as scanned */ }
       const tex = textureMesh(s, mesh, cams, { up: view.up, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
