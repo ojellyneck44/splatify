@@ -63,7 +63,7 @@ function textureCams(mesh, cams, { size, extra = 12, up }) {
 // { uv (2 per triangle corner, 0..1 from the image's top left), atlas { w, h, rgba }, colors (per vertex, from the
 // texture) } for a mesh { positions, indices, colors } (the splat's own units). cams: where to draw it from (filming
 // cameras or ringCams). size: pixels on each picture's long side; atlasSize: the texture's side.
-export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, onProgress = () => {} } = {}) {
+export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = 0.12, front = 0.5, onProgress = () => {} } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
   const pick = cams.length <= maxViews - 12 ? cams : Array.from({ length: maxViews - 12 }, (_, k) => cams[Math.round(k * (cams.length - 1) / (maxViews - 13))]);
   const views = textureCams(mesh, pick, { size, up });
@@ -111,7 +111,11 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       for (const v of [a, b, c]) { // each corner (nudged a third of the way to the middle) in front of whatever else is there
         const u = (2 * proj[o + 2 * v] + proj[o + 2 * a] / 3 + proj[o + 2 * b] / 3 + proj[o + 2 * c] / 3) / 3, w = (2 * proj[o + 2 * v + 1] + proj[o + 2 * a + 1] / 3 + proj[o + 2 * b + 1] / 3 + proj[o + 2 * c + 1] / 3) / 3;
         if (zv[v] < 1e-3 || u < 1 || w < 1 || u >= q.w - 1 || w >= q.h - 1) { seen = -9; break; }
-        const zz = zb[((w * ds) | 0) * DW + ((u * ds) | 0)]; if ((2 * zv[v] + (zv[a] + zv[b] + zv[c]) / 3) / 3 <= zz + eps) seen++;
+        const zc = (2 * zv[v] + (zv[a] + zv[b] + zv[c]) / 3) / 3, zz = zb[((w * ds) | 0) * DW + ((u * ds) | 0)], zs = q.depth[(w | 0) * q.w + (u | 0)];
+        // and in front of what the splat itself drew there, by a wide margin: the mesh's arms come out thinner than the
+        // splat's, so the shirt beside an arm passed the mesh's own test in pictures where the arm covers it (skin painted
+        // down the shirt's sides, 2026-12-03); the margin is wide because a smoothed face sits a little off the splat's
+        if (zc <= zz + eps && !(zs > 0 && zs < zc - front * eps)) seen++;
       }
       if (seen < 2) continue;
       const toCam = norm(sub(q.C, [G[3 * f], G[3 * f + 1], G[3 * f + 2]])), cos = N[3 * f] * toCam[0] + N[3 * f + 1] * toCam[1] + N[3 * f + 2] * toCam[2];
@@ -124,6 +128,23 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       score[f * pics.length + k] = area * cos * cos * (q.extra ? 0.05 : 1);
     }
   });
+  // Each triangle's colour as most pictures see it (the median of the pictures that see it), and pictures that disagree
+  // by more than `agree` dropped for it: the mesh is never quite the splat's surface, so a picture can see something in
+  // front that the mesh lacks there (an arm's skin painted on the shirt's side beside it, 2026-12-03). Also the colour for
+  // triangles no picture sees.
+  const Vn = pics.length, med = new Float32Array(3 * nt).fill(-1), cs = [[], [], []], ks = [];
+  for (let f = 0; f < nt; f++) {
+    cs[0].length = cs[1].length = cs[2].length = ks.length = 0;
+    for (let k = 0; k < Vn; k++) {
+      if (!(score[f * Vn + k] > 0)) continue;
+      const q = pics[k], o = 2 * k * nv, a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
+      const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * a] + proj[o + 2 * b] + proj[o + 2 * c]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * a + 1] + proj[o + 2 * b + 1] + proj[o + 2 * c + 1]) / 3) | 0));
+      for (let ch = 0; ch < 3; ch++) cs[ch].push(q.rgb[3 * (y * q.w + x) + ch]); ks.push(k);
+    }
+    if (!ks.length) continue;
+    const m = cs.map(a => [...a].sort((p, q) => p - q)[a.length >> 1]); med.set(m, 3 * f);
+    if (ks.length >= 3) ks.forEach((k, j) => { if (Math.hypot(cs[0][j] - m[0], cs[1][j] - m[1], cs[2][j] - m[2]) > agree) score[f * Vn + k] = 0; });
+  }
   // best picture per triangle, then neighbours pulled onto the same picture (fewer, larger patches: fewer seams)
   const V = pics.length, label = new Int32Array(nt).fill(-1), best = new Float32Array(nt);
   for (let f = 0; f < nt; f++) for (let k = 0; k < V; k++) { const sc = score[f * V + k]; if (sc > best[f]) { best[f] = sc; label[f] = k; } }
@@ -207,10 +228,24 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       uv[6 * f + 2 * j] = (ch.ax + (proj[o + 2 * v] - ch.u0) * sc) / A; uv[6 * f + 2 * j + 1] = (ch.ay + (proj[o + 2 * v + 1] - ch.v0) * sc) / A;
     }
   }
-  // triangles no picture sees (under a shoe, inside an armpit): a small cell of their vertices' colour each
-  const perRow = Math.floor(A / CELL), mc = mesh.colors;
+  // triangles no picture sees (under a shoe, inside an armpit, between the legs): a small cell each, of the colour of the
+  // nearest seen triangles across the mesh (spread outwards a ring at a time); the mesh's own vertex colours came out
+  // near black there (dark patches at the waist, 2026-12-03), and stay only for a piece no picture sees at all
+  const mc = mesh.colors;
+  for (let ring = unseen.filter(f => med[3 * f] < 0); ring.length;) {
+    const next = [], fill = [];
+    for (const f of ring) {
+      let n = 0; const acc = [0, 0, 0];
+      for (let j = 0; j < 3; j++) { const g = nb[3 * f + j]; if (g >= 0 && med[3 * g] >= 0) { n++; for (let ch = 0; ch < 3; ch++) acc[ch] += med[3 * g + ch]; } }
+      if (n) fill.push([f, acc.map(v => v / n)]); else next.push(f);
+    }
+    if (!fill.length) break;
+    for (const [f, c] of fill) med.set(c, 3 * f);
+    ring = next;
+  }
+  const perRow = Math.floor(A / CELL);
   unseen.forEach((f, n) => {
-    const cx = (n % perRow) * CELL, cy = A - cellRows + Math.floor(n / perRow) * CELL, col = [0, 1, 2].map(c => (mc[3 * T[3 * f] + c] + mc[3 * T[3 * f + 1] + c] + mc[3 * T[3 * f + 2] + c]) / 3);
+    const cx = (n % perRow) * CELL, cy = A - cellRows + Math.floor(n / perRow) * CELL, col = med[3 * f] >= 0 ? [med[3 * f], med[3 * f + 1], med[3 * f + 2]] : [0, 1, 2].map(c => (mc[3 * T[3 * f] + c] + mc[3 * T[3 * f + 1] + c] + mc[3 * T[3 * f + 2] + c]) / 3);
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) { const o = 4 * ((cy + y) * A + cx + x); rgba[o] = 255 * col[0]; rgba[o + 1] = 255 * col[1]; rgba[o + 2] = 255 * col[2]; rgba[o + 3] = 255; }
     for (let j = 0; j < 3; j++) { uv[6 * f + 2 * j] = (cx + CELL / 2) / A; uv[6 * f + 2 * j + 1] = (cy + CELL / 2) / A; }
   });

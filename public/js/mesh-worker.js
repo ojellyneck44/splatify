@@ -5,7 +5,7 @@
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
 import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, toAmf } from './mesh.js?v=3';
-import { ringCams, textureMesh } from './texture.js?v=1';
+import { ringCams, textureMesh } from './texture.js?v=2';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=1';
 import { isolationBox } from './isolate.js?v=3';
 
@@ -28,7 +28,11 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
       if (!cams) throw new Error('This splat has no cameras to make a model from');
       let box = null;
       if (scope === 'subject') {
-        box = view.box || isolationBox(cams, solidPoints(s));
+        // The box saved with the splat comes from the camera solve's points; once its floor came out at Gabe's waist (a
+        // layer of points there) and the model lost his legs (2026-12-03). The splat's own box finds the real floor, so
+        // the lower of the two floors is kept.
+        const own = isolationBox(cams, solidPoints(s)), b = view.box;
+        box = b && own ? { ...b, floor: b.floor == null || own.floor == null ? null : Math.min(b.floor, own.floor + own.c.reduce((a, v, i) => a + (v - b.c[i]) * b.up[i], 0)) } : b || own;
         if (!box) throw new Error("The subject couldn't be found on its own: try the whole scene");
       }
       const mesh = tsdfMesh(s, cams, { box, onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
