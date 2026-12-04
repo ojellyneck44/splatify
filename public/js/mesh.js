@@ -292,7 +292,7 @@ export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 51
   // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
   // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
   // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
-  let feetBox = box, floorRGB = null, nearFloor = -Infinity;
+  let feetBox = box, floorRGB = null, nearFloor = -Infinity; // floorRGB: the floor's main colours
   if (box?.plane != null && box.floor != null && box.top > box.plane) {
     const H = box.top - box.plane, u = box.up, c = box.c, rows = [];
     feetBox = { ...box, floor: box.plane + 0.006 * H }; nearFloor = box.plane + 0.03 * H;
@@ -302,12 +302,33 @@ export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 51
       if (Math.abs(h - box.plane) > 0.02 * H) continue;
       const r = Math.hypot(v[0] - u[0] * h, v[1] - u[1] * h, v[2] - u[2] * h); if (r > box.r && r < 2 * box.r) rows.push(i);
     }
-    if (rows.length >= 50) floorRGB = [0, 1, 2].map(k => { const a = rows.map(i => s.rgb[3 * i + k]).sort((p, q) => p - q); return a[a.length >> 1]; });
+    // the floor's main colours (a floor is rarely one colour: wood grain, a rug's pattern): 6 centres, k-means
+    if (rows.length >= 50) {
+      const pick = rows.filter((_, k) => k % Math.max(1, Math.floor(rows.length / 3000)) === 0);
+      floorRGB = Array.from({ length: 6 }, (_, k) => { const i = pick[Math.floor((k + 0.5) * pick.length / 6)]; return [s.rgb[3 * i], s.rgb[3 * i + 1], s.rgb[3 * i + 2]]; });
+      for (let it = 0; it < 8; it++) {
+        const sum = floorRGB.map(() => [0, 0, 0, 0]);
+        for (const i of pick) { let b = 0, bd = Infinity; floorRGB.forEach((c, k) => { const d = (s.rgb[3 * i] - c[0]) ** 2 + (s.rgb[3 * i + 1] - c[1]) ** 2 + (s.rgb[3 * i + 2] - c[2]) ** 2; if (d < bd) { bd = d; b = k; } }); for (let a = 0; a < 3; a++) sum[b][a] += s.rgb[3 * i + a]; sum[b][3]++; }
+        floorRGB = floorRGB.map((c, k) => (sum[k][3] ? sum[k].slice(0, 3).map(v => v / sum[k][3]) : c));
+      }
+    }
   }
   const inside = feetBox ? insideOf(feetBox) : null, ids = [];
+  // and near the floor, only what stands under the subject itself: under something solid a little higher up (the
+  // subject's footprint). Floor around a sneaker's sole came out as a ragged ring with the lower cut (2026-12-04).
+  let underSubject = null;
+  if (box?.plane != null && box.floor != null && box.top > box.plane) {
+    const H = box.top - box.plane, u = box.up, c = box.c, a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const e1 = [a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]], l1 = Math.hypot(...e1) || 1; for (let k = 0; k < 3; k++) e1[k] /= l1;
+    const e2 = [u[1] * e1[2] - u[2] * e1[1], u[2] * e1[0] - u[0] * e1[2], u[0] * e1[1] - u[1] * e1[0]], cell = 0.012 * H, foot = new Set();
+    const at = i => { const v = [s.pos[3 * i] - c[0], s.pos[3 * i + 1] - c[1], s.pos[3 * i + 2] - c[2]]; return [v[0] * u[0] + v[1] * u[1] + v[2] * u[2], v[0] * e1[0] + v[1] * e1[1] + v[2] * e1[2], v[0] * e2[0] + v[1] * e2[1] + v[2] * e2[2]]; };
+    for (let i = 0; i < s.n; i++) { if (s.alpha[i] < 0.3) continue; const [h, x, y] = at(i); if (h > box.plane + 0.03 * H && h < box.plane + 0.08 * H) foot.add(`${Math.floor(x / cell)},${Math.floor(y / cell)}`); }
+    if (foot.size > 20) underSubject = i => { const [h, x, y] = at(i); if (h >= nearFloor) return true; const gx = Math.floor(x / cell), gy = Math.floor(y / cell); for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (foot.has(`${gx + dx},${gy + dy}`)) return true; return false; };
+  }
   const floorLike = i => {
+    if (underSubject && !underSubject(i)) return true;
     if (!floorRGB) return false; const c = box.c, u = box.up, h = (s.pos[3 * i] - c[0]) * u[0] + (s.pos[3 * i + 1] - c[1]) * u[1] + (s.pos[3 * i + 2] - c[2]) * u[2];
-    return h < nearFloor && Math.hypot(s.rgb[3 * i] - floorRGB[0], s.rgb[3 * i + 1] - floorRGB[1], s.rgb[3 * i + 2] - floorRGB[2]) < 0.12;
+    return h < nearFloor && floorRGB.some(c => Math.hypot(s.rgb[3 * i] - c[0], s.rgb[3 * i + 1] - c[1], s.rgb[3 * i + 2] - c[2]) < 0.1);
   };
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2])) && !floorLike(i)) ids.push(i);
   if (ids.length < 50) throw new Error('Too few splats to make a mesh from');

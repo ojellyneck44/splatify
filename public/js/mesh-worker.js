@@ -4,13 +4,16 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, toAmf } from './mesh.js?v=6';
-import { ringCams, textureMesh } from './texture.js?v=5';
-import { toGlb, toObjZip, toUsdz } from './model-files.js?v=1';
+import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, toAmf } from './mesh.js?v=7';
+import { ringCams, textureMesh } from './texture.js?v=6';
+import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=4';
-import { rig } from './rig.js?v=1';
+import { rig } from './rig.js?v=3';
 import { completeArms } from './armfill.js?v=1';
-import { toPartsGlb } from './figure.js?v=1';
+import { toPartsGlb } from './figure.js?v=3';
+import { makeModel, fitBody } from './bodyfit.js?v=1';
+import { unfoldArms } from './unfold.js?v=1';
+import { makeFace, refineFace } from './face.js?v=1';
 
 const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
 let splat = null, made = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
@@ -38,7 +41,12 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
         box = b && own ? { ...b, floor: b.floor == null || own.floor == null ? null : Math.min(b.floor, own.floor + own.c.reduce((a, v, i) => a + (v - b.c[i]) * b.up[i], 0)), plane: own.plane == null ? null : own.plane + own.c.reduce((a, v, i) => a + (v - b.c[i]) * b.up[i], 0) } : b || own;
         if (!box) throw new Error("The subject couldn't be found on its own: try the whole scene");
       }
-      const mesh = tsdfMesh(s, cams, { box, onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
+      let mesh = tsdfMesh(s, cams, { box, onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
+      // a person's face: the face model (public/models/face) fitted to the head and its detail drawn on (js/face.js)
+      if (scope === 'subject') try {
+        const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json').then(r => r.json()), fetch('/models/face/face.bin').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
+        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace)).mesh, cell: mesh.cell, outward: mesh.outward };
+      } catch { /* the face stays as scanned */ }
       const tex = textureMesh(s, mesh, cams, { up: view.up, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
       const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
       c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
@@ -53,6 +61,17 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
       if (scope !== 'subject') throw new Error('A posable figure is made from just the subject');
       const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: realHeight(mesh, view, box) });
       const R = rig(placed.positions, tex.colors), AF = completeArms(R.positions, tex.colors, R);
+      // arms folded across the body: the body model (public/models/body) fitted with its arms folded, then unfolded
+      const stillFixed = ['L', 'R'].filter(L => R.fixed.includes(`shoulder_${L}`) && !AF.done.includes(L));
+      if (stillFixed.length) try {
+        postMessage({ progress: 0.97 });
+        const [bj, bb] = await Promise.all([fetch('/models/body/body.json').then(r => r.json()), fetch('/models/body/body.bin').then(r => r.arrayBuffer())]);
+        const BM = makeModel(bj, new Float32Array(bb));
+        const fit = fitBody(BM, { positions: R.positions, indices: placed.indices, joints: Object.fromEntries(R.joints.map(jt => [jt.name, jt.pos])) }, { folded: stillFixed.length === 2, iters: 45 });
+        const UF = unfoldArms(R.positions, tex.colors, BM, fit, stillFixed, R.H);
+        for (let i = 0; i < UF.removed.length; i++) if (UF.removed[i]) AF.removed[i] = 1;
+        AF.pieces.push(...UF.pieces); Object.assign(AF.joints, UF.joints);
+      } catch { /* the arms stay with the torso */ }
       const RA = { ...R, joints: R.joints.map(jt => (AF.joints[jt.name] ? { ...jt, pos: AF.joints[jt.name] } : jt)) };
       blob = new Blob([toPartsGlb({ ...placed, positions: R.positions, outward: tex.outward !== false }, tex.uv, jpeg, RA, name, { removed: AF.removed, extras: AF.pieces }).glb], { type: 'model/gltf-binary' });
     } else if (TEXTURED[format]) { // y up, in metres where the floor and the filming height say how big it is, else 1 m tall

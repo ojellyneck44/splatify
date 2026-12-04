@@ -105,7 +105,7 @@ export function toPartsGlb(mesh, uv, jpeg, rig, name = 'splattle', { removed = n
     for (let i = 0; i < pos.length; i += 3) { pos[i] -= j[0]; pos[i + 1] -= j[1]; pos[i + 2] -= j[2]; }
     for (let k = 0; k < ex.indices.length; k += 3) { const [a, c, d] = [ex.indices[k], ex.indices[k + 1], ex.indices[k + 2]], e1 = [0, 1, 2].map(q => pos[3 * c + q] - pos[3 * a + q]), e2 = [0, 1, 2].map(q => pos[3 * d + q] - pos[3 * a + q]), nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]; for (const v of [a, c, d]) for (let q = 0; q < 3; q++) nrm[3 * v + q] += nn[q]; }
     for (let i = 0; i < nrm.length; i += 3) { const l = Math.hypot(nrm[i], nrm[i + 1], nrm[i + 2]) || 1; nrm[i] /= l; nrm[i + 1] /= l; nrm[i + 2] /= l; }
-    meshes.push({ name: `${ex.bone}_rebuilt`, primitives: [{ attributes: { POSITION: add(pos, 5126, 'VEC3', true), NORMAL: add(nrm, 5126, 'VEC3'), COLOR_0: add(Float32Array.from(ex.colors), 5126, 'VEC3') }, indices: add(Uint32Array.from(ex.indices), 5125, 'SCALAR'), material: 1 }] });
+    meshes.push({ name: `${ex.bone}_rebuilt`, primitives: [{ attributes: { POSITION: add(pos, 5126, 'VEC3', true), NORMAL: add(nrm, 5126, 'VEC3'), COLOR_0: add(Float32Array.from(ex.colors, c => Math.pow(Math.max(0, c), 2.2)), 5126, 'VEC3') }, indices: add(Uint32Array.from(ex.indices), 5125, 'SCALAR'), material: 1 }] });
     nodes.push({ name: `${ex.bone}_rebuilt`, mesh: meshes.length - 1, joint: b });
   }
   const all = [...jn];

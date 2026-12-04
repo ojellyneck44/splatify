@@ -574,11 +574,11 @@ async function wireReady(j) {
     busy = true;
     const format = b.dataset.model, label = b.textContent, all = document.querySelectorAll('[data-model]');
     all.forEach(x => { x.disabled = true; });
-    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=8', import.meta.url), { type: 'module' });
+    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=11', import.meta.url), { type: 'module' });
     meshWorker.onmessage = ({ data }) => {
       if (data.progress != null) { b.textContent = `${Math.round(100 * data.progress)}%`; return; }
       busy = false; b.textContent = label; all.forEach(x => { x.disabled = false; });
-      if (data.error) { toast(`The 3D model couldn't be made: ${data.error}`); return; }
+      if (data.error) { toast(format === 'figure' && /^This doesn't look like a person/.test(data.error) ? data.error : `The 3D model couldn't be made: ${data.error}`); return; }
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(data.blob), download: format === 'figure' ? `${j.name} figure.glb` : `${j.name}${scope === 'scene' ? ' scene' : ''}.${format}` });
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     };

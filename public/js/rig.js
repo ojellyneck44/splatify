@@ -61,7 +61,8 @@ export function rig(positions, colors = null) {
   }
   const toeVote = Math.sign(fx * (toe[0] - ank[0]) + fz * (toe[1] - ank[1]));
   if ((faceVote || toeVote) < 0) { fx = -fx; fz = -fz; }
-  { const ang = Math.atan2(fx, fz), c = Math.cos(-ang), s = Math.sin(-ang); for (let i = 0; i < n; i++) { const x = P[3 * i], z = P[3 * i + 2]; P[3 * i] = c * x + s * z; P[3 * i + 2] = -s * x + c * z; } report.push(`turned ${(ang * 180 / Math.PI).toFixed(0)}° to face +z (chest, toes)`); }
+  const turn = Math.atan2(fx, fz);
+  { const ang = turn, c = Math.cos(-ang), s = Math.sin(-ang); for (let i = 0; i < n; i++) { const x = P[3 * i], z = P[3 * i + 2]; P[3 * i] = c * x + s * z; P[3 * i + 2] = -s * x + c * z; } report.push(`turned ${(ang * 180 / Math.PI).toFixed(0)}° to face +z (chest, toes)`); }
   let cx = 0, cz = 0; { const m = ctr([0.3 * H, 0.7 * H]); cx = m[0]; cz = m[1]; } // the body's middle
   const { out: S, blobOf } = slices(P, H, { band, cell });
   const sliceAt = y => S[Math.min(S.length - 1, Math.max(0, Math.floor(y / band)))];
@@ -72,6 +73,15 @@ export function rig(positions, colors = null) {
   const twoLegs = y => { const sl = sliceAt(y), [a, b] = sl.blobs; return b && b.verts.length > 0.2 * sl.total && a.verts.length > 0.2 * sl.total && Math.sign(a.x - cx) !== Math.sign(b.x - cx); };
   for (let y = 0.6 * H; y > 0.2 * H; y -= band) if (twoLegs(y) && twoLegs(y - band) && twoLegs(y - 2 * band)) { crotch = y + band; found = true; break; }
   if (!found) report.push('legs never stand apart: crotch placed by proportion');
+  // A standing person, or nothing: splattle scans objects too, and a skeleton forced onto a shoe or a chair is nonsense.
+  // A person stands at least about twice as tall as wide, has legs that stand apart somewhere below the middle, and a
+  // head whose front (the face) differs from its back.
+  { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let i = 0; i < n; i++) { x0 = Math.min(x0, P[3 * i]); x1 = Math.max(x1, P[3 * i]); z0 = Math.min(z0, P[3 * i + 2]); z1 = Math.max(z1, P[3 * i + 2]); }
+    const tall = H / Math.max(x1 - x0, z1 - z0), why = [];
+    if (tall < 1.8) why.push(`only ${tall.toFixed(1)} times as tall as it is wide`);
+    if (!found) why.push('no legs standing apart');
+    if (colors && !faceVote) why.push('no face found');
+    if (why.length >= 2 || tall < 1.3) { const e = new Error("This doesn't look like a person standing up, and posable figures are made of people. The other 3D model formats work for anything."); e.notPerson = why; throw e; } }
   if (crotch < 0.42 * H) { report.push(`legs touch from ${(crotch / H).toFixed(2)} up: crotch taken as 0.42 of the height`); crotch = 0.42 * H; }
   report.push(`crotch at ${(crotch / H).toFixed(2)} of the height`);
   const legAt = (y, side) => { const sl = sliceAt(Math.min(y, crotch - band)), bs = sl.blobs.slice(0, 2).filter(b => Math.sign(b.x - cx) === side); return bs[0] ? [bs[0].x, y, bs[0].z] : [cx + side * 0.05 * H, y, cz]; };
@@ -153,5 +163,5 @@ export function rig(positions, colors = null) {
     J[4 * i] = ia; J[4 * i + 1] = ib; W[4 * i] = 1 - wb; W[4 * i + 1] = wb; if (ia === ib) { W[4 * i] = 1; W[4 * i + 1] = 0; }
     region[i] = wb > 0.5 ? ib : ia;
   }
-  return { positions: P, joints, J, W, region, report, H, fixed, bones: BONES.map(b => b[0]) };
+  return { positions: P, turn, joints, J, W, region, report, H, fixed, bones: BONES.map(b => b[0]) };
 }
