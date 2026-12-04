@@ -50,6 +50,15 @@ const SAMPLE_KEY = 'splatlet.sample';
     addEventListener('load', () => toast(m[1] === 'off' ? 'Sample mode off' : 'Sample mode on: each video you make a splat of is also sent whole for testing'));
   }
 }
+// Which camera solve this phone uses (js/phone.js): #solver=colmap or #solver=splatjs, #solver=off for the default.
+{
+  const m = location.hash.match(/^#solver=(colmap|splatjs|off)$/);
+  if (m) {
+    if (m[1] === 'off') localStorage.removeItem('splatlet.solver'); else localStorage.setItem('splatlet.solver', m[1]);
+    history.replaceState(null, '', location.pathname);
+    addEventListener('load', () => toast(m[1] === 'off' ? 'Camera solve: the default' : `Camera solve: ${m[1] === 'colmap' ? 'COLMAP' : 'Splat.js'}`));
+  }
+}
 // Each video is kept on this device (the browser's private file storage) until its splat is ready, so Try again can make
 // it again from the same video in one tap. At most three are kept; a ready splat's goes at once.
 const videoDir = () => navigator.storage?.getDirectory?.().then(r => r.getDirectoryHandle('videos', { create: true }));

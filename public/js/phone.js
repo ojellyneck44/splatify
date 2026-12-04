@@ -59,6 +59,9 @@ const learn = (key, value) => { const old = +localStorage.getItem(key); localSto
 // 17 (2026-12-02); the Mac's walk was 57 of 150. COLMAP_MAX 150 since 2026-12-03 (was 80): with 240 frames picked the
 // walk had 79, and a cap of 80 would have cut the extra views of the face that lifted it 1.4 dB.
 export const COLMAP_PROBE = 60, COLMAP_MAX = 150;
+// Phones find COLMAP's features at half size with 2 workers: Safari doesn't say how much memory it has, so colmap-wasm
+// took 8 GB and ran 5 workers on full 1600 px frames, a few hundred MB each, and the iPhone killed the tab (2026-12-03).
+export const PHONE_SIFT = { workers: 2, maxImageSize: 800 };
 export const PHONE_COLMAP_MAX = 70; // frames of the walk a phone trains on after COLMAP places them (under PHONE_MAX_FRAMES, for memory)
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
 
@@ -103,7 +106,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=1'), { cutWindows } = await import('./head.js?v=1');
+  const { straighten } = await import('./colmap.js?v=2'), { cutWindows } = await import('./head.js?v=1');
   const straight = lens && Math.abs(lens.k1) >= 0.005 ? await Promise.all(files.map(f => straighten(f, lens))) : files;
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
 }
@@ -268,11 +271,11 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (!recon && (PHONE ? localStorage.getItem('splatlet.solver') === 'colmap' : localStorage.getItem('splatlet.solver') !== 'splatjs')) {
         const all = PHONE ? evenly(count, count) : pick, allFiles = PHONE ? await getFiles(all) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=1');
+          const { appCameras } = await import('./colmap.js?v=2');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : COLMAP_MAX, crops: !PHONE, log: keepLog, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : COLMAP_MAX, crops: !PHONE, sift: PHONE ? PHONE_SIFT : {}, log: keepLog, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };

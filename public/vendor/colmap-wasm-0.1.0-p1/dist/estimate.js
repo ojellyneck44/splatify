@@ -47,7 +47,7 @@ export async function extractFeatures(images, options = {}) {
         await Promise.all(workers.map(async (w) => {
             while (next < images.length) {
                 const id = next++;
-                const m = await request(w, { kind: "extract", id, data: imageData(images[id]), mask: masks?.[id] ?? undefined }, undefined, signal);
+                const m = await request(w, { kind: "extract", id, data: imageData(images[id]), mask: masks?.[id] ?? undefined, maxSize: options.maxImageSize }, undefined, signal);
                 const { kind: _k, id: _i, ...features } = m;
                 results[id] = features;
                 onProgress?.(++done, images.length);
@@ -104,6 +104,7 @@ export async function estimatePoses(images, options = {}) {
     const features = await extractFeatures(images, {
         masks: options.masks,
         workers: options.workers,
+        maxImageSize: options.maxImageSize,
         signal,
         onProgress: (done, total) => onProgress?.({ stage: "features", done, total }),
     });

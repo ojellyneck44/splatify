@@ -64,10 +64,10 @@ const log = m => { $('log').textContent += `[${secs()}s] ${m}\n`; };
 const say = (m, cls = '') => { $('status').textContent = m; $('status').className = cls; };
 const mark = k => { R.times[k] = secs(); };
 
-// COLMAP's cameras, solved in this browser by colmap-wasm (public/vendor/colmap-wasm-0.1.0): { cams, points } as
+// COLMAP's cameras, solved in this browser by colmap-wasm (public/vendor/colmap-wasm-0.1.0-p1: maxImageSize per call): { cams, points } as
 // Session.useKnownCameras takes them, plus the measured lens { f, k1, k2 } when BA refined it.
 async function colmapSolve(frames) {
-  const { estimatePoses, sequentialPairs, exhaustivePairs } = await import('/vendor/colmap-wasm-0.1.0/dist/index.js');
+  const { estimatePoses, sequentialPairs, exhaustivePairs } = await import('/vendor/colmap-wasm-0.1.0-p1/dist/index.js');
   const n = frames.length, pairs = PAIRS === 'all' ? exhaustivePairs(n) : sequentialPairs(n, { window: +q.get('pwin') || 10, jumps: [16, 32, 64, 128], loop: q.get('loop') !== '0' });
   log(`colmap-wasm: ${n} frames, ${pairs.length} pairs (${PAIRS})`);
   const { reconstruction: rc, features, timings } = await estimatePoses(frames, {
@@ -209,8 +209,8 @@ async function run() {
     if (q.has('depthseed')) { // dense starting points from estimated depth (js/depth.js), added to the solve's
       // depthaway=1: none on or near the subject (its box from js/isolate.js, grown by a half)
       let away = null;
-      if (q.get('depthaway') === '1') { const { isolationBox } = await import('/js/isolate.js'), box = isolationBox(c.cams, c.points.map(p => p.X)); if (box) { const { insideOf } = await import('/js/mesh.js'), inside = insideOf({ ...box, r: box.r * 1.5, top: box.top * 1.2, floor: null }); away = (x, y, z) => !inside(x, y, z); } }
-      const { depthPoints } = await import('/js/depth.js'), dense = await depthPoints(c.files, c.cams, c.points, { frames: +q.get('depthseed') || 16, max: +q.get('depthmax') || 60000, away, log: m => log(`· ${m}`), onProgress: p => say(`depth ${Math.round(100 * p)}%`) });
+      if (q.get('depthaway') === '1') { const { isolationBox } = await import('/js/isolate.js'), box = isolationBox(c.cams.filter(k => !/-head\.jpg$/.test(k.name)), c.points.map(p => p.X)); log(`· depth: subject box ${box ? `r ${box.r.toFixed(2)} top ${box.top.toFixed(2)}` : 'none'}`); if (box) { const { insideOf } = await import('/js/mesh.js'), inside = insideOf({ ...box, r: box.r * 1.5, top: box.top * 1.2, floor: null }); away = (x, y, z) => !inside(x, y, z); } }
+      const { depthPoints } = await import('/js/depth.js'), dense = await depthPoints(c.files, c.cams, c.points, { frames: +q.get('depthseed') || 16, max: +q.get('depthmax') || 60000, gaps: +q.get('depthgaps') || 0, away, log: m => log(`· ${m}`), onProgress: p => say(`depth ${Math.round(100 * p)}%`) });
       pre.points = c.points.concat(dense); R.depthSeed = { added: dense.length, solvePoints: c.points.length };
     }
   }

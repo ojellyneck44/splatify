@@ -26,11 +26,11 @@ async function pixels(data, width, height) {
     bmp.close();
     return { data: ctx.getImageData(0, 0, W, H).data, W, H };
 }
-async function extract(m, data, maskData, id) {
+async function extract(m, data, maskData, id, maxSize = MAX_IMAGE_SIZE) {
     const full = await pixels(data);
     const { W, H } = full;
     // Large images are reduced to COLMAP's max size, and the keypoints scaled back (ScaleKeypoints).
-    const s = Math.min(1, MAX_IMAGE_SIZE / Math.max(W, H));
+    const s = Math.min(1, maxSize / Math.max(W, H)); // splattle patch: maxSize per request (phones find features at half size, for memory)
     const img = s < 1 ? await pixels(data, Math.round(W * s), Math.round(H * s)) : full;
     const rgb = new Uint8Array(img.W * img.H * 3);
     for (let i = 0, j = 0; i < rgb.length; i += 3, j += 4) {
@@ -134,7 +134,7 @@ self.onmessage = async (ev) => {
         const m = await module;
         const req = ev.data;
         if (req.kind === "extract") {
-            const r = await extract(m, req.data, req.mask, req.id);
+            const r = await extract(m, req.data, req.mask, req.id, req.maxSize);
             post(r, [r.keypoints.buffer, r.descriptors.buffer, r.colors.buffer]);
         }
         else {

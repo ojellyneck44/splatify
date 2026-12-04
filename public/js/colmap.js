@@ -1,5 +1,5 @@
 // Cameras for a computer's splat, solved in the browser the way the Mac solves them: COLMAP 4.2.1 (colmap-wasm,
-// BSD-3, unofficial WebAssembly build, vendored in /vendor/colmap-wasm-0.1.0): SIFT, matching on the GPU, the global
+// BSD-3, unofficial WebAssembly build, vendored in /vendor/colmap-wasm-0.1.0-p1: maxImageSize per call): SIFT, matching on the GPU, the global
 // mapper. Splat.js's own solve placed 20-40 of the Mac's 57 walk frames of a person (the back missing) where COLMAP
 // places them all; colmap-wasm placed 53, within 0.4-0.7 degrees of the Mac's cameras (2026-12-02).
 // Two passes, because colmap-wasm only knows a pinhole lens and a phone's lens bends the frame about 2% at the corners:
@@ -10,7 +10,7 @@
 // Trained on the straightened frames, chisel scored 26.1 dB on held-out frames of a person, as with the Mac's own lens
 // (26.0); on the bent frames 25.5, and the adjusted cameras handed straight to the trainer 25.4.
 // Poses are OpenCV world-to-camera (x_cam = R·X + t, R row-major), as Splat.js and COLMAP both give them.
-const COLMAP = '/vendor/colmap-wasm-0.1.0/dist/index.js';
+const COLMAP = '/vendor/colmap-wasm-0.1.0-p1/dist/index.js';
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
 const BA = '/vendor/splatjs-a84620c/sfm/ba.js';
 
@@ -18,10 +18,10 @@ const BA = '/vendor/splatjs-a84620c/sfm/ba.js';
 // kind 'video': each frame is matched with its next 15 and with frames 16, 32, 64 and 128 on (the Mac's sequential
 // matcher, overlap 15); 'photos': every pair. A camera the mapper threw far off (40x the others' distance once) is
 // dropped: it would pull the viewer's orbit point across the room and train a wrong view.
-async function solveOnce(files, { kind = 'video', log = () => {}, onProgress = () => {} } = {}) {
+async function solveOnce(files, { kind = 'video', sift = {}, log = () => {}, onProgress = () => {} } = {}) {
   const { estimatePoses, sequentialPairs, exhaustivePairs } = await import(COLMAP), { parseCameras } = await import(SPLATJS);
   const n = files.length, pairs = kind === 'video' ? sequentialPairs(n, { window: 15, jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
-  const { reconstruction: rc, features, timings } = await estimatePoses(files, { pairs, onLog: m => log(`colmap: ${m}`), onProgress });
+  const { reconstruction: rc, features, timings } = await estimatePoses(files, { pairs, ...sift, onLog: m => log(`colmap: ${m}`), onProgress });
   const { focal, cx, cy, width, height } = rc.camera;
   const centre = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
   const reg = rc.images.filter(im => im.registered), C = reg.map(centre);
@@ -70,8 +70,8 @@ export async function straighten(file, { f, k1 }) {
 // The first pass alone: the frames as filmed, solved, and the lens measured over that solve. { lens, cams, points,
 // placed }. Its cameras also show where the walk around is (js/walk.js walkSpan); 60 frames spread over the video do
 // for both (COLMAP's mapping in the browser grows fast: 57 frames 85 s, 120 frames 284 s on an M5).
-export async function lensPass(files, { kind = 'video', log = () => {}, onProgress = () => {} } = {}) {
-  const s = await solveOnce(files, { kind, log, onProgress: stageProgress(0, 1, 'Measuring the lens', onProgress) });
+export async function lensPass(files, { kind = 'video', sift, log = () => {}, onProgress = () => {} } = {}) {
+  const s = await solveOnce(files, { kind, sift, log, onProgress: stageProgress(0, 1, 'Measuring the lens', onProgress) });
   if (s.placed.length < 8) return { lens: null, cams: s.cams, points: s.points, placed: s.placed.length };
   const lens = await measureLens(s);
   log(`lens: focal ${(lens.f / Math.max(s.rc.camera.width, s.rc.camera.height)).toFixed(3)} of the frame, k1 ${lens.k1.toFixed(4)} (rms ${lens.rms.toFixed(2)} px)`);
@@ -88,16 +88,16 @@ const stageProgress = (from, to, what, onProgress) => e => {
 
 // Both passes. lens: one measured before (lensPass, or a run carried on), to skip the first. Returns { files (straightened when the
 // lens bends enough to matter), cams, points, lens, placed }. onProgress(fraction 0..1, words).
-export async function colmapCameras(files, { kind = 'video', lens = null, log = () => {}, onProgress = () => {} } = {}) {
+export async function colmapCameras(files, { kind = 'video', lens = null, sift, log = () => {}, onProgress = () => {} } = {}) {
   if (!lens) {
-    const first = await lensPass(files, { kind, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
+    const first = await lensPass(files, { kind, sift, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
     if (!first.lens) return { files, cams: first.cams, points: first.points, lens: null, placed: first.placed };
     lens = first.lens;
   }
   const bends = Math.abs(lens.k1) >= 0.005; // below this the corners move under a pixel: resampling would only soften
   const straight = bends ? await Promise.all(files.map(f => straighten(f, lens))) : files;
   onProgress(0.5, bends ? 'Straightened the frames' : 'Lens is straight enough');
-  const second = await solveOnce(straight, { kind, log, onProgress: stageProgress(0.5, 1, 'Placing cameras', onProgress) });
+  const second = await solveOnce(straight, { kind, sift, log, onProgress: stageProgress(0.5, 1, 'Placing cameras', onProgress) });
   return { files: straight, cams: second.cams, points: second.points, lens, placed: second.placed.length };
 }
 
@@ -115,7 +115,7 @@ export async function colmapCameras(files, { kind = 'video', lens = null, log = 
 // placed } or { placed, of } when too few were placed to use.
 async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
 
-export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], crops = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
+export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], crops = true, sift, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
   const { walkSpan, walkAround } = await import('./walk.js?v=3'), { headCrops } = await import('./head.js?v=1');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
@@ -134,7 +134,7 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   };
   // 1
   const probeSel = evenly(files.length, probe);
-  const first = await lensPass(probeSel.map(i => files[i]), { kind, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
+  const first = await lensPass(probeSel.map(i => files[i]), { kind, sift, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
   let from = 0, to = files.length - 1;
   const w1 = walkOf(first, probeSel);
   if (w1) { [from, to] = w1; log(`walk around: frames ${from}-${to} of ${files.length}`); }
@@ -146,12 +146,12 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   const measured = first.lens, weak = !measured || first.placed < 0.5 * probeSel.length || !(measured.k1 > -0.01 && measured.k1 < 0.06);
   const lens = lensGiven || (weak ? { f: measured?.f && first.placed >= 8 ? measured.f : 0.8 * (await longSide(files[0])), k1: 0.03 } : measured);
   if (!lensGiven && weak) log(`lens: the measurement ${measured ? `(k1 ${measured.k1.toFixed(3)}, ${first.placed} of ${probeSel.length} placed)` : '(none)'} is not trusted; using k1 0.03, a phone camera's usual`);
-  let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, lens, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
+  let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, lens, sift, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
   // 3
   const w2 = walkOf(c, sel);
   if (w2 && (w2[0] > from || w2[1] < to)) {
     [from, to] = w2; log(`walk around (second look): frames ${from}-${to} of ${files.length}; placing the cameras again on those alone`);
-    sel = choose(from, to); c = await colmapCameras(sel.map(i => files[i]), { kind, lens, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
+    sel = choose(from, to); c = await colmapCameras(sel.map(i => files[i]), { kind, lens, sift, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
   }
   if (c.placed < Math.max(12, sel.length * 0.5)) return { placed: c.placed, of: sel.length };
   // 4. A last look at the walk on the final cameras, the first with enough placed to tell it apart, and nothing solved

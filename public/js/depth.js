@@ -49,7 +49,7 @@ function fitScale(samples) {
 // points: the solve's [{ X }]. Returns [{ X, rgb }], one per small cube of space, at most `max`.
 // away: a test (x, y, z) => true for where points may go (the background, away from the subject: estimated depth is
 // worst at a person's outline, and points there hazed Thomas's head, 2026-12-03); everywhere when absent.
-export async function depthPoints(files, cams, points, { frames = 16, stride = 4, max = 60000, away = null, log = () => {}, onProgress = () => {} } = {}) {
+export async function depthPoints(files, cams, points, { frames = 16, stride = 4, max = 60000, away = null, gaps = 0, log = () => {}, onProgress = () => {} } = {}) {
   const model = await loadDepth(), byName = new Map(files.map(f => [f.name, f]));
   const usable = cams.filter(c => byName.has(c.name) && !/-head\.jpg$/.test(c.name));
   const pick = usable.length <= frames ? usable : Array.from({ length: frames }, (_, k) => usable[Math.round(k * (usable.length - 1) / (frames - 1))]);
@@ -60,17 +60,22 @@ export async function depthPoints(files, cams, points, { frames = 16, stride = 4
     const sx = est.w / W, sy = est.h / H, R = cam.R, t = cam.t, fx = cam.f ?? cam.fx, fy = cam.fy ?? fx; // Splat.js cameras (parseCameras) say fx
     const at = (u, v) => est.d[Math.min(est.h - 1, Math.max(0, Math.round(v * sy - 0.5))) * est.w + Math.min(est.w - 1, Math.max(0, Math.round(u * sx - 0.5)))];
     const samples = []; let zmax = 0;
+    // gaps > 0: depth points only where the solve has none, in cells of `gaps` model pixels (a blank wall), so the
+    // subject, which the solve covers, keeps the solve's own points (v1 put depth points everywhere and hazed Thomas's head)
+    const G = gaps > 0 ? gaps : 0, gw = G ? Math.ceil(est.w / G) : 0, hit = G ? new Uint8Array(gw * Math.ceil(est.h / G)) : null;
     for (const p of points) {
       const [X, Y, Z] = p.X, z = R[6] * X + R[7] * Y + R[8] * Z + t[2]; if (z <= 1e-3) continue;
       const u = fx * (R[0] * X + R[1] * Y + R[2] * Z + t[0]) / z + cam.cx, v = fy * (R[3] * X + R[4] * Y + R[5] * Z + t[1]) / z + cam.cy;
       if (u < 0 || v < 0 || u >= W || v >= H) continue;
       samples.push([at(u, v), 1 / z]); if (z > zmax) zmax = z;
+      if (G) hit[Math.floor(v * sy / G) * gw + Math.floor(u * sx / G)] = 1;
     }
     const fit = fitScale(samples); onProgress((k + 1) / pick.length);
     if (!fit) { log(`depth: ${cam.name} skipped (${samples.length} solve points in view)`); continue; }
     used++;
     const C = [0, 1, 2].map(i => -(R[i] * t[0] + R[3 + i] * t[1] + R[6 + i] * t[2]));
     for (let y = stride; y < est.h - stride; y += stride) for (let x = stride; x < est.w - stride; x += stride) {
+      if (G && hit[Math.floor(y / G) * gw + Math.floor(x / G)]) continue;
       const i = y * est.w + x, dv = est.d[i];
       // an edge (the depth jumps): estimates there smear between near and far, so no point
       const g = Math.max(Math.abs(est.d[i + stride] - est.d[i - stride]), Math.abs(est.d[i + stride * est.w] - est.d[i - stride * est.w]));
