@@ -58,13 +58,9 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: store('splatlet.orbit') !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? 0.35) };
   const home = () => Object.assign(st, { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0 });
   if (start) Object.assign(st, { az: start.az, el: start.el, dist: dist0 * start.zoom });
-  // How low and high the camera may orbit: the filming cameras' own angles over the target (view.cams), or the start
-  // view's when a splat kept none, a few degrees further either way. Nothing below was ever filmed: a face looked up at
-  // from under the chin, or a low camera tilted up, smeared on every scan (2026-12-03).
-  const camEls = (view.cams || []).map(c => { const R = c.R, t = c.t, C = V([0, 1, 2].map(k => -(R[k] * t[0] + R[3 + k] * t[1] + R[6 + k] * t[2]))).sub(T0), l = C.length(); return l > 1e-6 ? Math.asin(Math.max(-1, Math.min(1, C.dot(U) / l))) : null; }).filter(v => v != null);
-  // (the 10th and 90th percentiles of the cameras: a few close-ups of the shoes would otherwise open the whole underside)
-  const sorted = camEls.sort((x, y) => x - y), at = q => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-  const minEl = (sorted.length >= 5 ? Math.min(el0, at(0.1)) : el0) - 0.12, maxEl = Math.min(1.45, (sorted.length >= 5 ? Math.max(el0, at(0.9)) + 0.25 : el0 + 0.35));
+  // The camera may orbit almost straight over and under the subject (89°: at 90° "up" is undefined). It was held to
+  // the filming cameras' angles (unfilmed views smear: under the chin, the top of the head); the user wants the full range.
+  const minEl = -1.55, maxEl = 1.55;
 
   const place = () => {
     const ce = Math.cos(st.el), p = st.T.clone()
