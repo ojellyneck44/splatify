@@ -272,10 +272,13 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       tSolve = performance.now();
       // Phones too since 2026-12-03 (Splat.js's own solve, the phone's before, misjudged the lens on Nick and the zoom on
       // Thomas: 28 of 80 frames lined up): COLMAP over every picked frame, so the walk is found in the whole video, then
-      // training on at most PHONE_COLMAP_MAX frames of it and no head crops; Splat.js stays the fallback.
+      // training on at most PHONE_COLMAP_MAX frames of it; Splat.js stays the fallback.
       // Phones are off it again (2026-12-03): on an iPhone it ran out of memory placing the cameras and Safari killed the
-      // tab, several times over. localStorage splatlet.solver = 'colmap' turns it on for a phone, for testing.
-      if (!recon && (PHONE ? localStorage.getItem('splatlet.solver') === 'colmap' : localStorage.getItem('splatlet.solver') !== 'splatjs')) {
+      // tab, several times over. Back on since 2026-12-04: with features found at half size by 2 workers (PHONE_SIFT) an
+      // iPhone placed all 42 of Gabe's frames in his yard without a crash, where Splat.js's solve smeared Nick. Head crops
+      // stay off on phones: on the same solve of Gabe's yard, 7,000 steps shared with 42 crops left the face no sharper
+      // (a little softer) than without them. localStorage splatlet.solver = 'splatjs' (#solver=splatjs) goes back to Splat.js.
+      if (!recon && localStorage.getItem('splatlet.solver') !== 'splatjs') {
         const all = PHONE ? evenly(count, count) : pick, allFiles = PHONE ? await getFiles(all) : files;
         try {
           const { appCameras } = await import('./colmap.js?v=2');
