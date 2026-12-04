@@ -3,7 +3,7 @@
 // camera so the seams are few, and each camera's patches are cut out and packed into one image (an atlas). Detail is
 // what the splat holds (a face, the print on a shirt), not what fits in one colour per vertex.
 // Also: cameras for splats that kept none (a ring where the video was filmed), and the subject's box for them.
-import { renderView, covariances, windowed } from './mesh.js?v=4';
+import { renderView, covariances, windowed } from './mesh.js?v=5';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];

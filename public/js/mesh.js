@@ -218,7 +218,8 @@ export function covariances(s, ids) {
 }
 
 // One view: { w, h, depth (0 where the view never turns half opaque), rgb } at width W, front-to-back alpha blending.
-export function renderView(s, ids, cov, cam, W = 256) {
+// opaque: the light left (transmittance) where depth is read; 0.5 is the median depth.
+export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5 } = {}) {
   const k = W / cam.w, w = W, h = Math.max(1, Math.round(cam.h * k)), fx = cam.f * k, fy = (cam.fy ?? cam.f) * k, cx = cam.cx * k, cy = cam.cy * k, R = cam.R, t = cam.t;
   const vis = [];
   for (let n = 0; n < ids.length; n++) {
@@ -255,12 +256,15 @@ export function renderView(s, ids, cov, cam, W = 256) {
         if (al < 1 / 255) continue;
         const wgt = al * T[p];
         rgb[3 * p] += wgt * r; rgb[3 * p + 1] += wgt * gg; rgb[3 * p + 2] += wgt * bl;
-        if (T[p] > 0.5 && T[p] * (1 - al) <= 0.5) depth[p] = g.z + Math.max(-3 * g.zr, Math.min(3 * g.zr, g.gx * dx + g.gy * dy)); // the median depth: where the view turns half opaque
+        if (T[p] > opaque && T[p] * (1 - al) <= opaque) depth[p] = g.z + Math.max(-3 * g.zr, Math.min(3 * g.zr, g.gx * dx + g.gy * dy)); // the median depth: where the view turns half opaque
         T[p] *= 1 - al;
       }
     }
   }
   for (let p = 0; p < w * h; p++) { const a = 1 - T[p]; if (a > 0.01) { rgb[3 * p] /= a; rgb[3 * p + 1] /= a; rgb[3 * p + 2] /= a; } }
+  // haze (a pixel that never gets mostly opaque) has no depth: read at 30% opaque, faint floaters over Gabe's head became
+  // a solid fin on his model (2026-12-03)
+  if (opaque !== 0.5) for (let p = 0; p < w * h; p++) if (T[p] > 0.2) depth[p] = 0;
   return { w, h, depth, rgb, fx, fy, cx, cy, R, t };
 }
 
@@ -284,7 +288,7 @@ export function windowed(cam, pts, size) {
 // many cameras (spread through the list) are drawn; box: the subject's box (view.json), to fuse the subject alone.
 // Each camera is narrowed to where the subject is in its picture and drawn imgW pixels across there (whole frames at
 // 256 px gave a shoe about 90 px of depth: a blob, 2026-12-03).
-export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 512, smooth = 8, clean = 2, close = 2, blur = 1, onProgress = () => {} } = {}) {
+export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 512, smooth = 8, clean = 2, close = 2, opaque = 0.7, onProgress = () => {} } = {}) {
   const inside = box ? insideOf(box) : null, ids = [];
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]))) ids.push(i);
   if (ids.length < 50) throw new Error('Too few splats to make a mesh from');
@@ -295,7 +299,7 @@ export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 51
   const cov = covariances(s, ids), all = cams.map(c => windowed(c, corners, imgW)).filter(Boolean);
   const pick = all.length <= views ? all : Array.from({ length: views }, (_, k) => all[Math.round(k * (all.length - 1) / (views - 1))]);
   if (pick.length < 4) throw new Error('Too few cameras see the subject to make a mesh');
-  const maps = pick.map((c, k) => { const m = renderView(s, ids, cov, c, c.w); onProgress(0.5 * (k + 1) / pick.length); return m; });
+  const maps = pick.map((c, k) => { const m = renderView(s, ids, cov, c, c.w, { opaque }); onProgress(0.5 * (k + 1) / pick.length); return m; });
   // Each depth picture cleaned before it's fused: a pixel takes the median of its neighbourhood (2 * clean + 1 square) when
   // most of it has depth, and none otherwise. A splat's depth is its centre's, so the surface jittered by a splat's
   // thickness, and pixels a splat barely covered read as empty space and carved pits all over the body (Gabe, 2026-12-03).
@@ -311,18 +315,18 @@ export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 51
   const ext0 = Math.max(...hi.map((v, a) => v - lo[a])), h = 1.2 * ext0 / res, tau = 3 * h, pad = 0.1 * ext0 + 3 * h;
   for (let a = 0; a < 3; a++) { lo[a] -= pad; hi[a] += pad; }
   const NX = Math.ceil((hi[0] - lo[0]) / h) + 1, NY = Math.ceil((hi[1] - lo[1]) / h) + 1, NZ = Math.ceil((hi[2] - lo[2]) / h) + 1, NXY = NX * NY;
-  const field = new Float32Array(NX * NY * NZ);
+  const field = new Float32Array(NX * NY * NZ), seenThrough = new Uint8Array(NX * NY * NZ);
   for (let zi = 0; zi < NZ; zi++) {
     for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
       const X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h;
-      let sum = 0, wsum = 0, hidden = 0;
+      let sum = 0, wsum = 0, hidden = 0, clear = 0;
       if (!inside || inside(X, Y, Z)) for (const m of maps) {
         const R = m.R, z = R[6] * X + R[7] * Y + R[8] * Z + m.t[2];
         if (z < 1e-3) continue;
         const u = m.fx * (R[0] * X + R[1] * Y + R[2] * Z + m.t[0]) / z + m.cx, v = m.fy * (R[3] * X + R[4] * Y + R[5] * Z + m.t[1]) / z + m.cy;
         if (u < 0 || v < 0 || u >= m.w || v >= m.h) continue;
         const d = m.depth[(v | 0) * m.w + (u | 0)];
-        if (d === 0) { sum += tau; wsum += 1; continue; } // nothing there in this view: empty space
+        if (d === 0) { sum += tau; wsum += 1; clear++; continue; } // nothing there in this view: empty space
         const sdf = d - z;
         if (sdf < -tau) { hidden++; continue; } // behind the surface this view sees: it can't tell
         sum += Math.min(sdf, tau); wsum += 1;
@@ -330,28 +334,26 @@ export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 51
       // inside positive. Hidden behind the surface from every view that has it in the picture is inside (counted as
       // outside, a body came out hollow: a second, inside-out skin a fifth of the mesh, 2026-12-03); never seen is outside.
       field[xi + yi * NX + zi * NXY] = wsum ? -sum / wsum : hidden ? tau : -tau;
+      seenThrough[xi + yi * NX + zi * NXY] = Math.min(255, clear);
     }
     onProgress(0.5 + 0.35 * (zi + 1) / NZ);
   }
-  // Closed: the solid grown by `close` cells and shrunk back (a max then a min over a box, along each axis), which fills
-  // pits and grooves narrower than that and leaves the rest. A model to print should be solid; pits from thin spots in
-  // the splat covered Gabe's legs and back (2026-12-03).
-  if (close > 0) for (const op of [Math.max, Math.min]) for (const [n, step, len] of [[NX, 1, NX], [NY, NX, NY], [NZ, NXY, NZ]]) {
-    const line = new Float32Array(len), total = NX * NY * NZ;
-    for (let start = 0; start < total; start++) {
-      if (Math.floor(start / step) % n !== 0) continue; // the first cell of each line along this axis
-      for (let k = 0; k < len; k++) line[k] = field[start + k * step];
-      for (let k = 0; k < len; k++) { let v = line[k]; for (let j = Math.max(0, k - close); j <= Math.min(len - 1, k + close); j++) v = op(v, line[j]); field[start + k * step] = v; }
+  // Closed: the solid grown by `close` cells and shrunk back (a max then a min over a ball), which fills pits narrower
+  // than that: a model to print should be solid, and pits from thin spots in the splat covered Gabe's legs and back
+  // (2026-12-03). A box left square marks and a blur cost the clothes' folds. Then anything two views saw straight
+  // through (outside the subject's outline) is empty again: the closing had bridged the gap between Gabe's legs and the
+  // texture painted the wall behind him there.
+  if (close > 0) {
+    const ball = []; for (let k = -close; k <= close; k++) for (let j = -close; j <= close; j++) for (let i = -close; i <= close; i++) if (i * i + j * j + k * k <= close * close + 0.5) ball.push(i + j * NX + k * NXY);
+    for (const op of [Math.max, Math.min]) {
+      const src = field.slice();
+      for (let zi = close; zi < NZ - close; zi++) for (let yi = close; yi < NY - close; yi++) for (let xi = close; xi < NX - close; xi++) {
+        const c = xi + yi * NX + zi * NXY; let v = src[c];
+        for (const o of ball) v = op(v, src[c + o]);
+        field[c] = v;
+      }
     }
-  }
-  // blurred `blur` times along each axis (1 4 6 4 1): round, where the closing's box leaves square marks
-  for (let it = 0; it < blur; it++) for (const [n, step, len] of [[NX, 1, NX], [NY, NX, NY], [NZ, NXY, NZ]]) {
-    const line = new Float32Array(len), total = NX * NY * NZ, at = k => line[Math.min(len - 1, Math.max(0, k))];
-    for (let start = 0; start < total; start++) {
-      if (Math.floor(start / step) % n !== 0) continue;
-      for (let k = 0; k < len; k++) line[k] = field[start + k * step];
-      for (let k = 0; k < len; k++) field[start + k * step] = (at(k - 2) + 4 * at(k - 1) + 6 * line[k] + 4 * at(k + 1) + at(k + 2)) / 16;
-    }
+    for (let c = 0; c < field.length; c++) if (seenThrough[c] >= 2 && field[c] > 0) field[c] = -tau;
   }
   const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]);
   const piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) });
