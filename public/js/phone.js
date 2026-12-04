@@ -309,8 +309,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           try { session.dispose(); } catch {}
           set({ stage: 'cameras', progress: 0.05, detail: `Using the walk around you, frames ${from + 1} to ${to + 1}` }, true);
           recon = await solve();
-          // A walk found from a sparse first solve can be the wrong stretch: keep whichever placed the larger share.
-          if (recon.cams.length / files.length < first.recon.cams.length / first.files.length) {
+          // A walk found from a sparse first solve can be the wrong stretch, which places few of its frames: then the
+          // whole video. Not merely for a smaller share: Nick's walk placed 40 of 50, the whole video 70 of 80, and the
+          // whole video's close-ups trained a smear (2026-12-04).
+          if (recon.cams.length < files.length * 0.5 && recon.cams.length / files.length < first.recon.cams.length / first.files.length) {
             keepLog(`the walk placed ${recon.cams.length} of ${files.length}, the whole video ${first.recon.cams.length} of ${first.files.length}: using the whole video`);
             try { session.dispose(); } catch {}
             ({ pick, files, recon } = first);
