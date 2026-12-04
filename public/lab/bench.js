@@ -210,7 +210,7 @@ async function run() {
       // depthaway=1: none on or near the subject (its box from js/isolate.js, grown by a half)
       let away = null;
       if (q.get('depthaway') === '1') { const { isolationBox } = await import('/js/isolate.js'), box = isolationBox(c.cams.filter(k => !/-head\.jpg$/.test(k.name)), c.points.map(p => p.X)); log(`· depth: subject box ${box ? `r ${box.r.toFixed(2)} top ${box.top.toFixed(2)}` : 'none'}`); if (box) { const { insideOf } = await import('/js/mesh.js'), inside = insideOf({ ...box, r: box.r * 1.5, top: box.top * 1.2, floor: null }); away = (x, y, z) => !inside(x, y, z); } }
-      const { depthPoints } = await import('/js/depth.js'), dense = await depthPoints(c.files, c.cams, c.points, { frames: +q.get('depthseed') || 16, max: +q.get('depthmax') || 60000, gaps: +q.get('depthgaps') || 0, away, log: m => log(`· ${m}`), onProgress: p => say(`depth ${Math.round(100 * p)}%`) });
+      const { depthPoints } = await import('/js/depth.js'), dense = await depthPoints(c.files, c.cams, c.points, { frames: +q.get('depthseed') || 16, max: +q.get('depthmax') || 60000, gaps: +q.get('depthgaps') || 0, behind: q.get('depthbehind') === '1', away, log: m => log(`· ${m}`), onProgress: p => say(`depth ${Math.round(100 * p)}%`) });
       pre.points = c.points.concat(dense); R.depthSeed = { added: dense.length, solvePoints: c.points.length };
     }
   }
@@ -234,6 +234,7 @@ async function run() {
     maxIters: ITERS, evalSplit: EVAL_EVERY, holdout: -1, ...(EVAL_NAMES ? { evalFrames: EVAL_NAMES } : {}),
     sfm: { ...solveTierOpts(SOLVE), workers: 3, uiYield: true, ...(PEAK != null ? { siftPeak: PEAK } : {}), ...(DIST ? {} : { refineDistortion: false }), ...(ASPECT ? {} : { refineAspect: false }), ...SFMX },
     ...(LEAN ? { initTarget: INIT, lowMem: true, frames: { trainMaxDim: DIM || 720, ...FEATDIM } } : { ...(q.has('init') ? { initTarget: INIT } : {}), frames: { trainMaxDim: DIM || 960, ...FEATDIM } }),
+    ...(q.has('sess') ? JSON.parse(q.get('sess')) : {}), // any other Splat.js session options, e.g. {"refineEvery":1000}
     trainer: { ...(LEAN ? { maxSplats: 250000, shDeg: 1 } : ENGV?.maxSplats ? { maxSplats: ENGV.maxSplats } : {}), ...(EXP ? { expComp: true } : {}), ...(CAMOPT ? { camOpt: true } : {}), ...TRAINER },
   });
   s.on('log', m => log(`· ${m}`));

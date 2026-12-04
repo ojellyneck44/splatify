@@ -30,13 +30,15 @@ export const DEFAULT_VERSION = 'stamp';
 // the frames the Mac held out, 27.97 dB at 7,000 and 29.43 at 12,000 (face 26.83 -> 27.35; TTTW chisel 28.16).
 export const COMPUTER = {
   stamp: { iters: 7000, dim: 960, maxSplats: 600000 },
-  chisel: { iters: 12000, dim: 1280, maxSplats: 600000 },
-  forge: { iters: 10000, dim: 1600, maxSplats: 1000000 },
+  chisel: { iters: 20000, dim: 1280, maxSplats: 600000 },
+  forge: { iters: 20000, dim: 1600, maxSplats: 1000000 },
 };
 // Training steps a second at each size, measured in Chrome on an Apple M5 (same runs): a gaming PC is faster, an older
 // laptop slower. Fetching the frames and placing the cameras take about six minutes (COLMAP in the browser, twice:
 // js/colmap.js; a person's 59 s video, chisel, was ready in 8.0 minutes on an M5, 2026-12-02).
-const COMPUTER_SPEED = { 960: 62, 1280: 41, 1600: 29 };
+// 1280: 28 since the face settings (more splats, 2026-12-03): chisel through the real app took 17.5-18 min for Nick and
+// Gabe, 28 for Thomas (more frames to place).
+const COMPUTER_SPEED = { 960: 62, 1280: 28, 1600: 20 }; // 1600: 29 before, scaled as 1280 was (not yet measured)
 export function computerMinutes(version) {
   const v = COMPUTER[version] || COMPUTER[DEFAULT_VERSION];
   return Math.max(1, Math.round((360 + v.iters / (COMPUTER_SPEED[v.dim] || 40) + 20) / 60));
@@ -203,7 +205,12 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         // fewer SIFT workers, a smaller training size, a splat ceiling and degree-1 colour. 'standard' solve placed
         // 67/68 frames on the normal benchmark video against 57/68 for 'quick'.
         const ses = createSession({
-          maxIters: ITERS, initTarget: 60000,
+          maxIters: ITERS,
+          // Computers seed as Splat.js would (8 per solve point, 60,000 or more) and grow every 1,000 steps (its default
+          // 2,500 grows three times in a 12,000-step run): the splat underfit its own training frames and faces came out
+          // soft though the video's are sharp. Thomas, the Mac's held-out frames, same cameras: face 27.12 -> 28.76 dB,
+          // whole 30.26 -> 31.63 with this, a ceiling of 8x the seed and 20,000 steps (2026-12-03).
+          ...(PHONE ? { initTarget: 60000 } : { refineEvery: 1000 }),
           // Phones: at most 2 batches of about 120 ms queued on the GPU (Splat.js's phone pacing; its defaults are for
           // desktops and queue up to 4 x 400 ms, which leaves the whole phone stuttering behind the training).
           ...(PHONE ? { lowMem: true, fenceRing: 2, gpuChunkMs: 120 } : {}),
@@ -211,7 +218,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // iPhone's lens is about 0.03) and the splat smeared everywhere even though 76 of 80 frames were placed (2026-12-03)
           sfm: { ...solveTierOpts('standard'), refineK2: false, ...(PHONE ? { workers: 3, uiYield: true } : {}) },
           frames: { trainMaxDim: DIM },
-          trainer: PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats },
+          trainer: PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });

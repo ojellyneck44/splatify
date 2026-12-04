@@ -8,7 +8,10 @@ const { VERSIONS, COMPUTER, phoneMinutes, computerMinutes, focalFor } = await im
 for (const v of Object.keys(VERSIONS)) { assert.ok(SERVER.includes(v), `server knows ${v}`); assert.ok(PRESETS[v], `Mac knows ${v}`); }
 assert.deepEqual([phoneMinutes('stamp'), phoneMinutes('chisel'), phoneMinutes('forge')], [10, 16, 16], 'defaults from the measured iPhone time');
 
-for (const v of Object.keys(VERSIONS)) assert.ok(COMPUTER[v] && computerMinutes(v) < phoneMinutes(v), `${v} has computer settings, quicker than a phone`);
+// Stamp is quicker on a computer. Chisel and forge since 2026-12-03 train 20,000 steps at 1280 and 1600 px, growing
+// splats every 1,000 steps, for sharper faces (a phone: 7,000 at 960), so they may take up to 10 minutes longer and make
+// far more detailed splats.
+for (const v of Object.keys(VERSIONS)) assert.ok(COMPUTER[v] && (v === 'stamp' ? computerMinutes(v) < phoneMinutes(v) : computerMinutes(v) <= phoneMinutes(v) + 10), `${v} has computer settings (stamp quicker than a phone, the others at most 10 minutes longer)`);
 assert.ok(computerMinutes('stamp') <= computerMinutes('chisel') && computerMinutes('chisel') < computerMinutes('forge'), 'on a computer each version costs more');
 assert.ok(COMPUTER.stamp.dim < COMPUTER.chisel.dim && COMPUTER.chisel.dim < COMPUTER.forge.dim, 'on a computer each version trains larger');
 localStorage.setItem('splatlet.speed.720', 33.4); // this phone trains twice as fast as the default
