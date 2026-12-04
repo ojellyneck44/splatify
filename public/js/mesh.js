@@ -230,12 +230,18 @@ export function renderView(s, ids, cov, cam, W = 256) {
     const j0 = [fx / z, 0, -fx * x / (z * z)], j1 = [0, fy / z, -fy * y / (z * z)];
     const T0 = [0, 1, 2].map(c => j0[0] * R[c] + j0[1] * R[3 + c] + j0[2] * R[6 + c]), T1 = [0, 1, 2].map(c => j1[0] * R[c] + j1[1] * R[3 + c] + j1[2] * R[6 + c]);
     const C = cov.subarray(6 * n, 6 * n + 6), S = (a, b) => [[C[0], C[1], C[2]], [C[1], C[3], C[4]], [C[2], C[4], C[5]]][a][b];
+    const q3 = (R, p, q) => { let r = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) r += R[3 * p + a] * S(a, b) * R[3 * q + b]; return r; };
     const q = (A, B) => { let r = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) r += A[a] * S(a, b) * B[b]; return r; };
     const a = q(T0, T0) + 0.3, bb = q(T0, T1), c = q(T1, T1) + 0.3, det = a * c - bb * bb;
     if (!(det > 0)) continue;
     const rad = Math.min(Math.max(32, w >> 4), Math.ceil(3 * Math.sqrt(Math.max(a, c)))); // big renders (textures) let near splats reach further
     if (u + rad < 0 || v + rad < 0 || u - rad >= w || v - rad >= h) continue;
-    vis.push({ i, z, u, v, ia: c / det, ib: -bb / det, ic: a / det, rad });
+    // how the splat's depth changes across it, per pixel: the camera-space covariance's depth given the sideways offset
+    // (E[z | x, y] for a Gaussian). The centre's depth everywhere made a tilted splat a step, and a model's surface came
+    // out dented all over (Gabe's jeans, 2026-12-03).
+    const Sc = (p, q) => q3(R, p, q), sxx = Sc(0, 0), sxy = Sc(0, 1), syy = Sc(1, 1), sxz = Sc(0, 2), syz = Sc(1, 2), dd = sxx * syy - sxy * sxy;
+    const kx = dd > 0 ? (sxz * syy - syz * sxy) / dd : 0, ky = dd > 0 ? (syz * sxx - sxz * sxy) / dd : 0, zr = Math.sqrt(Math.max(0, Sc(2, 2)));
+    vis.push({ i, z, u, v, ia: c / det, ib: -bb / det, ic: a / det, rad, gx: kx * z / fx, gy: ky * z / fy, zr });
   }
   vis.sort((p, q) => p.z - q.z);
   const T = new Float32Array(w * h).fill(1), depth = new Float32Array(w * h), rgb = new Float32Array(3 * w * h);
@@ -249,7 +255,7 @@ export function renderView(s, ids, cov, cam, W = 256) {
         if (al < 1 / 255) continue;
         const wgt = al * T[p];
         rgb[3 * p] += wgt * r; rgb[3 * p + 1] += wgt * gg; rgb[3 * p + 2] += wgt * bl;
-        if (T[p] > 0.5 && T[p] * (1 - al) <= 0.5) depth[p] = g.z; // the median depth: where the view turns half opaque
+        if (T[p] > 0.5 && T[p] * (1 - al) <= 0.5) depth[p] = g.z + Math.max(-3 * g.zr, Math.min(3 * g.zr, g.gx * dx + g.gy * dy)); // the median depth: where the view turns half opaque
         T[p] *= 1 - al;
       }
     }
@@ -278,7 +284,7 @@ export function windowed(cam, pts, size) {
 // many cameras (spread through the list) are drawn; box: the subject's box (view.json), to fuse the subject alone.
 // Each camera is narrowed to where the subject is in its picture and drawn imgW pixels across there (whole frames at
 // 256 px gave a shoe about 90 px of depth: a blob, 2026-12-03).
-export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 512, smooth = 8, onProgress = () => {} } = {}) {
+export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 512, smooth = 8, clean = 2, close = 2, blur = 1, onProgress = () => {} } = {}) {
   const inside = box ? insideOf(box) : null, ids = [];
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]))) ids.push(i);
   if (ids.length < 50) throw new Error('Too few splats to make a mesh from');
@@ -290,6 +296,18 @@ export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 51
   const pick = all.length <= views ? all : Array.from({ length: views }, (_, k) => all[Math.round(k * (all.length - 1) / (views - 1))]);
   if (pick.length < 4) throw new Error('Too few cameras see the subject to make a mesh');
   const maps = pick.map((c, k) => { const m = renderView(s, ids, cov, c, c.w); onProgress(0.5 * (k + 1) / pick.length); return m; });
+  // Each depth picture cleaned before it's fused: a pixel takes the median of its neighbourhood (2 * clean + 1 square) when
+  // most of it has depth, and none otherwise. A splat's depth is its centre's, so the surface jittered by a splat's
+  // thickness, and pixels a splat barely covered read as empty space and carved pits all over the body (Gabe, 2026-12-03).
+  if (clean > 0) for (const m of maps) {
+    const { w, h, depth: d } = m, out = new Float32Array(w * h), nb = [], need = ((2 * clean + 1) ** 2 >> 1) + 1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      nb.length = 0;
+      for (let j = Math.max(0, y - clean); j <= Math.min(h - 1, y + clean); j++) for (let i = Math.max(0, x - clean); i <= Math.min(w - 1, x + clean); i++) { const v = d[j * w + i]; if (v > 0) nb.push(v); }
+      if (nb.length >= need) { nb.sort((a, b) => a - b); out[y * w + x] = nb[nb.length >> 1]; }
+    }
+    m.depth = out;
+  }
   const ext0 = Math.max(...hi.map((v, a) => v - lo[a])), h = 1.2 * ext0 / res, tau = 3 * h, pad = 0.1 * ext0 + 3 * h;
   for (let a = 0; a < 3; a++) { lo[a] -= pad; hi[a] += pad; }
   const NX = Math.ceil((hi[0] - lo[0]) / h) + 1, NY = Math.ceil((hi[1] - lo[1]) / h) + 1, NZ = Math.ceil((hi[2] - lo[2]) / h) + 1, NXY = NX * NY;
@@ -314,6 +332,26 @@ export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 51
       field[xi + yi * NX + zi * NXY] = wsum ? -sum / wsum : hidden ? tau : -tau;
     }
     onProgress(0.5 + 0.35 * (zi + 1) / NZ);
+  }
+  // Closed: the solid grown by `close` cells and shrunk back (a max then a min over a box, along each axis), which fills
+  // pits and grooves narrower than that and leaves the rest. A model to print should be solid; pits from thin spots in
+  // the splat covered Gabe's legs and back (2026-12-03).
+  if (close > 0) for (const op of [Math.max, Math.min]) for (const [n, step, len] of [[NX, 1, NX], [NY, NX, NY], [NZ, NXY, NZ]]) {
+    const line = new Float32Array(len), total = NX * NY * NZ;
+    for (let start = 0; start < total; start++) {
+      if (Math.floor(start / step) % n !== 0) continue; // the first cell of each line along this axis
+      for (let k = 0; k < len; k++) line[k] = field[start + k * step];
+      for (let k = 0; k < len; k++) { let v = line[k]; for (let j = Math.max(0, k - close); j <= Math.min(len - 1, k + close); j++) v = op(v, line[j]); field[start + k * step] = v; }
+    }
+  }
+  // blurred `blur` times along each axis (1 4 6 4 1): round, where the closing's box leaves square marks
+  for (let it = 0; it < blur; it++) for (const [n, step, len] of [[NX, 1, NX], [NY, NX, NY], [NZ, NXY, NZ]]) {
+    const line = new Float32Array(len), total = NX * NY * NZ, at = k => line[Math.min(len - 1, Math.max(0, k))];
+    for (let start = 0; start < total; start++) {
+      if (Math.floor(start / step) % n !== 0) continue;
+      for (let k = 0; k < len; k++) line[k] = field[start + k * step];
+      for (let k = 0; k < len; k++) field[start + k * step] = (at(k - 2) + 4 * at(k - 1) + 6 * line[k] + 4 * at(k + 1) + at(k + 2)) / 16;
+    }
   }
   const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]);
   const piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) });
@@ -352,18 +390,25 @@ function windsOutward({ positions: p, indices: t }, field, NX, NY, NZ, lo, h) {
   return vote >= 0;
 }
 
-// Only the biggest connected piece (by triangle count), re-indexed.
+// Only the biggest connected piece (by triangle count), re-indexed. Triangles count as joined only across an edge that
+// exactly two triangles share: the grid's surface also makes small closed bubbles stuck to the surface along an edge (four
+// triangles on it), which a print-prep site counted as 93 loose shells with inside-out normals on Gabe (2026-12-03).
 export function largestPiece({ positions, colors, indices }) {
-  const nv = positions.length / 3, parent = Int32Array.from({ length: nv }, (_, i) => i);
+  const nv = positions.length / 3, nt = indices.length / 3, parent = Int32Array.from({ length: nt }, (_, i) => i);
   const find = a => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };
-  for (let t = 0; t < indices.length; t += 3) { const a = find(indices[t]); parent[find(indices[t + 1])] = a; parent[find(indices[t + 2])] = a; }
-  const count = new Map(); for (let t = 0; t < indices.length; t += 3) { const r = find(indices[t]); count.set(r, (count.get(r) || 0) + 1); }
+  const edges = new Map(); // edge -> [triangles on it]
+  for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) {
+    const a = indices[3 * f + j], b = indices[3 * f + (j + 1) % 3], k = a < b ? a * nv + b : b * nv + a, e = edges.get(k);
+    if (e) e.push(f); else edges.set(k, [f]);
+  }
+  for (const e of edges.values()) if (e.length === 2) parent[find(e[0])] = find(e[1]);
+  const count = new Map(); for (let f = 0; f < nt; f++) { const r = find(f); count.set(r, (count.get(r) || 0) + 1); }
   let best = -1, bc = 0; for (const [r, c] of count) if (c > bc) { bc = c; best = r; }
   const map = new Int32Array(nv).fill(-1), P = [], C = [], T = [];
-  for (let t = 0; t < indices.length; t += 3) {
-    if (find(indices[t]) !== best) continue;
+  for (let f = 0; f < nt; f++) {
+    if (find(f) !== best) continue;
     for (let k = 0; k < 3; k++) {
-      const v = indices[t + k];
+      const v = indices[3 * f + k];
       if (map[v] < 0) { map[v] = P.length / 3; P.push(positions[3 * v], positions[3 * v + 1], positions[3 * v + 2]); C.push(colors[3 * v], colors[3 * v + 1], colors[3 * v + 2]); }
       T.push(map[v]);
     }
