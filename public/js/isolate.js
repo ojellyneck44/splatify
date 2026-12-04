@@ -23,11 +23,12 @@ export function isolationBox(cams, points) {
   // The floor: the densest thin layer below the middle (bins of 2% of the walk's radius).
   const bin = 0.02 * reach, counts = new Map();
   for (const p of inner) if (p.h < 0) { const k = Math.floor(p.h / bin); counts.set(k, (counts.get(k) || 0) + 1); }
-  let floor = null, best = 0, peak = 0;
+  let floor = null, plane = null, best = 0, peak = 0;
   for (const [k, n] of counts) { const n3 = n + (counts.get(k - 1) || 0) + (counts.get(k + 1) || 0); if (n3 > best) { best = n3; peak = k; } }
   if (best >= 15 && best >= 0.1 * inner.filter(p => p.h < 0).length) { // else no clear floor (held in the air, or a wall)
     const near = inner.filter(p => Math.abs(p.h / bin - (peak + 0.5)) <= 1.5), ring = near.filter(p => p.r > 0.25 * reach);
     const layer = (ring.length >= 15 ? ring : near).map(p => p.h); // the floor away from the object, so its bottom doesn't thicken it
+    plane = pct(layer, 0.5); // the floor's own height (feet stand on it)
     floor = pct(layer, 0.5) + 2 * Math.max(pct(layer, 0.84) - pct(layer, 0.5), 0.1 * bin); // its middle, plus twice its thickness
   }
   const lift = 0, onFloor = p => floor == null || p.h > floor + lift;
@@ -51,7 +52,7 @@ export function isolationBox(cams, points) {
   const obj0 = scored.filter(p => p.share >= 0.6), obj = obj0.length >= 20 ? obj0 : body; // nothing centred: keep the rough box
   const r = Math.min(0.6 * reach, 1.1 * pct(obj.map(p => p.r), 0.98) + cell);
   const top = pct(obj.map(p => p.h), 0.99) + cell;
-  return { c, up, floor: floor == null ? null : floor + lift, r, top, reach };
+  return { c, up, floor: floor == null ? null : floor + lift, plane, r, top, reach };
 }
 
 // Whether to keep each of n splats, given their positions (xyz at offset `o` of every `stride` floats).

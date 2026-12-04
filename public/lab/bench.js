@@ -206,6 +206,7 @@ async function run() {
     log(`app route: ${JSON.stringify(R.app)}`);
     R.appLog = $('log').textContent.split('\n').filter(l => /colmap: placed|walk|lens|dropped|second look|last look|walk detail|depth/i.test(l)).slice(-30); // why frames were or weren't used
     frames = c.files; pre = { cams: c.cams, points: c.points };
+    if (q.get('keepframes') === '1') window.__keep = { files: c.files, cams: c.cams.map(k => ({ name: k.name, R: Array.from(k.R), t: Array.from(k.t), f: k.f ?? k.fx, fy: k.fy ?? k.f ?? k.fx, cx: k.cx, cy: k.cy, w: k.w ?? k.width, h: k.h ?? k.height })) }; // the frames and cameras as trained, for texturing models from real photos (scratchpad benchdump.mjs)
     if (q.has('depthseed')) { // dense starting points from estimated depth (js/depth.js), added to the solve's
       // depthaway=1: none on or near the subject (its box from js/isolate.js, grown by a half)
       let away = null;

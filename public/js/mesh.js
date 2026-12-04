@@ -289,8 +289,27 @@ export function windowed(cam, pts, size) {
 // Each camera is narrowed to where the subject is in its picture and drawn imgW pixels across there (whole frames at
 // 256 px gave a shoe about 90 px of depth: a blob, 2026-12-03).
 export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 512, smooth = 8, clean = 2, close = 2, opaque = 0.7, onProgress = () => {} } = {}) {
-  const inside = box ? insideOf(box) : null, ids = [];
-  for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]))) ids.push(i);
+  // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
+  // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
+  // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
+  let feetBox = box, floorRGB = null, nearFloor = -Infinity;
+  if (box?.plane != null && box.floor != null && box.top > box.plane) {
+    const H = box.top - box.plane, u = box.up, c = box.c, rows = [];
+    feetBox = { ...box, floor: box.plane + 0.006 * H }; nearFloor = box.plane + 0.03 * H;
+    for (let i = 0; i < s.n; i++) {
+      if (s.alpha[i] < 0.3) continue;
+      const v = [s.pos[3 * i] - c[0], s.pos[3 * i + 1] - c[1], s.pos[3 * i + 2] - c[2]], h = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
+      if (Math.abs(h - box.plane) > 0.02 * H) continue;
+      const r = Math.hypot(v[0] - u[0] * h, v[1] - u[1] * h, v[2] - u[2] * h); if (r > box.r && r < 2 * box.r) rows.push(i);
+    }
+    if (rows.length >= 50) floorRGB = [0, 1, 2].map(k => { const a = rows.map(i => s.rgb[3 * i + k]).sort((p, q) => p - q); return a[a.length >> 1]; });
+  }
+  const inside = feetBox ? insideOf(feetBox) : null, ids = [];
+  const floorLike = i => {
+    if (!floorRGB) return false; const c = box.c, u = box.up, h = (s.pos[3 * i] - c[0]) * u[0] + (s.pos[3 * i + 1] - c[1]) * u[1] + (s.pos[3 * i + 2] - c[2]) * u[2];
+    return h < nearFloor && Math.hypot(s.rgb[3 * i] - floorRGB[0], s.rgb[3 * i + 1] - floorRGB[1], s.rgb[3 * i + 2] - floorRGB[2]) < 0.12;
+  };
+  for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2])) && !floorLike(i)) ids.push(i);
   if (ids.length < 50) throw new Error('Too few splats to make a mesh from');
   // the grid: the middle 98% of the solid splats, plus a margin
   const solid = ids.filter(i => s.alpha[i] > 0.3);

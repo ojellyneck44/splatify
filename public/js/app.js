@@ -459,9 +459,9 @@ function renderSplat(page, j) {
         ${ownButton(j, 'wide', 'Delete')}
       </div>
       ${ext(j) === 'ply' ? `<div class="models" role="group" aria-labelledby="models-title">
-        <p class="models-title" id="models-title">3D model <span>Solid, with the splat's own picture on it. USDZ opens on an iPhone or Mac (and in AR), GLB and OBJ go into 3D apps, 3MF and STL go to printers. Hair comes out smoother.</span></p>
+        <p class="models-title" id="models-title">3D model <span>Solid, with the splat's own picture on it. USDZ opens on an iPhone or Mac (and in AR), GLB and OBJ go into 3D apps, 3MF and STL go to printers. Posable figure: a GLB of a standing person in pieces that turn at the joints, like an action figure. Hair comes out smoother.</span></p>
         <div class="models-scope">${[['subject', 'Just the subject'], ['scene', 'Whole scene']].map(([v, t], i) => `<label class="method-opt"><input type="radio" name="model-scope" value="${v}"${i ? '' : ' checked'}><span class="m-title">${t}</span></label>`).join('')}</div>
-        <div class="models-row">${[['usdz', 'USDZ'], ['glb', 'GLB'], ['zip', 'OBJ'], ['3mf', '3MF'], ['stl', 'STL'], ['amf', 'AMF']].map(([f, t]) => `<button class="btn" type="button" data-model="${f}">${t}</button>`).join('')}</div>
+        <div class="models-row">${[['usdz', 'USDZ'], ['glb', 'GLB'], ['zip', 'OBJ'], ['3mf', '3MF'], ['stl', 'STL'], ['amf', 'AMF'], ['figure', 'Posable figure']].map(([f, t]) => `<button class="btn" type="button" data-model="${f}">${t}</button>`).join('')}</div>
       </div>` : ''}`;
     wireReady(j);
     return;
@@ -574,12 +574,12 @@ async function wireReady(j) {
     busy = true;
     const format = b.dataset.model, label = b.textContent, all = document.querySelectorAll('[data-model]');
     all.forEach(x => { x.disabled = true; });
-    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=6', import.meta.url), { type: 'module' });
+    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=7', import.meta.url), { type: 'module' });
     meshWorker.onmessage = ({ data }) => {
       if (data.progress != null) { b.textContent = `${Math.round(100 * data.progress)}%`; return; }
       busy = false; b.textContent = label; all.forEach(x => { x.disabled = false; });
       if (data.error) { toast(`The 3D model couldn't be made: ${data.error}`); return; }
-      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(data.blob), download: `${j.name}${scope === 'scene' ? ' scene' : ''}.${format}` });
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(data.blob), download: format === 'figure' ? `${j.name} figure.glb` : `${j.name}${scope === 'scene' ? ' scene' : ''}.${format}` });
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     };
     const scope = document.querySelector('input[name=model-scope]:checked')?.value || 'subject';
