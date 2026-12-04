@@ -49,7 +49,7 @@ function fitScale(samples) {
 // points: the solve's [{ X }]. Returns [{ X, rgb }], one per small cube of space, at most `max`.
 // away: a test (x, y, z) => true for where points may go (the background, away from the subject: estimated depth is
 // worst at a person's outline, and points there hazed Thomas's head, 2026-12-03); everywhere when absent.
-export async function depthPoints(files, cams, points, { frames = 16, stride = 4, max = 60000, away = null, gaps = 0, log = () => {}, onProgress = () => {} } = {}) {
+export async function depthPoints(files, cams, points, { frames = 16, stride = 4, max = 60000, away = null, gaps = 0, behind = false, log = () => {}, onProgress = () => {} } = {}) {
   const model = await loadDepth(), byName = new Map(files.map(f => [f.name, f]));
   const usable = cams.filter(c => byName.has(c.name) && !/-head\.jpg$/.test(c.name));
   const pick = usable.length <= frames ? usable : Array.from({ length: frames }, (_, k) => usable[Math.round(k * (usable.length - 1) / (frames - 1))]);
@@ -71,6 +71,9 @@ export async function depthPoints(files, cams, points, { frames = 16, stride = 4
       if (G) hit[Math.floor(v * sy / G) * gw + Math.floor(u * sx / G)] = 1;
     }
     const fit = fitScale(samples); onProgress((k + 1) / pick.length);
+    // behind: only points farther than half of what the solve saw in this frame (the subject), so a badly scaled blank
+    // wall can't land between the camera and the subject (white blobs in front of Thomas, 2026-12-03)
+    const zmin = behind && samples.length ? 1 / [...samples.map(x => x[1])].sort((p, q) => p - q)[Math.floor(0.5 * samples.length)] : 0;
     if (!fit) { log(`depth: ${cam.name} skipped (${samples.length} solve points in view)`); continue; }
     used++;
     const C = [0, 1, 2].map(i => -(R[i] * t[0] + R[3 + i] * t[1] + R[6 + i] * t[2]));
@@ -81,7 +84,7 @@ export async function depthPoints(files, cams, points, { frames = 16, stride = 4
       const g = Math.max(Math.abs(est.d[i + stride] - est.d[i - stride]), Math.abs(est.d[i + stride * est.w] - est.d[i - stride * est.w]));
       if (g > 0.08 * Math.abs(dv) + 1e-6) continue;
       const inv = fit.a * dv + fit.b; if (!(inv > 0)) continue;
-      const z = 1 / inv; if (z > 2 * zmax) continue;
+      const z = 1 / inv; if (z > 2 * zmax || z < zmin) continue;
       const u = (x + 0.5) / sx, v = (y + 0.5) / sy, rx = (u - cam.cx) / fx * z, ry = (v - cam.cy) / fy * z;
       const X = [0, 1, 2].map(j => C[j] + R[j] * rx + R[3 + j] * ry + R[6 + j] * z); if (away && !away(X[0], X[1], X[2])) continue;
       out.push({ X, rgb: [est.rgb[4 * i] / 255, est.rgb[4 * i + 1] / 255, est.rgb[4 * i + 2] / 255] });

@@ -3,7 +3,7 @@
 //   .zip  .obj + .mtl + texture.jpg: almost every 3D app
 //   .usdz Apple's: opens straight in Quick Look on an iPhone, iPad or Mac, and in AR on the phone
 // mesh: { positions (already placed: y up, metres), indices, outward }, uv: 2 per triangle corner (0..1 from the top left).
-import { zip } from './mesh.js?v=3';
+import { zip } from './mesh.js?v=4';
 
 // One vertex per distinct (vertex, texture point) pair, as glTF and USD need: { pos, nrm, st, idx }.
 function split({ positions: p, indices: t, outward = true }, uv) {
