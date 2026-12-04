@@ -63,15 +63,15 @@ function textureCams(mesh, cams, { size, extra = 12, up }) {
 // { uv (2 per triangle corner, 0..1 from the image's top left), atlas { w, h, rgba }, colors (per vertex, from the
 // texture) } for a mesh { positions, indices, colors } (the splat's own units). cams: where to draw it from (filming
 // cameras or ringCams). size: pixels on each picture's long side; atlasSize: the texture's side.
-export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = 0.12, front = 0.5, photos = null, onProgress = () => {} } = {}) {
+export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = 0.12, front = 0.5, photos = null, smooth = photos ? 2.5 : 0.8, onProgress = () => {} } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
   const evenly = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, k) => a[Math.round(k * (a.length - 1) / (n - 1))]));
-  // photos: Map(camera name -> { w, h, rgb (0..1) }), the frames as filmed: the texture takes their pixels instead of the
-  // splat's drawing of them (the video is sharp where the splat is soft, faces most). Head crops (*-head.jpg) are the
-  // face at the frame's full resolution, so up to 30 of them join 30 whole frames.
+  // photos: Map(camera name -> { w, h, rgb (0..1) or rgba (bytes) }), the frames as filmed: below the head the texture
+  // takes their pixels instead of the splat's drawing of them (sharper hair edges, prints, folds). The head keeps the
+  // splat's drawing: photos never quite line up on a face (the mesh sits a little off it, each frame's exposure differs),
+  // and Thomas's and Gabe's faces came out as quilts of light and dark patches (2026-12-04).
   const withPhoto = photos ? cams.filter(c => photos.has(c.name)) : [];
-  const pick = withPhoto.length ? [...evenly(withPhoto.filter(c => !/-head\.jpg$/.test(c.name)), 30), ...evenly(withPhoto.filter(c => /-head\.jpg$/.test(c.name)), 30)]
-    : evenly(cams, maxViews - 12);
+  const pick = withPhoto.length ? evenly(withPhoto.filter(c => !/-head\.jpg$/.test(c.name)), 24) : evenly(cams, maxViews - 12);
   const views = textureCams(mesh, pick, { size, up });
   // the splats near the mesh (a margin of a twentieth of its size), drawn sharp from each camera
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -79,19 +79,22 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   const m = 0.05 * Math.hypot(...sub(hi, lo)), ids = [];
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && [0, 1, 2].every(a => s.pos[3 * i + a] > lo[a] - m && s.pos[3 * i + a] < hi[a] + m)) ids.push(i);
   const cov = covariances(s, ids);
-  const pics = views.map((v, k) => {
-    const r = renderView(s, ids, cov, v, v.w), ph = v.name && photos?.get(v.name);
+  const both = views.flatMap(v => (v.name && photos?.get(v.name) ? [{ ...v, photo: true }, { ...v, photo: false }] : [{ ...v, photo: false }]));
+  const pics = both.map((v, k) => {
+    const r = renderView(s, ids, cov, v, v.w), ph = v.photo && photos.get(v.name);
     if (ph) { // the photo's pixels where the splat drew (the window v is a scaled crop of the photo's camera), bilinear
       for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
         const su = Math.min(ph.w - 1.001, Math.max(0, v.u0 + (x + 0.5) / v.k - 0.5)), sv = Math.min(ph.h - 1.001, Math.max(0, v.v0 + (y + 0.5) / v.k - 0.5));
         const x0 = su | 0, y0 = sv | 0, fx = su - x0, fy = sv - y0, o = 3 * (y * r.w + x);
+        // rgb 0..1 (3 a pixel) or, as a browser decodes it, rgba bytes (4 a pixel)
+        const p = ph.rgba || ph.rgb, k = ph.rgba ? 4 : 3, sc = ph.rgba ? 1 / 255 : 1;
         for (let c = 0; c < 3; c++) {
-          const p = ph.rgb, i0 = 3 * (y0 * ph.w + x0) + c, i1 = i0 + 3 * ph.w;
-          r.rgb[o + c] = (p[i0] * (1 - fx) + p[i0 + 3] * fx) * (1 - fy) + (p[i1] * (1 - fx) + p[i1 + 3] * fx) * fy;
+          const i0 = k * (y0 * ph.w + x0) + c, i1 = i0 + k * ph.w;
+          r.rgb[o + c] = sc * ((p[i0] * (1 - fx) + p[i0 + k] * fx) * (1 - fy) + (p[i1] * (1 - fx) + p[i1 + k] * fx) * fy);
         }
       }
     }
-    onProgress(0.75 * (k + 1) / views.length); return { ...v, ...r };
+    onProgress(0.75 * (k + 1) / both.length); return { ...v, ...r };
   });
 
   // each triangle: its normal (made to point out of the mesh), and how well each picture sees it (projected area x how
@@ -147,6 +150,15 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       score[f * pics.length + k] = area * cos * cos * (q.extra ? 0.05 : 1);
     }
   });
+  // with photos: the head (its top 13%) from the splat's drawings only, the rest from the photos only
+  if (photos && up) {
+    const u = norm(up); let top = -Infinity, bot = Infinity; for (let i = 0; i < nv; i++) { const h = P[3 * i] * u[0] + P[3 * i + 1] * u[1] + P[3 * i + 2] * u[2]; if (h > top) top = h; if (h < bot) bot = h; }
+    const Vp = pics.length;
+    for (let f = 0; f < nt; f++) {
+      const head = G[3 * f] * u[0] + G[3 * f + 1] * u[1] + G[3 * f + 2] * u[2] > top - 0.13 * (top - bot);
+      for (let k = 0; k < Vp; k++) if (!pics[k].extra && pics[k].name && photos.get(pics[k].name) && pics[k].photo === head) score[f * Vp + k] = 0;
+    }
+  }
   // Each triangle's colour as most pictures see it (the median of the pictures that see it), and pictures that disagree
   // by more than `agree` dropped for it: the mesh is never quite the splat's surface, so a picture can see something in
   // front that the mesh lacks there (an arm's skin painted on the shirt's side beside it, 2026-12-03). Also the colour for
@@ -175,7 +187,9 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // each triangle's cost for a picture: how much worse it sees it than the best (0..1), plus SMOOTH for each neighbour on
   // another picture; lowered a triangle at a time from the pictures it and its neighbours use (a face from one view,
   // not a quilt of them: the seams ran through a face when each triangle took its own best, 2026-12-03)
-  const SMOOTH = 0.8;
+  // photos line up less well with each other than the splat's own drawings (each frame's exposure, the mesh a little off
+  // the real surface), so they're pulled into larger patches (a face from one or two frames, not a quilt of them)
+  const SMOOTH = smooth;
   for (let it = 0; it < 12; it++) {
     let changed = 0;
     for (let f = 0; f < nt; f++) {
