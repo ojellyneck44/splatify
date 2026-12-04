@@ -498,6 +498,7 @@ function renderSplat(page, j) {
   page.innerHTML = `<div class="pass">${head}${top}${j.status === 'uploading' ? '' : `<ol class="steps" aria-label="Progress">${steps}</ol>`}</div>${note}
     <div class="tools">${failed ? `<button class="btn big primary" id="again">${ICON.redo}Try again</button>` : ''}
     ${ownButton(j, failed ? '' : 'wide', failed || j.status === 'uploading' ? 'Delete' : 'Cancel and delete')}</div>`;
+  if ($('again')) keptVideo(j.id).then(f => { const b = $('again'); if (b) b.innerHTML = `${ICON.redo}${f ? 'Try again with the same video' : 'Pick the video again'}`; }); // say which it does
   $('again')?.addEventListener('click', async () => {
     const file = await keptVideo(j.id); // the same video again, same name and version, when this device kept it
     if (!file) return $('new-btn').click();
