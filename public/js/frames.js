@@ -35,7 +35,7 @@ const seek = (v, t) => new Promise(res => {
 });
 
 export async function* videoFrames({ video, count, duration, file }) {
-  const hlg = file && tonemapsHlg() && await isHlg(file);
+  const hlg = file && await isHlg(file);
   for (let i = 0; i < count; i++) {
     await seek(video, Math.min(duration - 0.05, (i + 0.5) * duration / count));
     const jpg = await toJpeg(video, video.videoWidth, video.videoHeight);
@@ -97,8 +97,8 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
     check = r.frames.length ? await framesLookBlank(r.frames) : { blank: false };
     if (check.blank) throw new Error(`${how} looked blank too (${check.tones})`);
   }
-  const hlg = tonemapsHlg() && await isHlg(file); // Chrome's HDR frames back to what an iPhone sends (hdr.js)
-  if (hlg) how += ', HLG undone';
+  const hlg = await isHlg(file); // HDR (HLG) frames made into the SDR picture they show, on every browser (hdr.js)
+  if (hlg) how += ', HLG to SDR';
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
   return {
     count: r.frames.length,

@@ -16,19 +16,36 @@ export function plainHlg(r, g, b) { // 0-1 Chrome colour -> 0-1 HLG signal
   return [R, Gc, B].map(v => Math.min(1, oetf(v * k)));
 }
 
-let lut = null; // N^3 grid of plainHlg, 0-255, read with trilinear interpolation
-function table() {
-  if (lut) return lut;
-  lut = new Float32Array(N * N * N * 3);
-  for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {
-    const o = plainHlg(r / (N - 1), g / (N - 1), b / (N - 1)), i = 3 * (r + N * (g + N * b));
-    lut[i] = 255 * o[0]; lut[i + 1] = 255 * o[1]; lut[i + 2] = 255 * o[2];
-  }
-  return lut;
+// The HLG signal is not a picture to look at: it's a flat, log-like curve meant to be shown through a display's HDR
+// tone mapping, and trained on as it was, splats of videos from the iPhone's own Camera app came out very low in
+// contrast and washed out (the user, 2026-12-04). sdrFromHlg makes the picture an SDR screen should show (ITU-R BT.2100
+// HLG with the BT.2408 reference: HLG 75% is SDR white): the signal to scene light, the OOTF (gamma 1.2 at 1000 cd/m²),
+// 203 cd/m² to white, a soft knee for the highlights above, BT.2020 to BT.709, sRGB.
+const B2 = [[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]]; // BT.2020 -> BT.709, linear
+const ioetf = v => (v <= 0.5 ? v * v / 3 : (Math.exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12);
+const srgb = v => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
+export function sdrFromHlg(r, g, b) { // 0-1 HLG signal -> 0-1 sRGB
+  const E = [r, g, b].map(ioetf), Ys = Math.max(1e-6, 0.2627 * E[0] + 0.678 * E[1] + 0.0593 * E[2]), k = 0.7 * Math.pow(Ys, 0.2) * 1000 / 203; // 0.7: at the reference white the sky and a light grey hoodie in sun blew out (Gabe)
+  let c = B2.map(row => Math.max(0, (row[0] * E[0] + row[1] * E[1] + row[2] * E[2]) * k));
+  const Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], K = 0.7; // highlights above 0.7 rolled off toward 1
+  if (Y > K) { const Yt = K + (1 - K) * (1 - Math.exp(-(Y - K) / (1 - K))); c = c.map(v => v * Yt / Y); }
+  return c.map(v => Math.min(1, srgb(Math.min(1, v))));
 }
 
-export function undoPixels(d) { // RGBA bytes, in place
-  const t = table(), f = (N - 1) / 255;
+const luts = new Map(); // N^3 grids, 0-255, read with trilinear interpolation: 'chrome' (Chrome's frame -> SDR), 'signal' (HLG signal -> SDR)
+function table(kind) {
+  if (luts.has(kind)) return luts.get(kind);
+  const lut = new Float32Array(N * N * N * 3);
+  for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {
+    const x = [r / (N - 1), g / (N - 1), b / (N - 1)], o = sdrFromHlg(...(kind === 'chrome' ? plainHlg(...x) : x)), i = 3 * (r + N * (g + N * b));
+    lut[i] = 255 * o[0]; lut[i + 1] = 255 * o[1]; lut[i + 2] = 255 * o[2];
+  }
+  luts.set(kind, lut); return lut;
+}
+
+// RGBA bytes, in place: a frame of HLG video as Chrome drew it ('chrome') or as the plain signal (Safari) -> SDR
+export function undoPixels(d, kind = 'chrome') {
+  const t = table(kind), f = (N - 1) / 255;
   for (let p = 0; p < d.length; p += 4) {
     const x = d[p] * f, y = d[p + 1] * f, z = d[p + 2] * f;
     const x0 = Math.min(N - 2, x | 0), y0 = Math.min(N - 2, y | 0), z0 = Math.min(N - 2, z | 0), u = x - x0, v = y - y0, w = z - z0;
@@ -54,11 +71,11 @@ export async function isHlg(file) {
   } catch { return false; }
 }
 
-// A JPEG drawn by Chrome from an HLG video -> the JPEG an iPhone would have made.
-export async function undoChromeHlg(jpeg, quality = 0.92) {
+// A JPEG of a frame of HLG video (as this browser drew it) -> the SDR picture it shows.
+export async function undoChromeHlg(jpeg, quality = 0.92, kind = tonemapsHlg() ? 'chrome' : 'signal') {
   const bmp = await createImageBitmap(jpeg), c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d');
   g.drawImage(bmp, 0, 0); bmp.close();
   const img = g.getImageData(0, 0, c.width, c.height);
-  undoPixels(img.data); g.putImageData(img, 0, 0);
+  undoPixels(img.data, kind); g.putImageData(img, 0, 0);
   return c.convertToBlob({ type: 'image/jpeg', quality });
 }
