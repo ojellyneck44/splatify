@@ -316,7 +316,7 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .what span { display: inline-flex; align-items: center; min-height: var(--control); padding: 0 var(--s4); border-radius: var(--r-full); border: var(--hair) solid var(--line-strong); color: var(--paper-2); font-weight: 500; }
 .what input:checked + span { background: var(--accent-soft); border-color: var(--accent); color: var(--paper); }
 .what input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
-#new-sheet[data-what="room"] .laps-tip, #new-sheet:not([data-what="room"]) .room-tip { display: none; }
+#new-sheet[data-what="room"] .laps-tip, #new-sheet[data-what="room"] .thing-tip, #new-sheet:not([data-what="room"]) .room-tip { display: none; }
 .tips .room-tip > div { flex: 1; min-width: 0; }
 .tips svg.room-walk { width: 100%; height: auto; max-width: 300px; margin-top: var(--s3); color: inherit; }
 .room-walk .rw-wall { fill: none; stroke: var(--paper-3); stroke-width: var(--hair); }
