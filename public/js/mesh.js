@@ -313,6 +313,10 @@ export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 51
       }
     }
   }
+  // Arms: the box's footprint comes from the camera solve's points, which hold the body, not hands held out; it cut
+  // Gabe's and Nick's forearms off at the elbow (2026-12-05). Wide enough for arms straight out (a T-pose spans the
+  // person's height): what else that lets in is carved by the views or dropped as a loose piece.
+  if (feetBox) { const H = feetBox.top - (feetBox.plane ?? feetBox.floor ?? feetBox.top - 2 * feetBox.r); feetBox = { ...feetBox, r: Math.max(feetBox.r, 0.5 * H) }; }
   const inside = feetBox ? insideOf(feetBox) : null, ids = [];
   // and near the floor, only what stands under the subject itself: under something solid a little higher up (the
   // subject's footprint). Floor around a sneaker's sole came out as a ragged ring with the lower cut (2026-12-04).
