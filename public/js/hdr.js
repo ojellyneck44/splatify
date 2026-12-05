@@ -63,12 +63,15 @@ export function undoPixels(d, kind = 'chrome') {
 // Chromium only (userAgentData is a Chromium API, so it holds when a test poses as an iPhone); Safari needs nothing.
 export const tonemapsHlg = () => typeof navigator !== 'undefined' && !!navigator.userAgentData;
 
-export async function isHlg(file) {
+export async function isHlg(file) { return (await videoTransfer(file)) === 'hlg'; }
+// The video's transfer curve ('hlg', 'pq', 'bt709', …) or null. Android phones that film HDR mostly use PQ (HDR10), which
+// browsers tone-map themselves when drawing it: it's logged with the run, not converted here.
+export async function videoTransfer(file) {
   try {
     const MB = await import('/vendor/splatjs-a84620c/vendor/mediabunny.min.mjs');
     const track = await new MB.Input({ formats: MB.ALL_FORMATS, source: new MB.BlobSource(file) }).getPrimaryVideoTrack();
-    return (await track?.getColorSpace())?.transfer === 'hlg';
-  } catch { return false; }
+    return (await track?.getColorSpace())?.transfer ?? null;
+  } catch { return null; }
 }
 
 // A JPEG of a frame of HLG video (as this browser drew it) -> the SDR picture it shows.

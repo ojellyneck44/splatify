@@ -55,7 +55,7 @@ export async function* videoFrames({ video, count, duration, file }) {
 // too, the caller falls back to the even sampler above, which also reads through a <video> element.
 const SPLATJS_VIDEO = '/vendor/splatjs-a84620c/io/video.js';
 import { deblurPicks } from './deblur.js?v=2';
-import { tonemapsHlg, isHlg, undoChromeHlg } from './hdr.js?v=3';
+import { tonemapsHlg, isHlg, videoTransfer, undoChromeHlg } from './hdr.js?v=3';
 
 // Brightness of a frame, shrunk to 32x32: [mean, spread], 0-255. (Shrunk by drawImage: Safari has no
 // createImageBitmap resize options, and an earlier version that used them called every iPhone frame blank.)
@@ -97,8 +97,8 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
     check = r.frames.length ? await framesLookBlank(r.frames) : { blank: false };
     if (check.blank) throw new Error(`${how} looked blank too (${check.tones})`);
   }
-  const hlg = await isHlg(file); // HDR (HLG) frames made into the SDR picture they show, on every browser (hdr.js)
-  if (hlg) how += ', HLG to SDR';
+  const transfer = await videoTransfer(file), hlg = transfer === 'hlg'; // HDR (HLG) frames made into the SDR picture they show, on every browser (hdr.js)
+  if (hlg) how += ', HLG to SDR'; else if (transfer === 'pq') how += ', HDR10 (PQ) as the browser draws it';
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
   return {
     count: r.frames.length,
