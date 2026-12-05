@@ -47,7 +47,10 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
         mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace)).mesh, cell: mesh.cell, outward: mesh.outward };
       } catch { /* the face stays as scanned */ }
-      const tex = textureMesh(s, mesh, cams, { up: view.up, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
+      // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
+      let face = null;
+      if (mesh.face && mesh.faceW && view.faces?.length) try { face = await facePhoto(url, view.faces, mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ }
+      const tex = textureMesh(s, mesh, cams, { up: view.up, face, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
       const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
       c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
       const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
@@ -85,6 +88,23 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
     postMessage({ error: e.message || String(e) });
   }
 };
+
+// The photo of the face (view.faces: crops of the head with their cameras) that looks at it most face-on; of those within
+// about 15° of the best, the sharpest (most fine detail in its middle). { cam, img: { w, h, rgba } } or null.
+async function facePhoto(url, faces, { centre, forward }) {
+  const on = faces.map(c => { const R = c.R, t = c.t, C = [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])), d = norm(C.map((v, a) => v - centre[a])); return { c, cos: d[0] * forward[0] + d[1] * forward[1] + d[2] * forward[2] }; });
+  const best = Math.max(...on.map(o => o.cos)); if (best < 0.7) return null; // nobody filmed the face from the front
+  let pick = null;
+  for (const o of on.filter(o => o.cos > best - 0.035)) {
+    const r = await fetch(url.replace(/splat\.\w+(\?.*)?$/, o.c.file)); if (!r.ok) continue;
+    const bm = await createImageBitmap(await r.blob()), cv = new OffscreenCanvas(bm.width, bm.height), g = cv.getContext('2d'); g.drawImage(bm, 0, 0); bm.close();
+    const img = g.getImageData(0, 0, cv.width, cv.height), d = img.data, w = img.width, h = img.height; let e = 0;
+    for (let y = h >> 2; y < (3 * h) >> 2; y++) for (let x = w >> 2; x < (3 * w) >> 2; x++) { const i = 4 * (y * w + x), l = d[i + 1], dx = l - d[i + 5], dy = l - d[i + 4 * w + 1]; e += dx * dx + dy * dy; }
+    e /= (w * h) / 4;
+    if (!pick || e > pick.e) pick = { e, cam: o.c, img: { w, h, rgba: d } };
+  }
+  return pick && { cam: pick.cam, img: pick.img };
+}
 
 function solidPoints(s) {
   const pts = []; for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.3) pts.push([s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]]);

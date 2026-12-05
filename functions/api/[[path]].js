@@ -155,6 +155,16 @@ export async function onRequest({ request, env, params }) {
       await putJob(B, job);
       return json({ ok: true });
     }
+    // a few photos of the head, all round it (face-0.jpg…face-11.jpg), kept after the frames go: a 3D model's face is
+    // textured from the clearest of them (js/texture.js)
+    if (/^face-(\d|1[01])\.jpg$/.test(sub || '') && m === 'PUT') {
+      if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
+      const len = Number(request.headers.get('content-length') || 0);
+      if (!len || len > 2 * 1048576) return err(413, 'That face photo is too big.');
+      if (!/^image\/jpeg/.test(request.headers.get('content-type') || '')) return err(415, 'Face photos must be JPEG.');
+      await B.put(`jobs/${id}/${sub}`, request.body, { httpMetadata: { contentType: 'image/jpeg' } });
+      return json({ ok: true });
+    }
     if ((sub === 'splat.ply' || sub === 'view.json') && m === 'PUT') {
       if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
       const len = Number(request.headers.get('content-length') || 0);
@@ -168,7 +178,7 @@ export async function onRequest({ request, env, params }) {
       return json({ ok: true });
     }
 
-    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json' || sub === 'log.txt')) {
+    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json' || sub === 'log.txt' || /^face-(\d|1[01])\.jpg$/.test(sub || ''))) {
       const o = await B.get(`jobs/${id}/${sub}`);
       if (!o) return err(404, 'Not ready yet.');
       const h = new Headers(); o.writeHttpMetadata(h);

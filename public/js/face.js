@@ -49,6 +49,10 @@ export async function refineFace(mesh, up, face, { iters = 12 } = {}) {
   for (let v = 0; v < F.N; v++) { const q = back(X[3 * v], X[3 * v + 1], X[3 * v + 2]); X[3 * v] = q[0]; X[3 * v + 1] = q[1]; X[3 * v + 2] = q[2]; }
   const unit = back.scale; // splat units per metre of the 1.75 m person
   const out = drawOnto(mesh, X, F, unit);
+  // where the face is and which way it looks (the splat's units): for picking the photo the face is textured from
+  const centre = [0, 0, 0]; let cn = 0; for (let v = 0; v < F.skin; v++) if (F.mask[v] > 0.5) { for (let a = 0; a < 3; a++) centre[a] += X[3 * v + a]; cn++; }
+  for (let a = 0; a < 3; a++) centre[a] /= cn || 1;
+  out.face = { centre, forward: norm([0, 1, 2].map(a => X[3 * F.nose + a] - centre[a])), size: 0.2 * unit };
   report.push(`face drawn on: ${out.moved} points moved, ${out.indices.length / 3 - mesh.indices.length / 3} triangles added`);
   return { mesh: out, report, fit: { rms, s, beta: Array.from(beta) } };
 }
@@ -137,7 +141,7 @@ function drawOnto(mesh, X, F, unit) {
   // the triangles near a corner: those touching it or its neighbours (one ring missed the closest one, and the detail
   // jumped from triangle to triangle in scales over the cheeks)
   const around = ring.map((fs, v) => { const s = new Set(fs); for (const f of fs) for (let k = 0; k < 3; k++) for (const g of ring[ST[f + k]]) s.add(g); return [...s]; });
-  let moved = 0;
+  let moved = 0; const faceW = new Float32Array(P.length / 3); // how much each point is the face (js/texture.js)
   for (let i = 0; i < P.length / 3; i++) {
     const p = [P[3 * i], P[3 * i + 1], P[3 * i + 2]], [v, d] = nearS(p[0], p[1], p[2]); if (v < 0 || d > reach) continue;
     let best = null, bd = Infinity;
@@ -147,9 +151,9 @@ function drawOnto(mesh, X, F, unit) {
     const w = (bw[0] * F.mask[i0] + bw[1] * F.mask[i1] + bw[2] * F.mask[i2]) * smooth(1 - Math.sqrt(bd) / reach); if (w < 0.01) continue;
     const h = bw[0] * D[i0] + bw[1] * D[i1] + bw[2] * D[i2], ns = [0, 1, 2].map(a => bw[0] * Ns[3 * i0 + a] + bw[1] * Ns[3 * i1 + a] + bw[2] * Ns[3 * i2 + a]);
     const sg = Math.sign(ns[0] * PN[3 * i] + ns[1] * PN[3 * i + 1] + ns[2] * PN[3 * i + 2]) || 1; // the scan's normal, turned to the face model's side
-    for (let a = 0; a < 3; a++) P[3 * i + a] += w * h * sg * PN[3 * i + a]; moved++;
+    for (let a = 0; a < 3; a++) P[3 * i + a] += w * h * sg * PN[3 * i + a]; moved++; faceW[i] = w;
   }
-  return { ...mesh, positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T), moved };
+  return { ...mesh, positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T), moved, faceW };
 }
 
 // from the turned 1.75 m frame (js/rig.js after js/mesh.js placeMesh) back to the splat's own coordinates
