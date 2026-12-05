@@ -32,20 +32,36 @@ const ICONS = {
 // instead of dropping it), so a larger nearClip alone hides nothing. One added line in its splat-centre shader piece,
 // in both its WebGL (GLSL) and WebGPU (WGSL) versions, drops those splats; that is what "Clear view" moves.
 // camera_params is [1/far, far, near, ortho]. Patched before any splat shader is built.
+// The same patch adds the sky cut: sv_sky is (up, height). A splat higher than that (above every filming camera and
+// the subject's top: sky, ceiling, treetops) was only ever filmed from below, and training leaves its unseen top as
+// big flat blobs; when the eye is above such a splat it is hidden, so a view from above sees the subject, not the sky.
 function patchNearCut(pc, device) {
-  for (const [lang, anchor, line] of [
-    [pc.SHADERLANGUAGE_GLSL, 'vec4 centerView = modelView * vec4(modelCenter, 1.0);', 'if (camera_params.w != 1.0 && -centerView.z < camera_params.z) { return false; }'],
-    [pc.SHADERLANGUAGE_WGSL, 'let centerView: vec4f = modelView * vec4f(modelCenter, 1.0);', 'if (uniform.camera_params.w != 1.0 && -centerView.z < uniform.camera_params.z) { return false; }'],
+  for (const [lang, decl, declAdd, anchor, line] of [
+    [pc.SHADERLANGUAGE_GLSL, 'uniform mat4 matrix_view;', 'uniform vec4 sv_sky;\nuniform float sv_eyeh;', 'vec4 centerView = modelView * vec4(modelCenter, 1.0);',
+      'if (camera_params.w != 1.0 && -centerView.z < camera_params.z) { return false; }\n\tfloat svH = dot(modelCenter, sv_sky.xyz); if (svH > sv_sky.w && svH < sv_eyeh) { return false; }'],
+    [pc.SHADERLANGUAGE_WGSL, 'uniform matrix_view: mat4x4f;', 'uniform sv_sky: vec4f;\nuniform sv_eyeh: f32;', 'let centerView: vec4f = modelView * vec4f(modelCenter, 1.0);',
+      'if (uniform.camera_params.w != 1.0 && -centerView.z < uniform.camera_params.z) { return false; }\n\tlet svH: f32 = dot(modelCenter, uniform.sv_sky.xyz); if (svH > uniform.sv_sky.w && svH < uniform.sv_eyeh) { return false; }'],
   ]) {
     const chunks = pc.ShaderChunks?.get(device, lang), src = chunks?.get('gsplatCenterVS');
-    if (!src || src.includes('svNearCut') || !src.includes(anchor)) continue; // another PlayCanvas version: Clear view just does nothing
-    chunks.set('gsplatCenterVS', src.replace(anchor, `${anchor}\n#ifndef GSPLAT_CENTER_NOPROJ\n\t${line} // svNearCut\n#endif`));
+    if (!src || src.includes('svNearCut') || !src.includes(anchor) || !src.includes(decl)) continue; // another PlayCanvas version: Clear view and the sky cut just do nothing
+    chunks.set('gsplatCenterVS', src.replace(decl, `${decl}\n${declAdd}`).replace(anchor, `${anchor}\n#ifndef GSPLAT_CENTER_NOPROJ\n\t${line} // svNearCut\n#endif`));
   }
+}
+
+// Height (along up) above which splats count as sky: view.sky if saved; else, with the subject's box, its top or the
+// filming cameras' upper quartile, whichever is higher (one shot held overhead indoors left the ceiling's blocky blobs
+// below the highest camera; you, inside, 2026-12-05); with cameras alone the highest one. null when there's neither.
+export function skyHeight(view, up = view.up) {
+  if (typeof view.sky === 'number') return view.sky;
+  const d = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const hs = (view.cams || []).map(({ R, t }) => d([0, 1, 2].map(i => -(R[i] * t[0] + R[3 + i] * t[1] + R[6 + i] * t[2])), up)).sort((a, b) => a - b);
+  if (view.box?.top != null) return Math.max(d(view.box.c, up) + view.box.top, hs.length ? hs[Math.round(0.75 * (hs.length - 1))] : -Infinity);
+  return hs.length ? hs[hs.length - 1] : null;
 }
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, String(v)); } catch { return null; } };
 
 // pc: the PlayCanvas module. app, cam: its Application and camera entity. stage: the element holding the canvas.
-// view: { target, eye, up } (view.json). Returns { reset, destroy, state }.
+// view: { target, eye, up, and sky or cams/box for the sky cut } (view.json). Returns { reset, destroy, state }.
 // start: { az, el, zoom } to open at the same angle as another scan (zoom = distance / its start distance).
 export function mountControls(pc, app, cam, stage, view, { bar = true, help = true, start = null } = {}) {
   patchNearCut(pc, app.graphicsDevice);
@@ -61,6 +77,9 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // The camera may orbit almost straight over and under the subject (89°: at 90° "up" is undefined). It was held to
   // the filming cameras' angles (unfilmed views smear: under the chin, the top of the head); the user wants the full range.
   const minEl = -1.55, maxEl = 1.55;
+  // Sky cut (patchNearCut). No margin above the line: the blobs lie flat just above the cameras, seen edge-on.
+  const sky = skyHeight(view);
+  const skyV = new Float32Array([U.x, U.y, U.z, sky ?? 1e30]), skyU = app.graphicsDevice.scope.resolve('sv_sky'), eyeU = app.graphicsDevice.scope.resolve('sv_eyeh');
 
   const place = () => {
     const ce = Math.cos(st.el), p = st.T.clone()
@@ -71,6 +90,8 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     // Clear view: nothing nearer the camera than this share of the way to the target is drawn.
     cam.camera.nearClip = Math.max(dist0 / 300, st.dist * st.clear);
     cam.camera.farClip = dist0 * 80;
+    const eyeH = p.dot(U);
+    skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < sky ? -1e30 : eyeH); // eye below the sky line: nothing hidden
   };
   // Shift the target in the camera's own right / up / forward directions (in units of the current distance).
   const shift = (dx, dy, dz) => {

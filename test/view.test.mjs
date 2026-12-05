@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { cameraView } from '../mac/view.mjs';
+import { skyHeight } from '../public/js/viewer-controls.js';
 
 // Four identity-rotation cameras can't converge, so the target falls back to a point ahead of them.
 // Then a ring of cameras at radius 4 all looking at the origin should give a target near (0,0,0).
@@ -37,5 +38,19 @@ console.log('view ok');
   const v = cameraView(imgs, pts);
   assert.ok(v.up[1] < -0.99, `up should be -y, got ${v.up}`);
   assert.ok(Math.hypot(...v.target) < 0.2, `target should be at the object, got ${v.target}`);
+  // the sky line: the cameras' height along up (they sit at y = height, up is -y)
+  assert.ok(Math.abs(v.sky - -height) < 1e-3, `sky ${v.sky}`);
+  assert.equal(skyHeight(v), v.sky);
   console.log('tilted view ok');
+}
+
+// skyHeight from a phone view: the highest camera, or the subject's top when that is higher
+{
+  const cam = y => ({ R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [0, -y, 0] }), up = [0, 1, 0];
+  assert.equal(skyHeight({ up, cams: [cam(1), cam(1.5)] }), 1.5);
+  assert.equal(skyHeight({ up, cams: [cam(1)], box: { c: [0, 1, 0], top: 0.8 } }), 1.8);
+  // one camera held overhead doesn't lift the line: the upper quartile of five
+  assert.equal(skyHeight({ up, cams: [cam(1), cam(1), cam(1.2), cam(1.4), cam(3)], box: { c: [0, 0, 0], top: 1 } }), 1.4);
+  assert.equal(skyHeight({ up }), null);
+  console.log('sky height ok');
 }

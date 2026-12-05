@@ -87,6 +87,7 @@ export function cameraView(imagesTxt, pointsTxt = '') {
   // and anywhere off it (even the same direction at a different distance) shows floaters first.
   const eye = cams[cams.length >> 1].C;
   const r6 = v => v.map(x => +x.toFixed(5));
-  return { registered: cams.length, target: r6(target), eye: r6(eye), up: r6(up) };
+  const sky = Math.max(...cams.map(c => c.C.reduce((s, v, k) => s + v * up[k], 0))); // highest camera: the viewer's sky cut (viewer-controls.js)
+  return { registered: cams.length, target: r6(target), eye: r6(eye), up: r6(up), sky: +sky.toFixed(5) };
 }
 
