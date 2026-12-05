@@ -75,10 +75,15 @@ export function pickFace(s, candidates, hf) {
     const x0 = Math.max(0, Math.round(u - rp)), y0 = Math.max(0, Math.round(v - rp)), w = Math.min(cam.w, Math.round(u + rp)) - x0, h = Math.min(cam.h, Math.round(v - rp / 7)) - y0; if (w < 24 || h < 16) continue;
     const r = renderView(s, ids, cov, { ...cam, cx: cam.cx - x0, cy: cam.cy - y0, w, h }, w), im = c.img, k = im.rgba ? 4 : 3, sc = im.rgba ? 1 / 255 : 1, Q = new Float32Array(3 * w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let ch = 0; ch < 3; ch++) Q[3 * (y * w + x) + ch] = sc * (im.rgba || im.rgb)[k * ((y + y0) * im.w + x + x0) + ch];
-    const score = shiftScore(r.rgb, Q, w, h) + 0.2 * (c.cos ?? 0);
-    if (!best || score > best.score) best = { ...c, score };
+    c.eyes = shiftScore(r.rgb, Q, w, h);
   }
-  return best || candidates[0];
+  // the most face-on photo, unless another nearly as face-on has clearly better eyes: Gabe's blink 0.874 against 0.928
+  // open (cos 0.99 / 0.94); the user's face-on photo 0.886 against a side one's 0.919 (cos 0.89 / 0.82), which left the
+  // face's far side showing the background (2026-12-05)
+  const scored = candidates.filter(c => c.eyes != null), front = scored.reduce((p, q) => ((q.cos ?? 0) > (p.cos ?? 0) ? q : p), scored[0]);
+  if (!front) return candidates[0];
+  const alt = scored.filter(c => c !== front && c.eyes >= front.eyes + 0.045 && (c.cos ?? 0) >= (front.cos ?? 0) - 0.08).sort((p, q) => q.eyes - p.eyes)[0];
+  best = alt || front; return { ...best, score: best.eyes };
 }
 // the best correlation of two pictures' detail over single shifts of up to `reach` px (as shiftPhoto)
 function shiftScore(S, Q, w, h, reach = 8) {
