@@ -99,6 +99,7 @@ function fitFace(F, P, Nv, grid, use, t0, iters) {
 }
 
 // the scan's face made finer (edges split twice where the fitted face is near) and pulled onto the fitted face
+const DETAIL = 0.6, SNAP = 0.6;
 function drawOnto(mesh, X, F, unit) {
   const fv = []; for (let v = 0; v < F.N; v++) if (F.mask[v] > 0.02) fv.push(v);
   const near = hashPoints(X, fv, 0.02 * unit), reach = 0.02 * unit;
@@ -141,6 +142,12 @@ function drawOnto(mesh, X, F, unit) {
   // the triangles near a corner: those touching it or its neighbours (one ring missed the closest one, and the detail
   // jumped from triangle to triangle in scales over the cheeks)
   const around = ring.map((fs, v) => { const s = new Set(fs); for (const f of fs) for (let k = 0; k < 3; k++) for (const g of ring[ST[f + k]]) s.add(g); return [...s]; });
+  // the face's mask softened across the model's surface (25 rounds of each corner taking its neighbours' mean): as built it
+  // goes from 0 to 1 within a ring or two (about 1 cm), and the detail ended in a ridge from the eye's corner down the
+  // cheek (the user, 2026-12-05)
+  let M = Float32Array.from(F.mask.subarray(0, F.skin));
+  { const nbr = Array.from({ length: F.skin }, () => new Set()); for (let f = 0; f < ST.length; f += 3) for (let k = 0; k < 3; k++) for (let j = 1; j < 3; j++) nbr[ST[f + k]].add(ST[f + (k + j) % 3]);
+    for (let it = 0; it < 25; it++) { const Q = new Float32Array(F.skin); for (let v = 0; v < F.skin; v++) { let m = M[v], c = 1; for (const u of nbr[v]) { m += M[u]; c++; } Q[v] = m / c; } M = Q; } }
   let moved = 0; const faceW = new Float32Array(P.length / 3); // how much each point is the face (js/texture.js)
   for (let i = 0; i < P.length / 3; i++) {
     const p = [P[3 * i], P[3 * i + 1], P[3 * i + 2]], [v, d] = nearS(p[0], p[1], p[2]); if (v < 0 || d > reach) continue;
@@ -148,10 +155,17 @@ function drawOnto(mesh, X, F, unit) {
     for (const f of around[v]) { const q = closestOnTriangle(p, Xs, ST[f], ST[f + 1], ST[f + 2]), dd = (q.p[0] - p[0]) ** 2 + (q.p[1] - p[1]) ** 2 + (q.p[2] - p[2]) ** 2; if (dd < bd) { bd = dd; best = [ST[f], ST[f + 1], ST[f + 2], q.w]; } }
     if (!best) continue; const [i0, i1, i2, bw] = best;
     // the fade read off the surface, not the nearest corner (whose distance rises and falls across each triangle)
-    const w = (bw[0] * F.mask[i0] + bw[1] * F.mask[i1] + bw[2] * F.mask[i2]) * smooth(1 - Math.sqrt(bd) / reach); if (w < 0.01) continue;
+    const w = (bw[0] * M[i0] + bw[1] * M[i1] + bw[2] * M[i2]) * smooth(1 - Math.sqrt(bd) / reach); if (w < 0.01) continue;
     const h = bw[0] * D[i0] + bw[1] * D[i1] + bw[2] * D[i2], ns = [0, 1, 2].map(a => bw[0] * Ns[3 * i0 + a] + bw[1] * Ns[3 * i1 + a] + bw[2] * Ns[3 * i2 + a]);
+    // and pulled part way onto the face model's smooth shape (its closest point there), which irons out folds the scan
+    // made where the head moved between frames (a crease down the user's cheek, 2026-12-05); only the smoothed shape, so
+    // eyes and nostrils aren't crumpled as when points were snapped onto the detailed face (2026-12-04)
+    const q = [0, 1, 2].map(a => bw[0] * Xs[3 * i0 + a] + bw[1] * Xs[3 * i1 + a] + bw[2] * Xs[3 * i2 + a]);
+    for (let a = 0; a < 3; a++) P[3 * i + a] += SNAP * w * (q[a] - P[3 * i + a]);
     const sg = Math.sign(ns[0] * PN[3 * i] + ns[1] * PN[3 * i + 1] + ns[2] * PN[3 * i + 2]) || 1; // the scan's normal, turned to the face model's side
-    for (let a = 0; a < 3; a++) P[3 * i + a] += w * h * sg * PN[3 * i + a]; moved++; faceW[i] = w;
+    // at 60%: the detail is the face model's, not the person's, and at full strength its creases (by the nose and mouth,
+    // under the eyes) aged the user's face (2026-12-05); a print shows them as real shadows
+    for (let a = 0; a < 3; a++) P[3 * i + a] += DETAIL * w * h * sg * PN[3 * i + a]; moved++; faceW[i] = w;
   }
   return { ...mesh, positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T), moved, faceW };
 }
