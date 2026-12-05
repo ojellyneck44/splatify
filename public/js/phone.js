@@ -65,6 +65,8 @@ export const COLMAP_PROBE = 60, COLMAP_MAX = 150;
 // took 8 GB and ran 5 workers on full 1600 px frames, a few hundred MB each, and the iPhone killed the tab (2026-12-03).
 export const PHONE_SIFT = { workers: 2, maxImageSize: 800 };
 // the robust loss's threshold (see the trainer options); localStorage splatlet.robust overrides it for tests (0 = off)
+// the trainer's pull toward round splats (Splat.js anisoReg); localStorage splatlet.aniso overrides it for tests
+const ANISO = () => { const v = globalThis.localStorage?.getItem('splatlet.aniso'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 0; };
 export const PHONE_COLMAP_MAX = 70; // frames of the walk a phone trains on after COLMAP places them (under PHONE_MAX_FRAMES, for memory)
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
@@ -223,7 +225,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // robustLoss: RobustNeRF's tile vote (Splat.js): a 16x16 patch of a frame whose error is over ROBUST times the
           // average is left out of that step: sun glare on a head in the frames filmed toward the sun, an arm or a face
           // that moved (a smile in a few frames) came out baked in as glows and tints (the user, 2026-12-04)
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}) },
+          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}) },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });

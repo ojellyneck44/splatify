@@ -265,7 +265,7 @@ export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5 } = {}) {
   // haze (a pixel that never gets mostly opaque) has no depth: read at 30% opaque, faint floaters over Gabe's head became
   // a solid fin on his model (2026-12-03)
   if (opaque !== 0.5) for (let p = 0; p < w * h; p++) if (T[p] > 0.2) depth[p] = 0;
-  return { w, h, depth, rgb, fx, fy, cx, cy, R, t };
+  return { w, h, depth, rgb, fx, fy, cx, cy, R, t, T };
 }
 
 // A camera narrowed to the window its picture of `pts` (3D points) fills, drawn `size` pixels on the long side there:
