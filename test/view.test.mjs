@@ -54,3 +54,13 @@ console.log('view ok');
   assert.equal(skyHeight({ up }), null);
   console.log('sky height ok');
 }
+
+// walkRing: cameras on a circle of radius 2 round (1, 0, 0), at two heights: middle (1, h, 0), radius 2
+{
+  const { walkRing } = await import('../public/js/viewer-controls.js');
+  const cams = Array.from({ length: 12 }, (_, k) => { const a = k / 12 * 2 * Math.PI, C = [1 + 2 * Math.cos(a), k % 2 ? -1 : -1.4, 2 * Math.sin(a)]; return { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: C.map(v => -v) }; });
+  const r = walkRing({ up: [0, -1, 0], cams });
+  assert.ok(Math.abs(r.c[0] - 1) < 1e-6 && Math.abs(r.c[2]) < 1e-6 && Math.abs(r.r - 2) < 1e-6, JSON.stringify(r));
+  assert.equal(walkRing({ up: [0, -1, 0] }), null);
+  console.log('walk ring ok');
+}

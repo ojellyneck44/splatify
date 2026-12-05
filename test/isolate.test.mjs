@@ -37,3 +37,18 @@ assert.equal(at(2, 2) + at(W - 3, 2), 0, 'the corners are outside it');
 assert.ok(f0.emptyFrac > 0.5 && f0.emptyFrac < 0.98, `most of the frame is background (${f0.emptyFrac.toFixed(2)})`);
 assert.ok(f0.rgb.some((v, i) => i % 3 === 0 && v === -1), 'a guard ring of no-loss pixels round the outline');
 console.log('isolate ok');
+
+// Strays: a dense cluster far out (a distant wall) stays, a lone splat far out goes, anything near the walk stays.
+{
+  const { strayKeep } = await import('../public/js/isolate.js');
+  const pts = [];
+  for (let i = 0; i < 200; i++) pts.push([Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5]); // the scene, within the walk
+  for (let i = 0; i < 60; i++) pts.push([5 + 0.2 * Math.random(), 0.2 * Math.random(), 0.2 * Math.random()]); // a wall far out: dense
+  pts.push([0, 6, 0], [0, -6, 2]); // two lone strays far out
+  pts.push([0.9, 0, 0]); // alone but inside 1.5 x the walk: kept
+  const keep = strayKeep(Float32Array.from(pts.flat()), pts.length, 3, 0, [0, 0, 0], 1);
+  const n = pts.length;
+  assert.equal(keep.slice(0, 260).every(Boolean), true, 'scene and distant wall kept');
+  assert.equal(keep[n - 3], 0); assert.equal(keep[n - 2], 0); assert.equal(keep[n - 1], 1);
+  console.log('strays ok');
+}

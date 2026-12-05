@@ -67,12 +67,32 @@ export function insideBox(box, xyz, n, stride = 3, o = 0) {
 }
 
 // A float-only binary .ply (as Splat.js exports it) with only the splats inside the box.
-export async function isolatePly(blob, box) {
+export const isolatePly = (blob, box) => filterPly(blob, (data, n, stride, o) => insideBox(box, data, n, stride, o));
+
+// Stray splats: far out (beyond `far` x the walk's radius R from its middle c) and nearly alone (fewer than `min` splats
+// in the 3 x 3 x 3 cells of `cell` x R round them). Training leaves a few of these floating in empty space, specks seen
+// far off round a room from above (Gabe inside, 2026-12-05); distant houses and walls are dense and stay.
+export function strayKeep(xyz, n, stride, o, c, R, { far = 1.5, cell = 0.1, min = 8 } = {}) {
+  const h = cell * R, key = (x, y, z) => `${Math.floor(x / h)},${Math.floor(y / h)},${Math.floor(z / h)}`, grid = new Map(), keep = new Uint8Array(n).fill(1);
+  for (let i = 0; i < n; i++) { const b = i * stride + o, k = key(xyz[b], xyz[b + 1], xyz[b + 2]); grid.set(k, (grid.get(k) || 0) + 1); }
+  for (let i = 0; i < n; i++) {
+    const b = i * stride + o, x = xyz[b], y = xyz[b + 1], z = xyz[b + 2];
+    if (Math.hypot(x - c[0], y - c[1], z - c[2]) <= far * R) continue;
+    const gx = Math.floor(x / h), gy = Math.floor(y / h), gz = Math.floor(z / h); let m = 0;
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) m += grid.get(`${gx + dx},${gy + dy},${gz + dz}`) || 0;
+    if (m - 1 < min) keep[i] = 0;
+  }
+  return keep;
+}
+export const dropStrays = (blob, c, R, opts) => filterPly(blob, (data, n, stride, o) => strayKeep(data, n, stride, o, c, R, opts));
+
+// A float-only binary .ply with only the splats mask(data, n, stride, xOffset) keeps.
+export async function filterPly(blob, mask) {
   const buf = await blob.arrayBuffer(), bytes = new Uint8Array(buf), end = new TextDecoder().decode(bytes.subarray(0, 4096)).indexOf('end_header\n') + 11;
   const header = new TextDecoder().decode(bytes.subarray(0, end)), props = header.split('\n').filter(l => l.startsWith('property'));
-  if (!props.every(l => l.startsWith('property float '))) throw new Error('isolatePly expects a float-only .ply');
+  if (!props.every(l => l.startsWith('property float '))) throw new Error('filterPly expects a float-only .ply');
   const n = +header.match(/element vertex (\d+)/)[1], stride = props.length, names = props.map(l => l.split(' ').pop());
-  const data = new Float32Array(buf.slice(end, end + n * stride * 4)), keep = insideBox(box, data, n, stride, names.indexOf('x'));
+  const data = new Float32Array(buf.slice(end, end + n * stride * 4)), keep = mask(data, n, stride, names.indexOf('x'));
   const kept = keep.reduce((a, b) => a + b, 0), out = new Float32Array(kept * stride);
   for (let i = 0, w = 0; i < n; i++) if (keep[i]) out.set(data.subarray(i * stride, (i + 1) * stride), w++ * stride);
   return { blob: new Blob([header.replace(/element vertex \d+/, `element vertex ${kept}`), out.buffer], { type: 'application/octet-stream' }), kept, of: n };

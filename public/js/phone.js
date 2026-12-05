@@ -498,6 +498,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (box) { const o = await isolatePly(raw, box); raw = o.blob; keepLog(`isolated the object: kept ${o.kept} of ${o.of} splats`); }
         else keepLog('isolation: too little to find the object by, so the whole scene is kept');
       }
+      // stray splats far out in empty space dropped (isolate.js strayKeep): the walk's middle and radius from the cameras
+      try {
+        const { dropStrays } = await import('./isolate.js?v=5'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
+        if (C.length >= 4) {
+          const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));
+          const o = await dropStrays(raw, m, R); if (o.kept < o.of) { raw = o.blob; keepLog(`dropped ${o.of - o.kept} stray splats far from the scene`); }
+        }
+      } catch (e) { keepLog(`strays not dropped: ${e.message}`); }
       const ply = await compressPlyBlob(raw);
       set({ progress: 0.94, detail: `Uploading ${(ply.size / 1048576).toFixed(1)} MB` }, true);
       const put = async (path, body, type) => {
