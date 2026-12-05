@@ -1,5 +1,6 @@
-// Local imports carry ?v=2, which the deploy script (scripts/deploy-lab.mjs) swaps for the commit: splattle.com's Cloudflare
+// Local imports carry ?v=2, which the deploy script (scripts/deploy-lab.mjs) swaps for the commit: splatify.net's Cloudflare
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
+import './move-first.js?v=1'; // first: the move from splattle.com (js/move.js)
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=3';
 import { cameraSupported, openCamera } from './capture.js?v=3';
@@ -29,7 +30,7 @@ async function api(path, opts = {}) {
 // ── My splats: ids live on this phone only ──
 const KEY = 'splatlet.v1';
 // Test mode (keeps a splat's frames on the server so it can be trained again with other settings): opening
-// splattle once with #dev=<token> turns it on for this phone, #dev=off turns it off. The server checks the token.
+// splatify once with #dev=<token> turns it on for this phone, #dev=off turns it off. The server checks the token.
 const DEV_KEY = 'splatlet.dev';
 {
   const m = location.hash.match(/^#dev=([\w-]+)$/);
@@ -39,7 +40,7 @@ const DEV_KEY = 'splatlet.dev';
     addEventListener('load', () => toast(m[1] === 'off' ? 'Test mode off' : 'Test mode on: frames are kept'));
   }
 }
-// Sample mode (js/sample.js): opening splattle once with #sample=<key> makes this phone also send each video it makes a
+// Sample mode (js/sample.js): opening splatify once with #sample=<key> makes this phone also send each video it makes a
 // splat of, whole, to the developer's test set; #sample=off stops it. The server checks the key.
 const SAMPLE_KEY = 'splatlet.sample';
 {
@@ -114,7 +115,7 @@ function ago(t) {
 
 // ── Where splats are made ──
 // On the device that filmed it ('here': its browser has WebGPU), or on another device of the owner's that opens the
-// splat's link ('link'), e.g. a computer, for more detail. Splattle's own Mac isn't part of it for users (2026-12-01):
+// splat's link ('link'), e.g. a computer, for more detail. Splatify's own Mac isn't part of it for users (2026-12-01):
 // it only takes test-mode jobs that ask for it. A splat being made can still move with the handoff link (#/make/).
 const WHERE_KEY = 'splatlet.where', intentKey = id => `splatlet.w.${id}`;
 // A computer only ever makes its own splats (its GPU is the better one). A phone chooses, and photo sets always go to
@@ -132,8 +133,8 @@ function paintMac() {
     $('mac-note-title').textContent = `Made right here on your ${DEVICE}`;
     icon.innerHTML = PHONE ? '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>' : '<rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/>'; // the device that makes it
     $('mac-note-text').textContent = PHONE
-      ? `Your phone works out where each frame was taken and trains the splat itself, in about ten minutes. Keep splattle open with the screen on while it does. If it gets closed, it carries on next time you open splattle. For more detail, choose Another device when you send it and open the link on a computer.`
-      : `Your computer works out where each frame was taken and trains the splat itself. Keep splattle open while it does. If it gets closed, it carries on next time you open splattle.`;
+      ? `Your phone works out where each frame was taken and trains the splat itself, in about ten minutes. Keep splatify open with the screen on while it does. If it gets closed, it carries on next time you open splatify. For more detail, choose Another device when you send it and open the link on a computer.`
+      : `Your computer works out where each frame was taken and trains the splat itself. Keep splatify open while it does. If it gets closed, it carries on next time you open splatify.`;
     $('lede').textContent = `Walk slowly around something, pick the video, and your ${DEVICE} turns it into a Gaussian splat you can spin.`;
     return;
   }
@@ -263,8 +264,8 @@ function paintVersions() {
   document.querySelectorAll('#pick .actions button, #pick .actions input').forEach(b => { b.disabled = !PHONE && !here; });
   $('where-here-title').textContent = `This ${DEVICE}`;
   $('where-here-note').textContent = !here ? "This browser can't make splats itself (it needs WebGPU)."
-    : PHONE ? 'Nothing leaves your phone but the frames. Keep splattle open with the screen on while it works: it gets warm, uses battery, and a phone trains with less detail than a computer.'
-    : 'Keep splattle open while it works.';
+    : PHONE ? 'Nothing leaves your phone but the frames. Keep splatify open with the screen on while it works: it gets warm, uses battery, and a phone trains with less detail than a computer.'
+    : 'Keep splatify open while it works.';
   $('where-here-eta').textContent = here ? `${PHONE ? phoneMinutes(v) : computerMinutes(v)} min` : '';
   $('where-link-eta').textContent = `${computerMinutes(v)} min`;
   document.querySelector(`input[name=where][value=${where}]`).checked = true;
@@ -316,7 +317,7 @@ async function start(files) {
     const version = chosenVersion();
     here = await canTrainHere(); // settled before choosing where (it's cached after the first check)
     const where = !video && PHONE ? 'link' : chosenWhere(); // photo sets from a phone are made on another device
-    if (!PHONE && !here) throw new Error("This browser can't make splats. Open splattle in Chrome or Edge on this computer.");
+    if (!PHONE && !here) throw new Error("This browser can't make splats. Open splatify in Chrome or Edge on this computer.");
     if (video) {
       label.textContent = 'Opening the video…';
       opened = await openVideo(video); // checks the length before the slower scan
@@ -499,7 +500,7 @@ function renderSplat(page, j) {
   }
   if (note) { /* set above */ }
   else if (mineHere) note = `<div class="stage" id="live-slot" aria-label="The splat as it trains. Drag to turn it."><div class="loading">You can watch it train here once the cameras are placed.</div></div>
-    <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If splattle gets closed, it carries on next time you open it. It gets warm; out of its case and off the charger it stays cooler, and a cooler phone trains faster.</p>
+    <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If splatify gets closed, it carries on next time you open it. It gets warm; out of its case and off the charger it stays cooler, and a cooler phone trains faster.</p>
     <div class="tools"><button class="btn big wide" id="handoff">${ICON.share}Make it on another device</button></div>
     <p class="fine">Send yourself the link and open it on a computer (Chrome or Edge) or another phone. That device takes over from the start and this ${DEVICE} stops; nobody else can use the link to see your other splats.</p>`;
   else if (j.status === 'processing' && j.worker === 'phone') note = `<p class="fine">Another device is making this one. It's here when it's done.</p>`;
@@ -663,7 +664,7 @@ $('back').addEventListener('click', () => { location.hash = '#/'; });
 addEventListener('hashchange', route);
 
 // ── Add to Home Screen (after Taglet and Any Day Now) ──
-// On a phone in the browser rather than the Home Screen app, a sheet explains how to add splattle, each time it's
+// On a phone in the browser rather than the Home Screen app, a sheet explains how to add splatify, each time it's
 // opened. Android gets a one-tap Install button when the browser offers one. Not over a shared link someone just
 // opened, and not while this phone is making a splat.
 const isAndroid = /android/i.test(navigator.userAgent);
@@ -681,10 +682,10 @@ function installPrompt() {
   $('install-steps').innerHTML = isIOS
     ? `<li><span>Tap ${share} <b>Share</b> in Safari's toolbar.</span></li>
        <li><span>Choose <b>Add to Home Screen</b> (scroll down the list if you don't see it).</span></li>
-       <li><span>Tap <b>Add</b>, then open splattle from your Home Screen.</span></li>`
+       <li><span>Tap <b>Add</b>, then open splatify from your Home Screen.</span></li>`
     : `<li><span>Tap the browser's <b>⋮</b> menu.</span></li>
        <li><span>Choose <b>Add to Home screen</b> or <b>Install app</b>.</span></li>
-       <li><span>Open splattle from your home screen.</span></li>`;
+       <li><span>Open splatify from your home screen.</span></li>`;
   $('install-btn').hidden = !installEvent;
   openSheet(installDlg);
 }

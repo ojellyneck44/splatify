@@ -1,5 +1,5 @@
 #!/bin/bash
-# Lets the splattle worker keep this Mac awake with the lid closed, following mac/policy.mjs:
+# Lets the splatify worker keep this Mac awake with the lid closed, following mac/policy.mjs:
 #   plugged in: always; on battery: while it's at 50% or more, not hot, and was used in the last 3 hours.
 # It adds one sudoers rule that allows exactly two commands without a password:
 #   pmset -a disablesleep 1   (stay awake with the lid shut)

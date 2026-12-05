@@ -73,7 +73,7 @@ export function rig(positions, colors = null) {
   const twoLegs = y => { const sl = sliceAt(y), [a, b] = sl.blobs; return b && b.verts.length > 0.2 * sl.total && a.verts.length > 0.2 * sl.total && Math.sign(a.x - cx) !== Math.sign(b.x - cx); };
   for (let y = 0.6 * H; y > 0.2 * H; y -= band) if (twoLegs(y) && twoLegs(y - band) && twoLegs(y - 2 * band)) { crotch = y + band; found = true; break; }
   if (!found) report.push('legs never stand apart: crotch placed by proportion');
-  // A standing person, or nothing: splattle scans objects too, and a skeleton forced onto a shoe or a chair is nonsense.
+  // A standing person, or nothing: splatify scans objects too, and a skeleton forced onto a shoe or a chair is nonsense.
   // A person stands at least about twice as tall as wide, has legs that stand apart somewhere below the middle, and a
   // head whose front (the face) differs from its back.
   { let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let i = 0; i < n; i++) { x0 = Math.min(x0, P[3 * i]); x1 = Math.max(x1, P[3 * i]); z0 = Math.min(z0, P[3 * i + 2]); z1 = Math.max(z1, P[3 * i + 2]); }

@@ -1,10 +1,10 @@
-// Splats compressed by splattle before 2026-12-03 packed each rotation in the order (x, y, z, w), while the compressed
+// Splats compressed by splatify before 2026-12-03 packed each rotation in the order (x, y, z, w), while the compressed
 // .ply format (PlayCanvas, splat-transform) reads (w, x, y, z): every splat rendered turned the wrong way, which showed
 // as smeared, streaky backgrounds and dark faces (a splat scored 27.6 dB in training and looked smeared everywhere).
-// Those files say "comment made on a phone by splattle"; repackOldRotations rewrites their rotations in place, and
+// Those files say "comment made on a phone by splatify"; repackOldRotations rewrites their rotations in place, and
 // the comment (same length, so nothing moves) to the one the fixed compressor writes.
 export const OLD_COMMENT = 'comment made on a phone by splattle';
-export const NEW_COMMENT = 'comment splattle, rotations w x y z'; // same length as OLD_COMMENT
+export const NEW_COMMENT = 'comment splattle, rotations w x y z'; // same length as OLD_COMMENT. Both keep the app's old name (splattle, before splatify): they mark files already saved
 
 // bytes: Uint8Array of a whole .ply. Returns true when it was an old file (now fixed).
 export function repackOldRotations(bytes) {

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
   <!-- ds-allow-hardcode: the icon file is standalone and can't read CSS tokens; colours are Ink, Paper and Splash lime from the brand -->
-  <!-- splattle: a splat bursting out of the top of a phone -->
+  <!-- splatify: a splat bursting out of the top of a phone -->
   <defs>
     <radialGradient id="splat"><stop offset="0" stop-color="#e6ff9e"/><stop offset=".55" stop-color="#c6f24e" stop-opacity=".95"/><stop offset="1" stop-color="#c6f24e" stop-opacity="0"/></radialGradient>
   </defs>

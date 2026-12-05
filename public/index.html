@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>splattle</title>
+<title>splatify</title>
 <meta name="description" content="Walk around something with your phone, send the video, and get a 3D Gaussian splat you can spin around.">
 <meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta tags can't read CSS tokens; this is Ink 0 -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="splattle">
+<meta name="apple-mobile-web-app-title" content="splatify">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
@@ -26,8 +26,8 @@
   <button class="icon-btn" id="back" aria-label="Back to your splats" hidden>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
   </button>
-  <a class="brand" href="#/" aria-label="splattle home">
-    <img src="/icon.svg" alt="" width="28" height="28"><span>splattle</span>
+  <a class="brand" href="#/" aria-label="splatify home">
+    <img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span>
   </a>
   <button class="mac-pill" id="mac-pill" aria-describedby="mac-note">
     <span class="dot" aria-hidden="true"></span><span id="mac-pill-text">Checking this device…</span>
@@ -81,16 +81,16 @@
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg><div><strong>Walk a slow circle around it</strong><p>Twice as slow as feels natural. Go round once at eye level, then once a bit lower.</p></div></li>
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="3"/></svg><div><strong>Keep it in the middle</strong><p>Fill about half the frame, all of it in view the whole way round: a head cut off at the top stays missing. Don't zoom or switch lenses.</p></div></li>
       <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg><div><strong>It stays still, you move</strong><p>The subject must not move or turn, even a person: they stand still while you walk around them. Even light helps; shiny and see-through things come out blurry.</p></div></li>
-      <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg><div><strong>Something behind it</strong><p>Not a plain wall: a blank wall gives splattle nothing to line up, and it comes out as haze round the subject. Furniture, shelves or a busy room work best.</p></div></li>
+      <li><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg><div><strong>Something behind it</strong><p>Not a plain wall: a blank wall gives splatify nothing to line up, and it comes out as haze round the subject. Furniture, shelves or a busy room work best.</p></div></li>
     </ul>
     <fieldset class="method" id="where">
       <legend>Make it on</legend>
       <label class="method-opt"><input type="radio" name="where" value="here">
         <span class="m-title" id="where-here-title">This phone</span><span class="m-eta" id="where-here-eta"></span>
-        <span class="m-note" id="where-here-note">Nothing leaves your phone but the frames. Keep splattle open with the screen on while it works: it gets warm, uses battery, and a phone trains with less detail than a computer.</span></label>
+        <span class="m-note" id="where-here-note">Nothing leaves your phone but the frames. Keep splatify open with the screen on while it works: it gets warm, uses battery, and a phone trains with less detail than a computer.</span></label>
       <label class="method-opt"><input type="radio" name="where" value="link">
         <span class="m-title">Another device</span><span class="m-eta" id="where-link-eta"></span>
-        <span class="m-note">You get a link to open on a computer with Chrome or Edge, which makes a more detailed splat. This phone can close splattle once it's sent.</span></label>
+        <span class="m-note">You get a link to open on a computer with Chrome or Edge, which makes a more detailed splat. This phone can close splatify once it's sent.</span></label>
     </fieldset>
     <label class="toggle">
       <input type="checkbox" id="isolate" role="switch">
@@ -114,7 +114,7 @@
       <span>Name</span>
       <input id="name" maxlength="60" autocomplete="off" placeholder="Splat 1" enterkeyhint="done">
     </label>
-    <p class="callout bad" id="no-gpu" hidden>This browser can't make splats. Open splattle in Chrome or Edge on this computer.</p>
+    <p class="callout bad" id="no-gpu" hidden>This browser can't make splats. Open splatify in Chrome or Edge on this computer.</p>
     <div class="actions">
       <button class="btn primary big" id="cam-btn" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/></svg>Film with guidance
@@ -145,7 +145,7 @@
 
 <dialog id="install-sheet" class="sheet small" aria-labelledby="install-title">
   <div class="sheet-head">
-    <h2 id="install-title">Add splattle to your Home Screen</h2>
+    <h2 id="install-title">Add splatify to your Home Screen</h2>
     <button class="icon-btn" data-close aria-label="Close">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
@@ -159,7 +159,7 @@
 </dialog>
 
 <!-- The in-app camera (js/capture.js): live advice while filming, then use the video or save a copy. -->
-<dialog id="camera" class="cam" aria-label="splattle camera">
+<dialog id="camera" class="cam" aria-label="splatify camera">
   <video id="cam-video" playsinline muted autoplay></video>
   <div class="cam-top">
     <button class="icon-btn glass" id="cam-close" aria-label="Close the camera">

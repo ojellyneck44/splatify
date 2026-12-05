@@ -22,7 +22,7 @@ export const VERSIONS = {
 export const dimOf = v => v.dim;
 export const DEFAULT_VERSION = 'stamp';
 
-// The same versions on a computer (a device opened with a splat's link, or splattle opened on a computer): no phone
+// The same versions on a computer (a device opened with a splat's link, or splatify opened on a computer): no phone
 // memory limit, so full colour and larger training sizes. On a computer size is what pays (pink shoe, the Mac's walk
 // frames, Chrome on an M5, 2026-12-01): 7,000 steps at 960 px 28.0 dB, at 1280 30.3, 12,000 at 1280 30.0 (more steps
 // overfit here too), 10,000 at 1600 30.5 (graded at 1600). Aimed at the Mac's three versions (Brush, mac/pipeline.mjs).
@@ -82,12 +82,12 @@ export function canTrainHere() {
 
 export class Friendly extends Error {}
 
-// A run in progress, kept on the phone (IndexedDB) so closing splattle costs minutes, not the run: the solved cameras
+// A run in progress, kept on the phone (IndexedDB) so closing splatify costs minutes, not the run: the solved cameras
 // (no second solve) and the trained splats every CHECKPOINT_STEPS. Before 2026-11-30 a closed app meant a whole new run. Keyed by job id; `tag` throws away a run made with other settings.
 // shortcut: a run for a splat deleted before it finished stays until the browser clears it; prune by job list if it matters.
 const CHECKPOINT_STEPS = 1500;
 const idb = (mode, f) => new Promise((res, rej) => {
-  const o = indexedDB.open('splattle', 1);
+  const o = indexedDB.open('splattle', 1); // the app's old name (before splatify), kept: the old domain reads it to see if a run is unfinished (index.html)
   o.onupgradeneeded = () => o.result.createObjectStore('runs');
   o.onerror = () => rej(o.error);
   o.onsuccess = () => {
@@ -202,7 +202,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const f = () => { if (document.visibilityState === 'visible') { document.removeEventListener('visibilitychange', f); res(); } };
         document.addEventListener('visibilitychange', f);
       });
-      const away = () => set({ detail: 'Paused while splattle is in the background. Come back to carry on.' }, true);
+      const away = () => set({ detail: 'Paused while splatify is in the background. Come back to carry on.' }, true);
 
       function newSession() {
         // Phones: iOS kills the tab for memory long before the GPU is the limit, so lowMem frees each stage's buffers,
@@ -271,7 +271,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           catch (e) { if (e.name === 'AbortError' || !session.deviceLost) throw e; }
           check();
           if (r) return r;
-          if (attempt >= 3) throw new Friendly('Your phone kept taking the graphics chip back while placing the cameras. Keep splattle open until it finishes, and close other apps first.');
+          if (attempt >= 3) throw new Friendly('Your phone kept taking the graphics chip back while placing the cameras. Keep splatify open until it finishes, and close other apps first.');
           try { session.dispose(); } catch {}
           away(); await visible();
         }

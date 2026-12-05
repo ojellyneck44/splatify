@@ -29,13 +29,13 @@ function split({ positions: p, indices: t, outward = true }, uv) {
 
 // .glb, unlit (the splat's colours already hold the scene's light; lit again they come out dark), with a plain material
 // as the fallback for apps that don't know the unlit extension.
-export function toGlb(mesh, uv, jpeg, name = 'splattle') {
+export function toGlb(mesh, uv, jpeg, name = 'splatify') {
   const { pos, nrm, st, idx } = split(mesh, uv), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < pos.length; i += 3) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], pos[i + a]); hi[a] = Math.max(hi[a], pos[i + a]); }
   const parts = [pos, nrm, st, idx, jpeg].map(a => new Uint8Array(a.buffer, a.byteOffset, a.byteLength)), views = []; let off = 0;
   for (const b of parts) { views.push({ buffer: 0, byteOffset: off, byteLength: b.length }); off += (b.length + 3) & ~3; }
   const json = {
-    asset: { version: '2.0', generator: 'splattle' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, name }],
+    asset: { version: '2.0', generator: 'splatify' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, name }],
     extensionsUsed: ['KHR_materials_unlit'],
     meshes: [{ name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
     materials: [{ name: 'splat', pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 1 }, extensions: { KHR_materials_unlit: {} } }],
@@ -60,19 +60,19 @@ export function toGlb(mesh, uv, jpeg, name = 'splattle') {
 const f5 = v => (Math.round(v * 1e5) / 1e5).toString();
 
 // .obj + .mtl + texture.jpg in a zip.
-export function toObjZip(mesh, uv, jpeg, name = 'splattle') {
-  const { pos, nrm, st, idx } = split(mesh, uv), base = name.replace(/[^\w-]+/g, '_') || 'splattle', L = [`# ${name}, made by splattle from a Gaussian splat`, `mtllib ${base}.mtl`, `o ${base}`];
+export function toObjZip(mesh, uv, jpeg, name = 'splatify') {
+  const { pos, nrm, st, idx } = split(mesh, uv), base = name.replace(/[^\w-]+/g, '_') || 'splatify', L = [`# ${name}, made by splatify from a Gaussian splat`, `mtllib ${base}.mtl`, `o ${base}`];
   for (let i = 0; i < pos.length; i += 3) L.push(`v ${f5(pos[i])} ${f5(pos[i + 1])} ${f5(pos[i + 2])}`);
   for (let i = 0; i < st.length; i += 2) L.push(`vt ${f5(st[i])} ${f5(1 - st[i + 1])}`);
   for (let i = 0; i < nrm.length; i += 3) L.push(`vn ${f5(nrm[i])} ${f5(nrm[i + 1])} ${f5(nrm[i + 2])}`);
   L.push('usemtl splat');
   for (let k = 0; k < idx.length; k += 3) { const [a, b, c] = [idx[k] + 1, idx[k + 1] + 1, idx[k + 2] + 1]; L.push(`f ${a}/${a}/${a} ${b}/${b}/${b} ${c}/${c}/${c}`); }
-  const mtl = `# splattle\nnewmtl splat\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\nmap_Ka ${base}.jpg\nmap_Kd ${base}.jpg\n`;
+  const mtl = `# splatify\nnewmtl splat\nKa 1 1 1\nKd 1 1 1\nKs 0 0 0\nillum 1\nmap_Ka ${base}.jpg\nmap_Kd ${base}.jpg\n`;
   return zip([[`${base}.obj`, L.join('\n') + '\n'], [`${base}.mtl`, mtl], [`${base}.jpg`, jpeg]]);
 }
 
 // .usdz: a USD text layer and the texture in an uncompressed zip with every file's data 64-byte aligned.
-export function toUsdz(mesh, uv, jpeg, name = 'splattle') {
+export function toUsdz(mesh, uv, jpeg, name = 'splatify') {
   const { pos, nrm, st, idx } = split(mesh, uv), list = (a, n, f = f5) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(n === 1 ? f(a[i]) : `(${Array.from(a.subarray(i, i + n), f).join(', ')})`); return o.join(', '); };
   const stUp = Float32Array.from(st, (v, i) => (i % 2 ? 1 - v : v));
   const usda = `#usda 1.0
@@ -80,7 +80,7 @@ export function toUsdz(mesh, uv, jpeg, name = 'splattle') {
     defaultPrim = "Model"
     metersPerUnit = 1
     upAxis = "Y"
-    doc = "${name.replace(/"/g, "'")}, made by splattle"
+    doc = "${name.replace(/"/g, "'")}, made by splatify"
 )
 
 def Xform "Model" (

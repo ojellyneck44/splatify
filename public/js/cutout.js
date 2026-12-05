@@ -1,6 +1,6 @@
 // Object cut-outs for isolation on computers: U2-Net-p (Apache-2.0, the U2-Net authors; this copy from rembg, MIT) finds
 // the main subject in each frame, run in the browser with onnxruntime-web (MIT) on the GPU, or the CPU where the GPU
-// can't. 4.6 MB, served by splattle itself (/models) and kept in the browser's cache.
+// can't. 4.6 MB, served by splatify itself (/models) and kept in the browser's cache.
 // Each frame's cut-out becomes its training alpha (maskFrames' `cutouts`), intersected with the box so the model can't
 // pick something else in the room.
 // BiRefNet-lite (MIT, 115 MB) was tried first, 2026-12-02: Chrome on a Mac allows 10 storage buffers per shader and
@@ -11,7 +11,7 @@ const SIZE = 320, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225]; // 
 
 // The model's bytes, from the browser's cache when it has them. onProgress(fraction) while downloading.
 async function modelBytes(url, onProgress) {
-  const cache = await caches.open('splattle-models').catch(() => null);
+  const cache = await caches.open('splatify-models').catch(() => null);
   const hit = await cache?.match(url);
   if (hit) return new Uint8Array(await hit.arrayBuffer());
   const r = await fetch(url);

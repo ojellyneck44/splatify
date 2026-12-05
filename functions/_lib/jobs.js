@@ -44,7 +44,7 @@ export const PHONE_HOLD_MS = 20 * 60_000;
 export const macMayTake = (job, now) => job.prefer !== 'link' && (job.prefer !== 'phone' || now - (job.queuedAt || 0) > PHONE_HOLD_MS);
 
 // Where a splat is made (since 2026-12-01): on the phone that filmed it ('phone'), or on another device of the
-// owner's that opens the link it was given ('link': only that link's token can claim it while it waits). Splattle's own
+// owner's that opens the link it was given ('link': only that link's token can claim it while it waits). Splatify's own
 // Mac only takes test-mode jobs that ask for it ('mac'); it isn't part of the service for anyone else.
 export function canClaim(job, now, token) {
   if (job.prefer === 'mac') return false; // its owner chose the Mac

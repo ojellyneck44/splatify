@@ -1,6 +1,6 @@
 // Deploys the site to Cloudflare Pages: the lab-phone-training preview by default, or production with `main`
 // (npm run deploy). It uploads a copy of public/ without the local-only test folders (public/lab/_scene, _bench: big,
-// git-ignored), with every "?v=N" in the app's script and style links swapped for the current commit: splattle.com's
+// git-ignored), with every "?v=N" in the app's script and style links swapped for the current commit: splatify.net's
 // Cloudflare zone tells browsers to cache scripts for 4 hours whatever public/_headers says, so phones would keep
 // running the old app after a deploy unless the URLs change.
 import { cpSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';

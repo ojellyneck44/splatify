@@ -5,7 +5,7 @@
 // connected piece is kept. Faint floaters fall below the threshold and loose debris goes with the small pieces, so a
 // mesh is cleaner than the splat it comes from; fuzz (hair) comes out solid and smoother. Each vertex takes the colour
 // of the splats around it.
-// Works on the files splattle stores: a standard float 3DGS .ply and the compressed .ply (js/ply-compress.js).
+// Works on the files splatify stores: a standard float 3DGS .ply and the compressed .ply (js/ply-compress.js).
 const SH_C0 = 0.28209479177387814;
 const sig = v => 1 / (1 + Math.exp(-v));
 
@@ -26,7 +26,7 @@ function header(buf) {
 // { n, pos (xyz), scale (linear, xyz), rot (w x y z, unit), rgb (0..1), alpha }
 import { repackOldRotations } from './ply-rot.js';
 export function readSplats(buf) {
-  repackOldRotations(new Uint8Array(buf)); // splattle's files before 2026-12-03 packed rotations in the wrong order
+  repackOldRotations(new Uint8Array(buf)); // splatify's files before 2026-12-03 packed rotations in the wrong order
   const { elements, start } = header(buf), vert = elements.find(e => e.name === 'vertex');
   if (!vert) throw new Error('.ply has no vertices');
   const n = vert.count, pos = new Float32Array(3 * n), scale = new Float32Array(3 * n), rot = new Float32Array(4 * n), rgb = new Float32Array(3 * n), alpha = new Float32Array(n);
@@ -488,17 +488,17 @@ const norm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); }
 const f6 = v => (Math.round(v * 1e4) / 1e4).toString();
 
 // Wavefront .obj with a colour on each vertex ("v x y z r g b": Blender, MeshLab and most 3D apps read it). Y up.
-export function toObj({ positions: p, colors: c, indices: t }, name = 'splattle') {
-  const lines = [`# ${name}, made by splattle from a Gaussian splat`, `o ${name.replace(/\s+/g, '_')}`];
+export function toObj({ positions: p, colors: c, indices: t }, name = 'splatify') {
+  const lines = [`# ${name}, made by splatify from a Gaussian splat`, `o ${name.replace(/\s+/g, '_')}`];
   for (let i = 0; i < p.length / 3; i++) lines.push(`v ${f6(p[3 * i])} ${f6(p[3 * i + 1])} ${f6(p[3 * i + 2])} ${f6(c[3 * i])} ${f6(c[3 * i + 1])} ${f6(c[3 * i + 2])}`);
   for (let k = 0; k < t.length; k += 3) lines.push(`f ${t[k] + 1} ${t[k + 1] + 1} ${t[k + 2] + 1}`);
   return new Blob([lines.join('\n') + '\n'], { type: 'text/plain' });
 }
 
 // Binary .stl (shape only; printers have no colour in it). Z up, millimetres.
-export function toStl({ positions: p, indices: t }, name = 'splattle') {
+export function toStl({ positions: p, indices: t }, name = 'splatify') {
   const nt = t.length / 3, buf = new ArrayBuffer(84 + nt * 50), dv = new DataView(buf);
-  new Uint8Array(buf, 0, 80).set(new TextEncoder().encode(`splattle: ${name}`.slice(0, 79)));
+  new Uint8Array(buf, 0, 80).set(new TextEncoder().encode(`splatify: ${name}`.slice(0, 79)));
   dv.setUint32(80, nt, true);
   for (let k = 0; k < nt; k++) {
     const o = 84 + k * 50, v = [0, 1, 2].map(j => [p[3 * t[3 * k + j]], p[3 * t[3 * k + j] + 1], p[3 * t[3 * k + j] + 2]]);
@@ -514,9 +514,9 @@ const esc = s => s.replace(/[<>&"']/g, ch => ({ '<': '&lt;', '>': '&gt;', '&': '
 
 // .3mf (the 3D printing consortium's format: a zip of XML), with a colour on each vertex (a colour group, each
 // triangle naming its three corners' colours). Z up, millimetres.
-export function to3mf({ positions: p, colors: c, indices: t }, name = 'splattle') {
+export function to3mf({ positions: p, colors: c, indices: t }, name = 'splatify') {
   const nv = p.length / 3, parts = [];
-  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">\n<metadata name="Title">${esc(name)}</metadata>\n<metadata name="Application">splattle</metadata>\n<resources>\n<m:colorgroup id="1">\n`);
+  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">\n<metadata name="Title">${esc(name)}</metadata>\n<metadata name="Application">splatify</metadata>\n<resources>\n<m:colorgroup id="1">\n`);
   for (let i = 0; i < nv; i++) parts.push(`<m:color color="${hex(c[3 * i], c[3 * i + 1], c[3 * i + 2])}"/>\n`);
   parts.push('</m:colorgroup>\n<object id="2" type="model" pid="1" pindex="0">\n<mesh>\n<vertices>\n');
   for (let i = 0; i < nv; i++) parts.push(`<vertex x="${f6(p[3 * i])}" y="${f6(p[3 * i + 1])}" z="${f6(p[3 * i + 2])}"/>\n`);
@@ -531,7 +531,7 @@ export function to3mf({ positions: p, colors: c, indices: t }, name = 'splattle'
 }
 
 // .amf (Additive Manufacturing File Format, XML), with a colour on each vertex. Z up, millimetres.
-export function toAmf({ positions: p, colors: c, indices: t }, name = 'splattle') {
+export function toAmf({ positions: p, colors: c, indices: t }, name = 'splatify') {
   const parts = [`<?xml version="1.0" encoding="UTF-8"?>\n<amf unit="millimeter" version="1.1">\n<metadata type="name">${esc(name)}</metadata>\n<object id="0">\n<mesh>\n<vertices>\n`];
   for (let i = 0; i < p.length / 3; i++)
     parts.push(`<vertex><coordinates><x>${f6(p[3 * i])}</x><y>${f6(p[3 * i + 1])}</y><z>${f6(p[3 * i + 2])}</z></coordinates><color><r>${f6(c[3 * i])}</r><g>${f6(c[3 * i + 1])}</g><b>${f6(c[3 * i + 2])}</b></color></vertex>\n`);

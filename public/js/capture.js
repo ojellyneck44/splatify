@@ -125,7 +125,7 @@ export async function openCamera({ onUse }) {
     shutter.classList.remove('on'); shutter.setAttribute('aria-label', 'Start recording'); time.classList.remove('rec');
     const type = (r.mimeType || 'video/mp4').split(';')[0], ext = type.includes('webm') ? 'webm' : 'mp4';
     const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
-    const file = new File(chunks, `splattle-${stamp}.${ext}`, { type, lastModified: Date.now() });
+    const file = new File(chunks, `splatify-${stamp}.${ext}`, { type, lastModified: Date.now() });
     showReview(file, secs);
   }
   function showReview(file, secs) {

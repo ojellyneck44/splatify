@@ -1,10 +1,13 @@
-# splattle
+# splatify
 
-Live at **[splattle.com](https://splattle.com)** (also [splatlet.pages.dev](https://splatlet.pages.dev)).
+Live at **[splatify.net](https://splatify.net)** (also [splatlet.pages.dev](https://splatlet.pages.dev)).
+
+splatify was called splattle until 2026-12-05. splattle.com sends visitors here, carrying their saved splats across
+(js/move.js); its API still answers, for phones mid-run.
 
 Turn a short phone video into a 3D Gaussian splat you can spin around, from the browser on an iPhone.
 
-**On the phone first.** A phone (or computer) whose browser has WebGPU makes the splat itself: [Splat.js](https://github.com/arrival-space/splat.js) (MIT, vendored in `public/vendor/splatjs-a84620c/`) picks the sharpest frames, solves where each was taken, and trains the splat in the tab (`public/js/phone.js`). The result is packed into a compressed `.ply` (`public/js/ply-compress.js`, about 4 MB) and uploaded, so share links and the viewer work the same. Keep the page open with the screen on: about 10 minutes on an iPhone. If the tab is closed partway, the job is picked up again the next time splattle is open on that phone (up to 3 tries). Splats waiting in line are picked up the same way.
+**On the phone first.** A phone (or computer) whose browser has WebGPU makes the splat itself: [Splat.js](https://github.com/arrival-space/splat.js) (MIT, vendored in `public/vendor/splatjs-a84620c/`) picks the sharpest frames, solves where each was taken, and trains the splat in the tab (`public/js/phone.js`). The result is packed into a compressed `.ply` (`public/js/ply-compress.js`, about 4 MB) and uploaded, so share links and the viewer work the same. Keep the page open with the screen on: about 10 minutes on an iPhone. If the tab is closed partway, the job is picked up again the next time splatify is open on that phone (up to 3 tries). Splats waiting in line are picked up the same way.
 
 **You choose the version.** The New splat sheet lists the splat versions with how long each takes on an iPhone:
 **stamp** (about 10 min), **chisel** and **forge** (about 16 min each; on a phone they're the same, see below). The
@@ -13,7 +16,7 @@ phone's own camera and training speeds (`phoneMinutes` in `public/js/phone.js`).
 training steps and size (`VERSIONS`); the job keeps its version (`method`), so if the Mac makes it, it trains the Mac
 preset of the same name. Browsers without WebGPU send it to the Mac; the picker shows no Mac times.
 
-**On a computer: COLMAP in the browser.** A computer (a splat's link opened in Chrome or Edge, or splattle opened on
+**On a computer: COLMAP in the browser.** A computer (a splat's link opened in Chrome or Edge, or splatify opened on
 one) places the cameras with COLMAP 4.2.1 itself, compiled to WebAssembly ([colmap-wasm](https://github.com/obraia/colmap-wasm),
 BSD-3, vendored in `public/vendor/colmap-wasm-0.1.0/`), as the Mac does, then trains with Splat.js (`public/js/colmap.js`).
 Splat.js's own solve placed 20 to 40 of the 57 frames of a walk around a person (the back missing); COLMAP places them all.
@@ -39,7 +42,7 @@ formats come out 100 mm tall on the plate, the OBJ 1 unit tall. Splats made befo
 back to the splats' own density, which is rougher.
 
 **Filming in the app.** Where the browser can film (getUserMedia and MediaRecorder: Safari on iPhone does), New splat
-opens splattle's own camera (`public/js/capture.js`, checks in `capture-analysis.js`): live advice (too dark, too fast,
+opens splatify's own camera (`public/js/capture.js`, checks in `capture-analysis.js`): live advice (too dark, too fast,
 too close to focus, blurry), a ring showing how far around you've walked, then use the video or save a copy. It films at
 60 fps whatever the Camera app is set to, and in ordinary (SDR) colour. Elsewhere it's the phone's own camera.
 
@@ -50,7 +53,7 @@ page suggests taking it off the charger and out of its case: charging adds heat,
 
 **Shared splats** can be saved to your list ("Save to your splats"); saved ones can be removed from the list but never deleted, and only splats you made show Delete.
 
-**The Mac as a fallback.** Browsers without WebGPU send frames to the queue, and **one Mac** running the worker in `mac/` makes those. If that Mac is asleep, they wait in line and start when it wakes, or when a phone that can make them opens splattle.
+**The Mac as a fallback.** Browsers without WebGPU send frames to the queue, and **one Mac** running the worker in `mac/` makes those. If that Mac is asleep, they wait in line and start when it wakes, or when a phone that can make them opens splatify.
 
 Phone-side scanning is benchmarked on three reference videos: see `test/BENCHMARK.md`. The phone test page is `/lab/`.
 
@@ -115,7 +118,7 @@ Log: `~/Library/Logs/Splatlet/worker.log`. Stop it with `mac/uninstall.sh`.
 Frames are normally deleted once a splat is made, so a capture can't be trained again. **Test mode** keeps them:
 
 - `npx wrangler pages secret put DEV_TOKEN` sets a token (the Mac keeps a copy as `devToken` in its config.json).
-- Open `https://splattle.com/#dev=<token>` once on a phone; splats it makes from then on keep their frames, and the
+- Open `https://splatify.net/#dev=<token>` once on a phone; splats it makes from then on keep their frames, and the
   splat page says "frames kept for testing". `#dev=off` turns it off.
 - `node mac/retrain.mjs <jobId>` trains that capture with each preset in `mac/pipeline.mjs` (default `stamp,forge`), holds back
   every 8th frame, and writes a table: PSNR on those unseen frames (higher is better), gaussian count, needle and haze
@@ -277,7 +280,7 @@ steps overfit there too. Tested end to end with headless Chrome as two devices (
 sending with Another device, a computer on 127.0.0.1 opening the link): stamp made and shown on the phone in 3.2 min.
 
 **Computers make their own; photo sets go to a computer.** On a computer the sheet doesn't offer Another device: it
-makes splats on its own GPU, and a browser without WebGPU is told to open splattle in Chrome or Edge. Photo sets (20 to
+makes splats on its own GPU, and a browser without WebGPU is told to open splatify in Chrome or Edge. Photo sets (20 to
 160 photos) picked on a phone always go to another device: the phone sends them and gives the link, and a phone that
 opens such a link is refused. Dozens of full photos need more memory than a phone browser gets.
 

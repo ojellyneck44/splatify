@@ -41,14 +41,14 @@ const jointNodes = (rig, base) => rig.joints.map((j, i) => {
   return { name: j.name, translation: j.pos.map((v, a) => v - par[a]), children: rig.joints.map((k, c) => (k.parent === i ? base + c : -1)).filter(c => c >= 0) };
 });
 
-export function toRiggedGlb(mesh, uv, jpeg, rig, name = 'splattle') {
+export function toRiggedGlb(mesh, uv, jpeg, rig, name = 'splatify') {
   const { pos, nrm, st, idx, from } = split(mesh.positions, mesh.indices, uv, mesh.outward !== false);
   const nv = from.length, J = new Uint16Array(4 * nv), W = new Float32Array(4 * nv);
   from.forEach((v, i) => { for (let k = 0; k < 4; k++) { J[4 * i + k] = rig.J[4 * v + k]; W[4 * i + k] = rig.W[4 * v + k]; } });
   const nj = rig.joints.length, ibm = new Float32Array(16 * nj);
   rig.joints.forEach((j, i) => { ibm.set([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -j.pos[0], -j.pos[1], -j.pos[2], 1], 16 * i); });
   const json = {
-    asset: { version: '2.0', generator: 'splattle' }, extensionsUsed: ['KHR_materials_unlit'], scene: 0,
+    asset: { version: '2.0', generator: 'splatify' }, extensionsUsed: ['KHR_materials_unlit'], scene: 0,
     scenes: [{ nodes: [0, 1] }],
     nodes: [{ name, mesh: 0, skin: 0 }, ...jointNodes(rig, 1)],
     skins: [{ joints: rig.joints.map((_, i) => 1 + i), inverseBindMatrices: 6, skeleton: 1 }],
@@ -67,7 +67,7 @@ export function toRiggedGlb(mesh, uv, jpeg, rig, name = 'splattle') {
 // Each body part (the bone each triangle mostly follows) as its own closed piece: the cut where it meets its neighbour
 // is capped (each open loop fanned to its middle), and the piece hangs from a node at its joint, so turning that node
 // poses it like an action figure's limb. Returns the .glb and a count of pieces and caps.
-export function toPartsGlb(mesh, uv, jpeg, rig, name = 'splattle', { removed = null, extras = [] } = {}) {
+export function toPartsGlb(mesh, uv, jpeg, rig, name = 'splatify', { removed = null, extras = [] } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nj = rig.joints.length;
   const tri = Array.from({ length: nj }, () => []);
   for (let f = 0; f < nt; f++) { if (removed && (removed[T[3 * f]] || removed[T[3 * f + 1]] || removed[T[3 * f + 2]])) continue; const c = new Map(); for (let k = 0; k < 3; k++) { const r = rig.region[T[3 * f + k]]; c.set(r, (c.get(r) || 0) + 1); } let best = -1, bc = 0; for (const [r, n] of c) if (n > bc) { bc = n; best = r; } tri[best].push(f); }
@@ -113,7 +113,7 @@ export function toPartsGlb(mesh, uv, jpeg, rig, name = 'splattle', { removed = n
   for (const nd of all) if (nd.children && !nd.children.length) delete nd.children;
   bufs.push(jpeg);
   const json = {
-    asset: { version: '2.0', generator: 'splattle' }, extensionsUsed: ['KHR_materials_unlit'], scene: 0, scenes: [{ nodes: [0] }], nodes: all, meshes, accessors,
+    asset: { version: '2.0', generator: 'splatify' }, extensionsUsed: ['KHR_materials_unlit'], scene: 0, scenes: [{ nodes: [0] }], nodes: all, meshes, accessors,
     materials: [material, { name: 'rebuilt', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 1 }, doubleSided: true, extensions: { KHR_materials_unlit: {} } }], textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }], images: [{ bufferView: bufs.length - 1, mimeType: 'image/jpeg' }],
   };
   return { glb: glb(json, bufs), pieces: nodes.length, caps };
