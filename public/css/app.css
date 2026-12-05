@@ -307,3 +307,22 @@ dialog.cam::backdrop { background: var(--ink-0); }
 }
 .tips .laps-tip > div { flex: 1; min-width: 0; }
 .tips svg.laps { width: 100%; height: auto; max-width: 300px; margin-top: var(--s3); color: inherit; }
+
+/* Thing or room (index.html #what): two pills; the sheet's data-what picks which tips show */
+.what { border: 0; padding: 0; margin: 0 0 var(--s4); display: flex; flex-wrap: wrap; gap: var(--s2); }
+.what legend { color: var(--paper-2); font-size: var(--t-sm); margin-bottom: var(--s2); padding: 0; }
+.what label { position: relative; }
+.what input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.what span { display: inline-flex; align-items: center; min-height: var(--control); padding: 0 var(--s4); border-radius: var(--r-full); border: var(--hair) solid var(--line-strong); color: var(--paper-2); font-weight: 500; }
+.what input:checked + span { background: var(--accent-soft); border-color: var(--accent); color: var(--paper); }
+.what input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+#new-sheet[data-what="room"] .laps-tip, #new-sheet:not([data-what="room"]) .room-tip { display: none; }
+.tips .room-tip > div { flex: 1; min-width: 0; }
+.tips svg.room-walk { width: 100%; height: auto; max-width: 300px; margin-top: var(--s3); color: inherit; }
+.room-walk .rw-wall { fill: none; stroke: var(--paper-3); stroke-width: var(--hair); }
+.room-walk .rw-thing { fill: var(--ink-3); stroke: var(--line-strong); stroke-width: 1; }
+.room-walk .rw-path { fill: none; stroke: var(--line-strong); stroke-width: var(--hair); stroke-dasharray: 3 4; }
+/* the phone and its view: rides the path with its x axis along it, so +y (its view) points into the room (clockwise) */
+.room-walk .rw-phone { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; offset-path: path('M32 26h196a6 6 0 0 1 6 6v86a6 6 0 0 1-6 6H32a6 6 0 0 1-6-6V32a6 6 0 0 1 6-6z'); offset-rotate: auto; animation: room-walk 8s linear infinite; }
+@keyframes room-walk { from { offset-distance: 0%; } to { offset-distance: 100%; } }
+@media (prefers-reduced-motion: reduce) { .room-walk .rw-phone { animation: none; offset-distance: 10%; } }

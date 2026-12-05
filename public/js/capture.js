@@ -21,7 +21,7 @@ const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(
 
 // Opens the camera. Must be called from a tap: iOS asks for motion access and the camera only then.
 // onUse(file) gets the recorded video. Locally, ?fakecam=normal films a benchmark video instead of the camera.
-export async function openCamera({ onUse }) {
+export async function openCamera({ onUse, room = false }) {
   const dlg = $('camera'), video = $('cam-video'), advice = $('cam-advice'), shutter = $('cam-shutter'), time = $('cam-time');
   // ring is an <svg>, which has no .hidden property (setting it did nothing, so the ring never showed): toggle the attribute
   const ring = $('cam-ring'), ringText = $('cam-ring-text'), ringDot = $('cam-ring-dot'), review = $('cam-review');
@@ -74,7 +74,7 @@ export async function openCamera({ onUse }) {
 
   // ── Live checks, ten a second ──
   const canvas = document.createElement('canvas'), g2 = canvas.getContext('2d', { willReadFrequently: true });
-  let judge = new Judge(), prevProj = null, prevT = 0, lastKey = '', recorder = null, chunks = [], recStart = 0, wake = null;
+  let judge = new Judge({ room }), prevProj = null, prevT = 0, lastKey = '', recorder = null, chunks = [], recStart = 0, wake = null;
   const tick = setInterval(() => {
     if (video.readyState < 2 || !video.videoWidth) return;
     const ah = Math.round(AW * video.videoHeight / video.videoWidth);
@@ -112,7 +112,7 @@ export async function openCamera({ onUse }) {
     recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: (stream.getVideoTracks()[0]?.getSettings().frameRate || 30) > 40 ? 20_000_000 : 12_000_000 });
     chunks = []; recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     recorder.start(1000);
-    judge = new Judge(); lastKey = ''; recStart = performance.now() / 1000;
+    judge = new Judge({ room }); lastKey = ''; recStart = performance.now() / 1000;
     shutter.classList.add('on'); shutter.setAttribute('aria-label', 'Stop recording');
     time.hidden = false; time.classList.add('rec'); time.textContent = '0:00';
     navigator.wakeLock?.request('screen').then(w => { wake = w; }).catch(() => {});
@@ -140,7 +140,7 @@ export async function openCamera({ onUse }) {
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(file), download: file.name });
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
     };
-    $('cam-again').onclick = () => { review.hidden = true; shutter.disabled = false; ring.toggleAttribute('hidden', true); time.hidden = true; judge = new Judge(); lastKey = ''; };
+    $('cam-again').onclick = () => { review.hidden = true; shutter.disabled = false; ring.toggleAttribute('hidden', true); time.hidden = true; judge = new Judge({ room }); lastKey = ''; };
   }
   shutter.onclick = () => (recorder ? stop() : startRec());
 

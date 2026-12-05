@@ -274,6 +274,16 @@ function paintVersions() {
   for (const el of document.querySelectorAll('[data-note]')) el.textContent = NOTES[onPhone ? 'phone' : 'computer'][el.dataset.note];
   document.querySelector(`input[name=version][value=${v}]`).checked = true;
 }
+// What's being filmed: a thing (or a person), walked round in three laps, or a room, filmed from its edge facing in. A
+// room hides "Isolate the object" (there's no one object), swaps in its own tips, coaches its own laps in the camera, and
+// its 3D models default to the whole scene. Rooms are remembered by id on this device (splatlet.rooms).
+const WHAT_KEY = 'splatlet.what', ROOMS_KEY = 'splatlet.rooms';
+const isRoom = () => document.querySelector('input[name=what]:checked')?.value === 'room';
+const roomIds = () => { try { return JSON.parse(localStorage.getItem(ROOMS_KEY) || '[]'); } catch { return []; } };
+const paintWhat = () => { sheet.dataset.what = isRoom() ? 'room' : 'thing'; $('isolate-row').hidden = isRoom(); };
+{ const w = localStorage.getItem(WHAT_KEY) === 'room' ? 'room' : 'thing'; document.querySelector(`input[name=what][value=${w}]`).checked = true; }
+document.querySelectorAll('input[name=what]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(WHAT_KEY, r.value); paintWhat(); }));
+paintWhat();
 $('isolate').checked = localStorage.getItem('splatlet.isolate') === '1';
 $('isolate').addEventListener('change', e => localStorage.setItem('splatlet.isolate', e.target.checked ? '1' : '0'));
 document.querySelectorAll('input[name=where]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(WHERE_KEY, r.value); paintVersions(); }));
@@ -294,7 +304,7 @@ function cancelOrClose() {
 $('send-cancel').addEventListener('click', cancelOrClose);
 // The in-app camera where the browser can film (live advice, 60 fps); the phone's own camera app otherwise.
 if (cameraSupported()) { $('cam-btn').hidden = false; $('record-label').hidden = true; }
-$('cam-btn').addEventListener('click', () => openCamera({ onUse: file => start([file]) }));
+$('cam-btn').addEventListener('click', () => openCamera({ onUse: file => start([file]), room: isRoom() }));
 for (const id of ['record', 'library']) $(id).addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) start(files); });
 
 async function start(files) {
@@ -343,7 +353,8 @@ async function start(files) {
       if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', method: version, isolate: $('isolate').checked || undefined }), signal: ctrl.signal });
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', method: version, isolate: !isRoom() && $('isolate').checked || undefined }), signal: ctrl.signal });
+    if (isRoom()) localStorage.setItem(ROOMS_KEY, JSON.stringify([...roomIds(), job.id].slice(-200)));
 
     // Read and send at the same time: up to 4 frames in flight while the next ones are cut.
     let read = 0, sent = 0, t0 = performance.now();
@@ -461,7 +472,7 @@ function renderSplat(page, j) {
       </div>
       ${ext(j) === 'ply' ? `<div class="models" role="group" aria-labelledby="models-title">
         <p class="models-title" id="models-title">3D model <span>Solid, with the splat's own picture on it. USDZ opens on an iPhone or Mac (and in AR), GLB and OBJ go into 3D apps, 3MF and STL go to printers. Posable figure: a GLB of a standing person in pieces that turn at the joints, like an action figure. Hair comes out smoother.</span></p>
-        <div class="models-scope">${[['subject', 'Just the subject'], ['scene', 'Whole scene']].map(([v, t], i) => `<label class="method-opt"><input type="radio" name="model-scope" value="${v}"${i ? '' : ' checked'}><span class="m-title">${t}</span></label>`).join('')}</div>
+        <div class="models-scope">${[['subject', 'Just the subject'], ['scene', 'Whole scene']].map(([v, t]) => `<label class="method-opt"><input type="radio" name="model-scope" value="${v}"${v === (roomIds().includes(j.id) ? 'scene' : 'subject') ? ' checked' : ''}><span class="m-title">${t}</span></label>`).join('')}</div>
         <div class="models-row">${[['usdz', 'USDZ'], ['glb', 'GLB'], ['zip', 'OBJ'], ['3mf', '3MF'], ['stl', 'STL'], ['amf', 'AMF'], ['figure', 'Posable figure']].map(([f, t]) => `<button class="btn" type="button" data-model="${f}">${t}</button>`).join('')}</div>
       </div>` : ''}`;
     wireReady(j);
