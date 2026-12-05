@@ -145,7 +145,7 @@ function blur1(src, w, h, s) {
 // { uv (2 per triangle corner, 0..1 from the image's top left), atlas { w, h, rgba }, colors (per vertex, from the
 // texture) } for a mesh { positions, indices, colors } (the splat's own units). cams: where to draw it from (filming
 // cameras or ringCams). size: pixels on each picture's long side; atlasSize: the texture's side.
-export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, smooth = photos ? 2.5 : 0.8, debug = false, onProgress = () => {} } = {}) {
+export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, smooth = photos ? 2.5 : 0.8, feather = 0.012, debug = false, onProgress = () => {} } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
   // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
   // sharp in one photo is a blur or a pixel off in the next), so they get more room: at 0.12 the user's trouser lettering
@@ -248,6 +248,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       score[f * pics.length + k] = area * cos * cos * (q.extra ? 0.05 : 1);
     }
   });
+  const sees = score.slice(); // which pictures see each triangle at all, before the face's rules: the seams blend between them (feathered seams, below)
   // the face from its photo alone wherever the photo sees it, and nothing else from the photo; the photo's colours scaled
   // to the splat's around it (each channel's mean over the face), so no seam shows where the face meets the head
   if (face) {
@@ -296,7 +297,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
         // spot (9 x 9 px) against the splat's drawing there, both from the photo's camera: far apart, the photo isn't used
         const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * a] + proj[o + 2 * b] + proj[o + 2 * c]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * a + 1] + proj[o + 2 * b + 1] + proj[o + 2 * c + 1]) / 3) | 0));
         let d = 0; for (let ch = 0; ch < 3; ch++) { let pa = 0, pb = 0; for (let j = -4; j <= 4; j += 4) for (let i = -4; i <= 4; i += 4) { const p = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))) + ch; pa += q.rgb[p]; pb += q.splatRgb[p]; } d += ((pa - pb) / 9) ** 2; }
-        if (Math.sqrt(d) < 0.2) bk = kf;
+        if (cos > 0.45 || Math.sqrt(d) < 0.2) bk = kf; // seen squarely it's the face itself; the check is for the edge (small patches of other photos inside the face otherwise)
       }
       for (const kf of kfs) if (kf !== bk) score[f * Vp + kf] = 0;
       if (bk >= 0) for (let k = 0; k < Vp; k++) if (k !== bk) score[f * Vp + k] = 0;
@@ -405,6 +406,65 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     for (const f of ch.faces) for (let j = 0; j < 3; j++) {
       const v = T[3 * f + j];
       uv[6 * f + 2 * j] = (ch.ax + (proj[o + 2 * v] - ch.u0) * sc) / A; uv[6 * f + 2 * j + 1] = (ch.ay + (proj[o + 2 * v + 1] - ch.v0) * sc) / A;
+    }
+  }
+  // Feathered seams: within `feather` (a share of the mesh's size) of where one picture's patch meets another's, the
+  // texture blends from one picture to the other instead of switching on a triangle's edge (hard seams down the user's
+  // neck and across his far cheek, 2026-12-05). Each vertex near a seam weighs each neighbouring picture by how close its
+  // patch is (1 at the patch, 0 at `feather` away); a triangle's texels are redrawn from the pictures that see it, each
+  // weighted by its corners' weights. Patch interiors (a face from one photo) are left as they are.
+  if (feather > 0 && V > 1) {
+    const R = feather * Math.hypot(...sub(hi, lo)), adj = Array.from({ length: nv }, () => []);
+    for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) { const a = T[3 * f + j], b = T[3 * f + (j + 1) % 3], d = Math.hypot(P[3 * a] - P[3 * b], P[3 * a + 1] - P[3 * b + 1], P[3 * a + 2] - P[3 * b + 2]); adj[a].push(b, d); adj[b].push(a, d); }
+    // each vertex's labels (the pictures of the triangles round it), then, per label, the distance out from its patch
+    const vl = Array.from({ length: nv }, () => new Set());
+    for (let f = 0; f < nt; f++) if (label[f] >= 0) for (let j = 0; j < 3; j++) vl[T[3 * f + j]].add(label[f]);
+    const near = new Map(); // vertex -> Map(label -> weight), only vertices within R of a patch not their own
+    const seamLabels = new Set(); for (let v = 0; v < nv; v++) if (vl[v].size > 1) for (const l of vl[v]) seamLabels.add(l);
+    for (const l of seamLabels) {
+      const dist = new Map(), heap = []; // small binary heap of [d, v]
+      const push = (d, v) => { heap.push([d, v]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+      const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const a = 2 * i + 1, b = a + 1; let m = i; if (a < heap.length && heap[a][0] < heap[m][0]) m = a; if (b < heap.length && heap[b][0] < heap[m][0]) m = b; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+      for (let v = 0; v < nv; v++) if (vl[v].has(l) && vl[v].size > 1) { dist.set(v, 0); push(0, v); }
+      while (heap.length) {
+        const [d, v] = pop(); if (d > dist.get(v)) continue;
+        if (!vl[v].has(l) || vl[v].size > 1) { let m = near.get(v); if (!m) near.set(v, m = new Map()); m.set(l, Math.max(m.get(l) || 0, 1 - d / R)); }
+        const nb2 = adj[v]; for (let i = 0; i < nb2.length; i += 2) { const u = nb2[i], nd = d + nb2[i + 1]; if (nd < R && nd < (dist.get(u) ?? Infinity)) { dist.set(u, nd); push(nd, u); } }
+      }
+    }
+    // redraw the texels of triangles near a seam
+    const sample = (q, X, Y, Z, out, w) => {
+      const R2 = q.R, t2 = q.t, z = R2[6] * X + R2[7] * Y + R2[8] * Z + t2[2]; if (z < 1e-3) return 0;
+      const u = q.fx * (R2[0] * X + R2[1] * Y + R2[2] * Z + t2[0]) / z + q.cx - 0.5, v = q.fy * (R2[3] * X + R2[4] * Y + R2[5] * Z + t2[1]) / z + q.cy - 0.5;
+      if (u < 0 || v < 0 || u >= q.w - 1 || v >= q.h - 1) return 0;
+      const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0;
+      if (q.face) { // the face photo near its edge sees past the face (background): not where it's far from the splat's drawing
+        let d = 0; for (let c = 0; c < 3; c++) d += (q.rgb[3 * (y0 * q.w + x0) + c] - q.splatRgb[3 * (y0 * q.w + x0) + c]) ** 2;
+        if (Math.sqrt(d) > 0.2) return 0;
+      }
+      for (let c = 0; c < 3; c++) { const i0 = 3 * (y0 * q.w + x0) + c, i1 = i0 + 3 * q.w; out[c] += w * ((q.rgb[i0] * (1 - fx) + q.rgb[i0 + 3] * fx) * (1 - fy) + (q.rgb[i1] * (1 - fx) + q.rgb[i1 + 3] * fx) * fy); }
+      return w;
+    };
+    const acc = [0, 0, 0];
+    for (let f = 0; f < nt; f++) {
+      const own = label[f]; if (own < 0 || pics[own].face) continue; // the face photo's own patch is never blended: one solid face
+      const vs = [T[3 * f], T[3 * f + 1], T[3 * f + 2]], others = new Set();
+      for (const v of vs) { const m = near.get(v); if (m) for (const l of m.keys()) if (l !== own && sees[f * V + l] > 0 && !(pics[l].face && face?.match < 0.8)) others.add(l); }
+      if (!others.size) continue;
+      // next to the face photo's patch the blend is one-sided: all face at its edge, the triangle's own picture by `feather`
+      // away (the face's side is never blended, so an even 50/50 at the edge would leave a step)
+      const fl = [...others].find(l => pics[l].face), ls = [own, ...others];
+      const wv = ls.map(l => vs.map(v => (l === own ? (fl != null ? 1 - (near.get(v)?.get(fl) || 0) : 1) : near.get(v)?.get(l) || 0)));
+      const ax = vs.map((v, j) => uv[6 * f + 2 * j] * A), ay = vs.map((v, j) => uv[6 * f + 2 * j + 1] * A);
+      const ar = (ax[1] - ax[0]) * (ay[2] - ay[0]) - (ax[2] - ax[0]) * (ay[1] - ay[0]); if (!ar) continue;
+      for (let y = Math.max(0, Math.floor(Math.min(...ay))); y <= Math.min(A - 1, Math.ceil(Math.max(...ay))); y++) for (let x = Math.max(0, Math.floor(Math.min(...ax))); x <= Math.min(A - 1, Math.ceil(Math.max(...ax))); x++) {
+        const px = x + 0.5, py = y + 0.5, b0 = ((ax[1] - px) * (ay[2] - py) - (ax[2] - px) * (ay[1] - py)) / ar, b1 = ((ax[2] - px) * (ay[0] - py) - (ax[0] - px) * (ay[2] - py)) / ar, b2 = 1 - b0 - b1;
+        if (b0 < -0.02 || b1 < -0.02 || b2 < -0.02) continue;
+        const X = b0 * P[3 * vs[0]] + b1 * P[3 * vs[1]] + b2 * P[3 * vs[2]], Y = b0 * P[3 * vs[0] + 1] + b1 * P[3 * vs[1] + 1] + b2 * P[3 * vs[2] + 1], Z = b0 * P[3 * vs[0] + 2] + b1 * P[3 * vs[1] + 2] + b2 * P[3 * vs[2] + 2];
+        acc[0] = acc[1] = acc[2] = 0; let ws = 0;
+        ls.forEach((l, k) => { const w = Math.max(0, b0 * wv[k][0] + b1 * wv[k][1] + b2 * wv[k][2]); if (w > 0) ws += sample(pics[l], X, Y, Z, acc, w * w * (3 - 2 * w)); }); // smoothstep: no crease at the band's edge
+        if (ws > 0) { const o = 4 * (y * A + x); rgba[o] = 255 * acc[0] / ws; rgba[o + 1] = 255 * acc[1] / ws; rgba[o + 2] = 255 * acc[2] / ws; }
+      }
     }
   }
   // triangles no picture sees (under a shoe, inside an armpit, between the legs): a small cell each, of the colour of the
