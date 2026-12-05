@@ -144,7 +144,10 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // face: { cam, img: { w, h, rgba }, weight (per vertex, 0..1) }: one photo of the head (js/phone.js keeps a few, the
   // mesh worker picks the most face-on and sharpest) that the face takes all its colour from. A face blended from the
   // splat's drawings is soft, and a smile in some frames smeared it (2026-12-05).
-  if (face) { const c = face.cam, R = c.R, t = c.t; views.push({ extra: false, face: true, name: c.file, k: 1, u0: 0, v0: 0, R, t, f: c.f, fy: c.fy ?? c.f, cx: c.cx, cy: c.cy, w: c.w, h: c.h, C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) }); }
+  // face.other: a second photo of the face, from its other side (the mesh worker picks it); each half of the face takes
+  // whichever of the two sees it more squarely
+  const facePics = face ? [{ cam: face.cam, img: face.img }, ...(face.other ? [face.other] : [])] : [];
+  facePics.forEach((fp, n) => { const c = fp.cam, R = c.R, t = c.t; views.push({ extra: false, face: true, fn: n, name: c.file, k: 1, u0: 0, v0: 0, R, t, f: c.f, fy: c.fy ?? c.f, cx: c.cx, cy: c.cy, w: c.w, h: c.h, C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) }); });
   // the splats near the mesh (a margin of a twentieth of its size), drawn sharp from each camera
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < nv; i++) for (let a = 0; a < 3; a++) { const v = P[3 * i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
@@ -156,7 +159,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // dark, 2026-12-04; then the hair came out a jigsaw of drawings round the photo face, 2026-12-05)
   const both = views.map(v => ({ ...v, photo: !!(v.name && photos?.get(v.name)) }));
   const pics = both.map((v, k) => {
-    const r = renderView(s, ids, cov, v, v.w), ph = v.face ? face.img : v.photo && photos.get(v.name);
+    const r = renderView(s, ids, cov, v, v.w), ph = v.face ? facePics[v.fn].img : v.photo && photos.get(v.name);
     if (v.face) r.splatRgb = r.rgb.slice(); // the splat's own drawing from the photo's camera: does the photo agree with it?
     const drawn = ph ? r.rgb.slice() : null; // a photo adds its detail to this drawing (photoDetail): lined up, on the splat's colour
     if (ph) { // the photo's pixels where the splat drew (the window v is a scaled crop of the photo's camera), bilinear
@@ -231,34 +234,39 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // the face from its photo alone wherever the photo sees it, and nothing else from the photo; the photo's colours scaled
   // to the splat's around it (each channel's mean over the face), so no seam shows where the face meets the head
   if (face) {
-    const Vp = pics.length, kf = pics.findIndex(q => q.face), W = face.weight, q = pics[kf], o = 2 * kf * nv, sumP = [0, 0, 0], sumS = [0, 0, 0];
+    const Vp = pics.length, W = face.weight, hf = mesh.face, kfs = pics.map((q, k) => (q.face ? k : -1)).filter(k => k >= 0), match = [];
     // The photo is used only where it agrees with the splat's own drawing from the same camera (luminance correlation over
-    // the face, 0.85 or more): a head that moved while filming is somewhere else in that one photo, and Nick's (tilted up
+    // the face, 0.80 or more): a head that moved while filming is somewhere else in that one photo, and Nick's (tilted up
     // in some frames) came out with two pairs of glasses at the seam (0.79; Gabe 0.95, Nick inside 0.95, the user 0.88,
-    // 2026-12-05). Then the face keeps the splat's drawings, as before.
-    { const a = [], b2 = [];
+    // 2026-12-05). Then the face keeps the splat's drawings, as before. Checked on the photo as filmed (rawRgb).
+    for (const kf of kfs) {
+      const q = pics[kf], o = 2 * kf * nv, a = [], b2 = [];
       for (let f = 0; f < nt; f++) { const i0 = T[3 * f], i1 = T[3 * f + 1], i2 = T[3 * f + 2]; if (!(score[f * Vp + kf] > 0 && W[i0] > 0.5 && W[i1] > 0.5 && W[i2] > 0.5)) continue;
         const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * i0] + proj[o + 2 * i1] + proj[o + 2 * i2]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * i0 + 1] + proj[o + 2 * i1 + 1] + proj[o + 2 * i2 + 1]) / 3) | 0)), p = 3 * (y * q.w + x);
         a.push(q.rawRgb[p] + q.rawRgb[p + 1] + q.rawRgb[p + 2]); b2.push(q.splatRgb[p] + q.splatRgb[p + 1] + q.splatRgb[p + 2]); }
       const n = a.length, ma = a.reduce((x, y) => x + y, 0) / (n || 1), mb = b2.reduce((x, y) => x + y, 0) / (n || 1);
       let sab = 0, saa = 0, sbb = 0; for (let k = 0; k < n; k++) { sab += (a[k] - ma) * (b2[k] - mb); saa += (a[k] - ma) ** 2; sbb += (b2[k] - mb) ** 2; }
-      face.match = n > 50 ? sab / Math.sqrt(saa * sbb || 1) : 0;
+      match.push(n > 50 ? sab / Math.sqrt(saa * sbb || 1) : 0);
+      // 0.80 since photoDetail lines each photo up block by block (it was 0.85, set before that): Nick's moved head (0.79)
+      // still stays out; the user's second, side photo (0.84) comes in
+      if (match[match.length - 1] < 0.8) for (let f = 0; f < nt; f++) score[f * Vp + kf] = 0;
     }
-    if (face.match < 0.85) for (let f = 0; f < nt; f++) score[f * Vp + kf] = 0;
-    else for (let f = 0; f < nt; f++) {
+    face.match = match[0] ?? 0; face.matches = match;
+    const ok = kfs.filter(k => score.some((v, i) => i % Vp === k && v > 0));
+    for (let f = 0; f < nt; f++) {
       const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
-      // the whole face from the one photo wherever it sees it: at cos > 0.6 only the half turned to the photo took it and
-      // the face was split down the middle, photo one side, splat the other (the user, 2026-12-05). The far side is
-      // slanted in the photo but lined up and on the splat's colour (photoDetail), so there's no seam; only what the
-      // photo sees nearly edge-on (cos < 0.25: the far cheek's edge, streaks on Gabe) keeps the splat.
-      const toCam = norm(sub(q.C, [G[3 * f], G[3 * f + 1], G[3 * f + 2]])), cos = N[3 * f] * toCam[0] + N[3 * f + 1] * toCam[1] + N[3 * f + 2] * toCam[2];
-      if (!(W[a] > 0.5 && W[b] > 0.5 && W[c] > 0.5 && score[f * Vp + kf] > 0 && cos > 0.25)) { score[f * Vp + kf] = 0; continue; }
-      for (let k = 0; k < Vp; k++) if (k !== kf) score[f * Vp + k] = 0;
-      const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * a] + proj[o + 2 * b] + proj[o + 2 * c]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * a + 1] + proj[o + 2 * b + 1] + proj[o + 2 * c + 1]) / 3) | 0));
-      for (let ch = 0; ch < 3; ch++) { sumP[ch] += q.rgb[3 * (y * q.w + x) + ch]; sumS[ch] += (mesh.colors[3 * a + ch] + mesh.colors[3 * b + ch] + mesh.colors[3 * c + ch]) / 3; }
+      // the face and the rest of the head (forehead, fringe, ears) from the face photos alone, each triangle from the one
+      // that sees it most squarely. One photo for the whole face split it down the middle at cos > 0.6 and tore the far
+      // cheek and the side of the nose at 0.25 (its pixels stretched across them); filling that side from the body photos
+      // made a jigsaw, as the head moved between them; and the fringe came out flecked where the face photo stopped (the
+      // user, 2026-12-05). The head: a ball 0.65 x the face's size (20 cm) across, centred 0.45 x behind its middle.
+      const onFace = W[a] > 0.5 && W[b] > 0.5 && W[c] > 0.5, inHead = hf && Math.hypot(...[0, 1, 2].map(i => G[3 * f + i] - (hf.centre[i] - 0.45 * hf.size * hf.forward[i]))) < 0.65 * hf.size;
+      if (!onFace && !inHead) { for (const kf of kfs) score[f * Vp + kf] = 0; continue; }
+      let bk = -1, bc = 0.25;
+      for (const kf of ok) { if (!(score[f * Vp + kf] > 0)) continue; const toCam = norm(sub(pics[kf].C, [G[3 * f], G[3 * f + 1], G[3 * f + 2]])), cos = N[3 * f] * toCam[0] + N[3 * f + 1] * toCam[1] + N[3 * f + 2] * toCam[2]; if (cos > bc) { bc = cos; bk = kf; } }
+      for (const kf of kfs) if (kf !== bk) score[f * Vp + kf] = 0;
+      if (bk >= 0) for (let k = 0; k < Vp; k++) if (k !== bk) score[f * Vp + k] = 0;
     }
-    const gain = [0, 1, 2].map(ch => (sumP[ch] > 0 ? Math.min(1.6, Math.max(0.6, sumS[ch] / sumP[ch])) : 1));
-    for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = Math.min(1, q.rgb[i] * gain[i % 3]);
   }
   // Each triangle's colour as most pictures see it (the median of the pictures that see it), and pictures that disagree
   // by more than `agree` dropped for it: the mesh is never quite the splat's surface, so a picture can see something in

@@ -97,7 +97,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
 // The photo of the face (view.faces: crops of the head with their cameras) that looks at it most face-on; of those within
 // about 15° of the best, the sharpest (most fine detail in its middle). { cam, img: { w, h, rgba } } or null.
 async function facePhoto(url, faces, { centre, forward }) {
-  const on = faces.map(c => { const R = c.R, t = c.t, C = [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])), d = norm(C.map((v, a) => v - centre[a])); return { c, cos: d[0] * forward[0] + d[1] * forward[1] + d[2] * forward[2] }; });
+  const on = faces.map(c => { const R = c.R, t = c.t, C = [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])), d = norm(C.map((v, a) => v - centre[a])); return { c, d, cos: d[0] * forward[0] + d[1] * forward[1] + d[2] * forward[2] }; });
   const best = Math.max(...on.map(o => o.cos)); if (best < 0.7) return null; // nobody filmed the face from the front
   let pick = null;
   for (const o of on.filter(o => o.cos > best - 0.035)) {
@@ -108,7 +108,14 @@ async function facePhoto(url, faces, { centre, forward }) {
     e /= (w * h) / 4;
     if (!pick || e > pick.e) pick = { e, cam: o.c, img: { w, h, rgba: d } };
   }
-  return pick && { cam: pick.cam, img: pick.img };
+  if (!pick) return null;
+  // and a second photo from the face's other side (at least 35° round from the first, still facing it): each half of the
+  // face takes whichever sees it more squarely (js/texture.js), so the far cheek isn't the first photo stretched edge-on
+  const d0 = on.find(o => o.c === pick.cam).d, side = on.filter(o => o.cos > 0.45 && o.d[0] * d0[0] + o.d[1] * d0[1] + o.d[2] * d0[2] < Math.cos(0.6)).sort((a, b) => b.cos - a.cos)[0];
+  let other = null;
+  if (side) { const r = await fetch(url.replace(/splat\.\w+(\?.*)?$/, side.c.file)).catch(() => null);
+    if (r?.ok) { const bm = await createImageBitmap(await r.blob()), cv = new OffscreenCanvas(bm.width, bm.height), g = cv.getContext('2d'); g.drawImage(bm, 0, 0); bm.close(); const img = g.getImageData(0, 0, cv.width, cv.height); other = { cam: side.c, img: { w: img.width, h: img.height, rgba: img.data } }; } }
+  return { cam: pick.cam, img: pick.img, other };
 }
 
 // The body photos as Map(file -> { w, h, rgba }); throws if fewer than 4 load.
