@@ -42,3 +42,19 @@ test('.glb, .zip (obj) and .usdz are well formed', async () => {
   assert.deepEqual(usdz.map(f => f.name), ['model.usda', 'texture.jpg']);
   for (const f of usdz) assert.equal(f.data % 64, 0, `${f.name} data at ${f.data}`);
 });
+
+// photoDetail: the splat's drawing is a blurred pattern; the photo is the sharp pattern, darker (another exposure) and
+// 3 px off. The result should be lined up, sharp and at the drawing's brightness: closer to the truth than the drawing.
+{
+  const { photoDetail } = await import('../public/js/texture.js');
+  const w = 160, h = 120, truth = new Float32Array(3 * w * h), Q = new Float32Array(3 * w * h);
+  const pat = (x, y) => (((x >> 3) + (y >> 4)) % 2 ? 0.8 : 0.3) * (0.9 + 0.1 * Math.sin(x / 7)); // blocky letters-ish
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) { truth[3 * (y * w + x) + c] = pat(x, y); Q[3 * (y * w + x) + c] = 0.6 * pat(Math.max(0, x - 3), y); }
+  const S = new Float32Array(3 * w * h); // the truth blurred (box 9x9): soft, like a splat drawing
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let a = 0, k = 0; for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) { const X = Math.min(w - 1, Math.max(0, x + i)), Y = Math.min(h - 1, Math.max(0, y + j)); a += pat(X, Y); k++; } for (let c = 0; c < 3; c++) S[3 * (y * w + x) + c] = a / k; }
+  const { rgb, matched } = photoDetail(S, Q, w, h);
+  const err = a => { let e = 0, n = 0; for (let y = 16; y < h - 16; y++) for (let x = 16; x < w - 16; x++) { e += Math.abs(a[3 * (y * w + x)] - truth[3 * (y * w + x)]); n++; } return e / n; };
+  assert.ok(matched > 0.8, `matched ${matched}`);
+  assert.ok(err(rgb) < 0.6 * err(S), `photo detail error ${err(rgb).toFixed(3)} vs drawing ${err(S).toFixed(3)}`);
+  console.log('photo detail ok', err(S).toFixed(3), '->', err(rgb).toFixed(3));
+}

@@ -1,7 +1,7 @@
 // headSphere finds a standing person's head from the scan's points; headWindows frames it in each camera.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { headSphere, headWindows, windowCamera } from '../public/js/head.js';
+import { headSphere, headWindows, windowCamera, bodyWindows } from '../public/js/head.js';
 
 // World up is -y (COLMAP). A floor at y = 0, a body (a column, r 0.2, 0 to 1.5 m up), a head (ball r 0.11 at 1.64 m),
 // a wall ring far away. Cameras walk a full circle of radius 2.4 at 1.5 m, looking at the chest, tilted down.
@@ -45,4 +45,18 @@ test('skips a view where the head runs off the frame', () => {
   const c0 = cams[0], X = [0, 1, 2].map(j => c0.R[3 * j] * head.C[0] + c0.R[3 * j + 1] * head.C[1] + c0.R[3 * j + 2] * head.C[2] + c0.t[j]);
   const k = { ...c0, cy: c0.cy - (c0.fy * X[1] / X[2] + c0.cy) + 5 }; // shift the image so the head's middle sits 5 px below its top edge
   assert.equal(headWindows([k], head).length, 0);
+});
+
+test('frames the whole body, arms out, in every view, with its angle round it', () => {
+  const { cams } = scene(), box = { c: [0, 0, 0], up: [0, -1, 0], r: 0.2, floor: 0, plane: 0, top: 1.75 };
+  const wins = bodyWindows(cams, box);
+  assert.equal(wins.length, cams.length);
+  for (const w of wins) {
+    const k = cams[w.i], at = P => { const X = [0, 1, 2].map(j => k.R[3 * j] * P[0] + k.R[3 * j + 1] * P[1] + k.R[3 * j + 2] * P[2] + k.t[j]); return [k.fx * X[0] / X[2] + k.cx, k.fy * X[1] / X[2] + k.cy]; };
+    for (const P of [[0, 0, 0], [0, -1.75, 0], [0.6, -1.4, 0], [-0.6, -1.4, 0], [0, -1.4, 0.6], [0, -1.4, -0.6]]) { // feet, top, hands held out (as wide as the frame allows)
+      const [u, v] = at(P); assert.ok(u >= w.x0 && u <= w.x0 + w.w && v >= w.y0 && v <= w.y0 + w.h, `point ${P} outside ${JSON.stringify(w)}`);
+    }
+  }
+  const az = wins.map(w => w.az).sort((a, b) => a - b); // the walk's 40 cameras spread all round
+  assert.ok(az[az.length - 1] - az[0] > 5.5, 'angles all round');
 });

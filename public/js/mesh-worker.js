@@ -49,7 +49,11 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
       // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
       let face = null;
       if (mesh.face && mesh.faceW && view.faces?.length) try { face = await facePhoto(url, view.faces, mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ }
-      const tex = textureMesh(s, mesh, cams, { up: view.up, face, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
+      // the body photos (kept with the splat since 2026-12-05, view.bodies): their fine detail on the splat's colour, drawn
+      // at the photos' own resolution into a larger texture (the letters on the user's track pants)
+      let photos = null, tcams = cams, size = 1024;
+      if (scope === 'subject' && view.bodies?.length >= 4) try { photos = await bodyPhotos(url, view.bodies); tcams = view.bodies.map(b => ({ ...b, name: b.file })); size = Math.min(2048, Math.max(...view.bodies.map(b => Math.max(b.w, b.h)))); } catch { photos = null; tcams = cams; size = 1024; }
+      const tex = textureMesh(s, mesh, tcams, { up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
       const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
       c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
       const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
@@ -105,6 +109,18 @@ async function facePhoto(url, faces, { centre, forward }) {
     if (!pick || e > pick.e) pick = { e, cam: o.c, img: { w, h, rgba: d } };
   }
   return pick && { cam: pick.cam, img: pick.img };
+}
+
+// The body photos as Map(file -> { w, h, rgba }); throws if fewer than 4 load.
+async function bodyPhotos(url, bodies) {
+  const out = new Map();
+  for (const b of bodies) {
+    const r = await fetch(url.replace(/splat\.\w+(\?.*)?$/, b.file)).catch(() => null); if (!r?.ok) continue;
+    const bm = await createImageBitmap(await r.blob()), cv = new OffscreenCanvas(bm.width, bm.height), g = cv.getContext('2d'); g.drawImage(bm, 0, 0); bm.close();
+    const img = g.getImageData(0, 0, cv.width, cv.height); out.set(b.file, { w: img.width, h: img.height, rgba: img.data });
+  }
+  if (out.size < 4) throw new Error('too few body photos');
+  return out;
 }
 
 function solidPoints(s) {

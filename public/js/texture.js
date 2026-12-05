@@ -60,11 +60,79 @@ function textureCams(mesh, cams, { size, extra = 12, up }) {
   return out;
 }
 
+// A photo's fine detail on the splat's own colour: S, the splat drawn from the photo's camera, and Q, the photo sampled
+// on the same pixels (rgb 0..1, w x h). The photo is lined up with the drawing block by block first (each 32 px block
+// shifted up to `reach` px to match the drawing's fine detail, the shifts smoothed), because the mesh and each frame
+// never quite agree (a frame's pose is a little off, the body moved). Then out = the drawing blurred by `sigma` px (the
+// splat's colour, the same from every camera: no quilt of light and dark frames) + the lined-up photo minus its own blur
+// (its detail: letters, seams, folds), scaled to the drawing's brightness there. Blocks that don't match (the arm moved,
+// a hand came out different) keep the drawing. Returns { rgb, matched (share of textured blocks lined up) }.
+export function photoDetail(S, Q, w, h, { sigma = 6, reach = 6, block = 32, minNcc = 0.35 } = {}) {
+  const n = w * h, lum = a => { const L = new Float32Array(n); for (let i = 0; i < n; i++) L[i] = 0.299 * a[3 * i] + 0.587 * a[3 * i + 1] + 0.114 * a[3 * i + 2]; return L; };
+  const LS = lum(S), LQ = lum(Q);
+  // matched on the middle band of detail, which both have (the drawing is soft: its finest detail is near nothing, and
+  // the photo's fine detail would swamp the match)
+  const band = L => { const a = blur1(L, w, h, 1.5), b = blur1(L, w, h, 6); for (let i = 0; i < n; i++) a[i] -= b[i]; return a; };
+  const HS = band(LS), HQ = band(LQ);
+  // block shifts by normalised correlation of the fine detail
+  const step = block >> 1, BX = Math.max(1, Math.floor((w - block) / step) + 1), BY = Math.max(1, Math.floor((h - block) / step) + 1);
+  const DX = new Float32Array(BX * BY), DY = new Float32Array(BX * BY), C = new Float32Array(BX * BY);
+  let textured = 0, good = 0;
+  for (let by = 0; by < BY; by++) for (let bx = 0; bx < BX; bx++) {
+    const x0 = bx * step, y0 = by * step, b = by * BX + bx; let ss = 0;
+    for (let y = y0; y < y0 + block && y < h; y++) for (let x = x0; x < x0 + block && x < w; x++) ss += HS[y * w + x] ** 2;
+    if (ss / (block * block) < 1e-5) continue; // flat in the drawing: nothing to line up by (it keeps the drawing)
+    textured++;
+    let best = -1, bdx = 0, bdy = 0;
+    for (let dy = -reach; dy <= reach; dy++) for (let dx = -reach; dx <= reach; dx++) {
+      let sab = 0, sbb = 0;
+      for (let y = y0; y < y0 + block && y < h; y += 2) { const yy = y + dy; if (yy < 0 || yy >= h) continue; for (let x = x0; x < x0 + block && x < w; x += 2) { const xx = x + dx; if (xx < 0 || xx >= w) continue; const a = HS[y * w + x], q = HQ[yy * w + xx]; sab += a * q; sbb += q * q; } }
+      const ncc = sab / Math.sqrt(ss / 4 * sbb || 1);
+      if (ncc > best) { best = ncc; bdx = dx; bdy = dy; }
+    }
+    DX[b] = bdx; DY[b] = bdy; C[b] = best; if (best >= minNcc) good++;
+  }
+  // smooth the shifts: each block takes the median of its 3x3 neighbours' matched shifts; confidence 0..1 from the match
+  const MX = new Float32Array(BX * BY), MY = new Float32Array(BX * BY), W8 = new Float32Array(BX * BY);
+  for (let by = 0; by < BY; by++) for (let bx = 0; bx < BX; bx++) {
+    const xs = [], ys = []; let cs = 0, cn = 0;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const X = bx + i, Y = by + j; if (X < 0 || Y < 0 || X >= BX || Y >= BY) continue; const b = Y * BX + X; if (C[b] >= minNcc) { xs.push(DX[b]); ys.push(DY[b]); } cs += Math.max(0, C[b]); cn++; }
+    const b = by * BX + bx, med = a => a.sort((p, q) => p - q)[a.length >> 1];
+    if (xs.length >= 3) { MX[b] = med(xs); MY[b] = med(ys); W8[b] = Math.min(1, Math.max(0, (C[b] >= minNcc ? C[b] : cs / cn) - minNcc + 0.15) / 0.3); }
+  }
+  // per pixel: bilinear over block centres
+  const at = (F, x, y) => { const fx = Math.min(BX - 1, Math.max(0, (x - block / 2) / step)), fy = Math.min(BY - 1, Math.max(0, (y - block / 2) / step)), x0 = fx | 0, y0 = fy | 0, x1 = Math.min(BX - 1, x0 + 1), y1 = Math.min(BY - 1, y0 + 1), ax = fx - x0, ay = fy - y0; return (F[y0 * BX + x0] * (1 - ax) + F[y0 * BX + x1] * ax) * (1 - ay) + (F[y1 * BX + x0] * (1 - ax) + F[y1 * BX + x1] * ax) * ay; };
+  const Qw = new Float32Array(3 * n), conf = new Float32Array(n);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const sx = Math.min(w - 1.001, Math.max(0, x + at(MX, x, y))), sy = Math.min(h - 1.001, Math.max(0, y + at(MY, x, y))), x0 = sx | 0, y0 = sy | 0, ax = sx - x0, ay = sy - y0, o = 3 * (y * w + x);
+    for (let c = 0; c < 3; c++) { const i0 = 3 * (y0 * w + x0) + c, i1 = i0 + 3 * w; Qw[o + c] = (Q[i0] * (1 - ax) + Q[i0 + 3] * ax) * (1 - ay) + (Q[i1] * (1 - ax) + Q[i1 + 3] * ax) * ay; }
+    conf[y * w + x] = at(W8, x, y);
+  }
+  const out = new Float32Array(3 * n), sLow = [0, 1, 2].map(c => blur1(chan(S, c, n), w, h, sigma)), qLow = [0, 1, 2].map(c => blur1(chan(Qw, c, n), w, h, sigma));
+  for (let i = 0; i < n; i++) {
+    const ls = 0.299 * sLow[0][i] + 0.587 * sLow[1][i] + 0.114 * sLow[2][i], lq = 0.299 * qLow[0][i] + 0.587 * qLow[1][i] + 0.114 * qLow[2][i], g = Math.min(2, Math.max(0.5, (ls + 0.02) / (lq + 0.02)));
+    for (let c = 0; c < 3; c++) { const d = sLow[c][i] + g * (Qw[3 * i + c] - qLow[c][i]); out[3 * i + c] = Math.min(1, Math.max(0, S[3 * i + c] + conf[i] * (d - S[3 * i + c]))); }
+  }
+  return { rgb: out, matched: textured ? good / textured : 0 };
+}
+const chan = (a, c, n) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = a[3 * i + c]; return o; };
+// A Gaussian blur of one channel (separable, sigma in px).
+function blur1(src, w, h, s) {
+  const r = Math.ceil(3 * s), k = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * s * s))), ks = k.reduce((a, b) => a + b, 0), tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let a = 0; for (let i = -r; i <= r; i++) a += k[i + r] * src[y * w + Math.min(w - 1, Math.max(0, x + i))]; tmp[y * w + x] = a / ks; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let a = 0; for (let i = -r; i <= r; i++) a += k[i + r] * tmp[Math.min(h - 1, Math.max(0, y + i)) * w + x]; out[y * w + x] = a / ks; }
+  return out;
+}
+
 // { uv (2 per triangle corner, 0..1 from the image's top left), atlas { w, h, rgba }, colors (per vertex, from the
 // texture) } for a mesh { positions, indices, colors } (the splat's own units). cams: where to draw it from (filming
 // cameras or ringCams). size: pixels on each picture's long side; atlasSize: the texture's side.
-export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = 0.12, front = 0.5, photos = null, face = null, smooth = photos ? 2.5 : 0.8, onProgress = () => {} } = {}) {
+export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, smooth = photos ? 2.5 : 0.8, debug = false, onProgress = () => {} } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
+  // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
+  // sharp in one photo is a blur or a pixel off in the next), so they get more room: at 0.12 the user's trouser lettering
+  // came out as a jigsaw of photos (2026-12-05)
+  agree ??= photos ? 0.25 : 0.12;
   const evenly = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, k) => a[Math.round(k * (a.length - 1) / (n - 1))]));
   // photos: Map(camera name -> { w, h, rgb (0..1) or rgba (bytes) }), the frames as filmed: below the head the texture
   // takes their pixels instead of the splat's drawing of them (sharper hair edges, prints, folds). The head keeps the
@@ -83,10 +151,14 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   const m = 0.05 * Math.hypot(...sub(hi, lo)), ids = [];
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && [0, 1, 2].every(a => s.pos[3 * i + a] > lo[a] - m && s.pos[3 * i + a] < hi[a] + m)) ids.push(i);
   const cov = covariances(s, ids);
-  const both = views.flatMap(v => (v.name && photos?.get(v.name) ? [{ ...v, photo: true }, { ...v, photo: false }] : [{ ...v, photo: false }]));
+  // a camera with a photo is drawn once, the photo's detail on the drawing (photoDetail): the whole model, head too,
+  // takes the photos (before photoDetail the head kept plain drawings, as raw photos made faces a quilt of light and
+  // dark, 2026-12-04; then the hair came out a jigsaw of drawings round the photo face, 2026-12-05)
+  const both = views.map(v => ({ ...v, photo: !!(v.name && photos?.get(v.name)) }));
   const pics = both.map((v, k) => {
     const r = renderView(s, ids, cov, v, v.w), ph = v.face ? face.img : v.photo && photos.get(v.name);
     if (v.face) r.splatRgb = r.rgb.slice(); // the splat's own drawing from the photo's camera: does the photo agree with it?
+    const drawn = ph ? r.rgb.slice() : null; // a photo adds its detail to this drawing (photoDetail): lined up, on the splat's colour
     if (ph) { // the photo's pixels where the splat drew (the window v is a scaled crop of the photo's camera), bilinear
       for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
         const su = Math.min(ph.w - 1.001, Math.max(0, v.u0 + (x + 0.5) / v.k - 0.5)), sv = Math.min(ph.h - 1.001, Math.max(0, v.v0 + (y + 0.5) / v.k - 0.5));
@@ -99,6 +171,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
         }
       }
     }
+    if (drawn) { if (v.face) r.rawRgb = r.rgb.slice(); const d = photoDetail(drawn, r.rgb, r.w, r.h); r.rgb = d.rgb; r.matched = d.matched; } // rawRgb: the face photo as filmed, for the agreement check below
     onProgress(0.75 * (k + 1) / both.length); return { ...v, ...r };
   });
 
@@ -155,15 +228,6 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       score[f * pics.length + k] = area * cos * cos * (q.extra ? 0.05 : 1);
     }
   });
-  // with photos: the head (its top 13%) from the splat's drawings only, the rest from the photos only
-  if (photos && up) {
-    const u = norm(up); let top = -Infinity, bot = Infinity; for (let i = 0; i < nv; i++) { const h = P[3 * i] * u[0] + P[3 * i + 1] * u[1] + P[3 * i + 2] * u[2]; if (h > top) top = h; if (h < bot) bot = h; }
-    const Vp = pics.length;
-    for (let f = 0; f < nt; f++) {
-      const head = G[3 * f] * u[0] + G[3 * f + 1] * u[1] + G[3 * f + 2] * u[2] > top - 0.13 * (top - bot);
-      for (let k = 0; k < Vp; k++) if (!pics[k].extra && pics[k].name && photos.get(pics[k].name) && pics[k].photo === head) score[f * Vp + k] = 0;
-    }
-  }
   // the face from its photo alone wherever the photo sees it, and nothing else from the photo; the photo's colours scaled
   // to the splat's around it (each channel's mean over the face), so no seam shows where the face meets the head
   if (face) {
@@ -175,7 +239,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     { const a = [], b2 = [];
       for (let f = 0; f < nt; f++) { const i0 = T[3 * f], i1 = T[3 * f + 1], i2 = T[3 * f + 2]; if (!(score[f * Vp + kf] > 0 && W[i0] > 0.5 && W[i1] > 0.5 && W[i2] > 0.5)) continue;
         const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * i0] + proj[o + 2 * i1] + proj[o + 2 * i2]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * i0 + 1] + proj[o + 2 * i1 + 1] + proj[o + 2 * i2 + 1]) / 3) | 0)), p = 3 * (y * q.w + x);
-        a.push(q.rgb[p] + q.rgb[p + 1] + q.rgb[p + 2]); b2.push(q.splatRgb[p] + q.splatRgb[p + 1] + q.splatRgb[p + 2]); }
+        a.push(q.rawRgb[p] + q.rawRgb[p + 1] + q.rawRgb[p + 2]); b2.push(q.splatRgb[p] + q.splatRgb[p + 1] + q.splatRgb[p + 2]); }
       const n = a.length, ma = a.reduce((x, y) => x + y, 0) / (n || 1), mb = b2.reduce((x, y) => x + y, 0) / (n || 1);
       let sab = 0, saa = 0, sbb = 0; for (let k = 0; k < n; k++) { sab += (a[k] - ma) * (b2[k] - mb); saa += (a[k] - ma) ** 2; sbb += (b2[k] - mb) ** 2; }
       face.match = n > 50 ? sab / Math.sqrt(saa * sbb || 1) : 0;
@@ -183,10 +247,12 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     if (face.match < 0.85) for (let f = 0; f < nt; f++) score[f * Vp + kf] = 0;
     else for (let f = 0; f < nt; f++) {
       const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
-      // only where the photo looks at the surface fairly squarely: the sides of a face seen from the front came out as
-      // streaks stretched across the cheeks (Gabe, 2026-12-05)
+      // the whole face from the one photo wherever it sees it: at cos > 0.6 only the half turned to the photo took it and
+      // the face was split down the middle, photo one side, splat the other (the user, 2026-12-05). The far side is
+      // slanted in the photo but lined up and on the splat's colour (photoDetail), so there's no seam; only what the
+      // photo sees nearly edge-on (cos < 0.25: the far cheek's edge, streaks on Gabe) keeps the splat.
       const toCam = norm(sub(q.C, [G[3 * f], G[3 * f + 1], G[3 * f + 2]])), cos = N[3 * f] * toCam[0] + N[3 * f + 1] * toCam[1] + N[3 * f + 2] * toCam[2];
-      if (!(W[a] > 0.5 && W[b] > 0.5 && W[c] > 0.5 && score[f * Vp + kf] > 0 && cos > 0.6)) { score[f * Vp + kf] = 0; continue; }
+      if (!(W[a] > 0.5 && W[b] > 0.5 && W[c] > 0.5 && score[f * Vp + kf] > 0 && cos > 0.25)) { score[f * Vp + kf] = 0; continue; }
       for (let k = 0; k < Vp; k++) if (k !== kf) score[f * Vp + k] = 0;
       const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * a] + proj[o + 2 * b] + proj[o + 2 * c]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * a + 1] + proj[o + 2 * b + 1] + proj[o + 2 * c + 1]) / 3) | 0));
       for (let ch = 0; ch < 3; ch++) { sumP[ch] += q.rgb[3 * (y * q.w + x) + ch]; sumS[ch] += (mesh.colors[3 * a + ch] + mesh.colors[3 * b + ch] + mesh.colors[3 * c + ch]) / 3; }
@@ -205,7 +271,10 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       if (!(score[f * Vn + k] > 0)) continue;
       const q = pics[k], o = 2 * k * nv, a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
       const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * a] + proj[o + 2 * b] + proj[o + 2 * c]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * a + 1] + proj[o + 2 * b + 1] + proj[o + 2 * c + 1]) / 3) | 0));
-      for (let ch = 0; ch < 3; ch++) cs[ch].push(q.rgb[3 * (y * q.w + x) + ch]); ks.push(k);
+      // the colour round the triangle (a 9 x 9 px neighbourhood, 9 samples), not its one pixel: on a thin letter the views a
+      // pixel off see the trousers beside it, outvote the one that sees the stroke, and the lettering came out as a jigsaw of
+      // views (the user's track pants, 2026-12-05)
+      for (let ch = 0; ch < 3; ch++) { let a = 0; for (let j = -4; j <= 4; j += 4) for (let i = -4; i <= 4; i += 4) a += q.rgb[3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))) + ch]; cs[ch].push(a / 9); } ks.push(k);
     }
     if (!ks.length) continue;
     const m = cs.map(a => [...a].sort((p, q) => p - q)[a.length >> 1]); med.set(m, 3 * f);
@@ -325,5 +394,5 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     colors[3 * v] = rgba[o] / 255; colors[3 * v + 1] = rgba[o + 1] / 255; colors[3 * v + 2] = rgba[o + 2] / 255;
   }
   onProgress(1);
-  return { uv, atlas: { w: A, h: A, rgba }, colors, stats: { views: pics.length, patches: list.length, unseen: unseen.length, scale: +sc.toFixed(3) }, label, outward: mesh.outward != null ? mesh.outward : out >= 0 };
+  return { uv, atlas: { w: A, h: A, rgba }, colors, ...(debug ? { pics } : {}), views: pics.map(q => ({ name: q.name, photo: !!q.photo, extra: !!q.extra, face: !!q.face, matched: q.matched })), stats: { views: pics.length, patches: list.length, unseen: unseen.length, scale: +sc.toFixed(3), matched: pics.filter(q => q.matched != null).map(q => +q.matched.toFixed(2)), photoShare: +(label.filter(k => k >= 0 && pics[k].photo).length / Math.max(1, label.filter(k => k >= 0).length)).toFixed(2) }, label, outward: mesh.outward != null ? mesh.outward : out >= 0 };
 }

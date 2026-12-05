@@ -40,6 +40,7 @@ async function listAll(B, prefix) {
   do { const r = await B.list({ prefix, cursor }); keys.push(...r.objects.map(o => o.key)); cursor = r.truncated ? r.cursor : null; } while (cursor);
   return keys;
 }
+const PHOTO = /^(face-(\d|1[01])|body-(\d|1[0-5]))\.jpg$/; // a job's kept photos (see the PUT below)
 // Frames are only needed to train, so they're deleted once a splat is made or fails, unless the job was
 // created in test mode (keepFrames), so the same capture can be trained again with other settings (mac/retrain.mjs).
 const dropFrames = (B, job) => (job.keepFrames ? null : deletePrefix(B, `jobs/${job.id}/frames/`));
@@ -155,13 +156,14 @@ export async function onRequest({ request, env, params }) {
       await putJob(B, job);
       return json({ ok: true });
     }
-    // a few photos of the head, all round it (face-0.jpg…face-11.jpg), kept after the frames go: a 3D model's face is
-    // textured from the clearest of them (js/texture.js)
-    if (/^face-(\d|1[01])\.jpg$/.test(sub || '') && m === 'PUT') {
+    // a few photos of the head, all round it (face-0.jpg…face-11.jpg), and of the whole body (body-0.jpg…body-15.jpg),
+    // kept after the frames go: a 3D model's face is textured from the clearest head photo, and its fine detail (a print,
+    // the letters on a pair of trousers) comes from the body photos (js/texture.js)
+    if (PHOTO.test(sub || '') && m === 'PUT') {
       if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
       const len = Number(request.headers.get('content-length') || 0);
-      if (!len || len > 2 * 1048576) return err(413, 'That face photo is too big.');
-      if (!/^image\/jpeg/.test(request.headers.get('content-type') || '')) return err(415, 'Face photos must be JPEG.');
+      if (!len || len > (sub.startsWith('body') ? 4 : 2) * 1048576) return err(413, 'That photo is too big.');
+      if (!/^image\/jpeg/.test(request.headers.get('content-type') || '')) return err(415, 'Photos must be JPEG.');
       await B.put(`jobs/${id}/${sub}`, request.body, { httpMetadata: { contentType: 'image/jpeg' } });
       return json({ ok: true });
     }
@@ -178,7 +180,7 @@ export async function onRequest({ request, env, params }) {
       return json({ ok: true });
     }
 
-    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json' || sub === 'log.txt' || /^face-(\d|1[01])\.jpg$/.test(sub || ''))) {
+    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json' || sub === 'log.txt' || PHOTO.test(sub || ''))) {
       const o = await B.get(`jobs/${id}/${sub}`);
       if (!o) return err(404, 'Not ready yet.');
       const h = new Headers(); o.writeHttpMetadata(h);

@@ -48,6 +48,36 @@ export function headWindows(cams, head, { pad = 1.4, minPx = 96 } = {}) {
   return out;
 }
 
+// A window round the whole subject in each camera's image: [{ i, x0, y0, w, h, az }] for the cameras that see most of
+// it. box: the subject's box (isolate.js isolationBox: c, up, r, floor, top). Its footprint holds the body, not arms
+// held out, so the window reaches half the subject's height to each side (arms straight out). az: the camera's angle
+// round the subject (radians), to spread photos round it. For a 3D model's texture from the frames as filmed.
+export function bodyWindows(cams, box, { minPx = 256 } = {}) {
+  const { c, up } = box, floor = box.plane ?? box.floor ?? box.top - 2 * box.r, H = box.top - floor, r = Math.max(box.r, 0.5 * H);
+  const a0 = Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], ax = (v => mul(v, 1 / Math.hypot(...v)))([up[1] * a0[2] - up[2] * a0[1], up[2] * a0[0] - up[0] * a0[2], up[0] * a0[1] - up[1] * a0[0]]);
+  const ay = [up[1] * ax[2] - up[2] * ax[1], up[2] * ax[0] - up[0] * ax[2], up[0] * ax[1] - up[1] * ax[0]];
+  // the box as points: two rings (feet, top) and the axis between
+  const pts = [];
+  for (const h of [floor, (floor + box.top) / 2, box.top]) for (let k = 0; k < 16; k++) { const t = 2 * Math.PI * k / 16; pts.push(add(add(c, mul(up, h)), add(mul(ax, r * Math.cos(t)), mul(ay, r * Math.sin(t))))); }
+  const out = [];
+  cams.forEach((k, i) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, behind = false;
+    for (const P of pts) {
+      const X = [0, 1, 2].map(j => k.R[3 * j] * P[0] + k.R[3 * j + 1] * P[1] + k.R[3 * j + 2] * P[2] + k.t[j]);
+      if (X[2] <= 0) { behind = true; break; }
+      const u = k.fx * X[0] / X[2] + k.cx, v = k.fy * X[1] / X[2] + k.cy;
+      x0 = Math.min(x0, u); y0 = Math.min(y0, v); x1 = Math.max(x1, u); y1 = Math.max(y1, v);
+    }
+    if (behind) return;
+    // the subject's own height in the frame (feet to top along the middle) mostly inside: a whole view of the body
+    const cx = Math.max(0, Math.round(x0)), cy = Math.max(0, Math.round(y0)), cw = Math.min(k.w, Math.round(x1)) - cx, ch = Math.min(k.h, Math.round(y1)) - cy;
+    if (cw < minPx || ch < minPx || ch < 0.8 * (y1 - y0)) return;
+    const C = [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2])), d = sub(C, c);
+    out.push({ i, x0: cx, y0: cy, w: cw, h: ch, az: Math.atan2(dot(d, ay), dot(d, ax)) });
+  });
+  return out;
+}
+
 // The window's camera: the frame's pose and focal, principal point moved by the window's corner.
 export const windowCamera = (k, win, name) => ({ ...k, name, cx: k.cx - win.x0, cy: k.cy - win.y0, w: win.w, h: win.h, crop: true });
 
@@ -62,6 +92,17 @@ export async function headCrops(files, cams, points) {
   const windows = headWindows(cams, head).map(w => ({ frame: cams[w.i].name, name: cams[w.i].name.replace(/\.\w+$/, '') + '-head.jpg', x0: w.x0, y0: w.y0, w: w.w, h: w.h }));
   const byName = new Map(cams.map(k => [k.name, k]));
   return { files: await cutWindows(files, windows), cams: windows.map(w => windowCamera(byName.get(w.frame), w, w.name)), windows };
+}
+
+// How sharp a window of a frame is (browser): the mean squared Laplacian of its luminance, drawn 320 px wide. Higher is
+// sharper; only for comparing windows of one video.
+export async function sharpness(file, w) {
+  const W = 320, H = Math.max(8, Math.round(320 * w.h / w.w)), bmp = await createImageBitmap(file, w.x0, w.y0, w.w, w.h, { resizeWidth: W, resizeHeight: H, resizeQuality: 'medium' });
+  const c = new OffscreenCanvas(W, H), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); bmp.close();
+  const d = g.getImageData(0, 0, W, H).data, L = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) L[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
+  let s = 0; for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x, l = 4 * L[i] - L[i - 1] - L[i + 1] - L[i - W] - L[i + W]; s += l * l; }
+  return s / ((W - 2) * (H - 2));
 }
 
 export async function cutWindows(files, windows) {

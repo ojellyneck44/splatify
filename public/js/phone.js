@@ -467,6 +467,30 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           view.faces = faces.map(x => x.cam);
         }
       } catch (e) { keepLog(`face photos not kept: ${e.message}`); }
+      // And photos of the whole body (up to 16, the sharpest in each 22.5° round it), cut at the frame's resolution with
+      // their cameras: a 3D model's fine detail (a print, the letters on trousers) comes from them, on the splat's colour
+      // (js/texture.js). The splat alone is too soft to read lettering (the user's track pants, 2026-12-05).
+      try {
+        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=3'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
+          .filter(c => c.name && c.w && files.some(f => f.name === c.name));
+        if (view.box && fc.length >= 8) {
+          const bm = await createImageBitmap(files.find(f => f.name === fc[0].name)), sc = bm.width / fc[0].w; bm.close();
+          const big = fc.map(c => ({ ...c, f: c.f * sc, fx: c.fx * sc, fy: c.fy * sc, cx: c.cx * sc, cy: c.cy * sc, w: Math.round(c.w * sc), h: Math.round(c.h * sc) }));
+          const byBin = new Map();
+          for (const w of bodyWindows(big, view.box)) { const b = Math.floor(((w.az + Math.PI) / (2 * Math.PI)) * 16) % 16; if (!byBin.has(b)) byBin.set(b, []); byBin.get(b).push(w); }
+          const chosen = [];
+          for (const ws of byBin.values()) { // the sharpest frame in each direction: a blurred frame can't add detail
+            let best = null, bs = -1;
+            for (const w of ws) { const s = await sharpness(files.find(f => f.name === big[w.i].name), w); if (s > bs) { bs = s; best = w; } }
+            chosen.push({ ...best, frame: big[best.i].name, name: `body-${chosen.length}.jpg` });
+          }
+          const cut = await cutWindows(files, chosen), bodies = [];
+          chosen.forEach((w, n) => { const c = windowCamera(big[w.i], w, w.name); bodies.push({ file: cut[n], cam: { file: w.name, R: c.R.map(r5), t: c.t.map(r5), f: r5(c.fx), fy: r5(c.fy), cx: r5(c.cx), cy: r5(c.cy), w: c.w, h: c.h } }); });
+          view.bodies = bodies.map(x => x.cam); faces.push(...bodies); // uploaded with the head photos, before view.json
+          keepLog(`kept ${bodies.length} body photos`);
+        }
+      } catch (e) { keepLog(`body photos not kept: ${e.message}`); }
       const { compressPlyBlob } = await import('./ply-compress.js?v=3');
       let raw = await session.exportPlyBlob();
       if (isolate) { // only the filmed object: no floor, walls or things around it (js/isolate.js)
@@ -485,7 +509,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           await new Promise(res => setTimeout(res, 1500 * (a + 1)));
         }
       };
-      for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`face photo not kept: ${e.message}`));
+      for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
       await put('view.json', JSON.stringify(view), 'application/json');
       if (PHONE && lastIps && !localStorage.getItem('splatlet.iters')) learn(`splatlet.speed.${DIM}`, lastIps); // this phone's training speed at this size
       await put('splat.ply', ply, 'application/octet-stream');
