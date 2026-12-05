@@ -4,7 +4,7 @@
 // It asks for 60 fps, whatever the Camera app is set to: each frame's exposure is then at most 1/60 s instead of 1/30 s,
 // so indoors (where the phone otherwise uses the whole 1/30 s) a moving camera smears each frame half as far, and the
 // frame picker has twice as many frames to choose the sharpest from.
-import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge, SECTORS } from './capture-analysis.js?v=3';
+import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge, SECTORS, lapOf } from './capture-analysis.js?v=3';
 
 const $ = id => document.getElementById(id);
 const MAX_SECONDS = 180, TICK_MS = 100, AW = 96; // analysis image width
@@ -36,7 +36,7 @@ export async function openCamera({ onUse }) {
   const paintRing = j => {
     j.coverage.forEach((c, k) => segs.children[k].setAttribute('class', c === 'none' ? '' : c));
     const [x, y] = at(j.around % 360); ringDot.setAttribute('cx', x.toFixed(2)); ringDot.setAttribute('cy', y.toFixed(2));
-    ringText.textContent = `${Math.round(j.around)}°`;
+    const lap = lapOf(j.around); ringText.textContent = lap > 1 ? `lap ${lap}` : `${Math.round(j.around)}°`;
   };
 
   // Motion first: Safari only shows its permission prompt during the tap.

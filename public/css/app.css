@@ -278,3 +278,32 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .cam-review h2 { font-size: var(--t-xl); }
 .cam-review ul { display: grid; gap: var(--s2); padding-left: var(--s4); color: var(--paper-2); }
 .cam-review .actions { display: grid; gap: var(--s2); }
+
+/* The three laps (index.html .laps): a phone goes round each ring in turn, the ring it's on lit; 9 s for all three.
+   Phones ride the front of their ring (offset-path), drawn over the figure; reduced motion shows each at the front. */
+.laps { display: block; width: 100%; max-width: 300px; margin-top: var(--s3); overflow: visible; }
+.laps .lap-ring path { fill: none; stroke: var(--line-strong); stroke-width: var(--hair); }
+.laps .lap-ring.back path { stroke-dasharray: 3 4; }
+.laps .lap-figure { fill: var(--ink-3); stroke: var(--paper-3); stroke-width: 1; }
+.laps .lap-label text { fill: var(--paper-3); font: 600 var(--t-xs) var(--font-mono); }
+.laps .lap-phone { fill: var(--accent); stroke: var(--accent-ink); stroke-width: 1; opacity: 0; }
+.laps .p1 { offset-path: path('M226 42a96 12 0 1 1-192 0a96 12 0 1 1 192 0'); offset-rotate: 0deg; }
+.laps .p2 { offset-path: path('M226 6a96 12 0 1 1-192 0a96 12 0 1 1 192 0'); offset-rotate: 35deg; } /* tilted down at it */
+.laps .p3 { offset-path: path('M226 106a96 12 0 1 1-192 0a96 12 0 1 1 192 0'); offset-rotate: -35deg; } /* tilted up at it */
+.laps .p1 { animation: lap-go 9s linear infinite; }
+.laps .p2 { animation: lap-go 9s linear infinite -6s; }
+.laps .p3 { animation: lap-go 9s linear infinite -3s; }
+.laps .lap-ring .r1, .laps .lap-label .r1 { animation: lap-lit 9s linear infinite; }
+.laps .lap-ring .r2, .laps .lap-label .r2 { animation: lap-lit 9s linear infinite -6s; }
+.laps .lap-ring .r3, .laps .lap-label .r3 { animation: lap-lit 9s linear infinite -3s; }
+@keyframes lap-go { 0% { offset-distance: 0%; opacity: 1; } 33.3% { offset-distance: 100%; opacity: 1; } 33.4%, 100% { opacity: 0; } }
+@keyframes lap-lit { 0%, 33.3% { stroke: var(--accent); fill: var(--accent); } 33.4%, 100% { stroke: var(--line-strong); fill: var(--paper-3); } }
+.laps .lap-ring path { fill: none !important; }
+.laps-key { list-style: none; margin: var(--s2) 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); color: var(--paper-2); font-size: var(--t-xs); }
+.laps-key b { color: var(--accent); font-family: var(--font-mono); margin-right: var(--s1); }
+@media (prefers-reduced-motion: reduce) {
+  .laps .lap-phone, .laps .lap-ring path, .laps .lap-label text { animation: none; }
+  .laps .lap-phone { opacity: 1; offset-distance: 25%; }
+}
+.tips .laps-tip > div { flex: 1; min-width: 0; }
+.tips svg.laps { width: 100%; height: auto; max-width: 300px; margin-top: var(--s3); color: inherit; }

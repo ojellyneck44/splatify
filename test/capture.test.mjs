@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { sharpness, shift1d, yawRate, Judge, clockAt } from '../public/js/capture-analysis.js';
+import { sharpness, shift1d, yawRate, Judge, clockAt, lapOf } from '../public/js/capture-analysis.js';
 
 // A checkerboard is sharp; a flat grey isn't.
 const w = 16, h = 16, flat = new Float32Array(w * h).fill(128), check = flat.map((_, i) => ((i % w) + Math.floor(i / w)) % 2 ? 255 : 0);
@@ -20,8 +20,13 @@ for (let t = 0; t < 2; t += 0.1) j.push(sample(t, { slide: 0.9 }));
 assert.equal(j.advice(2).key, 'fast', 'too fast');
 j = new Judge();
 for (let t = 0; t < 25; t += 0.1) j.push(sample(t));
-assert.ok(j.around > 330 && j.advice(25).key === 'done', 'a full circle at 15°/s takes about 24 s');
-assert.deepEqual(j.summary(25), [], 'a good take gets no notes');
+assert.ok(j.around > 330 && j.advice(25).key === 'lap2', 'a full circle at 15°/s takes about 24 s, then the high lap');
+assert.ok(j.summary(25).some(n => n.includes('held high')), 'one lap: the review asks for a high and a low one');
+for (let t = 25; t < 49; t += 0.1) j.push(sample(t));
+assert.equal(j.advice(49).key, 'lap3', 'two laps: the low one next');
+for (let t = 49; t < 73; t += 0.1) j.push(sample(t));
+assert.equal(j.advice(73).key, 'done', 'three laps: done');
+assert.deepEqual(j.summary(73), [], 'three good laps get no notes');
 assert.ok(j.coverage.every(c => c === 'good') && j.gaps.length === 0, 'a steady full circle fills the whole ring');
 // Coverage: walking either way round, a blurry stretch from 90° to 135° shows as amber and is named as a clock position.
 for (const dir of [1, -1]) {
@@ -37,4 +42,5 @@ for (let t = 0; t < 12; t += 0.1) j.push(sample(t));
 assert.deepEqual(j.gaps, [], 'the unwalked half is not a gap');
 assert.equal(j.coverage.filter(c => c === 'none').length, 12, 'half the ring still grey');
 assert.equal(clockAt(0, 0), "12 o'clock"); assert.equal(clockAt(0, 1), "12 to 1 o'clock"); assert.equal(clockAt(11, 12), "6 o'clock");
+assert.deepEqual([0, 329, 330, 689, 690, 2000].map(lapOf), [1, 1, 2, 2, 3, 3], 'laps');
 console.log('capture ok');

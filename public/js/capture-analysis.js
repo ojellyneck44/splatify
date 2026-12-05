@@ -81,7 +81,9 @@ export function clockAt(from, to) {
   return a === b ? `${a} o'clock` : `${a} to ${b} o'clock`;
 }
 
-export const LIMITS = { turnFast: 45, slideFast: 0.5, dark: 55, blurry: 0.2, closeRatio: 0.35, still: 25, stillAfter: 10, fullCircle: 330 };
+export const LIMITS = { turnFast: 45, slideFast: 0.5, dark: 55, blurry: 0.2, closeRatio: 0.35, still: 25, stillAfter: 10, fullCircle: 330, lap2: 690, lap3: 1050 };
+// The lap the walk is on (1 to 3): a lap counts as done just short of a full turn (fullCircle), as the first did.
+export const lapOf = around => (around < LIMITS.fullCircle ? 1 : around < LIMITS.lap2 ? 2 : 3);
 
 // Turns a stream of samples into advice. Each sample: { t (s), lum, sharp, sharpCenter, sharpEdge, slide (picture
 // widths a second), turn (°/s, or null without a gyroscope), yaw (°/s about the vertical, or null) }.
@@ -143,7 +145,11 @@ export class Judge {
     else if (this.peakSharp > 20 && r.sharp < L.blurry * this.peakSharp) a = { level: 'warn', key: 'blurry', text: 'Blurry. Slow down and hold steady.' };
     else if (r.turn != null && secs > L.stillAfter && this.around < L.still) a = { level: 'warn', key: 'still', text: 'Walk around it. The phone has barely turned.' };
     else if (r.turn != null && this.around >= L.fullCircle && this.gaps.length) a = { level: 'warn', key: 'gaps', text: 'Full circle. Walk back over the amber part of the ring.' };
-    else if (r.turn != null && this.around >= L.fullCircle) a = { level: 'good', key: 'done', text: 'Full circle. Stop, or go round once more a little lower.' };
+    // three laps: eye level, high tilted down, low tilted up. A walk round at head height leaves the top of a head and
+    // under a chin unfilmed, and they came out a mess seen from above or below (the user, 2026-12-05)
+    else if (r.turn != null && this.around >= L.lap3) a = { level: 'good', key: 'done', text: 'All three laps. Stop whenever you like.' };
+    else if (r.turn != null && this.around >= L.lap2) a = { level: 'good', key: 'lap3', text: 'Lap 2 done. Last lap: hold the phone low, near your waist, tilted up at it.' };
+    else if (r.turn != null && this.around >= L.fullCircle) a = { level: 'good', key: 'lap2', text: 'Lap 1 done. Now go round again holding the phone up high, tilted down at it.' };
     else a = { level: 'good', key: 'good', text: 'Good. Keep walking slowly, all of it in the frame.' };
     this.tally[a.key in this.tally ? a.key : 'good']++;
     return a;
@@ -155,6 +161,7 @@ export class Judge {
     const notes = [];
     if (seconds < 15) notes.push(`It's only ${Math.round(seconds)} seconds. 20 to 60 works best.`);
     if (this.samples.some(s => s.turn != null) && this.around < 270) notes.push(`You went ${Math.round(this.around)}° of the way round. A full circle (360°) works best.`);
+    else if (this.samples.some(s => s.turn != null) && this.around < LIMITS.lap2) notes.push('One lap. Add one with the phone held high and one held low, or the top of the head and under the chin come out blurry.');
     if (part('fast') > 0.2) notes.push(`Too fast for ${Math.round(part('fast') * 100)}% of it.`);
     if (part('dark') > 0.2) notes.push(`Too dark for ${Math.round(part('dark') * 100)}% of it.`);
     if (part('close') > 0.2) notes.push(`Too close to focus for ${Math.round(part('close') * 100)}% of it.`);
