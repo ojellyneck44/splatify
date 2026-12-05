@@ -48,8 +48,8 @@ export function headWindows(cams, head, { pad = 1.4, minPx = 96 } = {}) {
   return out;
 }
 
-// A window round the whole subject in each camera's image: [{ i, x0, y0, w, h, az }] for the cameras that see most of
-// it. box: the subject's box (isolate.js isolationBox: c, up, r, floor, top). Its footprint holds the body, not arms
+// A window round the whole subject in each camera's image: [{ i, x0, y0, w, h, az }] for the cameras that see at least
+// half of it. box: the subject's box (isolate.js isolationBox: c, up, r, floor, top). Its footprint holds the body, not arms
 // held out, so the window reaches half the subject's height to each side (arms straight out). az: the camera's angle
 // round the subject (radians), to spread photos round it. For a 3D model's texture from the frames as filmed.
 export function bodyWindows(cams, box, { minPx = 256 } = {}) {
@@ -71,7 +71,9 @@ export function bodyWindows(cams, box, { minPx = 256 } = {}) {
     if (behind) return;
     // the subject's own height in the frame (feet to top along the middle) mostly inside: a whole view of the body
     const cx = Math.max(0, Math.round(x0)), cy = Math.max(0, Math.round(y0)), cw = Math.min(k.w, Math.round(x1)) - cx, ch = Math.min(k.h, Math.round(y1)) - cy;
-    if (cw < minPx || ch < minPx || ch < 0.8 * (y1 - y0)) return;
+    // at least half the subject's height in the frame: a photo only adds detail where it sees, and filmed close indoors
+    // most frames cut the feet or the head off (6 of 16 directions kept for Gabe inside at 80%, 2026-12-05)
+    if (cw < minPx || ch < minPx || ch < 0.5 * (y1 - y0)) return;
     const C = [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2])), d = sub(C, c);
     out.push({ i, x0: cx, y0: cy, w: cw, h: ch, az: Math.atan2(dot(d, ay), dot(d, ax)) });
   });
