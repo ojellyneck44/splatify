@@ -17,5 +17,6 @@ test("Chrome's dark warm grey comes back to the iPhone's", () => {
 test('the SDR picture has more contrast and colour than the flat HLG signal it comes from', () => {
   const skin = [0.56, 0.52, 0.44], o = sdrFromHlg(...skin); // a face in the plain signal (what was trained on before)
   assert.ok(o[0] - o[2] > skin[0] - skin[2], `warmer: ${o}`);
-  assert.ok(sdrFromHlg(0.2, 0.2, 0.2)[0] < 0.2 + 0.02 && sdrFromHlg(0.6, 0.6, 0.6)[0] > 0.6, 'darks kept, mid-tones lifted');
+  const lo = sdrFromHlg(0.2, 0.2, 0.2)[0], hi = sdrFromHlg(0.75, 0.75, 0.75)[0];
+  assert.ok(lo < 0.2 && hi > 0.75 && hi < 1, `darks deeper, highlights brighter but not blown: ${lo} ${hi}`);
 });
