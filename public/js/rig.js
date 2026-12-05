@@ -138,7 +138,11 @@ export function rig(positions, colors = null) {
   const jy = name => joints[ID[name]].pos[1];
   // an arm that never hangs free of the body (folded, or pressed to the side) stays part of the torso: cut out by its
   // line alone, posing it peeled a thin shell of sleeve off the chest (Thomas, 2026-12-04)
-  const free = { 1: arm[1].length >= 4, [-1]: arm[-1].length >= 4 }, fixed = [];
+  // Free only when clear of the body for at least 0.15 of the height (about a forearm): Gabe's arm was clear for 0.12
+  // and Nick's for 0.04, cut along a seam welded to the side, and posed as a stretched slab with its elbow left on
+  // the torso (the user, 2026-12-05)
+  const span = sd => (arm[sd].length >= 4 ? arm[sd][0].y - arm[sd][arm[sd].length - 1].y : 0);
+  const free = { 1: span(1) >= 0.15 * H, [-1]: span(-1) >= 0.15 * H }, fixed = [];
   for (const [sd, L] of [[1, 'L'], [-1, 'R']]) if (!free[sd]) { fixed.push(`shoulder_${L}`, `elbow_${L}`, `wrist_${L}`); report.push(`${L} arm stays fixed to the body`); }
   const armLine = {}; for (const [sd, L] of [[1, 'L'], [-1, 'R']]) { const sh = joints[ID[`shoulder_${L}`]].pos, el = joints[ID[`elbow_${L}`]].pos, wr = joints[ID[`wrist_${L}`]].pos; armLine[sd] = [sh, el, wr, wr.map((v, q) => v + 0.55 * (v - el[q]))]; }
   for (let i = 0; i < n; i++) {
@@ -163,5 +167,5 @@ export function rig(positions, colors = null) {
     J[4 * i] = ia; J[4 * i + 1] = ib; W[4 * i] = 1 - wb; W[4 * i + 1] = wb; if (ia === ib) { W[4 * i] = 1; W[4 * i + 1] = 0; }
     region[i] = wb > 0.5 ? ib : ia;
   }
-  return { positions: P, turn, joints, J, W, region, report, H, fixed, bones: BONES.map(b => b[0]) };
+  return { positions: P, turn, armSpan: { L: span(1) / H, R: span(-1) / H }, joints, J, W, region, report, H, fixed, bones: BONES.map(b => b[0]) };
 }

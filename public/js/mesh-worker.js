@@ -9,7 +9,6 @@ import { ringCams, textureMesh } from './texture.js?v=6';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=4';
 import { rig } from './rig.js?v=3';
-import { completeArms } from './armfill.js?v=1';
 import { toPartsGlb } from './figure.js?v=3';
 import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
@@ -60,17 +59,19 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
     const { mesh, tex, jpeg, box } = made.get(key), up = view.up || [0, -1, 0];
     let blob;
     if (format === 'figure') { // a posable action figure: each body part its own closed piece turning at its joint (js/rig.js,
-      // js/armfill.js rebuilds arms that touched the body, js/figure.js writes the pieces)
+      // js/figure.js writes the pieces)
       if (scope !== 'subject') throw new Error('A posable figure is made from just the subject');
       const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: realHeight(mesh, view, box) });
-      const R = rig(placed.positions, tex.colors), AF = completeArms(R.positions, tex.colors, R);
-      // arms folded across the body: the body model (public/models/body) fitted with its arms folded, then unfolded
-      const stillFixed = ['L', 'R'].filter(L => R.fixed.includes(`shoulder_${L}`) && !AF.done.includes(L));
+      // Arms that aren't clearly free of the body (folded, or hanging against the side): the body model's arm instead,
+      // hung at the side and coloured from the scan. Rebuilding them from their seen side (js/armfill.js) left Gabe's
+      // elbow on his torso and stretched his arm into a slab when posed (2026-12-05).
+      const R = rig(placed.positions, tex.colors), AF = { removed: new Uint8Array(R.positions.length / 3), pieces: [], joints: {}, done: [] };
+      const stillFixed = ['L', 'R'].filter(L => R.fixed.includes(`shoulder_${L}`));
       if (stillFixed.length) try {
         postMessage({ progress: 0.97 });
         const [bj, bb] = await Promise.all([fetch('/models/body/body.json').then(r => r.json()), fetch('/models/body/body.bin').then(r => r.arrayBuffer())]);
         const BM = makeModel(bj, new Float32Array(bb));
-        const fit = fitBody(BM, { positions: R.positions, indices: placed.indices, joints: Object.fromEntries(R.joints.map(jt => [jt.name, jt.pos])) }, { folded: stillFixed.length === 2, iters: 45 });
+        const fit = fitBody(BM, { positions: R.positions, indices: placed.indices, joints: Object.fromEntries(R.joints.map(jt => [jt.name, jt.pos])) }, { folded: stillFixed.every(L => R.armSpan[L] === 0), iters: 45 });
         const UF = unfoldArms(R.positions, tex.colors, BM, fit, stillFixed, R.H);
         for (let i = 0; i < UF.removed.length; i++) if (UF.removed[i]) AF.removed[i] = 1;
         AF.pieces.push(...UF.pieces); Object.assign(AF.joints, UF.joints);

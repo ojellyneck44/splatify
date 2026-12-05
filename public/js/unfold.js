@@ -25,6 +25,10 @@ function capped(pos, col, idx) {
   return { positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(I) };
 }
 
+// how far from the model's arm a scan point may be and still be the arm (it must also be nearer the arm than the torso):
+// 0.04 of the height left the outside of Gabe's baggy sleeve stuck to his side (2026-12-05)
+const REACH = 0.07;
+
 export function unfoldArms(P, colors, M, fit, sides, H) {
   const n = P.length / 3, removed = new Uint8Array(n), pieces = [], joints = {}, report = [];
   const dom = v => { let b = M.J[4 * v], w = M.W[4 * v]; for (let k = 1; k < 4; k++) if (M.W[4 * v + k] > w) { w = M.W[4 * v + k]; b = M.J[4 * v + k]; } return M.bones[b]; };
@@ -33,12 +37,12 @@ export function unfoldArms(P, colors, M, fit, sides, H) {
   // hanging: the same body, arms straight down at the sides
   const hang = { ...fit.pose, shoulder_L: [0, 0, -48], shoulder_R: [0, 0, 48], elbow_L: [0, 0, 0], elbow_R: [0, 0, 0] };
   const hung = posedModel(M, fit.rest, hang, fit.place);
-  const torsoIdx = [...Array(M.N).keys()].filter(v => !/^(shoulder|elbow|wrist)_/.test(boneOf[v])), nearTorso = nearest(F, torsoIdx, 0.04 * H);
+  const torsoIdx = [...Array(M.N).keys()].filter(v => !/^(shoulder|elbow|wrist)_/.test(boneOf[v])), nearTorso = nearest(F, torsoIdx, REACH * H);
   for (const L of sides) {
-    const armIdx = [...Array(M.N).keys()].filter(v => isArm(v, L)), nearArm = nearest(F, armIdx, 0.04 * H);
+    const armIdx = [...Array(M.N).keys()].filter(v => isArm(v, L)), nearArm = nearest(F, armIdx, REACH * H);
     let cut = 0;
     for (let i = 0; i < n; i++) {
-      const [, da] = nearArm(P[3 * i], P[3 * i + 1], P[3 * i + 2]); if (da > 0.04 * H) continue;
+      const [, da] = nearArm(P[3 * i], P[3 * i + 1], P[3 * i + 2]); if (da > REACH * H) continue;
       const [, dt] = nearTorso(P[3 * i], P[3 * i + 1], P[3 * i + 2]); if (da < dt) { removed[i] = 1; cut++; }
     }
     // each model arm point's colour: the scan point nearest it while folded (the sleeve, the hand)
