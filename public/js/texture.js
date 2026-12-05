@@ -86,6 +86,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   const both = views.flatMap(v => (v.name && photos?.get(v.name) ? [{ ...v, photo: true }, { ...v, photo: false }] : [{ ...v, photo: false }]));
   const pics = both.map((v, k) => {
     const r = renderView(s, ids, cov, v, v.w), ph = v.face ? face.img : v.photo && photos.get(v.name);
+    if (v.face) r.splatRgb = r.rgb.slice(); // the splat's own drawing from the photo's camera: does the photo agree with it?
     if (ph) { // the photo's pixels where the splat drew (the window v is a scaled crop of the photo's camera), bilinear
       for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
         const su = Math.min(ph.w - 1.001, Math.max(0, v.u0 + (x + 0.5) / v.k - 0.5)), sv = Math.min(ph.h - 1.001, Math.max(0, v.v0 + (y + 0.5) / v.k - 0.5));
@@ -167,7 +168,20 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // to the splat's around it (each channel's mean over the face), so no seam shows where the face meets the head
   if (face) {
     const Vp = pics.length, kf = pics.findIndex(q => q.face), W = face.weight, q = pics[kf], o = 2 * kf * nv, sumP = [0, 0, 0], sumS = [0, 0, 0];
-    for (let f = 0; f < nt; f++) {
+    // The photo is used only where it agrees with the splat's own drawing from the same camera (luminance correlation over
+    // the face, 0.85 or more): a head that moved while filming is somewhere else in that one photo, and Nick's (tilted up
+    // in some frames) came out with two pairs of glasses at the seam (0.79; Gabe 0.95, Nick inside 0.95, the user 0.88,
+    // 2026-12-05). Then the face keeps the splat's drawings, as before.
+    { const a = [], b2 = [];
+      for (let f = 0; f < nt; f++) { const i0 = T[3 * f], i1 = T[3 * f + 1], i2 = T[3 * f + 2]; if (!(score[f * Vp + kf] > 0 && W[i0] > 0.5 && W[i1] > 0.5 && W[i2] > 0.5)) continue;
+        const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * i0] + proj[o + 2 * i1] + proj[o + 2 * i2]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * i0 + 1] + proj[o + 2 * i1 + 1] + proj[o + 2 * i2 + 1]) / 3) | 0)), p = 3 * (y * q.w + x);
+        a.push(q.rgb[p] + q.rgb[p + 1] + q.rgb[p + 2]); b2.push(q.splatRgb[p] + q.splatRgb[p + 1] + q.splatRgb[p + 2]); }
+      const n = a.length, ma = a.reduce((x, y) => x + y, 0) / (n || 1), mb = b2.reduce((x, y) => x + y, 0) / (n || 1);
+      let sab = 0, saa = 0, sbb = 0; for (let k = 0; k < n; k++) { sab += (a[k] - ma) * (b2[k] - mb); saa += (a[k] - ma) ** 2; sbb += (b2[k] - mb) ** 2; }
+      face.match = n > 50 ? sab / Math.sqrt(saa * sbb || 1) : 0;
+    }
+    if (face.match < 0.85) for (let f = 0; f < nt; f++) score[f * Vp + kf] = 0;
+    else for (let f = 0; f < nt; f++) {
       const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
       // only where the photo looks at the surface fairly squarely: the sides of a face seen from the front came out as
       // streaks stretched across the cheeks (Gabe, 2026-12-05)
