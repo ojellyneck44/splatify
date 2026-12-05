@@ -108,14 +108,7 @@ async function facePhoto(url, faces, { centre, forward }) {
     e /= (w * h) / 4;
     if (!pick || e > pick.e) pick = { e, cam: o.c, img: { w, h, rgba: d } };
   }
-  if (!pick) return null;
-  // and a second photo from the face's other side (at least 35° round from the first, still facing it): each half of the
-  // face takes whichever sees it more squarely (js/texture.js), so the far cheek isn't the first photo stretched edge-on
-  const d0 = on.find(o => o.c === pick.cam).d, side = on.filter(o => o.cos > 0.45 && o.d[0] * d0[0] + o.d[1] * d0[1] + o.d[2] * d0[2] < Math.cos(0.6)).sort((a, b) => b.cos - a.cos)[0];
-  let other = null;
-  if (side) { const r = await fetch(url.replace(/splat\.\w+(\?.*)?$/, side.c.file)).catch(() => null);
-    if (r?.ok) { const bm = await createImageBitmap(await r.blob()), cv = new OffscreenCanvas(bm.width, bm.height), g = cv.getContext('2d'); g.drawImage(bm, 0, 0); bm.close(); const img = g.getImageData(0, 0, cv.width, cv.height); other = { cam: side.c, img: { w: img.width, h: img.height, rgba: img.data } }; } }
-  return { cam: pick.cam, img: pick.img, other };
+  return pick && { cam: pick.cam, img: pick.img };
 }
 
 // The body photos as Map(file -> { w, h, rgba }); throws if fewer than 4 load.

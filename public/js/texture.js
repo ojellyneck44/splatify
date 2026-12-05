@@ -60,6 +60,24 @@ function textureCams(mesh, cams, { size, extra = 12, up }) {
   return out;
 }
 
+// The face photo lined up with the splat's drawing S as one piece: the single shift (up to `reach` px) at which their
+// detail (a 1.5-6 px band of luminance) correlates best, applied to the whole photo Q. No warping: a face is one solid
+// picture. rgb 0..1, w x h; returns the shifted photo.
+export function shiftPhoto(S, Q, w, h, { reach = 12 } = {}) {
+  const n = w * h, lum = a => { const L = new Float32Array(n); for (let i = 0; i < n; i++) L[i] = 0.299 * a[3 * i] + 0.587 * a[3 * i + 1] + 0.114 * a[3 * i + 2]; return L; };
+  const band = L => { const a = blur1(L, w, h, 1.5), b = blur1(L, w, h, 6); for (let i = 0; i < n; i++) a[i] -= b[i]; return a; };
+  const A = band(lum(S)), B = band(lum(Q));
+  let best = -Infinity, bx = 0, by = 0;
+  for (let dy = -reach; dy <= reach; dy++) for (let dx = -reach; dx <= reach; dx++) {
+    let sab = 0, sbb = 0, saa = 0;
+    for (let y = reach; y < h - reach; y += 2) for (let x = reach; x < w - reach; x += 2) { const a = A[y * w + x], b = B[(y + dy) * w + x + dx]; sab += a * b; sbb += b * b; saa += a * a; }
+    const ncc = sab / Math.sqrt(saa * sbb || 1); if (ncc > best) { best = ncc; bx = dx; by = dy; }
+  }
+  const out = new Float32Array(3 * n);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const sx = Math.min(w - 1, Math.max(0, x + bx)), sy = Math.min(h - 1, Math.max(0, y + by)); for (let c = 0; c < 3; c++) out[3 * (y * w + x) + c] = Q[3 * (sy * w + sx) + c]; }
+  return out;
+}
+
 // A photo's fine detail on the splat's own colour: S, the splat drawn from the photo's camera, and Q, the photo sampled
 // on the same pixels (rgb 0..1, w x h). The photo is lined up with the drawing block by block first (each 32 px block
 // shifted up to `reach` px to match the drawing's fine detail, the shifts smoothed), because the mesh and each frame
@@ -144,9 +162,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // face: { cam, img: { w, h, rgba }, weight (per vertex, 0..1) }: one photo of the head (js/phone.js keeps a few, the
   // mesh worker picks the most face-on and sharpest) that the face takes all its colour from. A face blended from the
   // splat's drawings is soft, and a smile in some frames smeared it (2026-12-05).
-  // face.other: a second photo of the face, from its other side (the mesh worker picks it); each half of the face takes
-  // whichever of the two sees it more squarely
-  const facePics = face ? [{ cam: face.cam, img: face.img }, ...(face.other ? [face.other] : [])] : [];
+  const facePics = face ? [{ cam: face.cam, img: face.img }] : []; // one photo for the whole face: two left a seam down it (the user, 2026-12-05)
   facePics.forEach((fp, n) => { const c = fp.cam, R = c.R, t = c.t; views.push({ extra: false, face: true, fn: n, name: c.file, k: 1, u0: 0, v0: 0, R, t, f: c.f, fy: c.fy ?? c.f, cx: c.cx, cy: c.cy, w: c.w, h: c.h, C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) }); });
   // the splats near the mesh (a margin of a twentieth of its size), drawn sharp from each camera
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -174,7 +190,8 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
         }
       }
     }
-    if (drawn) { if (v.face) r.rawRgb = r.rgb.slice(); const d = photoDetail(drawn, r.rgb, r.w, r.h); r.rgb = d.rgb; r.matched = d.matched; } // rawRgb: the face photo as filmed, for the agreement check below
+    if (drawn && v.face) { r.rawRgb = r.rgb.slice(); r.rgb = shiftPhoto(drawn, r.rgb, r.w, r.h); } // the face: the photo whole, moved as one piece (no warping); rawRgb for the agreement check below
+    else if (drawn) { const d = photoDetail(drawn, r.rgb, r.w, r.h); r.rgb = d.rgb; r.matched = d.matched; }
     onProgress(0.75 * (k + 1) / both.length); return { ...v, ...r };
   });
 
@@ -253,17 +270,34 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     }
     face.match = match[0] ?? 0; face.matches = match;
     const ok = kfs.filter(k => score.some((v, i) => i % Vp === k && v > 0));
+    // the photo's colour matched to the splat's drawing from its own camera, each channel's mean over the face: one gain
+    // for the whole photo, so it stays one solid picture and meets the body without a colour step
+    for (const kf of ok) {
+      const q = pics[kf], sp = [0, 0, 0], ss = [0, 0, 0];
+      for (let i = 0; i < q.w * q.h; i++) if (q.depth[i] > 0) for (let ch = 0; ch < 3; ch++) { sp[ch] += q.rgb[3 * i + ch]; ss[ch] += q.splatRgb[3 * i + ch]; }
+      const gain = [0, 1, 2].map(ch => (sp[ch] > 0 ? Math.min(1.6, Math.max(0.6, ss[ch] / sp[ch])) : 1));
+      for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = Math.min(1, q.rgb[i] * gain[i % 3]);
+    }
     for (let f = 0; f < nt; f++) {
       const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
-      // the face and the rest of the head (forehead, fringe, ears) from the face photos alone, each triangle from the one
-      // that sees it most squarely. One photo for the whole face split it down the middle at cos > 0.6 and tore the far
-      // cheek and the side of the nose at 0.25 (its pixels stretched across them); filling that side from the body photos
-      // made a jigsaw, as the head moved between them; and the fringe came out flecked where the face photo stopped (the
-      // user, 2026-12-05). The head: a ball 0.65 x the face's size (20 cm) across, centred 0.45 x behind its middle.
+      // the face and the rest of the head (forehead, fringe, ears) from the one face photo wherever it sees them at all
+      // (cos > 0.1): one solid picture, no seam. Two photos left a seam down the face; one photo stopping at cos 0.6 split
+      // it; body photos round its edge flecked the fringe, as the hair moved between them (the user, 2026-12-05). The far
+      // side is the photo slanted, not torn: the photo moves as one piece, never warped. The head: a ball 0.65 x the
+      // face's size (20 cm) across, centred 0.45 x behind its middle.
       const onFace = W[a] > 0.5 && W[b] > 0.5 && W[c] > 0.5, inHead = hf && Math.hypot(...[0, 1, 2].map(i => G[3 * f + i] - (hf.centre[i] - 0.45 * hf.size * hf.forward[i]))) < 0.65 * hf.size;
       if (!onFace && !inHead) { for (const kf of kfs) score[f * Vp + kf] = 0; continue; }
-      let bk = -1, bc = 0.25;
-      for (const kf of ok) { if (!(score[f * Vp + kf] > 0)) continue; const toCam = norm(sub(pics[kf].C, [G[3 * f], G[3 * f + 1], G[3 * f + 2]])), cos = N[3 * f] * toCam[0] + N[3 * f + 1] * toCam[1] + N[3 * f + 2] * toCam[2]; if (cos > bc) { bc = cos; bk = kf; } }
+      let bk = -1;
+      for (const kf of ok) {
+        if (!(score[f * Vp + kf] > 0)) continue; const q = pics[kf], o = 2 * kf * nv, toCam = norm(sub(q.C, [G[3 * f], G[3 * f + 1], G[3 * f + 2]])), cos = N[3 * f] * toCam[0] + N[3 * f + 1] * toCam[1] + N[3 * f + 2] * toCam[2];
+        if (!(cos > 0.1)) continue;
+        // and where the photo shows this spot at all: near the face's edge in the photo (the far cheek, the jaw) it sees past
+        // it, and the background came out as a dark patch on the jaw (the user, 2026-12-05). The photo's colour round the
+        // spot (9 x 9 px) against the splat's drawing there, both from the photo's camera: far apart, the photo isn't used
+        const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * a] + proj[o + 2 * b] + proj[o + 2 * c]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * a + 1] + proj[o + 2 * b + 1] + proj[o + 2 * c + 1]) / 3) | 0));
+        let d = 0; for (let ch = 0; ch < 3; ch++) { let pa = 0, pb = 0; for (let j = -4; j <= 4; j += 4) for (let i = -4; i <= 4; i += 4) { const p = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))) + ch; pa += q.rgb[p]; pb += q.splatRgb[p]; } d += ((pa - pb) / 9) ** 2; }
+        if (Math.sqrt(d) < 0.2) bk = kf;
+      }
       for (const kf of kfs) if (kf !== bk) score[f * Vp + kf] = 0;
       if (bk >= 0) for (let k = 0; k < Vp; k++) if (k !== bk) score[f * Vp + k] = 0;
     }
