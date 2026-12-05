@@ -60,6 +60,39 @@ function textureCams(mesh, cams, { size, extra = 12, up }) {
   return out;
 }
 
+// Of a few face photos, the one most like the splat's own face: the splat averages the whole video (eyes open, a neutral
+// mouth), and one photo can catch a blink (Gabe's eyes came out shut, 2026-12-05) or a smile. Each photo against the
+// splat drawn from its camera, over the middle of the face (eyes, nose, mouth: 0.35 x the face's size round its centre),
+// by the correlation of their detail at the best single shift; the more face-on photo wins near-ties.
+export function pickFace(s, candidates, hf) {
+  const ids = []; for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && Math.hypot(s.pos[3 * i] - hf.centre[0], s.pos[3 * i + 1] - hf.centre[1], s.pos[3 * i + 2] - hf.centre[2]) < 0.8 * hf.size) ids.push(i);
+  const cov = covariances(s, ids); let best = null;
+  for (const c of candidates) {
+    const cam = c.cam, R = cam.R, t = cam.t, X = hf.centre, z = R[6] * X[0] + R[7] * X[1] + R[8] * X[2] + t[2]; if (z < 1e-3) continue;
+    const u = cam.f * (R[0] * X[0] + R[1] * X[1] + R[2] * X[2] + t[0]) / z + cam.cx, v = (cam.fy ?? cam.f) * (R[3] * X[0] + R[4] * X[1] + R[5] * X[2] + t[1]) / z + cam.cy, rp = 0.35 * hf.size * cam.f / z;
+    // the eyes' band: from 0.35 to 0.05 x the face's size above its middle (the middle sits at the nose; a blink differs only
+    // there, and over the whole face the nose and mouth outvoted it)
+    const x0 = Math.max(0, Math.round(u - rp)), y0 = Math.max(0, Math.round(v - rp)), w = Math.min(cam.w, Math.round(u + rp)) - x0, h = Math.min(cam.h, Math.round(v - rp / 7)) - y0; if (w < 24 || h < 16) continue;
+    const r = renderView(s, ids, cov, { ...cam, cx: cam.cx - x0, cy: cam.cy - y0, w, h }, w), im = c.img, k = im.rgba ? 4 : 3, sc = im.rgba ? 1 / 255 : 1, Q = new Float32Array(3 * w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let ch = 0; ch < 3; ch++) Q[3 * (y * w + x) + ch] = sc * (im.rgba || im.rgb)[k * ((y + y0) * im.w + x + x0) + ch];
+    const score = shiftScore(r.rgb, Q, w, h) + 0.2 * (c.cos ?? 0);
+    if (!best || score > best.score) best = { ...c, score };
+  }
+  return best || candidates[0];
+}
+// the best correlation of two pictures' detail over single shifts of up to `reach` px (as shiftPhoto)
+function shiftScore(S, Q, w, h, reach = 8) {
+  const n = w * h, lum = a => { const L = new Float32Array(n); for (let i = 0; i < n; i++) L[i] = 0.299 * a[3 * i] + 0.587 * a[3 * i + 1] + 0.114 * a[3 * i + 2]; return L; };
+  const band = L => { const a = blur1(L, w, h, 1.5), b = blur1(L, w, h, 6); for (let i = 0; i < n; i++) a[i] -= b[i]; return a; };
+  const A = band(lum(S)), B = band(lum(Q)); let best = -1;
+  for (let dy = -reach; dy <= reach; dy++) for (let dx = -reach; dx <= reach; dx++) {
+    let sab = 0, sbb = 0, saa = 0;
+    for (let y = reach; y < h - reach; y++) for (let x = reach; x < w - reach; x++) { const a = A[y * w + x], b = B[(y + dy) * w + x + dx]; sab += a * b; sbb += b * b; saa += a * a; }
+    best = Math.max(best, sab / Math.sqrt(saa * sbb || 1));
+  }
+  return best;
+}
+
 // The face photo lined up with the splat's drawing S as one piece: the single shift (up to `reach` px) at which their
 // detail (a 1.5-6 px band of luminance) correlates best, applied to the whole photo Q. No warping: a face is one solid
 // picture. rgb 0..1, w x h; returns the shifted photo.
@@ -162,6 +195,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // face: { cam, img: { w, h, rgba }, weight (per vertex, 0..1) }: one photo of the head (js/phone.js keeps a few, the
   // mesh worker picks the most face-on and sharpest) that the face takes all its colour from. A face blended from the
   // splat's drawings is soft, and a smile in some frames smeared it (2026-12-05).
+  if (face?.candidates?.length > 1 && mesh.face) { const pk = pickFace(s, face.candidates, mesh.face); face.cam = pk.cam; face.img = pk.img; face.picked = pk.score; }
   const facePics = face ? [{ cam: face.cam, img: face.img }] : []; // one photo for the whole face: two left a seam down it (the user, 2026-12-05)
   facePics.forEach((fp, n) => { const c = fp.cam, R = c.R, t = c.t; views.push({ extra: false, face: true, fn: n, name: c.file, k: 1, u0: 0, v0: 0, R, t, f: c.f, fy: c.fy ?? c.f, cx: c.cx, cy: c.cy, w: c.w, h: c.h, C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) }); });
   // the splats near the mesh (a margin of a twentieth of its size), drawn sharp from each camera

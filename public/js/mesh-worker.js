@@ -99,16 +99,19 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
 async function facePhoto(url, faces, { centre, forward }) {
   const on = faces.map(c => { const R = c.R, t = c.t, C = [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])), d = norm(C.map((v, a) => v - centre[a])); return { c, d, cos: d[0] * forward[0] + d[1] * forward[1] + d[2] * forward[2] }; });
   const best = Math.max(...on.map(o => o.cos)); if (best < 0.7) return null; // nobody filmed the face from the front
-  let pick = null;
-  for (const o of on.filter(o => o.cos > best - 0.035)) {
+  // the few most face-on photos (within 0.15 of the best): js/texture.js keeps the one most like the splat's own face, so a
+  // photo caught mid-blink isn't the face (Gabe's eyes came out shut, 2026-12-05); sharpness breaks ties there
+  const candidates = [];
+  for (const o of on.filter(o => o.cos > best - 0.15).sort((p, q) => q.cos - p.cos).slice(0, 4)) {
     const r = await fetch(url.replace(/splat\.\w+(\?.*)?$/, o.c.file)); if (!r.ok) continue;
     const bm = await createImageBitmap(await r.blob()), cv = new OffscreenCanvas(bm.width, bm.height), g = cv.getContext('2d'); g.drawImage(bm, 0, 0); bm.close();
     const img = g.getImageData(0, 0, cv.width, cv.height), d = img.data, w = img.width, h = img.height; let e = 0;
     for (let y = h >> 2; y < (3 * h) >> 2; y++) for (let x = w >> 2; x < (3 * w) >> 2; x++) { const i = 4 * (y * w + x), l = d[i + 1], dx = l - d[i + 5], dy = l - d[i + 4 * w + 1]; e += dx * dx + dy * dy; }
-    e /= (w * h) / 4;
-    if (!pick || e > pick.e) pick = { e, cam: o.c, img: { w, h, rgba: d } };
+    candidates.push({ cam: o.c, img: { w, h, rgba: d }, cos: o.cos, sharp: e / ((w * h) / 4) });
   }
-  return pick && { cam: pick.cam, img: pick.img };
+  if (!candidates.length) return null;
+  const first = candidates.reduce((p, q) => (q.cos > p.cos - 0.035 && q.sharp > p.sharp ? q : p));
+  return { cam: first.cam, img: first.img, candidates };
 }
 
 // The body photos as Map(file -> { w, h, rgba }); throws if fewer than 4 load.
