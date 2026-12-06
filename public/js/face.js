@@ -171,7 +171,7 @@ function drawOnto(mesh, X, F, unit) {
 }
 
 // from the turned 1.75 m frame (js/rig.js after js/mesh.js placeMesh) back to the splat's own coordinates
-export function unplace(p, up, H, turn) {
+function unplace(p, up, H, turn) {
   const u = norm(up), a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm(cross(a, u)), y = cross(u, x), n = p.length / 3;
   let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < n; i++) { const v = [p[3 * i], p[3 * i + 1], p[3 * i + 2]], q = [dot(v, x), dot(v, y), dot(v, u)]; for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); } }

@@ -5,7 +5,7 @@
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
 import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, toAmf } from './mesh.js?v=8';
-import { ringCams, textureMesh } from './texture.js?v=10';
+import { ringCams, textureMesh } from './texture.js?v=11';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=4';
 import { rig } from './rig.js?v=3';
@@ -13,8 +13,7 @@ import { toPartsGlb } from './figure.js?v=3';
 import { toSplatGlb } from './splat-glb.js?v=1';
 import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
-import { makeFace, refineFace } from './face.js?v=2';
-import { fitHands } from './hands.js?v=3';
+import { makeFace, refineFace } from './face.js?v=3';
 
 const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
 let splat = null, made = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
@@ -52,13 +51,6 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
         mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace)).mesh, cell: mesh.cell, outward: mesh.outward };
       } catch { /* the face stays as scanned */ }
-      // a person's free hands: the body model's hand, with fingers, in place of the scan's mitten (js/hands.js)
-      let flat = null;
-      if (scope === 'subject' && mesh.face) try {
-        const [bj, bb] = await Promise.all([fetch('/models/body/body.json').then(r => r.json()), fetch('/models/body/body.bin').then(r => r.arrayBuffer())]);
-        const hr = fitHands(mesh, view.up || [0, -1, 0], { json: bj, bin: new Float32Array(bb) });
-        if (hr.flat) { mesh = { ...hr.mesh, cell: mesh.cell, outward: mesh.outward }; flat = hr.flat; }
-      } catch { /* the hands stay as scanned */ }
       // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
       let face = null;
       if (mesh.face && mesh.faceW && view.faces?.length) try { face = await facePhoto(url, view.faces, mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ }
@@ -66,7 +58,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
       // at the photos' own resolution into a larger texture (the letters on the user's track pants)
       let photos = null, tcams = cams, size = 1024;
       if (scope === 'subject' && view.bodies?.length >= 4) try { photos = await bodyPhotos(url, view.bodies); tcams = view.bodies.map(b => ({ ...b, name: b.file })); size = Math.min(2048, Math.max(...view.bodies.map(b => Math.max(b.w, b.h)))); } catch { photos = null; tcams = cams; size = 1024; }
-      const tex = textureMesh(s, mesh, tcams, { up: view.up, face, photos, flat, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
+      const tex = textureMesh(s, mesh, tcams, { up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
       const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
       c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
       const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
