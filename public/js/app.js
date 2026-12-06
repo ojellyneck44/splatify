@@ -220,8 +220,7 @@ function placeLive() {
   if (slot && running?.live && running.live.parentNode !== slot) { slot.querySelector('.loading')?.remove(); slot.append(running.live); }
 }
 $('mac-pill').addEventListener('click', () => {
-  if (location.hash.startsWith('#/s/')) { location.hash = '#/'; return; }
-  $('mac-note').scrollIntoView({ behavior: 'smooth', block: 'center' }); cue($('mac-note'), 'pulse');
+  if (location.hash.startsWith('#/s/')) location.hash = '#/';
 });
 
 // ── Home ──
@@ -232,13 +231,41 @@ function rowHtml(j) {
     <img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" loading="lazy" onerror="this.removeAttribute('src')">
     <span class="row-text"><strong>${esc(j.name)}</strong><span class="status ${cls}">${esc(text)}${j.saved ? ' · saved' : ''}</span></span>${ICON.chev}</a></li>`;
 }
+// Your splats by day, newest first, each day a folding section: the newest open, the rest folded until opened
+// (what you open or fold is remembered per day).
+const FOLDS = 'splatlet.days';
+const folds = () => { try { return JSON.parse(localStorage.getItem(FOLDS) || '{}'); } catch { return {}; } };
+const dayKey = t => (t ? new Date(t).toDateString() : 'Earlier');
+function dayLabel(key) {
+  if (key === 'Earlier') return key;
+  const d = new Date(key), today = new Date(new Date().toDateString()), ago = Math.round((today - d) / 864e5);
+  if (ago === 0) return 'Today';
+  if (ago === 1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() !== today.getFullYear() && { year: 'numeric' }) });
+}
+function dayGroups(list) {
+  const groups = [];
+  for (const j of [...list].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))) {
+    const k = dayKey(j.createdAt); let g = groups.at(-1);
+    if (!g || g.k !== k) groups.push(g = { k, items: [] });
+    g.items.push(j);
+  }
+  return groups;
+}
+function dayHtml(g, i) {
+  const f = folds(), open = g.k in f ? f[g.k] : i === 0;
+  return `<li class="day" data-key="day ${esc(g.k)}"><details data-day="${esc(g.k)}"${open ? ' open' : ''}>
+    <summary><span>${esc(dayLabel(g.k))}</span><span class="day-count">${g.items.length}</span>${ICON.chev}</summary>
+    <ul class="day-rows">${g.items.map(rowHtml).join('')}</ul></details></li>`;
+}
+$('rows').addEventListener('toggle', e => { const d = e.target.closest?.('details[data-day]'); if (!d) return; localStorage.setItem(FOLDS, JSON.stringify({ ...folds(), [d.dataset.day]: d.open })); }, true);
 function renderHome(animate) {
   const list = mine();
   document.body.classList.toggle('has-splats', list.length > 0);
   $('list-title').hidden = !list.length;
   syncCard(list.length);
   const rows = $('rows');
-  flip(rows.children, () => { rows.innerHTML = list.map(rowHtml).join(''); }, { targets: rows.children });
+  flip(rows.children, () => { rows.innerHTML = dayGroups(list).map(dayHtml).join(''); }, { targets: rows.children });
   if (animate) settleIn([...$('home').children].filter(e => !e.hidden));
 }
 async function refreshRows() {
