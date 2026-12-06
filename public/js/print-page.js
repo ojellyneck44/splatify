@@ -35,7 +35,7 @@ export function renderModelPage(el, j, { toast, room }) {
       <div class="mp-apps">${APPS.map(([f, t, d]) => `<button class="btn mp-app" type="button" data-model="${f}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
     </section>`;
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
-  const fresh = () => new Worker(new URL('./mesh-worker.js?v=23', import.meta.url), { type: 'module' });
+  const fresh = () => new Worker(new URL('./mesh-worker.js?v=25', import.meta.url), { type: 'module' });
   worker ??= fresh();
   let last = null, pricing = 0, queue = Promise.resolve(), current = null;
   // one request at a time: the worker's reply is matched to the request in front of the queue
@@ -85,7 +85,8 @@ export function renderModelPage(el, j, { toast, room }) {
     let r = await fetch(`/api/print/price?${q}`).then(x => x.json().then(b => ({ s: x.status, b }))).catch(() => null);
     if (!r || r.b.status === 'no_key') return;
     if (r.b.status === 'not_sent') {
-      const m = await run({ format: '3mf', print: { ...st } }).catch(() => null); if (!m || n !== pricing) return;
+      // GLB for Otto: Y up, as its previews read it (a Z-up 3MF showed the figure lying down)
+      const m = await run({ format: 'glb', print: { ...st } }).catch(() => null); if (!m || n !== pricing) return;
       r = await fetch(`/api/print/price?${q}`, { method: 'POST', body: m.blob }).then(x => x.json().then(b => ({ s: x.status, b }))).catch(() => null);
     }
     for (let k = 0; k < 40 && r && n === pricing; k++) {

@@ -55,9 +55,21 @@ export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shell
     const dCore = distance2(core, NX, NY, NZ), thin = new Uint8Array(n); let nThin = 0;
     for (let i = 0; i < n; i++) if (S[i] && dCore[i] > r2 * 1.0001) { thin[i] = 1; nThin++; }
     let grown = 0;
-    if (nThin) { const dThin = distance2(thin, NX, NY, NZ); for (let i = 0; i < n; i++) if (!S[i] && dThin[i] <= r2) { set(i, true); grown++; } }
+    // grown by pushing the smooth surface itself outward, by r where a part is thin and fading to nothing over a few cells
+    // round it: whole cells (and then balls round each thin cell) made a lumpy crust over hair and the hood's edge
+    // (Gabe, 2026-12-06). The push is a blurred thin-mask, so the surface keeps the scan's own smoothness.
+    if (nThin) {
+      // the full push within r + 1 cells of a thin part, fading smoothly to none 3 cells further out
+      const dThin = distance2(thin, NX, NY, NZ), d0 = r + 1, d1 = r + 4;
+      for (let i = 0; i < n; i++) if (dThin[i] < d1 * d1) {
+        const d = Math.sqrt(dThin[i]), t = d <= d0 ? 1 : 1 - (d - d0) / (d1 - d0), w = t * t * (3 - 2 * t);
+        const was = field[i] > 0; field[i] += w * r * h;
+        if (field[i] > 0 && !was) { S[i] = 1; grown++; }
+      }
+    }
     report.thinCells = nThin; report.grownCells = grown;
   }
+  const before = S.slice(); // what the hollow, the stand and the joins below change gets a rebuilt surface; nothing else
   if (stand) {
     // a disc under the feet: centred under the lower legs, as wide as most of their footprint
     // (the 90th percentile, not the farthest stray) plus 3 mm, and kept two cells inside the grid (a disc cut by the grid's
@@ -119,9 +131,17 @@ export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shell
   // the solid as a smooth distance to its surface (in grid units of h): the edits above wrote blocky in/out values, and
   // the surface came out pinched where cells met only at an edge (858 edges shared by more than two triangles on the
   // user's model, 47 even without the edits; a print service charges to repair them)
-  const inside = S, outside = new Uint8Array(n); for (let i = 0; i < n; i++) outside[i] = inside[i] ? 0 : 1;
-  const dIn = distance2(inside, NX, NY, NZ), dOut = distance2(outside, NX, NY, NZ);
-  for (let i = 0; i < n; i++) field[i] = inside[i] ? (Math.sqrt(dOut[i]) - 0.5) * h : -(Math.sqrt(dIn[i]) - 0.5) * h;
+  // Only near cells those steps changed, though: rebuilt everywhere, the whole figure came out in fine steps a cell high,
+  // the "bumpy" look (2026-12-06). Elsewhere the smooth field stays.
+  const inside = S, outside = new Uint8Array(n), changed = new Uint8Array(n); let nChanged = 0;
+  for (let i = 0; i < n; i++) { outside[i] = inside[i] ? 0 : 1; if (inside[i] !== before[i]) { changed[i] = 1; nChanged++; } }
+  const dIn = distance2(inside, NX, NY, NZ), dOut = distance2(outside, NX, NY, NZ), dCh = nChanged ? distance2(changed, NX, NY, NZ) : null;
+  for (let i = 0; i < n; i++) {
+    const edt = inside[i] ? (Math.sqrt(dOut[i]) - 0.5) * h : -(Math.sqrt(dIn[i]) - 0.5) * h;
+    // near an edit, or a smooth value that disagrees with the cell's side: the rebuilt value
+    if ((dCh && dCh[i] <= 9) || (field[i] > 0) !== !!inside[i]) field[i] = edt;
+  }
+  report.rebuiltCells = nChanged;
   return report;
 }
 
