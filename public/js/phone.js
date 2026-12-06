@@ -3,7 +3,7 @@
 // share link and the list work exactly as they do for splats made on the Mac.
 // Settings are the lab's (public/lab/lab.js), measured on an iPhone and on the benchmark videos (test/BENCHMARK.md).
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
-import { hold } from './wake.js?v=2';
+import { hold } from './wake.js?v=3';
 import { walkSpan } from './walk.js?v=3';
 export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // Splat versions, matching the Mac's presets (mac/pipeline.mjs) by name. On an iPhone they differ in training steps and
@@ -68,6 +68,8 @@ export const PHONE_SIFT = { workers: 2, maxImageSize: 800 };
 // the robust loss's threshold (see the trainer options); localStorage splatlet.robust overrides it for tests (0 = off)
 // the trainer's pull toward round splats (Splat.js anisoReg); localStorage splatlet.aniso overrides it for tests
 const ANISO = () => { const v = globalThis.localStorage?.getItem('splatlet.aniso'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
+// the trainer's pull toward flat splats lying on surfaces (Splat.js flatReg, splatify 2026-12-05); localStorage splatlet.flat for tests
+const FLAT = () => { const v = globalThis.localStorage?.getItem('splatlet.flat'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 0; };
 export const PHONE_COLMAP_MAX = 70; // frames of the walk a phone trains on after COLMAP places them (under PHONE_MAX_FRAMES, for memory)
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
@@ -226,7 +228,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // robustLoss: RobustNeRF's tile vote (Splat.js): a 16x16 patch of a frame whose error is over ROBUST times the
           // average is left out of that step: sun glare on a head in the frames filmed toward the sun, an arm or a face
           // that moved (a smile in a few frames) came out baked in as glows and tints (the user, 2026-12-04)
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}) },
+          // expComp: each frame's brightness learnt alongside the splat (Splat.js's exposure compensation, made to work
+          // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
+          // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
+          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });
