@@ -14,3 +14,8 @@
   Cache-Control: no-cache
 /lab/*
   Cache-Control: no-cache
+# Splat.js is vendored but edited here (exposure, head crops: 2026-12-05/06) and imported without versions: a year's
+# cache kept browsers on an old trainer. Always check it, like the app's own scripts.
+/vendor/splatjs-a84620c/*
+  ! Cache-Control
+  Cache-Control: no-cache
