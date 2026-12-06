@@ -11,6 +11,8 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 export async function onRequest({ request, env }) {
   const q = new URL(request.url).searchParams, job = q.get('job') || '', opts = q.get('opts') || '';
   if (!env.OTTO_API_KEY) return json({ status: 'no_key' }, 501);
+  // ?check: is the key accepted? (a made-up model: 404 when the key is good, 401/403 when not)
+  if (q.has('check')) { const r = await fetch(`${API}/models/mdl_check`, { headers: { authorization: `Bearer ${env.OTTO_API_KEY}` } }); return json({ status: r.status === 401 || r.status === 403 ? 'bad_key' : 'key_ok', otto: r.status }); }
   if (!/^[A-Za-z0-9_-]{22}$/.test(job) || !/^[a-z0-9.-]{1,80}$/.test(opts)) return json({ error: 'bad request' }, 400);
   const mm = (q.get('mm') || '').split(',').map(Number).filter(v => v >= 30 && v <= 200).slice(0, 10);
   if (!mm.length) return json({ error: 'sizes must be 30 to 200 mm' }, 400);
