@@ -1,0 +1,23 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { cleanData } from '../functions/_lib/auth.js';
+globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
+globalThis.addEventListener ??= () => {}; // motion.js listens for taps
+const { mergeLists } = await import('../public/js/account.js');
+
+const id = c => c.repeat(22);
+test('merge: union of both lists, newest first, minus anything removed on either', () => {
+  const phone = { splats: [{ id: id('a'), name: 'A', createdAt: 1, status: 'ready' }, { id: id('b'), name: 'B', createdAt: 3, status: 'ready' }], gone: [id('c')] };
+  const acct = { splats: [{ id: id('c'), name: 'C', createdAt: 2, status: 'ready' }, { id: id('d'), name: 'D', createdAt: 4, status: 'ready' }], gone: [id('b')] };
+  const m = mergeLists(phone, acct);
+  assert.deepEqual(m.splats.map(j => j.name), ['D', 'A']);
+  assert.deepEqual(m.gone.sort(), [id('b'), id('c')].sort());
+});
+test('merge: a finished status is never undone by an older copy', () => {
+  const m = mergeLists({ splats: [{ id: id('a'), status: 'processing' }] }, { splats: [{ id: id('a'), status: 'ready' }] });
+  assert.equal(m.splats[0].status, 'ready');
+});
+test('cleanData keeps only well-formed entries', () => {
+  const d = cleanData({ splats: [{ id: id('a'), name: 'x'.repeat(99), createdAt: 5, status: 'ready', saved: true, evil: 1 }, { id: 'nope' }], rooms: [id('a'), 'bad'], gone: 'x' });
+  assert.deepEqual(d, { splats: [{ id: id('a'), name: 'x'.repeat(60), createdAt: 5, status: 'ready', saved: true }], rooms: [id('a')], gone: [] });
+});

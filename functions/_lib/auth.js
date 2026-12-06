@@ -1,0 +1,249 @@
+// Optional accounts (after Any Day Now's lib/auth.js): sign in with an emailed code, Google or GitHub, so the list of
+// your splats follows you across devices. The splats themselves already live in R2 by id; an account keeps the list.
+// Sessions are random tokens in an HttpOnly cookie; only their SHA-256 is stored. Each sign-in option turns on when its
+// secrets are set (npx wrangler pages secret put NAME): RESEND_API_KEY (+ optional EMAIL_FROM) for email codes,
+// GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET, GITHUB_CLIENT_ID + GITHUB_CLIENT_SECRET. DEV_LOG_CODES=1 (.dev.vars only)
+// prints email codes to the dev server's log instead of sending them.
+
+const DAY = 86400000;
+const SESSION_DAYS = 180;
+export const COOKIE = '__Host-splatify_session';
+const STATE_COOKIE = '__Host-splatify_oauth';
+const EMAIL_RE = /^[^\s@<>()",;:]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
+
+let ready = false;
+export async function authDb(env) {
+  const db = env.DB;
+  if (!db) throw { status: 503, error: 'accounts_not_configured' };
+  if (!ready) {
+    await db.batch([
+      db.prepare(`CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, google_sub TEXT UNIQUE, github_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)`),
+      db.prepare('CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL)'),
+      db.prepare('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)'),
+      db.prepare('CREATE TABLE IF NOT EXISTS login_codes (email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)'),
+      db.prepare('CREATE TABLE IF NOT EXISTS user_data (user_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL)'),
+      db.prepare('CREATE TABLE IF NOT EXISTS rate (key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL)'),
+    ]);
+    ready = true;
+  }
+  return db;
+}
+
+const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+const token = (bytes = 32) => hex(crypto.getRandomValues(new Uint8Array(bytes)));
+const sha256 = async s => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+
+export const providers = env => ({
+  email: !!env.DB && (!!env.RESEND_API_KEY || env.DEV_LOG_CODES === '1'),
+  google: !!(env.DB && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+  github: !!(env.DB && env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+});
+
+// At most `max` tries per key in `windowMs`.
+async function rateOk(db, key, max, windowMs) {
+  const now = Date.now();
+  const row = await db.prepare('SELECT count, reset_at FROM rate WHERE key = ?').bind(key).first();
+  if (!row || row.reset_at < now) { await db.prepare('INSERT OR REPLACE INTO rate (key, count, reset_at) VALUES (?, 1, ?)').bind(key, now + windowMs).run(); return true; }
+  if (row.count >= max) return false;
+  await db.prepare('UPDATE rate SET count = count + 1 WHERE key = ?').bind(key).run();
+  return true;
+}
+
+/* ── Cookies ── */
+export function readCookie(request, name) {
+  const m = (request.headers.get('cookie') || '').match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+const cookie = (name, value, maxAgeSec) => `${name}=${encodeURIComponent(value)}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+export const clearCookie = (name = COOKIE) => cookie(name, '', 0);
+
+// Requests that change account state must be same-origin JSON (blocks cross-site form posts).
+export function sameOrigin(request) {
+  const origin = request.headers.get('origin');
+  return (!origin || origin === new URL(request.url).origin) && (request.headers.get('content-type') || '').includes('application/json');
+}
+
+/* ── Users and sessions ── */
+export async function currentUser(env, request) {
+  const t = readCookie(request, COOKIE);
+  if (!t || !env.DB) return null;
+  const db = await authDb(env);
+  return (await db.prepare('SELECT u.*, s.expires_at AS session_expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
+    .bind(await sha256(t), Date.now()).first()) || null;
+}
+
+// Sliding sessions: a visit more than a week after the last renewal restarts the 180 days.
+export async function renewSession(env, request, user) {
+  const now = Date.now();
+  if (!user?.session_expires || user.session_expires - now > (SESSION_DAYS - 7) * DAY) return null;
+  const t = readCookie(request, COOKIE);
+  await (await authDb(env)).prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').bind(now + SESSION_DAYS * DAY, await sha256(t)).run();
+  return cookie(COOKIE, t, SESSION_DAYS * 86400);
+}
+
+export const publicUser = u => u && ({ email: u.email, name: u.name || '', google: !!u.google_sub, github: !!u.github_id });
+
+async function startSession(db, userId) {
+  const t = token(), now = Date.now();
+  await db.batch([
+    db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(t), userId, now + SESSION_DAYS * DAY),
+    db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
+    db.prepare('UPDATE users SET seen_at = ? WHERE id = ?').bind(now, userId),
+  ]);
+  return cookie(COOKIE, t, SESSION_DAYS * 86400);
+}
+
+// One account per verified email: a Google or GitHub sign-in with the same verified email joins the same account.
+async function findOrCreateUser(db, { email, name = '', googleSub = null, githubId = null }) {
+  email = email ? email.toLowerCase() : null;
+  let u = null;
+  if (googleSub) u = await db.prepare('SELECT * FROM users WHERE google_sub = ?').bind(googleSub).first();
+  if (!u && githubId) u = await db.prepare('SELECT * FROM users WHERE github_id = ?').bind(githubId).first();
+  if (!u && email) u = await db.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
+  const now = Date.now();
+  if (!u) {
+    const id = token(12);
+    await db.prepare('INSERT INTO users (id, email, name, google_sub, github_id, created_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, email, name.slice(0, 80) || null, googleSub, githubId, now, now).run();
+    return db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
+  }
+  await db.prepare('UPDATE users SET email = COALESCE(email, ?), name = COALESCE(name, ?), google_sub = COALESCE(google_sub, ?), github_id = COALESCE(github_id, ?) WHERE id = ?')
+    .bind(email, name.slice(0, 80) || null, googleSub, githubId, u.id).run();
+  return db.prepare('SELECT * FROM users WHERE id = ?').bind(u.id).first();
+}
+
+/* ── Email code ── */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+async function sendCode(env, to, code) {
+  if (!env.RESEND_API_KEY && env.DEV_LOG_CODES === '1') { console.log(`sign-in code for ${to}: ${code}`); return; }
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST', headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      from: env.EMAIL_FROM || 'splatify <hello@splatify.net>', to: [to], subject: `${code} is your splatify sign-in code`,
+      text: `Your sign-in code is ${code}\n\nIt works for 10 minutes. If you didn't try to sign in, ignore this email.`,
+      html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:480px;margin:24px auto;color:#111"><p style="color:#666;font-weight:600">splatify</p><h1 style="font-size:22px">Your sign-in code: ${esc(code)}</h1><p>Type this code on splatify to sign in. It works for 10 minutes.</p><p style="color:#666">If you didn't try to sign in, ignore this email; nothing changes.</p></div>`,
+    }),
+  });
+  if (!r.ok) { console.log('resend refused', r.status, (await r.text()).slice(0, 300)); throw { status: 502, error: 'email_failed' }; }
+}
+
+export async function emailStart(env, rawEmail, ip) {
+  if (!providers(env).email) throw { status: 503, error: 'email_not_configured' };
+  const email = String(rawEmail || '').trim().toLowerCase();
+  if (!EMAIL_RE.test(email)) throw { status: 400, error: 'invalid_email' };
+  const db = await authDb(env);
+  if (!(await rateOk(db, `login-ip:${ip}`, 10, 3600000)) || !(await rateOk(db, `login-email:${email}`, 5, 3600000))) throw { status: 429, error: 'rate_limited' };
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+  await db.prepare('INSERT OR REPLACE INTO login_codes (email, code_hash, expires_at, attempts) VALUES (?, ?, ?, 0)')
+    .bind(email, await sha256(`${email}:${code}`), Date.now() + 10 * 60000).run();
+  await sendCode(env, email, code);
+  return { ok: true };
+}
+
+export async function emailVerify(env, rawEmail, rawCode) {
+  const email = String(rawEmail || '').trim().toLowerCase();
+  const code = String(rawCode || '').replace(/\D/g, '');
+  const db = await authDb(env);
+  const row = await db.prepare('SELECT * FROM login_codes WHERE email = ?').bind(email).first();
+  if (!row || row.expires_at < Date.now() || row.attempts >= 5) throw { status: 400, error: 'code_expired' };
+  if (row.code_hash !== (await sha256(`${email}:${code}`))) {
+    await db.prepare('UPDATE login_codes SET attempts = attempts + 1 WHERE email = ?').bind(email).run();
+    throw { status: 400, error: 'wrong_code' };
+  }
+  await db.prepare('DELETE FROM login_codes WHERE email = ?').bind(email).run();
+  const user = await findOrCreateUser(db, { email });
+  return { user, setCookie: await startSession(db, user.id) };
+}
+
+/* ── Google and GitHub (OAuth 2.0 authorization code flow) ── */
+export function oauthStart(env, request, provider) {
+  const origin = new URL(request.url).origin, state = token(16), redirect = `${origin}/api/auth/${provider}/callback`;
+  const url = provider === 'google'
+    ? `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirect, response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account' })}`
+    : `https://github.com/login/oauth/authorize?${new URLSearchParams({ client_id: env.GITHUB_CLIENT_ID, redirect_uri: redirect, scope: 'read:user user:email', state, allow_signup: 'true' })}`;
+  return new Response(null, { status: 302, headers: { location: url, 'set-cookie': cookie(STATE_COOKIE, state, 600), 'cache-control': 'no-store' } });
+}
+
+export async function oauthCallback(env, request, provider) {
+  const url = new URL(request.url), params = url.searchParams;
+  const state = readCookie(request, STATE_COOKIE);
+  const back = q => new Response(null, { status: 302, headers: [['location', `/#/?signin=${q}`], ['set-cookie', clearCookie(STATE_COOKIE)], ['cache-control', 'no-store']] });
+  if (!state || params.get('state') !== state || !params.get('code')) return back('failed');
+  const redirect = `${url.origin}/api/auth/${provider}/callback`;
+  let profile;
+  try { profile = provider === 'google' ? await googleProfile(env, params.get('code'), redirect) : await githubProfile(env, params.get('code'), redirect); } catch { return back('failed'); }
+  if (!profile) return back('failed');
+  const db = await authDb(env);
+  const user = await findOrCreateUser(db, profile);
+  const res = back('ok');
+  res.headers.append('set-cookie', await startSession(db, user.id));
+  return res;
+}
+
+async function googleProfile(env, code, redirect) {
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirect, grant_type: 'authorization_code' }),
+  });
+  const j = await r.json();
+  if (!j.id_token) return null;
+  // The ID token came straight from Google's token endpoint over TLS, so its claims can be read without re-verifying.
+  const claims = JSON.parse(atob(j.id_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+  if (claims.aud !== env.GOOGLE_CLIENT_ID || !claims.sub) return null;
+  return { googleSub: String(claims.sub), email: claims.email_verified ? claims.email : null, name: claims.name || '' };
+}
+
+async function githubProfile(env, code, redirect) {
+  const r = await fetch('https://github.com/login/oauth/access_token', {
+    method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' },
+    body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code, redirect_uri: redirect }),
+  });
+  const { access_token } = await r.json();
+  if (!access_token) return null;
+  const gh = path => fetch(`https://api.github.com${path}`, { headers: { authorization: `Bearer ${access_token}`, accept: 'application/vnd.github+json', 'user-agent': 'splatify.net' } }).then(x => x.json());
+  const [user, emails] = await Promise.all([gh('/user'), gh('/user/emails')]);
+  if (!user?.id) return null;
+  const primary = Array.isArray(emails) ? emails.find(e => e.primary && e.verified) : null;
+  return { githubId: String(user.id), email: primary?.email || null, name: user.name || user.login || '' };
+}
+
+/* ── Sign out, delete ── */
+export async function signOut(env, request) {
+  const t = readCookie(request, COOKIE);
+  if (t && env.DB) await (await authDb(env)).prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(t)).run();
+}
+
+// Deletes the account and its list; the splats stay on the server (their links still work), like clearing a device.
+export async function deleteAccount(env, user) {
+  const db = await authDb(env);
+  await db.batch([
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
+    db.prepare('DELETE FROM user_data WHERE user_id = ?').bind(user.id),
+    db.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
+  ]);
+}
+
+/* ── The synced list: your splats, which of them are rooms, and the ones you removed ── */
+const ID = /^[A-Za-z0-9_-]{22}$/;
+const STATUS = new Set(['uploading', 'queued', 'processing', 'ready', 'failed']);
+export function cleanData(input) {
+  const splats = (Array.isArray(input?.splats) ? input.splats : []).filter(j => ID.test(String(j?.id || ''))).slice(0, 1000).map(j => ({
+    id: j.id, name: typeof j.name === 'string' ? j.name.slice(0, 60) : '', createdAt: Number.isFinite(j.createdAt) ? j.createdAt : 0,
+    status: STATUS.has(j.status) ? j.status : 'queued', ...(j.saved === true ? { saved: true } : {}),
+  }));
+  const ids = a => (Array.isArray(a) ? a : []).filter(id => ID.test(String(id))).slice(-1000);
+  return { splats, rooms: ids(input?.rooms), gone: ids(input?.gone) };
+}
+
+export async function readData(env, user) {
+  const row = await (await authDb(env)).prepare('SELECT data, updated_at FROM user_data WHERE user_id = ?').bind(user.id).first();
+  return row ? { ...JSON.parse(row.data), updatedAt: row.updated_at } : { splats: [], rooms: [], gone: [], updatedAt: 0 };
+}
+
+export async function writeData(env, user, input) {
+  const data = cleanData(input), updatedAt = Date.now();
+  await (await authDb(env)).prepare('INSERT OR REPLACE INTO user_data (user_id, data, updated_at) VALUES (?, ?, ?)').bind(user.id, JSON.stringify(data), updatedAt).run();
+  return { updatedAt };
+}

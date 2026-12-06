@@ -1,0 +1,112 @@
+// Accounts (functions/_lib/auth.js): sign in with an emailed code, Google or GitHub, and the list of your splats is
+// kept with your account as well as on this device, so it shows up on every device you sign in on. The list is merged:
+// every splat on any of your devices, minus the ones you removed (`gone`) on any of them.
+import { openSheet, closeSheet } from './motion.js?v=2';
+
+const LIST = 'splatlet.v1', ROOMS = 'splatlet.rooms', GONE = 'splatlet.gone', SIGNED = 'splatlet.account';
+const read = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
+const $ = id => document.getElementById(id);
+
+// Pure, for tests: two copies of the list (this device's and the account's) as one.
+export function mergeLists(a, b) {
+  const gone = [...new Set([...(a.gone || []), ...(b.gone || [])])].slice(-1000), out = new Set(gone);
+  const byId = new Map();
+  for (const j of [...(b.splats || []), ...(a.splats || [])]) { // a (this device) wins for an entry both have…
+    if (out.has(j.id)) continue;
+    const old = byId.get(j.id);
+    const done = s => s === 'ready' || s === 'failed';
+    byId.set(j.id, old && done(old.status) && !done(j.status) ? { ...j, status: old.status } : { ...old, ...j }); // …except a finished status
+  }
+  const splats = [...byId.values()].sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0));
+  const rooms = [...new Set([...(a.rooms || []), ...(b.rooms || [])])].filter(id => !out.has(id)).slice(-200);
+  return { splats, rooms, gone };
+}
+
+let user = null, providers = {}, onChange = () => {}, pushTimer = null;
+const local = () => ({ splats: read(LIST), rooms: read(ROOMS), gone: read(GONE) });
+const api = async (path, opts = {}) => {
+  const r = await fetch(`/api/auth/${path}`, { ...opts, headers: opts.body ? { 'content-type': 'application/json' } : {} });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || 'server_error'), { status: r.status });
+  return j;
+};
+
+async function pull() {
+  if (!user) return;
+  const remote = await api('data').catch(() => null);
+  if (!remote) return;
+  const before = JSON.stringify(local()), m = mergeLists(local(), remote);
+  localStorage.setItem(LIST, JSON.stringify(m.splats)); localStorage.setItem(ROOMS, JSON.stringify(m.rooms)); localStorage.setItem(GONE, JSON.stringify(m.gone));
+  if (JSON.stringify(m) !== before) onChange();
+  await push(true);
+}
+// After any change to the list here (app.js calls it), the account gets the new list a moment later.
+export function push(now = false) {
+  if (!user) return Promise.resolve();
+  clearTimeout(pushTimer);
+  const send = () => api('data', { method: 'PUT', body: JSON.stringify(local()) }).catch(() => {});
+  if (now) return send();
+  pushTimer = setTimeout(send, 800);
+  return Promise.resolve();
+}
+// A splat removed from the list on this device stays removed on the others.
+export function removed(id) { localStorage.setItem(GONE, JSON.stringify([...read(GONE).filter(x => x !== id), id].slice(-1000))); push(); }
+
+// ── The sheet ──
+const sheet = () => $('account-sheet');
+const ERR = { invalid_email: "That doesn't look like an email address.", rate_limited: 'Too many tries. Wait a while and try again.', wrong_code: "That code isn't right.", code_expired: 'That code has run out. Ask for a new one.', email_failed: "The email couldn't be sent. Try again in a minute." };
+function paint() {
+  const any = providers.email || providers.google || providers.github;
+  $('account-btn').hidden = !any && !user;
+  $('account-btn').classList.toggle('on', !!user);
+  $('account-btn').setAttribute('aria-label', user ? `Your account (${user.email || user.name})` : 'Sign in');
+  $('acct-out').hidden = !!user; $('acct-in').hidden = !user;
+  $('acct-email-form').hidden = !providers.email; $('acct-google').hidden = !providers.google; $('acct-github').hidden = !providers.github;
+  $('acct-or').hidden = !providers.email || !(providers.google || providers.github);
+  if (user) $('acct-who').textContent = user.email || user.name;
+}
+function showCode(on) { $('acct-code-form').hidden = !on; $('acct-email-form').hidden = on || !providers.email; $('acct-err').textContent = ''; if (on) $('acct-code').focus(); }
+async function signedIn(u, toast) {
+  user = u; localStorage.setItem(SIGNED, '1'); paint();
+  if (sheet().open) closeSheet(sheet());
+  toast(`Signed in${u.email ? ` as ${u.email}` : ''}. Your splats are saved to your account.`);
+  await pull();
+}
+
+export async function initAccount({ toast, changed }) {
+  onChange = changed;
+  const s = sheet();
+  $('account-btn').addEventListener('click', () => { showCode(false); paint(); openSheet(s); });
+  s.addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === s) closeSheet(s); });
+  $('acct-google').addEventListener('click', () => { location.href = '/api/auth/google'; });
+  $('acct-github').addEventListener('click', () => { location.href = '/api/auth/github'; });
+  $('acct-email-form').addEventListener('submit', async e => {
+    e.preventDefault(); $('acct-err').textContent = '';
+    try { await api('email/start', { method: 'POST', body: JSON.stringify({ email: $('acct-email').value }) }); $('acct-sent').textContent = `We emailed a 6-digit code to ${$('acct-email').value.trim()}.`; showCode(true); }
+    catch (err) { $('acct-err').textContent = ERR[err.message] || "That didn't work. Try again."; }
+  });
+  $('acct-code-form').addEventListener('submit', async e => {
+    e.preventDefault(); $('acct-err').textContent = '';
+    try { const r = await api('email/verify', { method: 'POST', body: JSON.stringify({ email: $('acct-email').value, code: $('acct-code').value }) }); $('acct-code').value = ''; await signedIn(r.user, toast); }
+    catch (err) { $('acct-err').textContent = ERR[err.message] || "That didn't work. Try again."; }
+  });
+  $('acct-back').addEventListener('click', () => showCode(false));
+  $('acct-signout').addEventListener('click', async () => {
+    await api('logout', { method: 'POST', body: '{}' }).catch(() => {});
+    user = null; localStorage.removeItem(SIGNED); paint(); closeSheet(s); toast('Signed out. Your splats stay on this device too.');
+  });
+  $('acct-delete').addEventListener('click', async () => {
+    if (!confirm('Delete your account? Your splats stay on this device and their links keep working; the list kept with your account is deleted.')) return;
+    await api('delete', { method: 'POST', body: '{}' }).catch(() => {});
+    user = null; localStorage.removeItem(SIGNED); paint(); closeSheet(s); toast('Account deleted');
+  });
+
+  const back = location.hash.match(/[?&]signin=(ok|failed)/);
+  if (back) history.replaceState(null, '', '#/');
+  try { ({ user, providers } = await api('me')); } catch { user = null; providers = {}; }
+  paint();
+  if (back?.[1] === 'failed') toast("Signing in didn't work. Try again.");
+  if (user) { if (back?.[1] === 'ok') await signedIn(user, toast); else await pull(); }
+  else if (localStorage.getItem(SIGNED)) { localStorage.removeItem(SIGNED); toast('You were signed out. Sign in again to keep your splats in sync.'); }
+  addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
+}

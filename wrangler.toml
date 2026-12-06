@@ -8,3 +8,12 @@ bucket_name = "splatlet"
 
 # Secret, set with: npx wrangler pages secret put WORKER_TOKEN
 # The Mac worker sends it as a Bearer token. Locally, put it in .dev.vars.
+
+# Accounts (functions/_lib/auth.js): users, sessions and each person's list of splats. Tables are made on first use.
+# Sign-in options turn on when their secrets are set (npx wrangler pages secret put NAME --project-name splatlet):
+#   RESEND_API_KEY (+ optional EMAIL_FROM) for email codes; GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET;
+#   GITHUB_CLIENT_ID + GITHUB_CLIENT_SECRET. Locally, DEV_LOG_CODES=1 in .dev.vars prints email codes to the log.
+[[d1_databases]]
+binding = "DB"
+database_name = "splatify"
+database_id = "ca34750e-6705-43e1-8347-e922ebfa54c0"

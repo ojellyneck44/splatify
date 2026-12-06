@@ -2,6 +2,7 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=1'; // first: the move from splattle.com (js/move.js)
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
+import { initAccount, push as pushAccount, removed as removedFromAccount } from './account.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=3';
 import { cameraSupported, openCamera } from './capture.js?v=3';
 import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=4';
@@ -77,13 +78,13 @@ async function keptVideo(id) {
 }
 function dropVideo(id) { localStorage.removeItem(`splatlet.video.${id}`); videoDir()?.then(d => d.removeEntry(id)).catch(() => {}); }
 const mine = () => JSON.parse(localStorage.getItem(KEY) || '[]');
-const saveMine = list => localStorage.setItem(KEY, JSON.stringify(list));
+const saveMine = list => { localStorage.setItem(KEY, JSON.stringify(list)); pushAccount(); };
 // Entries are splats made on this phone, or (saved: true) ones someone shared that were saved here: those can be
 // removed from the list but never deleted from the server, and this phone never makes them.
 const remember = job => { const old = mine().find(j => j.id === job.id); saveMine([{ id: job.id, name: job.name, createdAt: job.createdAt, status: job.status, saved: job.saved ?? old?.saved }, ...mine().filter(j => j.id !== job.id)]); };
 const entry = id => mine().find(j => j.id === id);
 const isSaved = id => !!entry(id)?.saved;
-const forget = id => saveMine(mine().filter(j => j.id !== id));
+const forget = id => { saveMine(mine().filter(j => j.id !== id)); removedFromAccount(id); };
 const final = s => s === 'ready' || s === 'failed';
 
 // ── Words ──
@@ -704,6 +705,7 @@ setTimeout(installPrompt, 1200); // after the home screen has settled in
 
 route();
 paintMac();
+initAccount({ toast, changed: () => { if (document.body.dataset.view === 'home') { renderHome(); refreshRows(); } } });
 canTrainHere().then(v => { here = v; paintMac(); if (document.body.dataset.view === 'home') renderHome(); else if (shownId) { $('splat').dataset.state = ''; showSplat(shownId); } runPending(); });
 setInterval(() => { if (!document.hidden) { if (document.body.dataset.view === 'home') refreshRows(); runPending(); } }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) route(); });

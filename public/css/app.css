@@ -76,6 +76,10 @@ svg { width: var(--icon); height: var(--icon); fill: none; stroke: currentColor;
 body[data-view="splat"] .brand span { display: none; }
 .icon-btn { width: var(--control); height: var(--control); display: grid; place-items: center; border: 0; border-radius: var(--r-full); background: transparent; color: var(--paper); cursor: pointer; }
 .icon-btn:active { background: var(--line); }
+#account-btn.on { color: var(--accent); }
+.acct-or { text-align: center; margin: var(--s3) 0; }
+#acct-err:empty { display: none; }
+#acct-out > p.muted, #acct-in > p, #acct-sent { margin-bottom: var(--s3); }
 .mac-pill {
   display: flex; align-items: center; gap: var(--s2); min-height: var(--control); padding: 0 var(--s3h); border: 0; border-radius: var(--r-full);
   background: var(--ink-2); color: var(--paper-2); font: 600 var(--t-sm)/1 var(--font-text); cursor: pointer;
