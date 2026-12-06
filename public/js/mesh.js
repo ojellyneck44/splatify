@@ -288,7 +288,10 @@ export function windowed(cam, pts, size) {
 // many cameras (spread through the list) are drawn; box: the subject's box (view.json), to fuse the subject alone.
 // Each camera is narrowed to where the subject is in its picture and drawn imgW pixels across there (whole frames at
 // 256 px gave a shoe about 90 px of depth: a blob, 2026-12-03).
-export function tsdfMesh(s, cams, { box = null, res = 200, views = 40, imgW = 512, smooth = 8, clean = 2, close = 2, opaque = 0.7, onProgress = () => {} } = {}) {
+// Since 2026-12-05 a finer grid (260 cells, was 200) and 12 smoothing passes (was 8): fewer lumps, folds show. Depth read as
+// each pixel's opacity-weighted mean was steadier still, but sat behind the surface the face photo is matched to and tore
+// the user's face apart; left out.
+export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 512, smooth = 12, clean = 2, close = 2, opaque = 0.7, onProgress = () => {} } = {}) {
   // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
   // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
   // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
