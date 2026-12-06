@@ -10,6 +10,7 @@ import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=4';
 import { rig } from './rig.js?v=3';
 import { toPartsGlb } from './figure.js?v=3';
+import { toSplatGlb } from './splat-glb.js?v=1';
 import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { makeFace, refineFace } from './face.js?v=1';
@@ -27,6 +28,10 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
       splat = { url, s: readSplats(buf), view }; made = new Map();
     }
     const { s, view } = splat, key = `${url} ${scope}`;
+    if (format === 'splatglb') { // the splat itself as glTF (js/splat-glb.js): upright, its subject at the origin
+      postMessage({ blob: new Blob([toSplatGlb(s, { up: view.up || [0, -1, 0], centre: view.box?.c || [0, 0, 0], name })], { type: 'model/gltf-binary' }) });
+      return;
+    }
     if (!made.has(key)) {
       postMessage({ progress: 0.02 });
       const cams = view.cams?.length >= 8 ? view.cams : view.target && view.eye ? ringCams(view) : null;
