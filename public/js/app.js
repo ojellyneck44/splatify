@@ -603,6 +603,9 @@ function swapOwn(j) { // replace the button in place, keeping its width class
 }
 async function wireReady(j) {
   const stage = $('stage');
+  // The wheel over the viewer is the viewer's from the start: the viewer's own zoom only takes it once the 3D engine
+  // has loaded, and until then (a 35 MB splat loading, or a browser that can't show it) it scrolled the page.
+  stage.addEventListener('wheel', e => e.preventDefault(), { passive: false });
   wireOwn(j);
   $('share').addEventListener('click', async () => {
     const url = `${location.origin}/#/s/${j.id}`;
