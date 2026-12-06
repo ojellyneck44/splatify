@@ -331,6 +331,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = Math.min(1, q.rgb[i] * gain[i % 3]);
       sharpenFace(q.rgb, q.w, q.h);
     }
+    const before = score.slice(), pick = new Int32Array(nt).fill(-2); // pick: the face photo or -1 per triangle near the face, -2 elsewhere
     for (let f = 0; f < nt; f++) {
       const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
       // the face and the rest of the head (forehead, fringe, ears) from the one face photo wherever it sees them at all
@@ -353,6 +354,33 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       }
       for (const kf of kfs) if (kf !== bk) score[f * Vp + kf] = 0;
       if (bk >= 0) for (let k = 0; k < Vp; k++) if (k !== bk) score[f * Vp + k] = 0;
+      pick[f] = bk;
+    }
+    // The face photo's edge as a clean line: decided a triangle at a time, the colour check at the jaw's underside (in the
+    // shadow there) flipped from triangle to triangle and the chin's edge came out a jagged mosaic (the user, 2026-12-05).
+    // A few rounds of majority among each triangle's neighbours near the face; a triangle joins the face photo only where
+    // that photo sees it.
+    if (ok.length === 1) {
+      const kf = ok[0], em = new Map(), tn = new Int32Array(3 * nt).fill(-1);
+      for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) {
+        const a = T[3 * f + j], b = T[3 * f + (j + 1) % 3], key = a < b ? a * nv + b : b * nv + a, g = em.get(key);
+        if (g == null) em.set(key, 3 * f + j); else { tn[3 * f + j] = (g / 3) | 0; tn[g] = f; em.delete(key); }
+      }
+      for (let it = 0; it < 4; it++) {
+        let flips = 0;
+        for (let f = 0; f < nt; f++) {
+          if (pick[f] === -2) continue;
+          let same = 0, other = 0; for (let j = 0; j < 3; j++) { const g = tn[3 * f + j]; if (g < 0 || pick[g] === -2) continue; if ((pick[g] === kf) === (pick[f] === kf)) same++; else other++; }
+          if (other < 2 || other <= same) continue;
+          if (pick[f] === kf) { pick[f] = -1; flips++; } else if (before[f * Vp + kf] > 0) { pick[f] = kf; flips++; }
+        }
+        if (!flips) break;
+      }
+      for (let f = 0; f < nt; f++) {
+        if (pick[f] === -2) continue;
+        if (pick[f] === kf) { for (let k = 0; k < Vp; k++) score[f * Vp + k] = k === kf ? before[f * Vp + kf] : 0; }
+        else { for (let k = 0; k < Vp; k++) score[f * Vp + k] = pics[k].face ? 0 : before[f * Vp + k]; }
+      }
     }
   }
   // Each triangle's colour as most pictures see it (the median of the pictures that see it), and pictures that disagree
