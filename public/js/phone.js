@@ -73,6 +73,13 @@ export const PHONE_SIFT = { workers: 2, maxImageSize: 800 };
 const ANISO = () => { const v = globalThis.localStorage?.getItem('splatlet.aniso'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
 // the trainer's pull toward flat splats lying on surfaces (Splat.js flatReg, splatify 2026-12-05); localStorage splatlet.flat for tests
 const FLAT = () => { const v = globalThis.localStorage?.getItem('splatlet.flat'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
+// the head agreement cull (Splat.js session headCull, splatify 2026-12-06); localStorage splatlet.ghost = its dB margin for tests
+// "head free" (splatify 2026-12-06): the head learnt from its crops alone, each crop's pose free to follow a head that
+// turned (Splat.js camOptOnly 'crop' + trainer headMask). People turn their heads to follow the phone, and the splat drew
+// both heads, one faded (Gabe's ghost profile); with it his, Nick's and the user's faces came out single. On wherever
+// head crops are made (computers); localStorage splatlet.headfree = 0 turns it off for tests.
+const HEADFREE = () => globalThis.localStorage?.getItem('splatlet.headfree') !== '0';
+const GHOST = () => { const v = globalThis.localStorage?.getItem('splatlet.ghost'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 0; };
 export const PHONE_COLMAP_MAX = 70; // frames of the walk a phone trains on after COLMAP places them (under PHONE_MAX_FRAMES, for memory)
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
@@ -118,7 +125,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=2'), { cutWindows } = await import('./head.js?v=1');
+  const { straighten } = await import('./colmap.js?v=3'), { cutWindows } = await import('./head.js?v=4');
   const straight = lens && Math.abs(lens.k1) >= 0.005 ? await Promise.all(files.map(f => straighten(f, lens))) : files;
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
 }
@@ -196,7 +203,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       let files = await getFiles(pick);
       // Computers solve with COLMAP (js/colmap.js): the frames are straightened for the lens it measured, and full-
       // resolution head crops join them (js/head.js). A run carried on rebuilds the same frames from what was kept.
-      let colmapInfo = kept?.colmap || null;
+      let colmapInfo = kept?.colmap || null, headForTrain = null;
       if (colmapInfo) files = await prepared(files, colmapInfo);
       // Leaving the app (a text, a call) takes the GPU from the tab on iOS. Nothing is lost that can't be rebuilt: the
       // frames and the solved cameras live on the CPU. So training pauses while the app is in the background, and
@@ -216,6 +223,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         // 67/68 frames on the normal benchmark video against 57/68 for 'quick'.
         const ses = createSession({
           maxIters: ITERS,
+          ...(GHOST() != null ? { headCull: { db: GHOST() } } : {}),
+          ...(HEADFREE() ? { markCrops: true } : {}),
           // Computers seed as Splat.js would (8 per solve point, 60,000 or more) and grow every 1,000 steps (its default
           // 2,500 grows three times in a 12,000-step run): the splat underfit its own training frames and faces came out
           // soft though the video's are sharp. Thomas, the Mac's held-out frames, same cameras: face 27.12 -> 28.76 dB,
@@ -234,7 +243,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // expComp: each frame's brightness learnt alongside the splat (Splat.js's exposure compensation, made to work
           // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
           // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true },
+          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain, camOpt: true, camOptOnly: 'crop' } : {}) },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });
@@ -297,7 +306,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (!recon && localStorage.getItem('splatlet.solver') !== 'splatjs') {
         const all = PHONE ? evenly(count, count) : pick, allFiles = PHONE ? await getFiles(all) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=2');
+          const { appCameras } = await import('./colmap.js?v=3');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
@@ -305,6 +314,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };
+            headForTrain = c.head ? { C: c.head.C, r: c.head.r } : null;
             files = c.files;
             session = newSession();
             await session.load(files); check();
@@ -454,8 +464,13 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // full resolution with their cameras: the frames are deleted after training, and a 3D model's face is textured from
       // the clearest one (js/texture.js): one clear source, not a blend of the splat's soft drawings (2026-12-05).
       const faces = [];
+      // head free: each frame's head-crop pose as training left it (the head where it was in that frame). The face photo
+      // is drawn with it, and each body photo carries it for the head (texture.js), so a head that turned while filming
+      // doesn't come out as photos of it a little apart: a split face, a smeared profile, a dark patch on the neck (Gabe)
+      const headPose = new Map();
+      if (HEADFREE()) for (const m of session?.trainer?.camMeta || []) { const nm = session.frames?.[m.imgIdx]?.name || ''; if (/-head\.\w+$/.test(nm)) headPose.set(nm.replace(/-head(\.\w+)$/, '$1'), { R: Array.from(m.R), t: Array.from(m.t) }); }
       try {
-        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=3'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=4'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         const head = fc.length >= 8 ? headSphere(fc, recon.points.map(p => p.X)) : null;
@@ -482,7 +497,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           }
           const chosen = picks.map((w, n) => ({ ...w, frame: big[w.i].name, name: `face-${n}.jpg` }));
           const cut = await cutWindows(files, chosen);
-          chosen.forEach((w, n) => { const c = windowCamera(big[w.i], w, w.name); faces.push({ file: cut[n], cam: { file: w.name, R: c.R.map(r5), t: c.t.map(r5), f: r5(c.fx), fy: r5(c.fy), cx: r5(c.cx), cy: r5(c.cy), w: c.w, h: c.h } }); });
+          chosen.forEach((w, n) => { const c = windowCamera(big[w.i], w, w.name), hp = headPose.get(w.frame); faces.push({ file: cut[n], cam: { file: w.name, R: (hp?.R || c.R).map(r5), t: (hp?.t || c.t).map(r5), ...(hp ? { headFree: true } : {}), f: r5(c.fx), fy: r5(c.fy), cx: r5(c.cx), cy: r5(c.cy), w: c.w, h: c.h } }); });
           view.faces = faces.map(x => x.cam);
         }
       } catch (e) { keepLog(`face photos not kept: ${e.message}`); }
@@ -490,7 +505,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // their cameras: a 3D model's fine detail (a print, the letters on trousers) comes from them, on the splat's colour
       // (js/texture.js). The splat alone is too soft to read lettering (the user's track pants, 2026-12-05).
       try {
-        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=3'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=4'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         if (view.box && fc.length >= 8) {
@@ -505,7 +520,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             chosen.push({ ...best, frame: big[best.i].name, name: `body-${chosen.length}.jpg` });
           }
           const cut = await cutWindows(files, chosen), bodies = [];
-          chosen.forEach((w, n) => { const c = windowCamera(big[w.i], w, w.name); bodies.push({ file: cut[n], cam: { file: w.name, R: c.R.map(r5), t: c.t.map(r5), f: r5(c.fx), fy: r5(c.fy), cx: r5(c.cx), cy: r5(c.cy), w: c.w, h: c.h } }); });
+          chosen.forEach((w, n) => { const c = windowCamera(big[w.i], w, w.name), hp = headPose.get(w.frame); bodies.push({ file: cut[n], cam: { file: w.name, R: c.R.map(r5), t: c.t.map(r5), ...(hp ? { hR: hp.R.map(r5), ht: hp.t.map(r5) } : {}), f: r5(c.fx), fy: r5(c.fy), cx: r5(c.cx), cy: r5(c.cy), w: c.w, h: c.h } }); });
           view.bodies = bodies.map(x => x.cam); faces.push(...bodies); // uploaded with the head photos, before view.json
           keepLog(`kept ${bodies.length} body photos`);
         }

@@ -35,7 +35,7 @@ export function renderModelPage(el, j, { toast, room }) {
       <div class="mp-apps">${APPS.map(([f, t, d]) => `<button class="btn mp-app" type="button" data-model="${f}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
     </section>`;
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
-  const fresh = () => new Worker(new URL('./mesh-worker.js?v=25', import.meta.url), { type: 'module' });
+  const fresh = () => new Worker(new URL('./mesh-worker.js?v=28', import.meta.url), { type: 'module' });
   worker ??= fresh();
   let last = null, pricing = 0, queue = Promise.resolve(), current = null;
   // one request at a time: the worker's reply is matched to the request in front of the queue

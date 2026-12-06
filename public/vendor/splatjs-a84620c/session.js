@@ -524,6 +524,8 @@ export class Session {
   /** trainer.setup with the frame alphas hidden when the session trains unmasked
    *  (opts.maskTraining === false): the packed targets then carry alpha 255. */
   _setupTrainer(cams, frames, maxW, maxH, radius) {
+    // splatify (opts.markCrops): known cameras lose the crop flag; head crops are named <frame>-head.jpg
+    if (this.opts.markCrops) for (const c of cams) if (/-head\.\w+$/.test(frames?.[c.imgIdx]?.name || '')) c.crop = true;
     const hide = this.opts.maskTraining === false && frames && frames.some((f) => f.alpha);
     const saved = hide ? frames.map((f) => f.alpha) : null;
     if (hide) for (const f of frames) f.alpha = null;
@@ -756,6 +758,30 @@ export class Session {
 
   _maxIters() { return this.opts.maxIters ?? 60000; }
 
+  /** The head agreement cull (see the training loop): returns { scored, dropped, median }. */
+  async _cullHeads({ db = 1.5, frac = 0.4 } = {}) {
+    const t = this.trainer, cams = this.recon?.cams || [], ex = t.excluded || (t.excluded = new Set());
+    const nameOf = i => this.frames?.[t.camMeta[i].imgIdx]?.name || '';
+    // a head crop by its flag or its name (known cameras, as splatify trains, don't carry the flag)
+    const isCrop = i => !!cams[i]?.crop || /-head\.\w+$/.test(nameOf(i));
+    const crops = t.camMeta.map((_, i) => i).filter(i => isCrop(i) && !ex.has(i) && i !== this.holdout);
+    if (crops.length < 12) { this._log(`head agreement @${t.iter}: only ${crops.length} head crops, nothing left out`); return { scored: crops.length, dropped: 0 }; }
+    const frameByBase = new Map();
+    t.camMeta.forEach((_, i) => { if (!isCrop(i)) frameByBase.set(nameOf(i).replace(/\.\w+$/, ''), i); });
+    const scored = [];
+    for (const i of crops) scored.push([i, await t.evalCamPsnr(i)]);
+    const ps = scored.map(s => s[1]).sort((a, b) => a - b), median = ps[ps.length >> 1];
+    const bad = scored.filter(([, p]) => p < median - db).sort((a, b) => a[1] - b[1]).slice(0, Math.floor(frac * scored.length));
+    for (const [i] of bad) {
+      ex.add(i);
+      const f = frameByBase.get(nameOf(i).replace(/-head\.\w+$/, ''));
+      if (f != null && f !== this.holdout) ex.add(f);
+    }
+    this._log(`head agreement @${t.iter}: ${scored.length} head crops, median ${median.toFixed(2)} dB, left out ${bad.length} (${bad.map(([i, p]) => `${nameOf(i)} ${p.toFixed(1)}`).join(', ')})`);
+    this.headCull = { scored: scored.map(([i, p]) => [nameOf(i), +p.toFixed(2)]), dropped: bad.length, median };
+    return this.headCull;
+  }
+
   /** The GPU vanished under us (iOS reclaims WebGPU devices from backgrounded
    *  tabs; drivers reset). Training stops — the splats lived on the dead
    *  device — but frames and reconstruction are CPU-side, so recover() can
@@ -892,6 +918,17 @@ export class Session {
             + (r.dead != null ? ` (dead ${r.dead}, last round ${r.survived}/${r.lastReloc} survived)` : ''));
           this._em.emit('event', { kind: 'refine', iter: trainer.iter, ...r });
         }
+      }
+
+      // Head agreement (splatify, 2026-12-06; opts.headCull = { at, db, frac }): a person turns their head to follow the
+      // phone, so the frames disagree about where the face is and the splat draws both, one faded (a ghost profile beside
+      // Gabe's face). Once the splat has settled (at x maxIters), each head crop is scored against it; crops more than
+      // db under the median, at most frac of them, are left out with their whole frames, and the frames that agree
+      // train the ghost away for the rest of the run.
+      const hc = this.opts.headCull;
+      if (hc && !this._headCulled && trainer.iter >= (hc.at ?? 0.35) * this._maxIters()) {
+        this._headCulled = true;
+        await this._cullHeads(hc);
       }
 
       const now = performance.now();

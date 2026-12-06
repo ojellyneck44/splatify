@@ -116,7 +116,7 @@ export async function colmapCameras(files, { kind = 'video', lens = null, sift, 
 async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
 
 export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], crops = true, sift, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
-  const { walkSpan, walkAround } = await import('./walk.js?v=3'), { headCrops } = await import('./head.js?v=1');
+  const { walkSpan, walkAround } = await import('./walk.js?v=3'), { headCrops } = await import('./head.js?v=4');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
   const choose = (from, to) => [...new Set([...evenly(to - from + 1, max).map(i => from + i), ...[...must].filter(i => i >= from && i <= to)])].sort((a, b) => a - b);
@@ -172,8 +172,8 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
     }
   }
   // 5
-  let train = c.files, cams = c.cams, windows = [];
+  let train = c.files, cams = c.cams, windows = [], head = null;
   const hc = crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X)).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null; // crops false: phones, until their memory is known to take them
-  if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; log(`head: ${hc.files.length} full-resolution head crops`); }
-  return { sel, files: train, cams, points: c.points, lens: c.lens, windows, placed: c.placed };
+  if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head; log(`head: ${hc.files.length} full-resolution head crops`); }
+  return { sel, files: train, cams, points: c.points, lens: c.lens, windows, head, placed: c.placed };
 }

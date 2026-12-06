@@ -55,7 +55,7 @@ function textureCams(mesh, cams, { size, extra = 12, up }) {
     u0 = Math.max(0, u0 - 4); v0 = Math.max(0, v0 - 4); u1 = Math.min(cam.w, u1 + 4); v1 = Math.min(cam.h, v1 + 4);
     if (u1 - u0 < 16 || v1 - v0 < 16) continue;
     const k = size / Math.max(u1 - u0, v1 - v0);
-    out.push({ extra: !!cam.extra, name: cam.name, k, u0, v0, R, t, f: cam.f * k, fy: fy * k, cx: (cam.cx - u0) * k, cy: (cam.cy - v0) * k, w: Math.ceil((u1 - u0) * k), h: Math.ceil((v1 - v0) * k), C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) });
+    out.push({ extra: !!cam.extra, name: cam.name, part: cam.part, k, u0, v0, R, t, f: cam.f * k, fy: fy * k, cx: (cam.cx - u0) * k, cy: (cam.cy - v0) * k, w: Math.ceil((u1 - u0) * k), h: Math.ceil((v1 - v0) * k), C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) });
   }
   return out;
 }
@@ -257,6 +257,9 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   }
   if (mesh.outward != null ? !mesh.outward : out < 0) for (let i = 0; i < N.length; i++) N[i] = -N[i]; // a room's walls face in: the grid knows
   const proj = new Float32Array(2 * nv * pics.length), score = new Float32Array(nt * pics.length);
+  // the head, as the face rules below take it: a ball 0.65 x the face's size across, 0.45 x its size behind its middle
+  const hb = mesh.face && pics.some(q => q.part) ? { c: [0, 1, 2].map(i => mesh.face.centre[i] - 0.45 * mesh.face.size * mesh.face.forward[i]), r: 0.65 * mesh.face.size } : null;
+  const inHeadBall = hb && (f => Math.hypot(G[3 * f] - hb.c[0], G[3 * f + 1] - hb.c[1], G[3 * f + 2] - hb.c[2]) < hb.r);
   pics.forEach((q, k) => {
     const R = q.R, t = q.t, zv = new Float32Array(nv), o = 2 * k * nv;
     for (let i = 0; i < nv; i++) {
@@ -297,6 +300,8 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       // filming cameras never saw: the mesh is never quite the splat's surface, so a picture from a direction nobody
       // looks from lands a little off (a face went to them and came out scrambled, 2026-12-03)
       score[f * pics.length + k] = area * cos * cos * (q.extra ? 0.05 : 1);
+      // head free (a body photo as two views, its frame's pose and its head's): each on its own part, the head ball
+      if (q.part && inHeadBall && (q.part === 'head') !== inHeadBall(f)) score[f * pics.length + k] = 0;
     }
   });
   const sees = score.slice(); // which pictures see each triangle at all, before the face's rules: the seams blend between them (feathered seams, below)

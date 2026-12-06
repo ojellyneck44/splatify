@@ -6,7 +6,7 @@
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
 import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf } from './mesh.js?v=10';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=4';
-import { ringCams, textureMesh } from './texture.js?v=11';
+import { ringCams, textureMesh } from './texture.js?v=14';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=4';
 import { rig } from './rig.js?v=3';
@@ -60,8 +60,10 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       if (mesh.face && mesh.faceW && view.faces?.length) try { face = await facePhoto(url, view.faces, mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ }
       // the body photos (kept with the splat since 2026-12-05, view.bodies): their fine detail on the splat's colour, drawn
       // at the photos' own resolution into a larger texture (the letters on the user's track pants)
+      // head free: a body photo with its head's pose (view.bodies hR/ht) is two views, the body with the frame's pose and
+      // the head with its own (texture.js parts)
       let photos = null, tcams = cams, size = 1024;
-      if (scope === 'subject' && view.bodies?.length >= 4) try { photos = await bodyPhotos(url, view.bodies); tcams = view.bodies.map(b => ({ ...b, name: b.file })); size = Math.min(2048, Math.max(...view.bodies.map(b => Math.max(b.w, b.h)))); } catch { photos = null; tcams = cams; size = 1024; }
+      if (scope === 'subject' && view.bodies?.length >= 4) try { photos = await bodyPhotos(url, view.bodies); tcams = view.bodies.flatMap(b => (b.hR ? [{ ...b, name: b.file, part: 'body' }, { ...b, R: b.hR, t: b.ht, name: b.file, part: 'head' }] : [{ ...b, name: b.file }])); size = Math.min(2048, Math.max(...view.bodies.map(b => Math.max(b.w, b.h)))); } catch { photos = null; tcams = cams; size = 1024; }
       const tex = textureMesh(s, mesh, tcams, { up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
       const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
       c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);

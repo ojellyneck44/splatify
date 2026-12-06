@@ -93,7 +93,7 @@ export async function headCrops(files, cams, points) {
   if (!head) return null;
   const windows = headWindows(cams, head).map(w => ({ frame: cams[w.i].name, name: cams[w.i].name.replace(/\.\w+$/, '') + '-head.jpg', x0: w.x0, y0: w.y0, w: w.w, h: w.h }));
   const byName = new Map(cams.map(k => [k.name, k]));
-  return { files: await cutWindows(files, windows), cams: windows.map(w => windowCamera(byName.get(w.frame), w, w.name)), windows };
+  return { files: await cutWindows(files, windows), cams: windows.map(w => windowCamera(byName.get(w.frame), w, w.name)), windows, head };
 }
 
 // How sharp a window of a frame is (browser): the mean squared Laplacian of its luminance, drawn 320 px wide. Higher is

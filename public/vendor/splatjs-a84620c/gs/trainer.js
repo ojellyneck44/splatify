@@ -296,12 +296,23 @@ export class GSTrainer {
     }
     const targetData = new Uint32Array(total);
     let nEmpty = 0, nPartial = 0, nInvalid = 0;
+    // splatify (opts.headMask = { C, r }, 2026-12-06): the head's disc (padded 1.3x for a head that moved) is left out of
+    // every whole frame's loss, so the head is learnt from its crops alone, whose poses may follow a turning head
+    const hm = this.opts.headMask, headDisc = meta => {
+      if (!hm || meta.crop) return null;
+      const { R, t, C } = { R: meta.R, t: meta.t, C: hm.C }, z = R[6] * C[0] + R[7] * C[1] + R[8] * C[2] + t[2];
+      if (z <= 0) return null;
+      const u = meta.f * (R[0] * C[0] + R[1] * C[1] + R[2] * C[2] + t[0]) / z + meta.cx, v = (meta.fy ?? meta.f) * (R[3] * C[0] + R[4] * C[1] + R[5] * C[2] + t[1]) / z + meta.cy;
+      return { u, v, r2: (1.3 * meta.f * hm.r / z) ** 2 };
+    };
+    let nHead = 0;
     for (const meta of this.camMeta) {
       const im = images[meta.imgIdx];
       const rgb = im.rgb, alpha = im.alpha;
-      const np = meta.w * meta.h;
+      const np = meta.w * meta.h, disc = headDisc(meta);
       for (let p = 0; p < np; p++) {
         const r = rgb[p * 3];
+        if (disc && ((p % meta.w) + 0.5 - disc.u) ** 2 + (Math.floor(p / meta.w) + 0.5 - disc.v) ** 2 < disc.r2) { targetData[meta.offset + p] = 0; nHead++; continue; }
         if (r < 0) { targetData[meta.offset + p] = 0; nInvalid++; continue; } // invalid sentinel
         // subject alpha in the top byte; 1 is the floor so 0 stays "invalid"
         let a = 255;
@@ -315,6 +326,7 @@ export class GSTrainer {
           | Math.min(255, Math.round(r * 255));
       }
     }
+    if (hm) console.log(`[trainer] head mask: ${nHead} px of whole frames left to the head crops (${this.camMeta.filter((m) => m.crop).length} crops)`);
     if (nEmpty || nPartial || nInvalid) {
       console.log(`[trainer] targets: ${((total - nEmpty - nPartial - nInvalid) / total * 100).toFixed(1)}% subject, `
         + `${(nPartial / total * 100).toFixed(1)}% partial, ${(nEmpty / total * 100).toFixed(1)}% empty `
