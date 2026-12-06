@@ -1066,8 +1066,9 @@ export const makeRenderSrc = (E, A, tileGrad, subgroups, mode, ssimW, ssaa, D, s
   return pvec ? projVec(s) : s;
 };
 
-export const makeChainSrc = (AREG = 0.02, shDeg = 0, dc = 'sigmoid', statMax = false, D = 0.3, C = true, compact = false, camGrad = true, NREG = 0, NRATIO = 3, OREG = 0) => CAM_STRUCT + /* wgsl */ `
+export const makeChainSrc = (AREG = 0.02, shDeg = 0, dc = 'sigmoid', statMax = false, D = 0.3, C = true, compact = false, camGrad = true, NREG = 0, NRATIO = 3, OREG = 0, FREG = 0) => CAM_STRUCT + /* wgsl */ `
 const AREG = ${AREG.toExponential()};
+const FREG = ${FREG.toExponential()};
 const OREG = ${OREG.toExponential()};
 const NREG = ${NREG.toExponential()};
 const NLOGT = ${Math.log(NRATIO).toExponential()};
@@ -1315,6 +1316,13 @@ ${camGrad ? /* wgsl */ `
     let vmid = select(select(ls.x, ls.y, imid == 1u), ls.z, imid == 2u);
     let ex = max(0.0, vmax - vmid - NLOGT);
     if (ex > 0.0) { nr[imax] = NREG * ex; nr[imid] = -NREG * ex; }
+  }
+  // Flatten regularizer (FREG > 0, splatify 2026-12-05): a steady pull on the thinnest axis's log-scale, so splats
+  // become discs lying on the surface (the 2DGS / PGSR idea) and depth read off them is the surface's, not a blob's
+  // middle: 3D models made from depth came out lumpy. Data that needs volume (hair) pushes back.
+  if (FREG > 0.0) {
+    var fmin = 0u; var fv = ls.x; if (ls.y < fv) { fmin = 1u; fv = ls.y; } if (ls.z < fv) { fmin = 2u; fv = ls.z; }
+    nr[fmin] += FREG;
   }
   gradF[b + 3u] = dsv.x * g.s.x + AREG * (ls.x - mls) + nr.x;
   gradF[b + 4u] = dsv.y * g.s.y + AREG * (ls.y - mls) + nr.y;

@@ -2,10 +2,11 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=1'; // first: the move from splattle.com (js/move.js)
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
+import { startWake, hold } from './wake.js?v=1';
 import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard } from './account.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
-import { cameraSupported, openCamera } from './capture.js?v=3';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=5';
+import { cameraSupported, openCamera } from './capture.js?v=4';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=6';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -324,7 +325,7 @@ async function start(files) {
   const ctrl = new AbortController(); sending = ctrl;
   let job = null, wake = null;
   try {
-    wake = await navigator.wakeLock?.request('screen').catch(() => null);
+    wake = hold(); // the screen stays on while sending (js/wake.js)
     let frames, count, kind, opened, how = 'photos';
     const version = chosenVersion();
     here = await canTrainHere(); // settled before choosing where (it's cached after the first check)
@@ -400,7 +401,7 @@ async function start(files) {
     label.textContent = "That didn't send";
     $('send-cancel').textContent = 'Close';
     cue(err, 'headShake');
-  } finally { wake?.release?.(); }
+  } finally { wake?.(); }
 }
 async function putFrame(id, i, blob, signal) {
   for (let attempt = 0; ; attempt++) {
@@ -589,9 +590,10 @@ async function wireReady(j) {
     const format = b.dataset.model, label = b.textContent, all = document.querySelectorAll('[data-model]');
     all.forEach(x => { x.disabled = true; });
     meshWorker ??= new Worker(new URL('./mesh-worker.js?v=14', import.meta.url), { type: 'module' });
+    const unhold = hold(); // the screen stays on while the model is made (js/wake.js)
     meshWorker.onmessage = ({ data }) => {
       if (data.progress != null) { b.textContent = `${Math.round(100 * data.progress)}%`; return; }
-      busy = false; b.textContent = label; all.forEach(x => { x.disabled = false; });
+      busy = false; unhold(); b.textContent = label; all.forEach(x => { x.disabled = false; });
       if (data.error) { toast(format === 'figure' && /^This doesn't look like a person/.test(data.error) ? data.error : `The 3D model couldn't be made: ${data.error}`); return; }
       const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(data.blob), download: format === 'figure' ? `${j.name} figure.glb` : format === 'splatglb' ? `${j.name} splat.glb` : `${j.name}${scope === 'scene' ? ' scene' : ''}.${format}` });
       a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
@@ -706,6 +708,7 @@ setTimeout(installPrompt, 1200); // after the home screen has settled in
 
 route();
 paintMac();
+startWake();
 initAccount({ toast, changed: () => { if (document.body.dataset.view === 'home') { renderHome(); refreshRows(); } } });
 canTrainHere().then(v => { here = v; paintMac(); if (document.body.dataset.view === 'home') renderHome(); else if (shownId) { $('splat').dataset.state = ''; showSplat(shownId); } runPending(); });
 setInterval(() => { if (!document.hidden) { if (document.body.dataset.view === 'home') refreshRows(); runPending(); } }, 15000);

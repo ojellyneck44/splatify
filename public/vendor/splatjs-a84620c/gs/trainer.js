@@ -173,7 +173,7 @@ export class GSTrainer {
       // anisoReg default 0.005 (was 0.02): with SIFT-grade poses the needle
       // pathology is gone (camping p99 ratio 42:1) and the stronger pull
       // toward isotropy measurably blurs edges (-0.8dB holdout on train-84)
-      compute: { module: mk(makeChainSrc(this.opts.anisoReg ?? 0, this.shDeg, this.dcMode, this.opts.statMax ?? false, this.dilate, this.mipComp, false, this.camGrads, this.opts.needleReg ?? 0, this.opts.needleRatio ?? 3, this.opts.orientReg ?? 0), 'chain'), entryPoint: 'main', constants: { FIXED: this.gradFixed } },
+      compute: { module: mk(makeChainSrc(this.opts.anisoReg ?? 0, this.shDeg, this.dcMode, this.opts.statMax ?? false, this.dilate, this.mipComp, false, this.camGrads, this.opts.needleReg ?? 0, this.opts.needleRatio ?? 3, this.opts.orientReg ?? 0, this.opts.flatReg ?? 0), 'chain'), entryPoint: 'main', constants: { FIXED: this.gradFixed } },
     });
     // opts.blobRatio: a hard bound on every splat's longest/shortest axis, applied after each Adam step
     this.pipeShape = this.opts.blobRatio > 1 ? d.createComputePipeline({ label: 'shape-clamp', layout: 'auto', compute: { module: mk(makeShapeClampSrc(this.opts.blobRatio), 'shape-clamp'), entryPoint: 'main' } }) : null;
@@ -192,7 +192,7 @@ export class GSTrainer {
       this.pipeVisCount = cp('vis-count', VIS_COUNT_SRC);
       this.pipeVisScan = cp('vis-scan', VIS_SCAN_SRC);
       this.pipeVisScatter = cp('vis-scatter', VIS_SCATTER_SRC);
-      this.pipeChainC = cp('chain-compact', makeChainSrc(this.opts.anisoReg ?? 0, this.shDeg, this.dcMode, this.opts.statMax ?? false, this.dilate, this.mipComp, true, this.camGrads, this.opts.needleReg ?? 0, this.opts.needleRatio ?? 3, this.opts.orientReg ?? 0), { FIXED: this.gradFixed });
+      this.pipeChainC = cp('chain-compact', makeChainSrc(this.opts.anisoReg ?? 0, this.shDeg, this.dcMode, this.opts.statMax ?? false, this.dilate, this.mipComp, true, this.camGrads, this.opts.needleReg ?? 0, this.opts.needleRatio ?? 3, this.opts.orientReg ?? 0, this.opts.flatReg ?? 0), { FIXED: this.gradFixed });
       this.pipeAdamC = cp('adam-compact', makeAdamSrc('compact'));
       this.pipeAdamI = cp('adam-invisible', makeAdamSrc('invis'));
       if (this.shK) this.pipeSHAdamC = cp('sh-adam-compact', makeSHAdamSrc('compact'));
@@ -1181,7 +1181,9 @@ export class GSTrainer {
     // global parameter, well posed from hundreds of views, cannot drift the
     // frame the way per-camera pose gradients do. For datasets whose pixels
     // are not square (non-uniform resizes) and whose SfM assumed they were.
-    if (((this.opts.camOpt ?? false) || (this.opts.aspectOpt ?? false)) && this.iter > 1500 && this.iter % 25 === 0) {
+    // splatify (2026-12-05): opts.expComp alone runs this too, so exposure can be learnt without moving the cameras
+    // (it used to be applied only inside the pose loop, so expComp without camOpt did nothing)
+    if (((this.opts.camOpt ?? false) || (this.opts.aspectOpt ?? false) || (this.opts.expComp ?? false)) && this.iter > 1500 && this.iter % 25 === 0) {
       this._applyCamGrads();
     }
   }
@@ -1254,17 +1256,18 @@ export class GSTrainer {
       // person's native windows, avatar mode) move; the frames that solved the room
       // stay the anchor and the shared focal is left alone (2026-09-14)
       const cropOnly = this.opts.camOptOnly === 'crop';
-      for (let r = 1; full && r < this.camMeta.length; r++) { // cam 0 pinned (gauge + exposure anchor)
+      for (let r = 1; (full || doExp) && r < this.camMeta.length; r++) { // cam 0 pinned (gauge + exposure anchor)
         if (r === this.holdout) continue;
         const meta = this.camMeta[r];
-        if (cropOnly && !meta.crop) continue;
-        const dw = [-step(r, 0, rotLr), -step(r, 1, rotLr), -step(r, 2, rotLr)];
-        meta.R = Array.from(m3mul(rodrigues(dw), meta.R));
-        meta.t = [
-          meta.t[0] - step(r, 3, trnLr),
-          meta.t[1] - step(r, 4, trnLr),
-          meta.t[2] - step(r, 5, trnLr),
-        ];
+        if (full && !(cropOnly && !meta.crop)) {
+          const dw = [-step(r, 0, rotLr), -step(r, 1, rotLr), -step(r, 2, rotLr)];
+          meta.R = Array.from(m3mul(rodrigues(dw), meta.R));
+          meta.t = [
+            meta.t[0] - step(r, 3, trnLr),
+            meta.t[1] - step(r, 4, trnLr),
+            meta.t[2] - step(r, 5, trnLr),
+          ];
+        }
         if (doExp) {
           // tight clamps: real auto-exposure drift is a few percent; wider
           // freedom gets abused as per-image error absorption (measured:

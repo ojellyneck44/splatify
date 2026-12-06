@@ -3,6 +3,7 @@
 // share link and the list work exactly as they do for splats made on the Mac.
 // Settings are the lab's (public/lab/lab.js), measured on an iPhone and on the benchmark videos (test/BENCHMARK.md).
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
+import { hold } from './wake.js?v=1';
 import { walkSpan } from './walk.js?v=3';
 export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // Splat versions, matching the Mac's presets (mac/pipeline.mjs) by name. On an iPhone they differ in training steps and
@@ -153,7 +154,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         .catch(() => {}).finally(() => { sending = null; });
     }
   }
-  const keepAwake = async () => { if (!wake && document.visibilityState === 'visible') wake = await navigator.wakeLock?.request('screen').catch(() => null); };
+  const keepAwake = () => { wake ??= hold(); }; // the screen stays on while making it (js/wake.js; it asks again after the page was hidden)
   const onVis = () => { keepAwake(); if (document.visibilityState === 'visible') set({}, true); };
   const onLeave = e => { e.preventDefault(); e.returnValue = ''; };
 
@@ -544,7 +545,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       throw e;
     } finally {
       document.removeEventListener('visibilitychange', onVis); removeEventListener('beforeunload', onLeave);
-      wake?.release?.(); wake = null;
+      wake?.(); wake = null;
       document.documentElement.classList.remove('making');
       try { session?.dispose(); } catch {}
     }

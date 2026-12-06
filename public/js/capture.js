@@ -4,6 +4,7 @@
 // It asks for 60 fps, whatever the Camera app is set to: each frame's exposure is then at most 1/60 s instead of 1/30 s,
 // so indoors (where the phone otherwise uses the whole 1/30 s) a moving camera smears each frame half as far, and the
 // frame picker has twice as many frames to choose the sharpest from.
+import { hold } from './wake.js?v=1';
 import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge, SECTORS, lapOf } from './capture-analysis.js?v=3';
 
 const $ = id => document.getElementById(id);
@@ -115,13 +116,13 @@ export async function openCamera({ onUse, room = false }) {
     judge = new Judge({ room }); lastKey = ''; recStart = performance.now() / 1000;
     shutter.classList.add('on'); shutter.setAttribute('aria-label', 'Stop recording');
     time.hidden = false; time.classList.add('rec'); time.textContent = '0:00';
-    navigator.wakeLock?.request('screen').then(w => { wake = w; }).catch(() => {});
+    wake ??= hold(); // the screen stays on while filming (js/wake.js)
   }
   async function stop() {
     if (!recorder) return;
     const r = recorder, secs = performance.now() / 1000 - recStart; recorder = null;
     await new Promise(res => { r.onstop = res; r.stop(); });
-    wake?.release?.(); wake = null;
+    wake?.(); wake = null;
     shutter.classList.remove('on'); shutter.setAttribute('aria-label', 'Start recording'); time.classList.remove('rec');
     const type = (r.mimeType || 'video/mp4').split(';')[0], ext = type.includes('webm') ? 'webm' : 'mp4';
     const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
@@ -147,7 +148,7 @@ export async function openCamera({ onUse, room = false }) {
   function close() {
     clearInterval(tick);
     if (recorder) { recorder.ondataavailable = null; try { recorder.stop(); } catch {} recorder = null; }
-    wake?.release?.(); wake = null;
+    wake?.(); wake = null;
     removeEventListener('devicemotion', onMotion);
     stream.getTracks().forEach(tr => tr.stop()); video.srcObject = null; fakeVideo?.pause(); fakeVideo?.remove(); clearInterval(fakeGyro);
     dlg.close();

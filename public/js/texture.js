@@ -173,6 +173,70 @@ export function photoDetail(S, Q, w, h, { sigma = 6, reach = 6, block = 32, minN
 }
 const chan = (a, c, n) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = a[3 * i + c]; return o; };
 // A Gaussian blur of one channel (separable, sigma in px).
+// Seam levelling (Lempitsky and Ivanov's, as photo-texturing tools do it): where two pictures' patches meet, their
+// colours rarely agree (each frame's exposure, the light on that side), and the join shows as a line: under the user's
+// chin, across Gabe's cheek (2026-12-05). At each vertex on a join, each picture's colour there (a 5 x 5 px average, so
+// a picture a pixel off doesn't matter) is set to agree: with the face photo's if it is one of them (the face never
+// changes), else with their mean. That correction is spread into each patch (Jacobi smoothing over the patch's
+// vertices, fading with distance from the join) and painted into the picture's pixels under its triangles. A join whose
+// colours differ by more than JUMP is left alone: there the pictures see different things, not the same thing lit
+// differently. pics: { w, h, rgb, face }, label: picture per triangle (-1 none), T: triangles, proj: pixel positions.
+export function levelSeams(pics, label, T, nv, proj, { iters = 60, JUMP = 0.3, MAX = 0.2 } = {}) {
+  const nt = T.length / 3, V = pics.length, vls = Array.from({ length: nv }, () => []);
+  for (let f = 0; f < nt; f++) { const l = label[f]; if (l < 0) continue; for (let j = 0; j < 3; j++) { const a = vls[T[3 * f + j]]; if (!a.includes(l)) a.push(l); } }
+  const colour = (l, v) => {
+    const q = pics[l], o = 2 * l * nv, x = Math.round(proj[o + 2 * v] - 0.5), y = Math.round(proj[o + 2 * v + 1] - 0.5);
+    if (!(x >= 2 && y >= 2 && x < q.w - 2 && y < q.h - 2)) return null;
+    const c = [0, 0, 0]; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) for (let ch = 0; ch < 3; ch++) c[ch] += q.rgb[3 * ((y + j) * q.w + x + i) + ch];
+    return c.map(v => v / 25);
+  };
+  // the corrections at the joins: off[l] (3 per vertex), fixed[l] marks the join vertices
+  const off = new Map(), fixed = new Map(), get = (m, l, n) => { let a = m.get(l); if (!a) m.set(l, a = new (n === 1 ? Uint8Array : Float32Array)(n * nv)); return a; };
+  for (let v = 0; v < nv; v++) {
+    const ls = vls[v]; if (ls.length < 2) continue;
+    const cs = ls.map(l => colour(l, v)); if (cs.some(c => !c)) continue;
+    const fi = ls.findIndex(l => pics[l].face), m = fi >= 0 ? cs[fi] : [0, 1, 2].map(ch => cs.reduce((a, c) => a + c[ch], 0) / cs.length);
+    if (cs.some(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2]) > JUMP)) continue;
+    ls.forEach((l, k) => { if (pics[l].face) return; const o = get(off, l, 3); for (let ch = 0; ch < 3; ch++) o[3 * v + ch] = Math.max(-MAX, Math.min(MAX, m[ch] - cs[k][ch])); get(fixed, l, 1)[v] = 1; });
+  }
+  if (!off.size) return 0;
+  const adj = Array.from({ length: nv }, () => []);
+  for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) { const a = T[3 * f + j], b = T[3 * f + (j + 1) % 3]; adj[a].push(b); adj[b].push(a); }
+  for (const [l, o] of off) {
+    const fx = fixed.get(l), mine = new Uint8Array(nv); for (let v = 0; v < nv; v++) if (vls[v].includes(l)) mine[v] = 1;
+    let cur = o, nxt = new Float32Array(o.length);
+    for (let it = 0; it < iters; it++) {
+      for (let v = 0; v < nv; v++) {
+        if (!mine[v] || fx[v]) { nxt[3 * v] = cur[3 * v]; nxt[3 * v + 1] = cur[3 * v + 1]; nxt[3 * v + 2] = cur[3 * v + 2]; continue; }
+        let n = 1, r = 0, g = 0, b = 0; // the vertex itself weighs as a neighbour at 0: the correction fades away from the join
+        for (const u of adj[v]) if (mine[u]) { r += cur[3 * u]; g += cur[3 * u + 1]; b += cur[3 * u + 2]; n++; }
+        nxt[3 * v] = r / n; nxt[3 * v + 1] = g / n; nxt[3 * v + 2] = b / n;
+      }
+      [cur, nxt] = [nxt, cur];
+    }
+    off.set(l, cur);
+  }
+  // painted into each picture under its own triangles (barycentric between the corners' corrections)
+  let painted = 0; const done = new Map(); // a pixel on an edge two triangles share is corrected once
+  for (let f = 0; f < nt; f++) {
+    const l = label[f], o = off.get(l); if (!o) continue;
+    const q = pics[l], po = 2 * l * nv, vs = [T[3 * f], T[3 * f + 1], T[3 * f + 2]];
+    let seen = done.get(l); if (!seen) done.set(l, seen = new Uint8Array(q.w * q.h));
+    if (vs.every(v => !o[3 * v] && !o[3 * v + 1] && !o[3 * v + 2])) continue;
+    const X = vs.map(v => proj[po + 2 * v]), Y = vs.map(v => proj[po + 2 * v + 1]), ar = (X[1] - X[0]) * (Y[2] - Y[0]) - (X[2] - X[0]) * (Y[1] - Y[0]); if (!ar) continue;
+    const x0 = Math.max(0, Math.floor(Math.min(...X))), x1 = Math.min(q.w - 1, Math.ceil(Math.max(...X))), y0 = Math.max(0, Math.floor(Math.min(...Y))), y1 = Math.min(q.h - 1, Math.ceil(Math.max(...Y)));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const px = x + 0.5, py = y + 0.5, b0 = ((X[1] - px) * (Y[2] - py) - (X[2] - px) * (Y[1] - py)) / ar, b1 = ((X[2] - px) * (Y[0] - py) - (X[0] - px) * (Y[2] - py)) / ar, b2 = 1 - b0 - b1;
+      if (b0 < -0.02 || b1 < -0.02 || b2 < -0.02) continue; // a hair over the edge: no gap between neighbouring triangles
+      if (seen[y * q.w + x]) continue; seen[y * q.w + x] = 1;
+      const i = 3 * (y * q.w + x);
+      for (let ch = 0; ch < 3; ch++) q.rgb[i + ch] = Math.min(1, Math.max(0, q.rgb[i + ch] + b0 * o[3 * vs[0] + ch] + b1 * o[3 * vs[1] + ch] + b2 * o[3 * vs[2] + ch]));
+      painted++;
+    }
+  }
+  return painted;
+}
+
 // The face photo, sharpened in place (rgb 0..1, w x h): phone video is compressed hard, which softens the eyelids, the
 // line of the lips, single hairs; an unsharp mask on luminance alone (no colour fringes) gives them back their edge.
 // amount: how much of the detail above `sigma` px is added again; the change per pixel is capped, so a dark eyelash on
@@ -195,7 +259,7 @@ function blur1(src, w, h, s) {
 // { uv (2 per triangle corner, 0..1 from the image's top left), atlas { w, h, rgba }, colors (per vertex, from the
 // texture) } for a mesh { positions, indices, colors } (the splat's own units). cams: where to draw it from (filming
 // cameras or ringCams). size: pixels on each picture's long side; atlasSize: the texture's side.
-export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
+export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, smooth = photos ? 2.5 : 0.8, feather = 0.025, level = false, debug = false, onProgress = () => {} } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
   // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
   // sharp in one photo is a blur or a pixel off in the next), so they get more room: at 0.12 the user's trouser lettering
@@ -404,6 +468,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     }
     if (!changed) break;
   }
+  if (level) levelSeams(pics, label, T, nv, proj);
   onProgress(0.8);
 
   // patches: triangles joined across shared edges when they use the same picture

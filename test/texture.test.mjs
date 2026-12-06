@@ -69,3 +69,21 @@ test('sharpenFace steepens an edge without ringing past the cap, and leaves flat
   assert.ok(Math.abs(at(9) - 0.3) <= 0.12 + 1e-6, 'capped');
   assert.ok(Math.abs(at(2) - 0.3) < 1e-6 && Math.abs(at(17) - 0.7) < 1e-6, 'flat areas untouched');
 });
+
+test('levelSeams: two pictures meeting at a seam agree there afterwards; the face picture never changes', async () => {
+  const { levelSeams } = await import('../public/js/texture.js');
+  // a strip of 4 x 2 quads in one 40 x 20 px picture space; left half labelled picture 0 (dark), right half picture 1 (bright)
+  const W = 40, H = 20, mk = (v, face) => ({ w: W, h: H, face, rgb: new Float32Array(3 * W * H).fill(v) });
+  const nv = 5 * 3, P = [], T = [];
+  for (let j = 0; j < 3; j++) for (let i = 0; i < 5; i++) P.push(4 + 8 * i, 2 + 8 * j);
+  for (let j = 0; j < 2; j++) for (let i = 0; i < 4; i++) { const a = j * 5 + i; T.push(a, a + 1, a + 6, a, a + 6, a + 5); }
+  const label = Int32Array.from({ length: T.length / 3 }, (_, f) => ((f >> 1) % 4 < 2 ? 0 : 1));
+  const proj = new Float32Array(2 * nv * 2); for (let l = 0; l < 2; l++) proj.set(P, 2 * l * nv);
+  const pics = [mk(0.4, false), mk(0.5, false)];
+  assert.ok(levelSeams(pics, label, T, nv, proj) > 0);
+  const at = (q, x, y) => q.rgb[3 * (y * W + x)];
+  assert.ok(Math.abs(at(pics[0], 19, 10) - at(pics[1], 21, 10)) < 0.03, 'the seam (x = 20) no longer steps');
+  const face = [mk(0.4, true), mk(0.5, false)]; levelSeams(face, label, T, nv, proj);
+  assert.equal(at(face[0], 19, 10), Math.fround(0.4), 'the face picture is the anchor');
+  assert.ok(Math.abs(at(face[1], 21, 10) - 0.4) < 0.03, 'the other picture meets it');
+});
