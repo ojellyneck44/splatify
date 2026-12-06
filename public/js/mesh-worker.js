@@ -74,9 +74,12 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
     if (print) { // ready to print: Z up, millimetres, at the chosen height; the check and the estimate with every reply
       const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: true, heightMm: print.sizeMm }), check = { ...printCheck(placed), prep: mesh.print };
       check.estimateUsd = +estimateUsd(check.volume).toFixed(2); check.longestMm = +Math.max(...check.size).toFixed(1);
-      if (format === '3mf') blob = to3mfTextured(placed, tex.uv, jpeg, name);
+      // print files carry the texture at 4096 at most: Otto refused the 8192 one ("exceeds a processing resource limit";
+      // its cap is 67,108,864 pixels a texture, 8192 squared exactly), and 4096 is still 20 px a mm on a 200 mm print
+      const printJpeg = format === '3mf' || format === 'glb' ? await jpegAtMost(tex, 4096, jpeg) : jpeg;
+      if (format === '3mf') blob = to3mfTextured(placed, tex.uv, printJpeg, name);
       else if (format === 'stl') blob = toStl(placed, name);
-      else if (format === 'glb') blob = toGlb(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: print.sizeMm / 1000 }), tex.uv, jpeg, name);
+      else if (format === 'glb') blob = toGlb(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: print.sizeMm / 1000 }), tex.uv, printJpeg, name);
       postMessage({ blob, check });
       return;
     }
@@ -160,3 +163,12 @@ function realHeight(mesh, view, box) {
   return m > 0 ? Math.min(5, Math.max(0.05, (hi - lo) * m)) : 1;
 }
 const norm = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+
+// The texture as a JPEG no larger than max pixels a side (the atlas is square; UVs are 0..1, so the mesh is unchanged).
+async function jpegAtMost(tex, max, jpeg) {
+  if (tex.atlas.w <= max) return jpeg;
+  const big = new OffscreenCanvas(tex.atlas.w, tex.atlas.h); big.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
+  const k = max / tex.atlas.w, c = new OffscreenCanvas(max, Math.round(tex.atlas.h * k)), g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high'; g.drawImage(big, 0, 0, c.width, c.height);
+  return new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 })).arrayBuffer());
+}

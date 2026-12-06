@@ -19,7 +19,7 @@ export async function onRequest({ request, env }) {
   if (!(await env.BUCKET.head(`jobs/${job}/job.json`))) return json({ error: 'no such splat' }, 404);
   const otto = (path, init = {}) => fetch(`${API}${path}`, { ...init, headers: { authorization: `Bearer ${env.OTTO_API_KEY}`, 'content-type': 'application/json', ...(init.headers || {}) } })
     .then(async r => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) }));
-  const keyR2 = `jobs/${job}/otto-${opts}.json`;
+  const keyR2 = `jobs/${job}/otto-t4-${opts}.json`; // t4: print textures at 4096 (8192 ones were refused, 2026-12-06)
   let rec = await env.BUCKET.get(keyR2).then(o => (o ? o.json() : null));
   if (!rec) {
     if (request.method !== 'POST') return json({ status: 'not_sent' }, 404);
@@ -39,7 +39,11 @@ export async function onRequest({ request, env }) {
   const m = await otto(`/models/${rec.model}`);
   if (!m.ok) return json({ status: 'failed', reason: m.body.code || `model ${m.status}` }, 502);
   if (m.body.status === 'processing') return json({ status: 'processing', model: rec.model });
-  if (m.body.status !== 'ready') return json({ status: 'failed', reason: (m.body.status_reasons || []).map(r => r.message || r.code).join('; ') || m.body.status });
+  if (m.body.status !== 'ready') {
+    // refused (too big to process, broken mesh…): forget it, so the page's next visit sends the model again, made anew
+    await env.BUCKET.delete(keyR2);
+    return json({ status: 'failed', reason: (m.body.status_reasons || []).map(r => r.message || r.code).join('; ') || m.body.status });
+  }
   const p = await otto('/prices', { method: 'POST', body: JSON.stringify({ items: mm.map(v => ({ model_id: rec.model, longest_dimension_mm: v, quantity: 1 })) }) });
   if (!p.ok) return json({ status: p.status === 409 ? 'processing' : 'failed', reason: p.body.code }, p.status === 409 ? 200 : 502);
   return json({ status: 'ready', prices: p.body.items.map(it => ({ mm: it.longest_dimension_mm, usd: it.unit_price / 100, volumeMm3: it.volume?.value_mm3, repairUsd: (it.repair?.fee || 0) / 100, meshCheck: it.mesh_check_passed })) });
