@@ -292,6 +292,7 @@ $('isolate').checked = localStorage.getItem('splatlet.isolate') === '1';
 $('isolate').addEventListener('change', e => localStorage.setItem('splatlet.isolate', e.target.checked ? '1' : '0'));
 document.querySelectorAll('input[name=where]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(WHERE_KEY, r.value); paintVersions(); }));
 document.querySelectorAll('input[name=version]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(VERSION_KEY, r.value); paintVersions(); }));
+$('hero-new').addEventListener('click', () => $('new-btn').click()); // the dashboard's own New splat (wide screens hide the dock)
 $('new-btn').addEventListener('click', () => {
   paintVersions();
   canTrainHere().then(v => { here = v; paintVersions(); }); // the WebGPU check may still be running if New splat is tapped right away

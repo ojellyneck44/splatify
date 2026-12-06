@@ -24,7 +24,7 @@
   /* Sizes used by components */
   --s0: 2px; --s1h: 6px; --s3h: 14px; --r-mark: 7px; --icon: 22px; --icon-sm: 18px; --step-h: 40px;
   --shutter: 76px; --coverage-ring: 84px; --toggle-w: 46px; --toggle-h: 28px; --toggle-knob: 22px; --shutter-dot: 58px; --shutter-stop: 28px; --thumb: 52px; --thumb-lg: 64px; --control-lg: 54px; --bar-h: 56px; --row-h: 72px; --film-min: 80px;
-  --aura-blur: 60px; --toast-top: 76px; --dock-clear: 120px; --dock-w: 420px; --sheet-w: 520px; --page-w: 640px;
+  --aura-blur: 60px; --toast-top: 76px; --dock-clear: 120px; --dock-w: 420px; --sheet-w: 520px; --page-w: 640px; --dash-w: 1180px; --rail-w: 380px; --tile-min: 210px;
 
   --glass-fill: linear-gradient(180deg, rgba(48, 43, 38, .62), rgba(26, 23, 20, .58));
   --glass-blur: blur(22px) saturate(1.7) brightness(1.05);
@@ -374,3 +374,45 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .mp-app { display: grid; justify-items: start; text-align: left; gap: var(--s0); min-height: var(--control-lg); padding: var(--s2) var(--s3); }
 .mp-app span { font: 400 var(--t-xs)/1.3 var(--font-text); color: var(--paper-2); }
 .mp-app:disabled { opacity: .6; cursor: progress; }
+
+/* ── Wide screens: a modular dashboard (2026-12-06). Home: a rail of modules (start, this device, sign-in, how it
+   works) beside your splats as tiles; the Model export page: its two cards side by side. Phones keep the column. ── */
+.hero-new { display: none; }
+@media (min-width: 1024px) { /* ds-allow-hardcode: media queries cannot read vars */
+  .bar { width: min(var(--dash-w), 100% - 2 * var(--s4)); margin-inline: auto; }
+  body[data-view="home"] main, body[data-view="model"] main { max-width: calc(var(--dash-w) + 2 * var(--s4)); padding-bottom: var(--s7); }
+  body[data-view="home"] .dock { display: none; }
+  .hero-new { display: inline-flex; justify-self: start; margin-top: var(--s2); }
+
+  #home { grid-template-columns: var(--rail-w) minmax(0, 1fr); gap: var(--s4); align-items: start;
+    grid-template-areas: "hero how" "mac how" "sync how"; }
+  body.has-splats #home { grid-template-areas: "hero title" "hero rows" "mac rows" "sync rows"; grid-template-rows: auto auto auto 1fr; }
+  #home > .hero { grid-area: hero; padding: var(--s5); border-radius: var(--r-card); background: var(--ink-1); border: 1px solid var(--line); }
+  #home > .hero h1 { font-size: var(--t-xl); }
+  #mac-note { grid-area: mac; }
+  #sync-card { grid-area: sync; margin: 0; }
+  body.has-splats #list-title { grid-area: title; padding: var(--s2) var(--s1) 0; }
+  body.has-splats #rows { grid-area: rows; }
+  body:not(.has-splats) #rows { display: none; }
+
+  /* empty: how it works fills the main area as its own module */
+  #how::before { content: "How it works"; font: 650 var(--t-lg)/1.08 var(--font-display); letter-spacing: -.03em; }
+  #how { grid-area: how; padding: var(--s6); gap: var(--s5); border-radius: var(--r-card); background: var(--ink-1); border: 1px solid var(--line); }
+  #how li { gap: var(--s4); }
+  #how strong { font-size: var(--t-lg); }
+  #how p { font-size: var(--t-md); }
+  #how .n { width: var(--step-h); height: var(--step-h); font-size: var(--t-md); }
+
+  /* your splats as tiles */
+  .rows { grid-template-columns: repeat(auto-fill, minmax(var(--tile-min), 1fr)); gap: var(--s3); overflow: visible; border-radius: 0; }
+  .rows .row-link { flex-direction: column; align-items: stretch; gap: var(--s2); padding: var(--s2) var(--s2) var(--s3); min-height: 0; border-radius: var(--r-card); border: 1px solid var(--line);
+    transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
+  .rows .row-link:hover { background: var(--ink-2); border-color: var(--line-strong); }
+  .rows .thumb { width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: var(--r-row); }
+  .rows .row-text { padding: 0 var(--s1h); }
+  .rows .chev { display: none; }
+
+  /* Model export: print on the left, 3D apps on the right */
+  #model-page { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+  #model-page > .pass { grid-column: 1 / -1; }
+}
