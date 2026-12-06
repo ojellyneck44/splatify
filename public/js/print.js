@@ -1,0 +1,177 @@
+// Getting a 3D model ready to print (2026-12-06), on the model's voxel grid just before its surface is made
+// (js/mesh.js tsdfMesh `post`), so the result stays one closed piece:
+// - thin parts thickened: anything a ball of half the minimum wall can't fit inside (fingers, glasses, a strand of hair:
+//   about 0.9 mm at 100 mm tall) is grown until it can, so it prints and doesn't snap
+// - hollowed: everything deeper than the shell is emptied (resin prints are priced and weighed by what's printed), with a
+//   drain hole from the hollow's lowest point straight down to the outside (resin left inside a closed hollow spoils the
+//   print). The hole also makes the inside and outside one surface, so the model builder keeps it (it keeps one piece).
+// - a stand: a round base under the feet, as wide as the figure's footprint, so a figure with its arms out stays up.
+// Sizes are in millimetres of the print; the grid is in the splat's units.
+
+// Squared Euclidean distance to the nearest `true` cell, for every cell (Felzenszwalb and Huttenlocher's separable
+// transform, three 1D passes). INF where the set is empty.
+export function distance2(set, NX, NY, NZ) {
+  const n = NX * NY * NZ, INF = 1e20, D = new Float64Array(n);
+  for (let i = 0; i < n; i++) D[i] = set[i] ? 0 : INF;
+  const M = Math.max(NX, NY, NZ), f = new Float64Array(M), d = new Float64Array(M), v = new Int32Array(M), z = new Float64Array(M + 1);
+  const pass = (len, idx) => { // 1D lower envelope of parabolas along one line, over its finite cells only
+    for (let q = 0; q < len; q++) f[q] = D[idx(q)];
+    let first = -1; for (let q = 0; q < len; q++) if (f[q] < INF) { first = q; break; }
+    if (first < 0) return; // nothing along this line yet: stays INF
+    let k = 0; v[0] = first; z[0] = -Infinity; z[1] = Infinity;
+    for (let q = first + 1; q < len; q++) {
+      if (f[q] >= INF) continue;
+      let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      while (s <= z[k]) { k--; s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+      k++; v[k] = q; z[k] = s; z[k + 1] = Infinity;
+    }
+    k = 0; for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) ** 2 + f[v[k]]; }
+    for (let q = 0; q < len; q++) D[idx(q)] = d[q];
+  };
+  const NXY = NX * NY;
+  for (let z0 = 0; z0 < NZ; z0++) for (let y = 0; y < NY; y++) pass(NX, x => x + y * NX + z0 * NXY);
+  for (let z0 = 0; z0 < NZ; z0++) for (let x = 0; x < NX; x++) pass(NY, y => x + y * NX + z0 * NXY);
+  for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) pass(NZ, z0 => x + y * NX + z0 * NXY);
+  return D;
+}
+
+// grid: { field (inside positive), NX, NY, NZ, lo, h } (changed in place). up: the splat's up. sizeMm: the print's height.
+// Returns a report.
+export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, holeMm = 4, standMm = 3, thicken = true, hollow = true, stand = true } = {}) {
+  const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, n = NX * NY * NZ, report = {};
+  const ul = Math.hypot(...up), U = up.map(v => v / ul);
+  const height = i => { const x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0; return (lo[0] + x * h) * U[0] + (lo[1] + y * h) * U[1] + (lo[2] + z * h) * U[2]; };
+  let S = new Uint8Array(n); for (let i = 0; i < n; i++) S[i] = field[i] > 0 ? 1 : 0;
+  let hMin = Infinity, hMax = -Infinity; for (let i = 0; i < n; i++) if (S[i]) { const t = height(i); if (t < hMin) hMin = t; if (t > hMax) hMax = t; }
+  if (!(hMax > hMin)) return { error: 'nothing solid' };
+  // millimetres per cell: the figure plus the stand make the print's height
+  const figMm = sizeMm - (stand ? standMm : 0), cellMm = h * figMm / (hMax - hMin), cells = mm => mm / cellMm;
+  report.cellMm = +cellMm.toFixed(3);
+  const set = (i, inside) => { field[i] = inside ? Math.max(field[i], 0.5 * h) : Math.min(field[i], -0.5 * h); S[i] = inside ? 1 : 0; };
+  if (thicken) {
+    // the opening (the solid shrunk by r and grown back) keeps what's at least 2r thick; the rest is thin, grown by r
+    const r = cells(minWallMm / 2), r2 = r * r, out = new Uint8Array(n); for (let i = 0; i < n; i++) out[i] = S[i] ? 0 : 1;
+    const dOut = distance2(out, NX, NY, NZ), core = new Uint8Array(n); for (let i = 0; i < n; i++) core[i] = dOut[i] > r2 ? 1 : 0;
+    const dCore = distance2(core, NX, NY, NZ), thin = new Uint8Array(n); let nThin = 0;
+    for (let i = 0; i < n; i++) if (S[i] && dCore[i] > r2 * 1.0001) { thin[i] = 1; nThin++; }
+    let grown = 0;
+    if (nThin) { const dThin = distance2(thin, NX, NY, NZ); for (let i = 0; i < n; i++) if (!S[i] && dThin[i] <= r2) { set(i, true); grown++; } }
+    report.thinCells = nThin; report.grownCells = grown;
+  }
+  if (stand) {
+    // a disc under the feet: centred under the lower legs, as wide as most of their footprint
+    // (the 90th percentile, not the farthest stray) plus 3 mm, and kept two cells inside the grid (a disc cut by the grid's
+    // edge left the model open: 290 open edges on the user's, 2026-12-06)
+    // measured on the ankles and shins (4-12% up), not the soles: scraps of floor round the feet made it 78 mm across
+    const foot = []; for (let i = 0; i < n; i++) if (S[i]) { const t = height(i) - hMin; if (t > 0.04 * (hMax - hMin) && t < 0.12 * (hMax - hMin)) foot.push(i); }
+    const pos = i => [lo[0] + (i % NX) * h, lo[1] + (((i / NX) | 0) % NY) * h, lo[2] + ((i / NXY) | 0) * h];
+    const flat = p => { const t = p[0] * U[0] + p[1] * U[1] + p[2] * U[2]; return [p[0] - t * U[0], p[1] - t * U[1], p[2] - t * U[2]]; };
+    const c = [0, 0, 0]; for (const i of foot) { const p = flat(pos(i)); c[0] += p[0]; c[1] += p[1]; c[2] += p[2]; } c.forEach((v, k) => c[k] = v / foot.length);
+    const ds = foot.map(i => { const p = flat(pos(i)); return Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]); }).sort((a, b) => a - b);
+    let R = ds[Math.floor(0.9 * (ds.length - 1))] + cells(5) * h;
+    const top = hMin + cells(0.6) * h, bottom = hMin - cells(standMm) * h; let added = 0;
+    const inGrid = i => { const x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0; return x >= 2 && y >= 2 && z >= 2 && x < NX - 2 && y < NY - 2 && z < NZ - 2; };
+    for (let i = 0; i < n; i++) { const t = height(i); if (t > top || t < bottom || S[i] || !inGrid(i)) continue; const p = flat(pos(i)); if (Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) <= R) { set(i, true); added++; } }
+    report.standMm = { diameter: +(2 * R / h * cellMm).toFixed(1), thickness: standMm }; report.standCells = added;
+  }
+  if (hollow) {
+    // the hollow: deeper than the shell from the outside. Only worth it (and only kept) if it's a real space
+    const out = new Uint8Array(n); for (let i = 0; i < n; i++) out[i] = S[i] ? 0 : 1;
+    const dOut = distance2(out, NX, NY, NZ), w2 = cells(shellMm) ** 2, cav = []; for (let i = 0; i < n; i++) if (S[i] && dOut[i] > w2) cav.push(i);
+    // the hollow comes in pockets where the body narrows (Nick's torso, legs and head, 2026-12-06): each gets its own
+    // drain hole, or is filled back in if it's too small to matter or can't be drained
+    const isCav = new Uint8Array(n); for (const i of cav) isCav[i] = 1;
+    const pockets = []; for (const i0 of cav) { if (isCav[i0] !== 1) continue; const pk = [i0]; isCav[i0] = 2; for (let k = 0; k < pk.length; k++) { const i = pk[k], x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0; for (const [ok, j] of [[x > 0, i - 1], [x < NX - 1, i + 1], [y > 0, i - NX], [y < NY - 1, i + NX], [z > 0, i - NXY], [z < NZ - 1, i + NXY]]) if (ok && isCav[j] === 1) { isCav[j] = 2; pk.push(j); } } pockets.push(pk); }
+    const holeR = cells(holeMm / 2), a0 = Math.abs(U[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], e1 = norm3([a0[1] * U[2] - a0[2] * U[1], a0[2] * U[0] - a0[0] * U[2], a0[0] * U[1] - a0[1] * U[0]]), e2 = [U[1] * e1[2] - U[2] * e1[1], U[2] * e1[0] - U[0] * e1[2], U[0] * e1[1] - U[1] * e1[0]];
+    const done = [];
+    for (const pk of pockets.sort((p, q) => q.length - p.length)) {
+      if (pk.length < 8 * holeR ** 3) continue; // a pocket smaller than a few holes' worth: stays solid
+      // its lowest floor, and the cell nearest that floor's middle (a corner leaves the rest of the floor undrained)
+      let hl = Infinity; for (const i of pk) hl = Math.min(hl, height(i));
+      const floorCells = pk.filter(i => height(i) < hl + 1.5 * h), mid = [0, 0, 0], xyz = i => [i % NX, ((i / NX) | 0) % NY, (i / NXY) | 0];
+      for (const i of floorCells) xyz(i).forEach((v, k) => mid[k] += v / floorCells.length);
+      let low = floorCells[0], bd = Infinity; for (const i of floorCells) { const q = xyz(i), d = (q[0] - mid[0]) ** 2 + (q[1] - mid[1]) ** 2 + (q[2] - mid[2]) ** 2; if (d < bd) { bd = d; low = i; } }
+      for (const i of pk) set(i, false);
+      // the drain hole: a cylinder from there out of the figure, straight down first; it must reach the outside (a sealed
+      // pocket is a separate inner surface, and the model builder keeps one piece), so the empty space is flooded in from
+      // the grid's edge to check, and the next way tried if it didn't. None drains: the pocket is filled back in.
+      const p0 = [lo[0] + (low % NX) * h, lo[1] + (((low / NX) | 0) % NY) * h, lo[2] + ((low / NXY) | 0) * h];
+      let way = null, cut = 0;
+      for (const [name, dir] of [['down', U.map(v => -v)], ['back', e1], ['side', e2], ['other side', e2.map(v => -v)], ['front', e1.map(v => -v)]]) {
+        const undo = [];
+        for (let i = 0; i < n; i++) {
+          if (!S[i]) continue;
+          const q = [lo[0] + (i % NX) * h - p0[0], lo[1] + (((i / NX) | 0) % NY) * h - p0[1], lo[2] + ((i / NXY) | 0) * h - p0[2]], t = q[0] * dir[0] + q[1] * dir[1] + q[2] * dir[2];
+          if (t < -h) continue;
+          if (Math.hypot(q[0] - t * dir[0], q[1] - t * dir[1], q[2] - t * dir[2]) <= holeR * h) { undo.push(i); set(i, false); }
+        }
+        if (drains(S, NX, NY, NZ, low)) { way = name; cut = undo.length; break; }
+        for (const i of undo) set(i, true);
+      }
+      if (!way) { for (const i of pk) set(i, true); continue; }
+      done.push({ cells: pk.length, hole: way, holeCells: cut });
+    }
+    report.hollow = done.length ? { cells: done.reduce((a, d) => a + d.cells, 0), pockets: done.length, holes: done.map(d => d.hole), shellMm, holeMm } : { skipped: 'too thin to hollow' };
+  }
+  // well-composed: wherever two solid cells meet only along an edge or at a corner (in a 2 x 2 face, or across a
+  // 2 x 2 x 2 block, with the cells between them empty), a cell between them is filled, so the surface can't pinch there
+  report.joined = wellComposed(S, NX, NY, NZ);
+  // the solid as a smooth distance to its surface (in grid units of h): the edits above wrote blocky in/out values, and
+  // the surface came out pinched where cells met only at an edge (858 edges shared by more than two triangles on the
+  // user's model, 47 even without the edits; a print service charges to repair them)
+  const inside = S, outside = new Uint8Array(n); for (let i = 0; i < n; i++) outside[i] = inside[i] ? 0 : 1;
+  const dIn = distance2(inside, NX, NY, NZ), dOut = distance2(outside, NX, NY, NZ);
+  for (let i = 0; i < n; i++) field[i] = inside[i] ? (Math.sqrt(dOut[i]) - 0.5) * h : -(Math.sqrt(dIn[i]) - 0.5) * h;
+  return report;
+}
+
+export function wellComposed(S, NX, NY, NZ) {
+  const NXY = NX * NY, at = (x, y, z) => x + y * NX + z * NXY; let filled = 0;
+  for (let pass = 0; pass < 6; pass++) {
+    let changed = 0;
+    for (let z = 0; z < NZ - 1; z++) for (let y = 0; y < NY - 1; y++) for (let x = 0; x < NX - 1; x++) {
+      const c = [at(x, y, z), at(x + 1, y, z), at(x, y + 1, z), at(x + 1, y + 1, z), at(x, y, z + 1), at(x + 1, y, z + 1), at(x, y + 1, z + 1), at(x + 1, y + 1, z + 1)];
+      // the six faces of the block, each as its corners in order round the square
+      for (const [a, b, d, e] of [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]]) {
+        const A = S[c[a]], B = S[c[b]], D = S[c[d]], E = S[c[e]];
+        if (A && D && !B && !E) { S[c[b]] = 1; changed++; } else if (B && E && !A && !D) { S[c[a]] = 1; changed++; }
+      }
+      // opposite corners of the block with nothing else between them
+      let k = 0; for (const i of c) k += S[i];
+      if (k === 2) for (const [a, b] of [[0, 7], [1, 6], [2, 5], [3, 4]]) if (S[c[a]] && S[c[b]]) { S[c[a ^ 1]] = 1; changed++; }
+    }
+    filled += changed; if (!changed) break;
+  }
+  return filled;
+}
+
+const norm3 = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+// Whether the empty cell `from` joins the outside: empty cells flooded in from the grid's edge (face neighbours)
+function drains(S, NX, NY, NZ, from) {
+  const NXY = NX * NY, n = NX * NY * NZ, seen = new Uint8Array(n), stack = [];
+  for (let z = 0; z < NZ; z++) for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) if (x === 0 || y === 0 || z === 0 || x === NX - 1 || y === NY - 1 || z === NZ - 1) { const i = x + y * NX + z * NXY; if (!S[i]) { seen[i] = 1; stack.push(i); } }
+  while (stack.length) {
+    const i = stack.pop(); if (i === from) return true;
+    const x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0;
+    for (const [ok, j] of [[x > 0, i - 1], [x < NX - 1, i + 1], [y > 0, i - NX], [y < NY - 1, i + NX], [z > 0, i - NXY], [z < NZ - 1, i + NXY]]) if (ok && !seen[j] && !S[j]) { seen[j] = 1; stack.push(j); }
+  }
+  return seen[from] === 1;
+}
+
+// The printed model's checks: pieces (by shared vertices), edges used by one triangle (holes) or more than two (a
+// pinched surface), volume (mm³ when the model is in mm) and size.
+export function printCheck({ positions: p, indices: t }) {
+  const nv = p.length / 3, nt = t.length / 3, edges = new Map();
+  for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) { const a = t[3 * f + j], b = t[3 * f + (j + 1) % 3], k = a < b ? a * nv + b : b * nv + a; edges.set(k, (edges.get(k) || 0) + 1); }
+  let open = 0, pinched = 0; for (const c of edges.values()) { if (c === 1) open++; else if (c > 2) pinched++; }
+  const parent = Int32Array.from({ length: nv }, (_, i) => i), find = a => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };
+  for (let f = 0; f < nt; f++) { const a = find(t[3 * f]); parent[find(t[3 * f + 1])] = a; parent[find(t[3 * f + 2])] = a; }
+  const roots = new Set(); for (let f = 0; f < nt; f++) roots.add(find(t[3 * f]));
+  let vol = 0; for (let f = 0; f < nt; f++) { const a = 3 * t[3 * f], b = 3 * t[3 * f + 1], c = 3 * t[3 * f + 2]; vol += (p[a] * (p[b + 1] * p[c + 2] - p[b + 2] * p[c + 1]) - p[a + 1] * (p[b] * p[c + 2] - p[b + 2] * p[c]) + p[a + 2] * (p[b] * p[c + 1] - p[b + 1] * p[c])) / 6; }
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[i + k]); hi[k] = Math.max(hi[k], p[i + k]); }
+  return { triangles: nt, pieces: roots.size, openEdges: open, pinchedEdges: pinched, volume: Math.abs(vol), size: hi.map((v, k) => v - lo[k]) };
+}
+
+// An estimate of Otto's price in USD (its prints start at $15; the examples it publishes and the trio quote, 2026-12-05,
+// sit at about $15 a print plus $0.97 a cm³). Otto's own price replaces it when splatify has an Otto key.
+export const estimateUsd = volumeMm3 => 15 + 0.97 * volumeMm3 / 1000;

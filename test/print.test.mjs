@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { distance2, prepareForPrint, printCheck, estimateUsd } from '../public/js/print.js';
+
+test('distance2 matches brute force', () => {
+  const NX = 9, NY = 7, NZ = 5, n = NX * NY * NZ, set = new Uint8Array(n);
+  for (const i of [3, 40, 200, 311]) set[i] = 1;
+  const D = distance2(set, NX, NY, NZ), xyz = i => [i % NX, ((i / NX) | 0) % NY, (i / (NX * NY)) | 0];
+  for (let i = 0; i < n; i++) { const a = xyz(i); let m = Infinity; for (let j = 0; j < n; j++) if (set[j]) { const b = xyz(j); m = Math.min(m, (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2); } assert.equal(D[i], m, `cell ${i}`); }
+});
+
+// a grid with a fat block (a torso) and a thin rod (a finger) standing on it, up = +z, 1 unit = 1 cell
+function scene() {
+  const NX = 40, NY = 40, NZ = 60, n = NX * NY * NZ, field = new Float32Array(n).fill(-1), at = (x, y, z) => x + y * NX + z * NX * NY;
+  for (let z = 5; z < 35; z++) for (let y = 10; y < 30; y++) for (let x = 10; x < 30; x++) field[at(x, y, z)] = 1; // block 20 x 20 x 30
+  for (let z = 35; z < 50; z++) field[at(20, 20, z)] = 1; // rod, one cell thick
+  return { field, NX, NY, NZ, lo: [0, 0, 0], h: 1, at };
+}
+const solid = g => { let c = 0; for (const v of g.field) if (v > 0) c++; return c; };
+
+test('thin parts thickened, the block untouched', () => {
+  const g = scene(), before = solid(g);
+  // 45 cells tall at 45 mm: 1 mm a cell; minimum wall 3 mm: the 1-cell rod must grow, the 20-cell block mustn't
+  const r = prepareForPrint(g, [0, 0, 1], { sizeMm: 45, minWallMm: 3, hollow: false, stand: false });
+  assert.ok(r.thinCells >= 15 && r.grownCells > 15 * 4, JSON.stringify(r));
+  assert.ok(g.field[g.at(21, 20, 40)] > 0 && g.field[g.at(20, 21, 40)] > 0, 'the rod is now thicker');
+  assert.ok(g.field[g.at(8, 20, 20)] <= 0, 'the block did not grow');
+  assert.ok(solid(g) > before);
+});
+
+test('hollowed with a drain hole to the outside; a stand added under it', () => {
+  const g = scene();
+  const r = prepareForPrint(g, [0, 0, 1], { sizeMm: 48, minWallMm: 1, shellMm: 3, holeMm: 4, thicken: false, stand: true, standMm: 3 });
+  assert.ok(r.hollow?.cells > 1000 && r.hollow.pockets === 1, JSON.stringify(r));
+  assert.ok(g.field[g.at(20, 20, 20)] <= 0, 'the middle is hollow');
+  assert.ok(g.field[g.at(11, 20, 20)] > 0, 'the shell is kept');
+  assert.ok(g.field[g.at(20, 20, 6)] <= 0 && g.field[g.at(20, 20, 3)] <= 0, 'the hole runs down through the bottom and the stand');
+  assert.ok(g.field[g.at(7, 20, 3)] > 0 && g.field[g.at(1, 20, 3)] <= 0, 'the stand reaches past the block, not to the edge');
+});
+
+test('printCheck: a closed cube is one piece with no open edges', () => {
+  const P = Float32Array.of(0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0, 0, 0, 10, 10, 0, 10, 10, 10, 10, 0, 10, 10);
+  const T = Uint32Array.of(0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7);
+  const c = printCheck({ positions: P, indices: T });
+  assert.deepEqual([c.pieces, c.openEdges, c.pinchedEdges, Math.round(c.volume)], [1, 0, 0, 1000]);
+  assert.ok(Math.abs(estimateUsd(10000) - 24.7) < 0.01);
+});
+
+test('wellComposed: cells meeting only at an edge or a corner get a shared face', async () => {
+  const { wellComposed } = await import('../public/js/print.js');
+  const NX = 4, NY = 4, NZ = 4, S = new Uint8Array(64), at = (x, y, z) => x + y * NX + z * NX * NY;
+  S[at(1, 1, 1)] = 1; S[at(2, 2, 1)] = 1; // edge-only
+  S[at(0, 0, 3)] = 1; S[at(1, 1, 2)] = 0;
+  assert.ok(wellComposed(S, NX, NY, NZ) >= 1);
+  assert.ok(S[at(2, 1, 1)] || S[at(1, 2, 1)], 'joined through a face');
+});

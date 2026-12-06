@@ -1,10 +1,11 @@
-// Makes a splat's 3D model off the page's thread: { url, viewUrl, format, name, scope ('subject' | 'scene') } in,
+// Makes a splat's 3D model off the page's thread: { url, viewUrl, format, name, scope ('subject' | 'scene'), print? } in,
 // { progress } along the way, then { blob } or { error }. The textured mesh is made once per scope and kept for the
 // other formats.
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, toAmf } from './mesh.js?v=8';
+import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf } from './mesh.js?v=10';
+import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=2';
 import { ringCams, textureMesh } from './texture.js?v=11';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=4';
@@ -18,7 +19,9 @@ import { makeFace, refineFace } from './face.js?v=3';
 const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
 let splat = null, made = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
 
-onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) => {
+// print: { sizeMm, hollow, thicken, stand } for a model made ready to print at that height (js/print.js): its own mesh,
+// on a coarser grid (fewer triangles than a print can show), with the print check and a price estimate in the reply.
+onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', print = null } }) => {
   try {
     if (splat?.url !== url) {
       const [buf, view] = await Promise.all([
@@ -27,7 +30,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
       ]);
       splat = { url, s: readSplats(buf), view }; made = new Map();
     }
-    const { s, view } = splat, key = `${url} ${scope}`;
+    const { s, view } = splat, key = print ? `${url} print ${JSON.stringify(print)}` : `${url} ${scope}`;
+    if (print) scope = 'subject';
     if (format === 'splatglb') { // the splat itself as glTF (js/splat-glb.js): upright, its subject at the origin
       postMessage({ blob: new Blob([toSplatGlb(s, { up: view.up || [0, -1, 0], centre: view.box?.c || [0, 0, 0], name })], { type: 'model/gltf-binary' }) });
       return;
@@ -45,7 +49,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
         box = b && own ? { ...b, floor: b.floor == null || own.floor == null ? null : Math.min(b.floor, own.floor + own.c.reduce((a, v, i) => a + (v - b.c[i]) * b.up[i], 0)), plane: own.plane == null ? null : own.plane + own.c.reduce((a, v, i) => a + (v - b.c[i]) * b.up[i], 0) } : b || own;
         if (!box) throw new Error("The subject couldn't be found on its own: try the whole scene");
       }
-      let mesh = tsdfMesh(s, cams, { box, onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
+      let mesh = tsdfMesh(s, cams, { box, ...(print ? { res: 200, post: g => prepareForPrint(g, view.up || [0, -1, 0], print) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
       // a person's face: the face model (public/models/face) fitted to the head and its detail drawn on (js/face.js)
       if (scope === 'subject') try {
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
@@ -67,6 +71,15 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject' } }) 
     }
     const { mesh, tex, jpeg, box } = made.get(key), up = view.up || [0, -1, 0];
     let blob;
+    if (print) { // ready to print: Z up, millimetres, at the chosen height; the check and the estimate with every reply
+      const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: true, heightMm: print.sizeMm }), check = { ...printCheck(placed), prep: mesh.print };
+      check.estimateUsd = +estimateUsd(check.volume).toFixed(2); check.longestMm = +Math.max(...check.size).toFixed(1);
+      if (format === '3mf') blob = to3mfTextured(placed, tex.uv, jpeg, name);
+      else if (format === 'stl') blob = toStl(placed, name);
+      else if (format === 'glb') blob = toGlb(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: print.sizeMm / 1000 }), tex.uv, jpeg, name);
+      postMessage({ blob, check });
+      return;
+    }
     if (format === 'figure') { // a posable action figure: each body part its own closed piece turning at its joint (js/rig.js,
       // js/figure.js writes the pieces)
       if (scope !== 'subject') throw new Error('A posable figure is made from just the subject');

@@ -474,11 +474,7 @@ function renderSplat(page, j) {
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
         ${ownButton(j, 'wide', 'Delete')}
       </div>
-      ${ext(j) === 'ply' ? `<div class="models" role="group" aria-labelledby="models-title">
-        <p class="models-title" id="models-title">3D model <span>Solid, with the splat's own picture on it. USDZ opens on an iPhone or Mac (and in AR), GLB and OBJ go into 3D apps, 3MF and STL go to printers. Posable figure: a GLB of a standing person in pieces that turn at the joints, like an action figure. Hair comes out smoother. Splat GLB: the splat itself in the glTF splat standard, for 3D apps that show splats.</span></p>
-        <div class="models-scope">${[['subject', 'Just the subject'], ['scene', 'Whole scene']].map(([v, t]) => `<label class="method-opt"><input type="radio" name="model-scope" value="${v}"${v === (roomIds().includes(j.id) ? 'scene' : 'subject') ? ' checked' : ''}><span class="m-title">${t}</span></label>`).join('')}</div>
-        <div class="models-row">${[['usdz', 'USDZ'], ['glb', 'GLB'], ['zip', 'OBJ'], ['3mf', '3MF'], ['stl', 'STL'], ['amf', 'AMF'], ['figure', 'Posable figure'], ['splatglb', 'Splat GLB']].map(([f, t]) => `<button class="btn" type="button" data-model="${f}">${t}</button>`).join('')}</div>
-      </div>` : ''}`;
+      ${ext(j) === 'ply' ? `<a class="btn big models-link" href="#/s/${j.id}/model">${ICON.down}3D model and printing<span>Print it in colour, or files for 3D apps and AR</span></a>` : ''}`;
     wireReady(j);
     return;
   }
@@ -583,25 +579,6 @@ async function wireReady(j) {
     const url = `${location.origin}/#/s/${j.id}`;
     try { if (navigator.share) await navigator.share({ title: j.name, text: `${j.name}: a 3D splat`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch {}
   });
-  // 3D model downloads: the mesh is made in a worker (js/mesh-worker.js) from the splat and its view, once per page
-  let meshWorker = null, busy = false;
-  for (const b of document.querySelectorAll('[data-model]')) b.addEventListener('click', () => {
-    if (busy) return;
-    busy = true;
-    const format = b.dataset.model, label = b.textContent, all = document.querySelectorAll('[data-model]');
-    all.forEach(x => { x.disabled = true; });
-    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=20', import.meta.url), { type: 'module' });
-    const unhold = hold(); // the screen stays on while the model is made (js/wake.js)
-    meshWorker.onmessage = ({ data }) => {
-      if (data.progress != null) { b.textContent = `${Math.round(100 * data.progress)}%`; return; }
-      busy = false; unhold(); b.textContent = label; all.forEach(x => { x.disabled = false; });
-      if (data.error) { toast(format === 'figure' && /^This doesn't look like a person/.test(data.error) ? data.error : `The 3D model couldn't be made: ${data.error}`); return; }
-      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(data.blob), download: format === 'figure' ? `${j.name} figure.glb` : format === 'splatglb' ? `${j.name} splat.glb` : `${j.name}${scope === 'scene' ? ' scene' : ''}.${format}` });
-      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
-    };
-    const scope = document.querySelector('input[name=model-scope]:checked')?.value || 'subject';
-    meshWorker.postMessage({ url: `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl: `/api/jobs/${j.id}/view.json`, format, name: j.name, scope });
-  });
   $('fs').addEventListener('click', () => {
     const full = !stage.classList.contains('full');
     flip(stage, () => { stage.classList.toggle('full', full); document.body.style.overflow = full ? 'hidden' : ''; }, { absolute: false, duration: 0.45 });
@@ -657,10 +634,16 @@ async function takeOver(id, token) {
 function route() {
   const hand = location.hash.match(/^#\/make\/([\w-]{22})\/([\w-]+)$/);
   if (hand) { takeOver(hand[1], hand[2]); return; }
-  const m = location.hash.match(/^#\/s\/([\w-]{22})$/);
+  const m = location.hash.match(/^#\/s\/([\w-]{22})$/), mp = location.hash.match(/^#\/s\/([\w-]{22})\/model$/);
   const was = document.body.dataset.view;
   clearTimeout(poll);
-  if (m) {
+  $('model-page').hidden = !mp;
+  if (mp) { // the Model export page (js/print-page.js)
+    viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
+    document.body.dataset.view = 'model';
+    $('home').hidden = true; $('splat').hidden = true; $('back').hidden = false;
+    scrollTo(0, 0); showModelPage(mp[1]);
+  } else if (m) {
     document.body.dataset.view = 'splat';
     $('home').hidden = true; $('splat').hidden = false; $('back').hidden = false;
     scrollTo(0, 0);
@@ -676,7 +659,14 @@ function route() {
   }
   tapped = undefined;
 }
-$('back').addEventListener('click', () => { location.hash = '#/'; });
+$('back').addEventListener('click', () => { const mp = location.hash.match(/^#\/s\/([\w-]{22})\/model$/); location.hash = mp ? `#/s/${mp[1]}` : '#/'; });
+async function showModelPage(id) {
+  const page = $('model-page'); page.innerHTML = '<p class="muted">Loading…</p>';
+  const j = await api(`jobs/${id}`).catch(() => null);
+  if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
+  const { renderModelPage } = await import('./print-page.js?v=3');
+  renderModelPage(page, j, { toast, room: roomIds().includes(j.id) });
+}
 addEventListener('hashchange', route);
 
 // ── Add to Home Screen (after Taglet and Any Day Now) ──

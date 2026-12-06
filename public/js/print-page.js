@@ -1,0 +1,113 @@
+// The Model export page (#/s/<id>/model, 2026-12-06): a splat's 3D model made ready to print (js/print.js) at the size
+// chosen, with its print check and price (Otto's, when splatify has an Otto key: functions/api/print/price.js; else an
+// estimate), and the files for 3D apps that the splat page used to list. The model is made in a worker
+// (js/mesh-worker.js), once per size and settings.
+import { hold } from './wake.js?v=3';
+
+const SIZES = [50, 75, 100, 150, 200]; // mm tall; Otto prints 30-200 mm online
+const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D apps, web'], ['zip', 'OBJ', '3D apps'], ['figure', 'Posable figure', 'a GLB in pieces that turn at the joints'], ['splatglb', 'Splat GLB', 'the splat itself, glTF’s splat standard']];
+const PREF = 'splatlet.print';
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+let worker = null, busy = false;
+
+export function renderModelPage(el, j, { toast, room }) {
+  const saved = (() => { try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch { return {}; } })();
+  const st = { sizeMm: SIZES.includes(saved.sizeMm) ? saved.sizeMm : 100, hollow: saved.hollow ?? true, thicken: saved.thicken ?? true, stand: saved.stand ?? false };
+  el.innerHTML = `
+    <div class="pass"><h1 class="mp-title">${esc(j.name)}</h1><p class="muted">3D model and printing</p></div>
+    <section class="mp-card" aria-labelledby="mp-print-h">
+      <h2 id="mp-print-h">Print it</h2>
+      <p class="muted">A solid model in full colour, checked and made ready for a 3D printing service.</p>
+      <fieldset class="mp-sizes"><legend>Height</legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v} mm</span></label>`).join('')}</fieldset>
+      <div class="mp-opts">
+        ${[['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Fingers, glasses and loose hair grown to 1.5 mm so they print and don’t snap'], ['stand', 'Stand', 'A round base under the feet, 3 mm thick, so it stays up']].map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}
+      </div>
+      <div class="mp-result" id="mp-result" aria-live="polite"><p class="muted">Making the model…</p></div>
+      <div class="mp-files" id="mp-files" hidden>
+        <button class="btn primary big" data-print="3mf">Download 3MF (colour)</button>
+        <div class="mp-row"><button class="btn" data-print="stl">STL (shape only)</button><button class="btn" data-print="glb">GLB</button></div>
+        <p class="fine">3MF keeps the full-colour texture for colour printers and services like Otto (ottomfg.com, which also takes the GLB). STL is the shape alone, for single-colour printers.</p>
+      </div>
+    </section>
+    <section class="mp-card" aria-labelledby="mp-apps-h">
+      <h2 id="mp-apps-h">For 3D apps</h2>
+      <div class="models-scope">${[['subject', 'Just the subject'], ['scene', 'Whole scene']].map(([v, t]) => `<label class="method-opt"><input type="radio" name="model-scope" value="${v}"${v === (room ? 'scene' : 'subject') ? ' checked' : ''}><span class="m-title">${t}</span></label>`).join('')}</div>
+      <div class="mp-apps">${APPS.map(([f, t, d]) => `<button class="btn mp-app" type="button" data-model="${f}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
+    </section>`;
+  const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
+  const fresh = () => new Worker(new URL('./mesh-worker.js?v=22', import.meta.url), { type: 'module' });
+  worker ??= fresh();
+  let last = null, pricing = 0, queue = Promise.resolve(), current = null;
+  // one request at a time: the worker's reply is matched to the request in front of the queue
+  const run = (msg, onProgress) => { const p = queue.then(() => new Promise((res, rej) => {
+    const unhold = hold(); busy = true; current = { rej: e => { busy = false; unhold(); rej(e); } };
+    worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress); return; } busy = false; unhold(); current = null; data.error ? rej(new Error(data.error)) : res(data); };
+    worker.postMessage({ url, viewUrl, name: j.name, ...msg });
+  })); queue = p.catch(() => {}); return p; };
+  const save = (blob, file) => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
+  const opts = () => `${st.sizeMm}-${st.hollow ? 'h' : ''}${st.thicken ? 't' : ''}${st.stand ? 's' : ''}`;
+  const result = el.querySelector('#mp-result'), files = el.querySelector('#mp-files');
+  const show = (check, price) => {
+    const ok = check.pieces === 1 && check.openEdges === 0 && check.pinchedEdges === 0, mm = check.size.map(v => Math.round(v));
+    const p = check.prep || {}, line = (good, text) => `<li class="${good ? 'ok' : 'warn'}">${text}</li>`;
+    result.innerHTML = `
+      <div class="mp-price">${price?.usd != null ? `<b>$${price.usd.toFixed(2)}</b><span>Otto’s price, plus shipping${price.repairUsd ? ` and a $${price.repairUsd.toFixed(2)} repair fee` : ''}</span>` : `<b>about $${check.estimateUsd.toFixed(2)}</b><span>${price?.status === 'processing' ? 'Otto is reading the model for its own price…' : 'estimated from Otto’s published prices, plus shipping'}</span>`}</div>
+      <ul class="mp-check">
+        ${line(ok, ok ? 'Ready to print: one closed piece, no holes in its surface' : `Needs repair: ${check.pieces} pieces, ${check.openEdges} open edges, ${check.pinchedEdges} pinched`)}
+        ${line(true, `${mm[0]} × ${mm[1]} × ${mm[2]} mm, ${(check.volume / 1000).toFixed(1)} cm³ of resin`)}
+        ${p.hollow?.cells ? line(true, `Hollow, with ${p.hollow.pockets > 1 ? `${p.hollow.pockets} ${p.hollow.holeMm} mm drain holes` : `a ${p.hollow.holeMm} mm drain hole`} (${[...new Set(p.hollow.holes.map(w => (w === 'down' ? 'underneath' : `at the ${w}`)))].join(', ')})`) : st.hollow ? line(true, 'Too slender to hollow: solid throughout') : ''}
+        ${st.thicken ? line(true, p.grownCells ? 'Thin parts thickened to 1.5 mm' : 'No part thinner than 1.5 mm') : line(!p.thinCells, 'Thin parts left as they are: they may break')}
+        ${p.standMm ? line(true, `Stand ${p.standMm.diameter} mm across`) : ''}
+        ${line(true, `${check.triangles.toLocaleString()} triangles`)}
+      </ul>`;
+  };
+  async function prepare() {
+    localStorage.setItem(PREF, JSON.stringify(st));
+    // a change while a model is being made: that one is stopped (the worker replaced), not waited for
+    if (busy) { worker.terminate(); worker = fresh(); current?.rej(new Error('stopped')); current = null; queue = Promise.resolve(); pricing++; }
+    const mine = opts(); files.hidden = true; last = null;
+    result.innerHTML = `<p class="muted" id="mp-progress">Making the model at ${st.sizeMm} mm… 0%</p>`;
+    try {
+      const r = await run({ format: 'check', print: { ...st } }, p => { const e = el.querySelector('#mp-progress'); if (e) e.textContent = `Making the model at ${st.sizeMm} mm… ${Math.round(100 * p)}%`; });
+      if (opts() !== mine) return; // changed meanwhile
+      last = r.check; show(r.check); files.hidden = false;
+      price(mine);
+    } catch (e) { if (e.message !== 'stopped' && opts() === mine) result.innerHTML = `<p class="error">The model couldn’t be made: ${esc(e.message)}</p>`; }
+  }
+  // Otto's own price: the 3MF sent once (per splat and settings) to splatify's server, which asks Otto; checked again
+  // every 6 s while Otto reads it. No Otto key on the server: the estimate stays.
+  async function price(mine) {
+    const n = ++pricing, longest = last.longestMm, q = `job=${j.id}&opts=${mine}&mm=${Math.min(200, Math.max(30, Math.round(longest)))}`;
+    let r = await fetch(`/api/print/price?${q}`).then(x => x.json().then(b => ({ s: x.status, b }))).catch(() => null);
+    if (!r || r.b.status === 'no_key') return;
+    if (r.b.status === 'not_sent') {
+      const m = await run({ format: '3mf', print: { ...st } }).catch(() => null); if (!m || n !== pricing) return;
+      r = await fetch(`/api/print/price?${q}`, { method: 'POST', body: m.blob }).then(x => x.json().then(b => ({ s: x.status, b }))).catch(() => null);
+    }
+    for (let k = 0; k < 40 && r && n === pricing; k++) {
+      if (r.b.status === 'ready') { show(last, r.b.prices[0]); return; }
+      if (r.b.status !== 'processing') return;
+      show(last, { status: 'processing' });
+      await new Promise(res => setTimeout(res, 6000));
+      r = await fetch(`/api/print/price?${q}`).then(x => x.json().then(b => ({ s: x.status, b }))).catch(() => null);
+    }
+  }
+  el.querySelectorAll('input[name=mp-size]').forEach(i => i.addEventListener('change', () => { st.sizeMm = +i.value; prepare(); }));
+  el.querySelectorAll('[data-opt]').forEach(i => i.addEventListener('change', () => { st[i.dataset.opt] = i.checked; prepare(); }));
+  el.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', async () => {
+    if (busy) return; const label = b.textContent; b.disabled = true; b.textContent = 'Writing…';
+    try { const r = await run({ format: b.dataset.print, print: { ...st } }); save(r.blob, `${j.name} ${st.sizeMm} mm.${b.dataset.print}`); }
+    catch (e) { toast(`The file couldn’t be made: ${e.message}`); } finally { b.disabled = false; b.textContent = label; }
+  }));
+  el.querySelectorAll('[data-model]').forEach(b => b.addEventListener('click', async () => {
+    if (busy) return toast('One model at a time: the print model is still being made');
+    const format = b.dataset.model, html = b.innerHTML, scope = el.querySelector('input[name=model-scope]:checked')?.value || 'subject';
+    el.querySelectorAll('[data-model]').forEach(x => { x.disabled = true; });
+    try {
+      const r = await run({ format, scope }, p => { b.querySelector('span').textContent = `${Math.round(100 * p)}%`; });
+      save(r.blob, format === 'figure' ? `${j.name} figure.glb` : format === 'splatglb' ? `${j.name} splat.glb` : `${j.name}${scope === 'scene' ? ' scene' : ''}.${format}`);
+    } catch (e) { toast(format === 'figure' && /^This doesn't look like a person/.test(e.message) ? e.message : `The 3D model couldn't be made: ${e.message}`); }
+    finally { b.innerHTML = html; el.querySelectorAll('[data-model]').forEach(x => { x.disabled = false; }); }
+  }));
+  prepare();
+}

@@ -291,7 +291,7 @@ export function windowed(cam, pts, size) {
 // Since 2026-12-05 a finer grid (260 cells, was 200) and 12 smoothing passes (was 8): fewer lumps, folds show. Depth read as
 // each pixel's opacity-weighted mean was steadier still, but sat behind the surface the face photo is matched to and tore
 // the user's face apart; left out.
-export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 512, smooth = 12, clean = 2, close = 2, opaque = 0.7, onProgress = () => {} } = {}) {
+export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 512, smooth = 12, clean = 2, close = 2, opaque = 0.7, post = null, onProgress = () => {} } = {}) {
   // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
   // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
   // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
@@ -402,9 +402,12 @@ export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 51
     }
     for (let c = 0; c < field.length; c++) if (seenThrough[c] >= 2 && field[c] > 0) field[c] = -tau;
   }
+  // post: changes to the solid before its surface is made (js/print.js: thin parts, hollow, stand), its report kept
+  const postReport = post ? post({ field, NX, NY, NZ, lo, h }) : null;
   const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]);
   const piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) });
   if (smooth > 0) taubin(piece, smooth);
+  if (postReport) piece.print = postReport;
   piece.cell = h; // the grid's spacing: how far the surface may sit from what a view drew (js/texture.js)
   piece.outward = windsOutward(piece, field, NX, NY, NZ, lo, h); // which way the triangles face, read off the grid itself
   // colour: what the views that see each vertex drew there
@@ -530,6 +533,28 @@ export function to3mf({ positions: p, colors: c, indices: t }, name = 'splatify'
     ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'],
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],
     ['3D/3dmodel.model', parts.join('')],
+  ], 'model/3mf');
+}
+
+// .3mf with the model's texture (the 3MF materials extension's texture2d), for full-colour printers: colour on each vertex
+// alone keeps about 130,000 colours and blurred what the texture shows (the lettering on the user's track pants). uv: 6
+// per triangle (u, v of its corners, glTF's: v down from the top), jpeg: the texture. Z up, millimetres.
+export function to3mfTextured({ positions: p, indices: t }, uv, jpeg, name = 'splatify') {
+  const nv = p.length / 3, nt = t.length / 3, parts = [];
+  parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">\n<metadata name="Title">${esc(name)}</metadata>\n<metadata name="Application">splatify</metadata>\n<resources>\n`);
+  parts.push('<m:texture2d id="1" path="/3D/Textures/texture.jpg" contenttype="image/jpeg" tilestyleu="clamp" tilestylev="clamp"/>\n<m:texture2dgroup id="2" texid="1">\n');
+  for (let k = 0; k < 3 * nt; k++) parts.push(`<m:tex2coord u="${f6(uv[2 * k])}" v="${f6(1 - uv[2 * k + 1])}"/>\n`); // 3MF's v is up from the bottom
+  parts.push('</m:texture2dgroup>\n<object id="3" type="model" pid="2" pindex="0">\n<mesh>\n<vertices>\n');
+  for (let i = 0; i < nv; i++) parts.push(`<vertex x="${f6(p[3 * i])}" y="${f6(p[3 * i + 1])}" z="${f6(p[3 * i + 2])}"/>\n`);
+  parts.push('</vertices>\n<triangles>\n');
+  for (let f = 0; f < nt; f++) parts.push(`<triangle v1="${t[3 * f]}" v2="${t[3 * f + 1]}" v3="${t[3 * f + 2]}" pid="2" p1="${3 * f}" p2="${3 * f + 1}" p3="${3 * f + 2}"/>\n`);
+  parts.push('</triangles>\n</mesh>\n</object>\n</resources>\n<build>\n<item objectid="3"/>\n</build>\n</model>\n');
+  return zip([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="jpg" ContentType="image/jpeg"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],
+    ['3D/_rels/3dmodel.model.rels', '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/Textures/texture.jpg" Id="rel1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dtexture"/></Relationships>'],
+    ['3D/3dmodel.model', parts.join('')],
+    ['3D/Textures/texture.jpg', jpeg],
   ], 'model/3mf');
 }
 
