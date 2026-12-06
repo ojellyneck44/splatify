@@ -37,13 +37,15 @@ const ICONS = {
 // big flat blobs; when the eye is above such a splat it is hidden, so a view from above sees the subject, not the sky.
 // And the wall cut, the same sideways: sv_ring is the walk's middle and radius. A splat beyond the walk (a room's wall, a
 // fence) was only filmed from inside it; when the eye is further out than it, on its side, it's hidden, so from outside a
-// room you see in, not the walls' unfilmed backs as white spikes (Gabe inside, 2026-12-05).
+// room you see in, not the walls' unfilmed backs as white spikes (Gabe inside, 2026-12-05). The ground is never cut
+// (sv_floor: the subject's floor plus a tenth of its height): it hid the grass outside the walk as a black crescent seen
+// from above (you, outside, 2026-12-06). Rooms have no floor saved, so their cut is as before.
 function patchNearCut(pc, device) {
   for (const [lang, decl, declAdd, anchor, line] of [
-    [pc.SHADERLANGUAGE_GLSL, 'uniform mat4 matrix_view;', 'uniform vec4 sv_sky;\nuniform float sv_eyeh;\nuniform vec4 sv_ring;\nuniform vec3 sv_eye;', 'vec4 centerView = modelView * vec4(modelCenter, 1.0);',
-      'if (camera_params.w != 1.0 && -centerView.z < camera_params.z) { return false; }\n\tfloat svH = dot(modelCenter, sv_sky.xyz); if (svH > sv_sky.w && svH < sv_eyeh) { return false; }\n\tvec3 svQ = modelCenter - sv_ring.xyz; vec3 svP = svQ - dot(svQ, sv_sky.xyz) * sv_sky.xyz; vec3 svE = sv_eye - sv_ring.xyz; svE -= dot(svE, sv_sky.xyz) * sv_sky.xyz; float svR = length(svP); if (svR > sv_ring.w && dot(svP, svE) > svR * svR) { return false; }'],
-    [pc.SHADERLANGUAGE_WGSL, 'uniform matrix_view: mat4x4f;', 'uniform sv_sky: vec4f;\nuniform sv_eyeh: f32;\nuniform sv_ring: vec4f;\nuniform sv_eye: vec3f;', 'let centerView: vec4f = modelView * vec4f(modelCenter, 1.0);',
-      'if (uniform.camera_params.w != 1.0 && -centerView.z < uniform.camera_params.z) { return false; }\n\tlet svH: f32 = dot(modelCenter, uniform.sv_sky.xyz); if (svH > uniform.sv_sky.w && svH < uniform.sv_eyeh) { return false; }\n\tlet svQ: vec3f = modelCenter - uniform.sv_ring.xyz; let svP: vec3f = svQ - dot(svQ, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; var svE: vec3f = uniform.sv_eye - uniform.sv_ring.xyz; svE = svE - dot(svE, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; let svR: f32 = length(svP); if (svR > uniform.sv_ring.w && dot(svP, svE) > svR * svR) { return false; }'],
+    [pc.SHADERLANGUAGE_GLSL, 'uniform mat4 matrix_view;', 'uniform vec4 sv_sky;\nuniform float sv_eyeh;\nuniform vec4 sv_ring;\nuniform vec3 sv_eye;\nuniform float sv_floor;', 'vec4 centerView = modelView * vec4(modelCenter, 1.0);',
+      'if (camera_params.w != 1.0 && -centerView.z < camera_params.z) { return false; }\n\tfloat svH = dot(modelCenter, sv_sky.xyz); if (svH > sv_sky.w && svH < sv_eyeh) { return false; }\n\tvec3 svQ = modelCenter - sv_ring.xyz; vec3 svP = svQ - dot(svQ, sv_sky.xyz) * sv_sky.xyz; vec3 svE = sv_eye - sv_ring.xyz; svE -= dot(svE, sv_sky.xyz) * sv_sky.xyz; float svR = length(svP); if (svR > sv_ring.w && svH > sv_floor && dot(svP, svE) > svR * svR) { return false; }'],
+    [pc.SHADERLANGUAGE_WGSL, 'uniform matrix_view: mat4x4f;', 'uniform sv_sky: vec4f;\nuniform sv_eyeh: f32;\nuniform sv_ring: vec4f;\nuniform sv_eye: vec3f;\nuniform sv_floor: f32;', 'let centerView: vec4f = modelView * vec4f(modelCenter, 1.0);',
+      'if (uniform.camera_params.w != 1.0 && -centerView.z < uniform.camera_params.z) { return false; }\n\tlet svH: f32 = dot(modelCenter, uniform.sv_sky.xyz); if (svH > uniform.sv_sky.w && svH < uniform.sv_eyeh) { return false; }\n\tlet svQ: vec3f = modelCenter - uniform.sv_ring.xyz; let svP: vec3f = svQ - dot(svQ, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; var svE: vec3f = uniform.sv_eye - uniform.sv_ring.xyz; svE = svE - dot(svE, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; let svR: f32 = length(svP); if (svR > uniform.sv_ring.w && svH > uniform.sv_floor && dot(svP, svE) > svR * svR) { return false; }'],
   ]) {
     const chunks = pc.ShaderChunks?.get(device, lang), src = chunks?.get('gsplatCenterVS');
     if (!src || src.includes('svNearCut') || !src.includes(anchor) || !src.includes(decl)) continue; // another PlayCanvas version: Clear view and the sky cut just do nothing
@@ -93,6 +95,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const skyV = new Float32Array([U.x, U.y, U.z, sky ?? 1e30]), skyU = app.graphicsDevice.scope.resolve('sv_sky'), eyeU = app.graphicsDevice.scope.resolve('sv_eyeh');
   // Wall cut (patchNearCut): 10% outside the walk, so the walk's own edge and what's on it stay
   const ring = walkRing(view), ringV = new Float32Array(ring ? [...ring.c, 1.1 * ring.r] : [0, 0, 0, 1e30]), ringU = app.graphicsDevice.scope.resolve('sv_ring'), eyePosU = app.graphicsDevice.scope.resolve('sv_eye'), eyeP = new Float32Array(3);
+  const bx = view.box, floorH = bx?.floor != null && bx.top != null ? bx.c[0] * U.x + bx.c[1] * U.y + bx.c[2] * U.z + bx.floor + 0.1 * (bx.top - bx.floor) : -1e30, floorU = app.graphicsDevice.scope.resolve('sv_floor');
 
   const place = () => {
     const ce = Math.cos(st.el), p = st.T.clone()
@@ -105,7 +108,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     cam.camera.farClip = dist0 * 80;
     const eyeH = p.dot(U);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < sky ? -1e30 : eyeH); // eye below the sky line: nothing hidden
-    eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP);
+    eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(floorH);
   };
   // Shift the target in the camera's own right / up / forward directions (in units of the current distance).
   const shift = (dx, dy, dz) => {
