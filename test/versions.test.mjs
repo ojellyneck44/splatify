@@ -6,14 +6,15 @@ import { PRESETS } from '../mac/pipeline.mjs';
 globalThis.localStorage = { store: {}, getItem(k) { return this.store[k] ?? null; }, setItem(k, v) { this.store[k] = String(v); } };
 const { VERSIONS, COMPUTER, phoneMinutes, computerMinutes, focalFor } = await import('../public/js/phone.js');
 for (const v of Object.keys(VERSIONS)) { assert.ok(SERVER.includes(v), `server knows ${v}`); assert.ok(PRESETS[v], `Mac knows ${v}`); }
-assert.deepEqual([phoneMinutes('stamp'), phoneMinutes('chisel'), phoneMinutes('forge')], [10, 16, 16], 'defaults from the measured iPhone time');
+assert.deepEqual([phoneMinutes('stamp'), phoneMinutes('chisel'), phoneMinutes('forge')], [10, 16, 16], 'defaults from the measured iPhone time (forge, sent by an older page, is made as chisel)');
+assert.deepEqual(Object.keys(VERSIONS), ['stamp', 'chisel'], 'two versions since 2026-12-05');
 
 // Stamp is quicker on a computer. Chisel and forge since 2026-12-03 train 20,000 steps at 1280 and 1600 px, growing
 // splats every 1,000 steps, for sharper faces (a phone: 7,000 at 960), so they may take up to 10 minutes longer and make
 // far more detailed splats.
 for (const v of Object.keys(VERSIONS)) assert.ok(COMPUTER[v] && (v === 'stamp' ? computerMinutes(v) < phoneMinutes(v) : computerMinutes(v) <= phoneMinutes(v) + 10), `${v} has computer settings (stamp quicker than a phone, the others at most 10 minutes longer)`);
-assert.ok(computerMinutes('stamp') <= computerMinutes('chisel') && computerMinutes('chisel') < computerMinutes('forge'), 'on a computer each version costs more');
-assert.ok(COMPUTER.stamp.dim < COMPUTER.chisel.dim && COMPUTER.chisel.dim < COMPUTER.forge.dim, 'on a computer each version trains larger');
+assert.ok(computerMinutes('stamp') <= computerMinutes('chisel') && computerMinutes('forge') === computerMinutes('chisel'), 'on a computer chisel costs more; forge is chisel');
+assert.ok(COMPUTER.stamp.dim < COMPUTER.chisel.dim, 'on a computer chisel trains larger');
 localStorage.setItem('splatlet.speed.720', 33.4); // this phone trains twice as fast as the default
 assert.ok(phoneMinutes('chisel') < 12, 'a faster phone gets shorter estimates');
 { // a video's solve starts at the iPhone's 1x focal; photos keep their EXIF focal

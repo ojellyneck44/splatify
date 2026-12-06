@@ -10,7 +10,8 @@ Turn a short phone video into a 3D Gaussian splat you can spin around, from the 
 **On the phone first.** A phone (or computer) whose browser has WebGPU makes the splat itself: [Splat.js](https://github.com/arrival-space/splat.js) (MIT, vendored in `public/vendor/splatjs-a84620c/`) picks the sharpest frames, solves where each was taken, and trains the splat in the tab (`public/js/phone.js`). The result is packed into a compressed `.ply` (`public/js/ply-compress.js`, about 4 MB) and uploaded, so share links and the viewer work the same. Keep the page open with the screen on: about 10 minutes on an iPhone. If the tab is closed partway, the job is picked up again the next time splatify is open on that phone (up to 3 tries). Splats waiting in line are picked up the same way.
 
 **You choose the version.** The New splat sheet lists the splat versions with how long each takes on an iPhone:
-**stamp** (about 10 min), **chisel** and **forge** (about 16 min each; on a phone they're the same, see below). The
+**stamp** (about 10 min) and **chisel** (about 16 min). Forge was removed on 2026-12-05: on a phone it was chisel, and on a
+computer it scored the same as chisel in 2.5 more minutes (the Mac route still has it, and a job sent as forge is made as chisel). The
 times start from the one measured iPhone run (stamp: about 10 minutes, 3 of them placing cameras) and then use each
 phone's own camera and training speeds (`phoneMinutes` in `public/js/phone.js`). On the phone the versions differ in
 training steps and size (`VERSIONS`); the job keeps its version (`method`), so if the Mac makes it, it trains the Mac

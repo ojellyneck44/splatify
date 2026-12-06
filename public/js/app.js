@@ -6,7 +6,7 @@ import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
 import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard } from './account.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=8';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=9';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -98,9 +98,10 @@ const STAGES = [
 ];
 const stageIndex = s => ({ upload: -1, queued: 0, download: 1, cameras: 1, training: 2, packing: 3, ready: 4 }[s] ?? 0);
 const DEVICE = PHONE ? 'phone' : 'computer';
-// The splat version (stamp, chisel, forge; v1, v2fast and v2 before 2026-11-30: see VERSIONS in phone.js and PRESETS in mac/pipeline.mjs). Remembered between visits.
+// The splat version (stamp, chisel; forge until 2026-12-05; v1, v2fast and v2 before 2026-11-30: see VERSIONS in phone.js and PRESETS in mac/pipeline.mjs). Remembered between visits.
 const VERSION_KEY = 'splatlet.version';
-const chosenVersion = () => { const v = localStorage.getItem(VERSION_KEY), n = { v1: 'stamp', v2fast: 'chisel', v2: 'forge' }[v] || v; return VERSIONS[n] ? n : DEFAULT_VERSION; };
+// forge went 2026-12-05 (phone.js): a saved forge is chisel now
+const chosenVersion = () => { const v = localStorage.getItem(VERSION_KEY), n = { v1: 'stamp', v2fast: 'chisel', v2: 'chisel', forge: 'chisel' }[v] || v; return VERSIONS[n] ? n : DEFAULT_VERSION; };
 function statusLine(j) {
   if (j.status === 'uploading') return ['Not sent yet', ''];
   if (j.status === 'queued') return [waitsForLink(j) ? 'Waiting for your other device' : `Starting on this ${DEVICE}`, 'working'];
@@ -254,8 +255,8 @@ let sending = null;
 // Times shown follow where it'll be made: this phone's own speed (an iPhone's, until it has made splats of its own), or
 // a recent computer's for Another device (computerMinutes in phone.js).
 const NOTES = {
-  phone: { stamp: 'Quickest, and the safest on older iPhones.', chisel: 'Trained at a larger size: finer detail.', forge: 'The same as chisel on a phone: a larger size runs out of memory. Use Another device for the most detail.' },
-  computer: { stamp: 'Quickest.', chisel: 'Trained at a larger size: finer detail.', forge: 'The largest size and the longest training: the most detail.' },
+  phone: { stamp: 'Quickest, and the safest on older iPhones.', chisel: 'Trained at a larger size: finer detail.' },
+  computer: { stamp: 'Quickest.', chisel: 'Trained at a larger size: finer detail.' },
 };
 function paintVersions() {
   const where = chosenWhere(), onPhone = where === 'here' && PHONE, v = chosenVersion();

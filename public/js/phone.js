@@ -15,10 +15,14 @@ export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/M
 // forge 20,000 / 960.) Forge at 1200 px was tried on an iPhone the same day: iOS closed the tab for memory while the
 // frames were loading, twice, before the cameras were placed. So forge is chisel on a phone for now; on the Mac it
 // still trains longer and without a splat cap (mac/pipeline.mjs).
+// Forge removed 2026-12-05: on a phone it was chisel (1200 px ran out of memory), and on a computer it scored the same as
+// chisel on frames held out of training (Gabe outside: 23.94 against 24.00 dB) in 2.5 more minutes with the same
+// splats; flat splats, tried as a reason to keep it for 3D models, didn't make models smoother. Splats sent as forge
+// (an older page, the Mac route) are made as chisel here (versionHere).
+export const versionHere = v => (v === 'forge' ? 'chisel' : v);
 export const VERSIONS = {
   stamp: { iters: 7000, dim: 720 },
   chisel: { iters: 7000, dim: 960 },
-  forge: { iters: 7000, dim: 960 },
 };
 export const dimOf = v => v.dim;
 export const DEFAULT_VERSION = 'stamp';
@@ -32,7 +36,6 @@ export const DEFAULT_VERSION = 'stamp';
 export const COMPUTER = {
   stamp: { iters: 7000, dim: 960, maxSplats: 600000 },
   chisel: { iters: 20000, dim: 1280, maxSplats: 600000 },
-  forge: { iters: 20000, dim: 1600, maxSplats: 1000000 },
 };
 // Training steps a second at each size, measured in Chrome on an Apple M5 (same runs): a gaming PC is faster, an older
 // laptop slower. Fetching the frames and placing the cameras take about six minutes (COLMAP in the browser, twice:
@@ -41,7 +44,7 @@ export const COMPUTER = {
 // Gabe, 28 for Thomas (more frames to place).
 const COMPUTER_SPEED = { 960: 62, 1280: 28, 1600: 20 }; // 1600: 29 before, scaled as 1280 was (not yet measured)
 export function computerMinutes(version) {
-  const v = COMPUTER[version] || COMPUTER[DEFAULT_VERSION];
+  const v = COMPUTER[versionHere(version)] || COMPUTER[DEFAULT_VERSION];
   return Math.max(1, Math.round((360 + v.iters / (COMPUTER_SPEED[v.dim] || 40) + 20) / 60));
 }
 
@@ -49,7 +52,7 @@ export function computerMinutes(version) {
 // timing measured (stamp: about 10 minutes, about 3 of them placing cameras), then uses this phone's own times from its
 // earlier splats. Training speed scales with the training size's pixel count.
 export function phoneMinutes(version) {
-  const v = VERSIONS[version] || VERSIONS[DEFAULT_VERSION];
+  const v = VERSIONS[versionHere(version)] || VERSIONS[DEFAULT_VERSION];
   const solve = +localStorage.getItem('splatlet.solveSec') || 180;
   const base = +localStorage.getItem('splatlet.speed.720') || 16.7;
   const dim = dimOf(v), ips = +localStorage.getItem(`splatlet.speed.${dim}`) || base * (720 / dim) ** 2;
@@ -125,7 +128,7 @@ const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k
 // Trains one job. `frames` are the JPEG blobs just sent (null for a job picked up later: they're fetched back).
 // onState gets { stage, progress, eta, detail, live } as it goes; `live` is the element showing the splat as it trains.
 export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', isolate = false, onState = () => {} }) {
-  const V = (PHONE ? VERSIONS : COMPUTER)[version] || (PHONE ? VERSIONS : COMPUTER)[DEFAULT_VERSION];
+  const V = (PHONE ? VERSIONS : COMPUTER)[versionHere(version)] || (PHONE ? VERSIONS : COMPUTER)[DEFAULT_VERSION];
   const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = V.dim;
   const estimate = phoneMinutes(version) * 60;
   let tSolve = 0, lastIps = 0, from = null; // from: first step and time this session trained, for the phone's real speed
