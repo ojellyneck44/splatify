@@ -4,7 +4,7 @@
 // It asks for 60 fps, whatever the Camera app is set to: each frame's exposure is then at most 1/60 s instead of 1/30 s,
 // so indoors (where the phone otherwise uses the whole 1/30 s) a moving camera smears each frame half as far, and the
 // frame picker has twice as many frames to choose the sharpest from.
-import { hold } from './wake.js?v=1';
+import { hold } from './wake.js?v=2';
 import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge, SECTORS, lapOf } from './capture-analysis.js?v=3';
 
 const $ = id => document.getElementById(id);

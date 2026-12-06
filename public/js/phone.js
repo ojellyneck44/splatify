@@ -3,7 +3,7 @@
 // share link and the list work exactly as they do for splats made on the Mac.
 // Settings are the lab's (public/lab/lab.js), measured on an iPhone and on the benchmark videos (test/BENCHMARK.md).
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
-import { hold } from './wake.js?v=1';
+import { hold } from './wake.js?v=2';
 import { walkSpan } from './walk.js?v=3';
 export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // Splat versions, matching the Mac's presets (mac/pipeline.mjs) by name. On an iPhone they differ in training steps and

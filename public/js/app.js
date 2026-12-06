@@ -2,11 +2,11 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=1'; // first: the move from splattle.com (js/move.js)
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
-import { startWake, hold } from './wake.js?v=1';
+import { startWake, hold, awake } from './wake.js?v=2';
 import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard } from './account.js?v=2';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
-import { cameraSupported, openCamera } from './capture.js?v=4';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=6';
+import { cameraSupported, openCamera } from './capture.js?v=5';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=7';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -709,6 +709,8 @@ setTimeout(installPrompt, 1200); // after the home screen has settled in
 route();
 paintMac();
 startWake();
+// ?awake: a note every 5 s saying whether the screen is being kept on, and how (for checking on real phones)
+if (/[?&]awake\b/.test(location.search)) setInterval(() => toast(`Screen kept on: ${{ lock: 'yes (wake lock)', video: 'yes (video fallback)' }[awake()] || 'no'}`), 5000);
 initAccount({ toast, changed: () => { if (document.body.dataset.view === 'home') { renderHome(); refreshRows(); } } });
 canTrainHere().then(v => { here = v; paintMac(); if (document.body.dataset.view === 'home') renderHome(); else if (shownId) { $('splat').dataset.state = ''; showSplat(shownId); } runPending(); });
 setInterval(() => { if (!document.hidden) { if (document.body.dataset.view === 'home') refreshRows(); runPending(); } }, 15000);
