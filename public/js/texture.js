@@ -173,6 +173,18 @@ export function photoDetail(S, Q, w, h, { sigma = 6, reach = 6, block = 32, minN
 }
 const chan = (a, c, n) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = a[3 * i + c]; return o; };
 // A Gaussian blur of one channel (separable, sigma in px).
+// The face photo, sharpened in place (rgb 0..1, w x h): phone video is compressed hard, which softens the eyelids, the
+// line of the lips, single hairs; an unsharp mask on luminance alone (no colour fringes) gives them back their edge.
+// amount: how much of the detail above `sigma` px is added again; the change per pixel is capped, so a dark eyelash on
+// light skin doesn't ring into a halo.
+export function sharpenFace(rgb, w, h, { amount = 1, sigma = 1.2, cap = 0.12 } = {}) { // amount 1: 1.6 made hair crunchy (the user's face photo, 2026-12-05)
+  const n = w * h, L = new Float32Array(n);
+  for (let i = 0; i < n; i++) L[i] = 0.299 * rgb[3 * i] + 0.587 * rgb[3 * i + 1] + 0.114 * rgb[3 * i + 2];
+  const B = blur1(L, w, h, sigma);
+  for (let i = 0; i < n; i++) { const d = Math.max(-cap, Math.min(cap, amount * (L[i] - B[i]))); for (let c = 0; c < 3; c++) rgb[3 * i + c] = Math.min(1, Math.max(0, rgb[3 * i + c] + d)); }
+  return rgb;
+}
+
 function blur1(src, w, h, s) {
   const r = Math.ceil(3 * s), k = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * s * s))), ks = k.reduce((a, b) => a + b, 0), tmp = new Float32Array(w * h), out = new Float32Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let a = 0; for (let i = -r; i <= r; i++) a += k[i + r] * src[y * w + Math.min(w - 1, Math.max(0, x + i))]; tmp[y * w + x] = a / ks; }
@@ -317,6 +329,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       for (let i = 0; i < q.w * q.h; i++) if (q.depth[i] > 0) for (let ch = 0; ch < 3; ch++) { sp[ch] += q.rgb[3 * i + ch]; ss[ch] += q.splatRgb[3 * i + ch]; }
       const gain = [0, 1, 2].map(ch => (sp[ch] > 0 ? Math.min(1.6, Math.max(0.6, ss[ch] / sp[ch])) : 1));
       for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = Math.min(1, q.rgb[i] * gain[i % 3]);
+      sharpenFace(q.rgb, q.w, q.h);
     }
     for (let f = 0; f < nt; f++) {
       const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
@@ -425,12 +438,14 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     }
     if (!placed) sc *= 0.92;
   }
-  // the atlas: each patch's window of its picture (bilinear), so the edges carry the picture's own neighbours as padding
+  // the atlas: each patch's window of its picture (bilinear), so the edges carry the picture's own neighbours as padding.
+  // Texel x's centre is at u0 + (x + 0.5) / sc in the picture, whose pixel i is centred at i + 0.5: sampled at u0 + x / sc
+  // - 0.5 before, each texel fell between four pixels and averaged them, a 2 x 2 blur on every photo (faces, 2026-12-05).
   const rgba = new Uint8ClampedArray(4 * A * A);
   for (const ch of list) {
     const q = pics[ch.k];
     for (let y = 0; y < ch.ah; y++) for (let x = 0; x < ch.aw; x++) {
-      const su = Math.min(q.w - 1.001, Math.max(0, ch.u0 + x / sc - 0.5)), sv = Math.min(q.h - 1.001, Math.max(0, ch.v0 + y / sc - 0.5));
+      const su = Math.min(q.w - 1.001, Math.max(0, ch.u0 + (x + 0.5) / sc - 0.5)), sv = Math.min(q.h - 1.001, Math.max(0, ch.v0 + (y + 0.5) / sc - 0.5));
       const x0 = su | 0, y0 = sv | 0, fx = su - x0, fy = sv - y0, o = 4 * ((ch.ay + y) * A + ch.ax + x);
       for (let c = 0; c < 3; c++) {
         const p00 = q.rgb[3 * (y0 * q.w + x0) + c], p10 = q.rgb[3 * (y0 * q.w + x0 + 1) + c], p01 = q.rgb[3 * ((y0 + 1) * q.w + x0) + c], p11 = q.rgb[3 * ((y0 + 1) * q.w + x0 + 1) + c];

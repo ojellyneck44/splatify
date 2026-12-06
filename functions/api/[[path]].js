@@ -40,7 +40,7 @@ async function listAll(B, prefix) {
   do { const r = await B.list({ prefix, cursor }); keys.push(...r.objects.map(o => o.key)); cursor = r.truncated ? r.cursor : null; } while (cursor);
   return keys;
 }
-const PHOTO = /^(face-(\d|1[01])|body-(\d|1[0-5]))\.jpg$/; // a job's kept photos (see the PUT below)
+const PHOTO = /^(face-(\d|1\d|2[0-3])|body-(\d|1[0-5]))\.jpg$/; // a job's kept photos (see the PUT below)
 // Frames are only needed to train, so they're deleted once a splat is made or fails, unless the job was
 // created in test mode (keepFrames), so the same capture can be trained again with other settings (mac/retrain.mjs).
 const dropFrames = (B, job) => (job.keepFrames ? null : deletePrefix(B, `jobs/${job.id}/frames/`));

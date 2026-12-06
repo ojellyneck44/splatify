@@ -441,12 +441,12 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           return { R: Array.from(c.R, v => r5(v)), t: Array.from(c.t, v => r5(v)), f: r5(c.f), fy: r5(c.fy ?? c.f), cx: r5(c.cx ?? w / 2), cy: r5(c.cy ?? h / 2), w, h };
         }).filter(c => c.w && c.h && Number.isFinite(c.f));
       } catch (e) { view.camsError = e.message; keepLog(`cameras not saved with the view: ${e.message}`); }
-      // A few photos of the head from all round it (up to 12, the closest in each 30° of the walk), cut at the frame's
+      // A few photos of the head from all round it (up to 24, one in each 15° of the walk), cut at the frame's
       // full resolution with their cameras: the frames are deleted after training, and a 3D model's face is textured from
       // the clearest one (js/texture.js): one clear source, not a blend of the splat's soft drawings (2026-12-05).
       const faces = [];
       try {
-        const { headSphere, headWindows, windowCamera, cutWindows } = await import('./head.js?v=2'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=3'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         const head = fc.length >= 8 ? headSphere(fc, recon.points.map(p => p.X)) : null;
@@ -456,12 +456,22 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const big = fc.map(c => ({ ...c, f: c.f * sc, fx: c.fx * sc, fy: c.fy * sc, cx: c.cx * sc, cy: c.cy * sc, w: Math.round(c.w * sc), h: Math.round(c.h * sc) }));
           const wins = headWindows(big, head), bins = new Map(), u = head.up, a0 = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
           const ax = (v => { const l = Math.hypot(...v); return v.map(x => x / l); })([u[1] * a0[2] - u[2] * a0[1], u[2] * a0[0] - u[0] * a0[2], u[0] * a0[1] - u[1] * a0[0]]), ay = [u[1] * ax[2] - u[2] * ax[1], u[2] * ax[0] - u[0] * ax[2], u[0] * ax[1] - u[1] * ax[0]];
-          for (const w of wins) { // the camera's direction from the head, round the up axis, in 30° bins: the biggest window in each
+          // the camera's direction from the head, round the up axis, in 15° bins: with 30° the nearest to straight on was
+          // 20° off on both sides of the user's face, though the video had head-on frames (2026-12-05)
+          for (const w of wins) {
             const k = big[w.i], C = [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2])), d = C.map((v, j) => v - head.C[j]);
-            const bin = Math.floor(((Math.atan2(d[0] * ay[0] + d[1] * ay[1] + d[2] * ay[2], d[0] * ax[0] + d[1] * ax[1] + d[2] * ax[2]) + Math.PI) / (2 * Math.PI)) * 12) % 12;
-            if (!bins.has(bin) || bins.get(bin).w < w.w) bins.set(bin, w);
+            const bin = Math.floor(((Math.atan2(d[0] * ay[0] + d[1] * ay[1] + d[2] * ay[2], d[0] * ax[0] + d[1] * ax[1] + d[2] * ax[2]) + Math.PI) / (2 * Math.PI)) * 24) % 24;
+            if (!bins.has(bin)) bins.set(bin, []); bins.get(bin).push(w);
           }
-          const chosen = [...bins.values()].map((w, n) => ({ ...w, frame: big[w.i].name, name: `face-${n}.jpg` }));
+          // in each, the sharpest of the windows nearly as big as the biggest (the head nearly as close): the biggest alone
+          // was often a frame smeared by the walk, and a model's face is only as sharp as its one photo (2026-12-05)
+          const picks = [];
+          for (const ws of bins.values()) {
+            const top = Math.max(...ws.map(w => w.w)); let best = null, bs = -1;
+            for (const w of ws.filter(w => w.w >= 0.85 * top)) { const sh = await sharpness(files.find(f => f.name === big[w.i].name), w); if (sh > bs) { bs = sh; best = w; } }
+            picks.push(best);
+          }
+          const chosen = picks.map((w, n) => ({ ...w, frame: big[w.i].name, name: `face-${n}.jpg` }));
           const cut = await cutWindows(files, chosen);
           chosen.forEach((w, n) => { const c = windowCamera(big[w.i], w, w.name); faces.push({ file: cut[n], cam: { file: w.name, R: c.R.map(r5), t: c.t.map(r5), f: r5(c.fx), fy: r5(c.fy), cx: r5(c.cx), cy: r5(c.cy), w: c.w, h: c.h } }); });
           view.faces = faces.map(x => x.cam);

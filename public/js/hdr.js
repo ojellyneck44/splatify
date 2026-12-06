@@ -24,28 +24,68 @@ export function plainHlg(r, g, b) { // 0-1 Chrome colour -> 0-1 HLG signal
 const B2 = [[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]]; // BT.2020 -> BT.709, linear
 const ioetf = v => (v <= 0.5 ? v * v / 3 : (Math.exp((v - 0.55991073) / 0.17883277) + 0.28466892) / 12);
 const srgb = v => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055);
-export function sdrFromHlg(r, g, b) { // 0-1 HLG signal -> 0-1 sRGB
-  const E = [r, g, b].map(ioetf), Ys = Math.max(1e-6, 0.2627 * E[0] + 0.678 * E[1] + 0.0593 * E[2]), k = 0.7 * Math.pow(Ys, 0.2) * 1000 / 203; // 0.7: at the reference white the sky and a light grey hoodie in sun blew out (Gabe)
-  let c = B2.map(row => Math.max(0, (row[0] * E[0] + row[1] * E[1] + row[2] * E[2]) * k));
+// look: per video (meterLook below), so a bright yard and a lamp-lit room come out lit alike: exp scales the light
+// (only ever down), wb the colour (toward the indoor videos' warmth).
+export function sdrFromHlg(r, g, b, look = NONE) { // 0-1 HLG signal -> 0-1 sRGB
+  const E = [r, g, b].map(ioetf), Ys = Math.max(1e-6, 0.2627 * E[0] + 0.678 * E[1] + 0.0593 * E[2]), k = look.exp * 0.7 * Math.pow(Ys, 0.2) * 1000 / 203; // 0.7: at the reference white the sky and a light grey hoodie in sun blew out (Gabe)
+  let c = B2.map((row, i) => Math.max(0, (row[0] * E[0] + row[1] * E[1] + row[2] * E[2]) * k * look.wb[i]));
   const Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], K = 0.7; // highlights above 0.7 rolled off toward 1
   if (Y > K) { const Yt = K + (1 - K) * (1 - Math.exp(-(Y - K) / (1 - K))); c = c.map(v => v * Yt / Y); }
   return c.map(v => Math.min(1, srgb(Math.min(1, v))));
 }
 
-const luts = new Map(); // N^3 grids, 0-255, read with trilinear interpolation: 'chrome' (Chrome's frame -> SDR), 'signal' (HLG signal -> SDR)
-function table(kind) {
-  if (luts.has(kind)) return luts.get(kind);
+// Metering, like a camera's: HLG keeps the scene's own light, so with one fixed conversion an overcast yard came out
+// about twice as bright in the middle of the picture as a lamp-lit room, cooler and flatter (you, Gabe and Nick outside
+// against Gabe, Nick and Thomas inside, 2026-12-05). From the middle of a few frames (where the subject is): the light is
+// scaled down to the indoor videos' level when it's brighter (TARGET, the log-average of display light there; never up:
+// a dim room stays as filmed), and the colour moves halfway to their warmth (WARM, R:G:B of the light there).
+export const NONE = { exp: 1, wb: [1, 1, 1] };
+const TARGET = 0.13, WARM = [1.25, 1, 0.78], MIN_EXP = 0.4;
+// samples: [r, g, b] HLG signal triples (0-1) from the middle of the frames
+export function lookFrom(samples) {
+  if (!samples.length) return NONE;
+  const lin = v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  let logY = 0; const ch = [0, 0, 0];
+  for (const s of samples) {
+    const o = sdrFromHlg(s[0], s[1], s[2]).map(lin);
+    logY += Math.log(0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2] + 1e-3); for (let k = 0; k < 3; k++) ch[k] += o[k];
+  }
+  const Y = Math.exp(logY / samples.length), exp = Math.max(MIN_EXP, Math.min(1, TARGET / Y));
+  let wb = ch.map((v, k) => Math.sqrt(WARM[k] / Math.max(1e-6, v / ch[1])));
+  const keep = 0.2126 * wb[0] + 0.7152 * wb[1] + 0.0722 * wb[2]; wb = wb.map(v => v / keep); // colour only, not brightness
+  return { exp: +exp.toFixed(3), wb: wb.map(v => +v.toFixed(3)) };
+}
+
+// The middle of a few frames (JPEGs as this browser drew them) -> the video's look.
+export async function meterLook(jpegs, kind = tonemapsHlg() ? 'chrome' : 'signal') {
+  const samples = [];
+  for (const j of jpegs) {
+    const bmp = await createImageBitmap(j), W = 64, H = Math.max(1, Math.round(64 * bmp.height / bmp.width)), c = new OffscreenCanvas(W, H), g = c.getContext('2d');
+    g.drawImage(bmp, 0, 0, W, H); bmp.close();
+    const d = g.getImageData(0, 0, W, H).data;
+    for (let y = Math.floor(H * 0.2); y < H * 0.8; y++) for (let x = Math.floor(W * 0.25); x < W * 0.75; x++) {
+      const p = 4 * (y * W + x), v = [d[p] / 255, d[p + 1] / 255, d[p + 2] / 255];
+      samples.push(kind === 'chrome' ? plainHlg(...v) : v);
+    }
+  }
+  return lookFrom(samples);
+}
+
+const luts = new Map(); // per kind and look: N^3 grids, 0-255, read with trilinear interpolation: 'chrome' (Chrome's frame -> SDR), 'signal' (HLG signal -> SDR)
+function table(kind, look = NONE) {
+  const key = `${kind} ${look.exp} ${look.wb}`;
+  if (luts.has(key)) return luts.get(key);
   const lut = new Float32Array(N * N * N * 3);
   for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {
-    const x = [r / (N - 1), g / (N - 1), b / (N - 1)], o = sdrFromHlg(...(kind === 'chrome' ? plainHlg(...x) : x)), i = 3 * (r + N * (g + N * b));
+    const x = [r / (N - 1), g / (N - 1), b / (N - 1)], o = sdrFromHlg(...(kind === 'chrome' ? plainHlg(...x) : x), look), i = 3 * (r + N * (g + N * b));
     lut[i] = 255 * o[0]; lut[i + 1] = 255 * o[1]; lut[i + 2] = 255 * o[2];
   }
-  luts.set(kind, lut); return lut;
+  luts.set(key, lut); return lut;
 }
 
 // RGBA bytes, in place: a frame of HLG video as Chrome drew it ('chrome') or as the plain signal (Safari) -> SDR
-export function undoPixels(d, kind = 'chrome') {
-  const t = table(kind), f = (N - 1) / 255;
+export function undoPixels(d, kind = 'chrome', look = NONE) {
+  const t = table(kind, look), f = (N - 1) / 255;
   for (let p = 0; p < d.length; p += 4) {
     const x = d[p] * f, y = d[p + 1] * f, z = d[p + 2] * f;
     const x0 = Math.min(N - 2, x | 0), y0 = Math.min(N - 2, y | 0), z0 = Math.min(N - 2, z | 0), u = x - x0, v = y - y0, w = z - z0;
@@ -75,10 +115,10 @@ export async function videoTransfer(file) {
 }
 
 // A JPEG of a frame of HLG video (as this browser drew it) -> the SDR picture it shows.
-export async function undoChromeHlg(jpeg, quality = 0.92, kind = tonemapsHlg() ? 'chrome' : 'signal') {
+export async function undoChromeHlg(jpeg, quality = 0.92, look = NONE, kind = tonemapsHlg() ? 'chrome' : 'signal') {
   const bmp = await createImageBitmap(jpeg), c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext('2d');
   g.drawImage(bmp, 0, 0); bmp.close();
   const img = g.getImageData(0, 0, c.width, c.height);
-  undoPixels(img.data, kind); g.putImageData(img, 0, 0);
+  undoPixels(img.data, kind, look); g.putImageData(img, 0, 0);
   return c.convertToBlob({ type: 'image/jpeg', quality });
 }

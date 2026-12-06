@@ -3,7 +3,7 @@
 // every splat on any of your devices, minus the ones you removed (`gone`) on any of them.
 import { openSheet, closeSheet } from './motion.js?v=2';
 
-const LIST = 'splatlet.v1', ROOMS = 'splatlet.rooms', GONE = 'splatlet.gone', SIGNED = 'splatlet.account';
+const LIST = 'splatlet.v1', ROOMS = 'splatlet.rooms', GONE = 'splatlet.gone', SIGNED = 'splatlet.account', CARD_HIDDEN = 'splatlet.syncCard';
 const read = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
 const $ = id => document.getElementById(id);
 
@@ -22,7 +22,7 @@ export function mergeLists(a, b) {
   return { splats, rooms, gone };
 }
 
-let user = null, providers = {}, onChange = () => {}, pushTimer = null;
+let user = null, providers = {}, onChange = () => {}, pushTimer = null, count = 0;
 const local = () => ({ splats: read(LIST), rooms: read(ROOMS), gone: read(GONE) });
 const api = async (path, opts = {}) => {
   const r = await fetch(`/api/auth/${path}`, { ...opts, headers: opts.body ? { 'content-type': 'application/json' } : {} });
@@ -55,15 +55,25 @@ export function removed(id) { localStorage.setItem(GONE, JSON.stringify([...read
 // ── The sheet ──
 const sheet = () => $('account-sheet');
 const ERR = { invalid_email: "That doesn't look like an email address.", rate_limited: 'Too many tries. Wait a while and try again.', wrong_code: "That code isn't right.", code_expired: 'That code has run out. Ask for a new one.', email_failed: "The email couldn't be sent. Try again in a minute." };
+const canSignIn = () => !!(providers.email || providers.google || providers.github);
 function paint() {
-  const any = providers.email || providers.google || providers.github;
-  $('account-btn').hidden = !any && !user;
+  $('account-btn').hidden = !canSignIn() && !user;
   $('account-btn').classList.toggle('on', !!user);
-  $('account-btn').setAttribute('aria-label', user ? `Your account (${user.email || user.name})` : 'Sign in');
+  $('account-btn').setAttribute('aria-label', user ? `Your account (${user.email || user.name}): your splats are saved` : 'Sign in to save your splats');
+  $('account-title').textContent = user ? 'Your account' : 'Save your splats';
+  paintCard();
   $('acct-out').hidden = !!user; $('acct-in').hidden = !user;
   $('acct-email-form').hidden = !providers.email; $('acct-google').hidden = !providers.google; $('acct-github').hidden = !providers.github;
   $('acct-or').hidden = !providers.email || !(providers.google || providers.github);
   if (user) $('acct-who').textContent = user.email || user.name;
+}
+// The card above your splats (after Any Day Now's): once there's one to keep, until you sign in or tap Not now (30 days).
+export function syncCard(n) { count = n; paintCard(); }
+function paintCard() {
+  const hiddenAt = +localStorage.getItem(CARD_HIDDEN) || 0;
+  $('sync-card').hidden = !!user || !canSignIn() || count < 1 || Date.now() - hiddenAt < 30 * 86400000;
+  $('sync-card-title').textContent = count > 1 ? `Keep these ${count} splats on all your devices` : 'Keep this splat on all your devices';
+  $('sync-card-text').textContent = `${count > 1 ? 'They’re' : 'It’s'} only on this browser now: clearing it or switching phones loses ${count > 1 ? 'them' : 'it'}. Optional and free; no password.`;
 }
 function showCode(on) { $('acct-code-form').hidden = !on; $('acct-email-form').hidden = on || !providers.email; $('acct-err').textContent = ''; if (on) $('acct-code').focus(); }
 async function signedIn(u, toast) {
@@ -76,7 +86,10 @@ async function signedIn(u, toast) {
 export async function initAccount({ toast, changed }) {
   onChange = changed;
   const s = sheet();
-  $('account-btn').addEventListener('click', () => { showCode(false); paint(); openSheet(s); });
+  const open = () => { showCode(false); paint(); openSheet(s); };
+  $('account-btn').addEventListener('click', open);
+  $('sync-card-yes').addEventListener('click', open);
+  $('sync-card-no').addEventListener('click', () => { localStorage.setItem(CARD_HIDDEN, String(Date.now())); paintCard(); });
   s.addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === s) closeSheet(s); });
   $('acct-google').addEventListener('click', () => { location.href = '/api/auth/google'; });
   $('acct-github').addEventListener('click', () => { location.href = '/api/auth/github'; });
@@ -103,10 +116,11 @@ export async function initAccount({ toast, changed }) {
 
   const back = location.hash.match(/[?&]signin=(ok|failed)/);
   if (back) history.replaceState(null, '', '#/');
-  try { ({ user, providers } = await api('me')); } catch { user = null; providers = {}; }
+  let known = true; // false: the check didn't get through (offline), which says nothing about being signed in
+  try { ({ user, providers } = await api('me')); } catch { known = false; }
   paint();
   if (back?.[1] === 'failed') toast("Signing in didn't work. Try again.");
   if (user) { if (back?.[1] === 'ok') await signedIn(user, toast); else await pull(); }
-  else if (localStorage.getItem(SIGNED)) { localStorage.removeItem(SIGNED); toast('You were signed out. Sign in again to keep your splats in sync.'); }
+  else if (known && localStorage.getItem(SIGNED)) { localStorage.removeItem(SIGNED); toast('You were signed out. Sign in again to keep your splats in sync.'); }
   addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
 }

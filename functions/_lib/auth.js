@@ -6,7 +6,11 @@
 // prints email codes to the dev server's log instead of sending them.
 
 const DAY = 86400000;
-const SESSION_DAYS = 180;
+// Sessions never end from inactivity in practice: 400 days is the longest browsers keep a cookie (Chrome caps Max-Age
+// there), and every visit restarts it (renewSession), so only someone gone for over a year signs in again. The cookie is
+// set by the server and HttpOnly, so Safari's 7-day wipe of site data (localStorage) doesn't touch it, and the splat
+// list comes back from the account after such a wipe.
+const SESSION_DAYS = 400;
 export const COOKIE = '__Host-splatify_session';
 const STATE_COOKIE = '__Host-splatify_oauth';
 const EMAIL_RE = /^[^\s@<>()",;:]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
@@ -74,10 +78,10 @@ export async function currentUser(env, request) {
     .bind(await sha256(t), Date.now()).first()) || null;
 }
 
-// Sliding sessions: a visit more than a week after the last renewal restarts the 180 days.
+// Sliding sessions: each visit restarts the 400 days (at most one database write a day per device).
 export async function renewSession(env, request, user) {
   const now = Date.now();
-  if (!user?.session_expires || user.session_expires - now > (SESSION_DAYS - 7) * DAY) return null;
+  if (!user?.session_expires || user.session_expires - now > (SESSION_DAYS - 1) * DAY) return null;
   const t = readCookie(request, COOKIE);
   await (await authDb(env)).prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').bind(now + SESSION_DAYS * DAY, await sha256(t)).run();
   return cookie(COOKIE, t, SESSION_DAYS * 86400);

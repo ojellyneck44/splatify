@@ -20,3 +20,15 @@ test('the SDR picture has more contrast and colour than the flat HLG signal it c
   const lo = sdrFromHlg(0.2, 0.2, 0.2)[0], hi = sdrFromHlg(0.75, 0.75, 0.75)[0];
   assert.ok(lo < 0.2 && hi > 0.75 && hi < 1, `darks deeper, highlights brighter but not blown: ${lo} ${hi}`);
 });
+
+// Metering (2026-12-05): a bright, cool scene is darkened and warmed toward the indoor videos; a dim warm one is left alone.
+{
+  const { lookFrom, NONE } = await import('../public/js/hdr.js');
+  const grey = (v, n = 50) => Array.from({ length: n }, () => [v, v, v]);
+  const bright = lookFrom(grey(0.75)), dim = lookFrom(grey(0.35).map(([r, g, b]) => [r * 1.1, g, b * 0.85]));
+  assert.ok(bright.exp < 0.8, `bright scene darkened: ${bright.exp}`);
+  assert.ok(bright.wb[0] > 1 && bright.wb[2] < 1, `neutral scene warmed: ${bright.wb}`);
+  assert.equal(dim.exp, 1, 'a dim room is never brightened or darkened');
+  assert.deepEqual(lookFrom([]), NONE);
+  console.log('ok metering');
+}

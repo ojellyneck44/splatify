@@ -58,3 +58,14 @@ test('.glb, .zip (obj) and .usdz are well formed', async () => {
   assert.ok(err(rgb) < 0.6 * err(S), `photo detail error ${err(rgb).toFixed(3)} vs drawing ${err(S).toFixed(3)}`);
   console.log('photo detail ok', err(S).toFixed(3), '->', err(rgb).toFixed(3));
 }
+
+test('sharpenFace steepens an edge without ringing past the cap, and leaves flat areas alone', async () => {
+  const { sharpenFace } = await import('../public/js/texture.js');
+  const w = 20, h = 4, rgb = new Float32Array(3 * w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) rgb[3 * (y * w + x) + c] = x < 10 ? 0.3 : 0.7;
+  const before = rgb.slice(); sharpenFace(rgb, w, h);
+  const at = x => rgb[3 * (w + x)];
+  assert.ok(at(9) < before[3 * (w + 9)] && at(10) > before[3 * (w + 10)], 'the edge gets steeper');
+  assert.ok(Math.abs(at(9) - 0.3) <= 0.12 + 1e-6, 'capped');
+  assert.ok(Math.abs(at(2) - 0.3) < 1e-6 && Math.abs(at(17) - 0.7) < 1e-6, 'flat areas untouched');
+});

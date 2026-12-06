@@ -21,3 +21,13 @@ test('cleanData keeps only well-formed entries', () => {
   const d = cleanData({ splats: [{ id: id('a'), name: 'x'.repeat(99), createdAt: 5, status: 'ready', saved: true, evil: 1 }, { id: 'nope' }], rooms: [id('a'), 'bad'], gone: 'x' });
   assert.deepEqual(d, { splats: [{ id: id('a'), name: 'x'.repeat(60), createdAt: 5, status: 'ready', saved: true }], rooms: [id('a')], gone: [] });
 });
+
+test('a visit renews the session for 400 days, at most once a day', async () => {
+  const { renewSession, COOKIE } = await import('../functions/_lib/auth.js');
+  const writes = [], db = { prepare: () => ({ bind: (...a) => ({ run: async () => writes.push(a), first: async () => null }) }), batch: async () => [] };
+  const env = { DB: db }, req = { headers: new Map([['cookie', `${COOKIE}=abc`]]) }, DAY = 86400000, now = Date.now();
+  assert.equal(await renewSession(env, req, { session_expires: now + 400 * DAY - 1000 }), null, 'renewed within the last day: no write');
+  const c = await renewSession(env, req, { session_expires: now + 30 * DAY }); // a year without a visit, nearly
+  assert.match(c, /Max-Age=34560000/);
+  assert.ok(writes.at(-1)[0] > now + 399 * DAY);
+});

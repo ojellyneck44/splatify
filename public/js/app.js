@@ -2,10 +2,10 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=1'; // first: the move from splattle.com (js/move.js)
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
-import { initAccount, push as pushAccount, removed as removedFromAccount } from './account.js?v=1';
-import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=3';
+import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard } from './account.js?v=2';
+import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
 import { cameraSupported, openCamera } from './capture.js?v=3';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=4';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=5';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -233,6 +233,7 @@ function renderHome(animate) {
   const list = mine();
   document.body.classList.toggle('has-splats', list.length > 0);
   $('list-title').hidden = !list.length;
+  syncCard(list.length);
   const rows = $('rows');
   flip(rows.children, () => { rows.innerHTML = list.map(rowHtml).join(''); }, { targets: rows.children });
   if (animate) settleIn([...$('home').children].filter(e => !e.hidden));
@@ -587,7 +588,7 @@ async function wireReady(j) {
     busy = true;
     const format = b.dataset.model, label = b.textContent, all = document.querySelectorAll('[data-model]');
     all.forEach(x => { x.disabled = true; });
-    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=12', import.meta.url), { type: 'module' });
+    meshWorker ??= new Worker(new URL('./mesh-worker.js?v=13', import.meta.url), { type: 'module' });
     meshWorker.onmessage = ({ data }) => {
       if (data.progress != null) { b.textContent = `${Math.round(100 * data.progress)}%`; return; }
       busy = false; b.textContent = label; all.forEach(x => { x.disabled = false; });
