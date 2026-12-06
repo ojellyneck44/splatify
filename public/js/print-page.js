@@ -66,9 +66,13 @@ export function renderModelPage(el, j, { toast, room }) {
     // a change while a model is being made: that one is stopped (the worker replaced), not waited for
     if (busy) { worker.terminate(); worker = fresh(); current?.rej(new Error('stopped')); current = null; queue = Promise.resolve(); pricing++; }
     const mine = opts(); files.hidden = true; last = null;
-    result.innerHTML = `<p class="muted" id="mp-progress">Making the model at ${st.sizeMm} mm… 0%</p>`;
+    result.innerHTML = `<p class="muted" id="mp-progress">Making the model at ${st.sizeMm} mm… 0%</p><div class="meter" role="progressbar" aria-labelledby="mp-progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="mp-meter"><i></i></div>`;
     try {
-      const r = await run({ format: 'check', print: { ...st } }, p => { const e = el.querySelector('#mp-progress'); if (e) e.textContent = `Making the model at ${st.sizeMm} mm… ${Math.round(100 * p)}%`; });
+      const r = await run({ format: 'check', print: { ...st } }, p => {
+        const pc = Math.round(100 * p), e = el.querySelector('#mp-progress'), m = el.querySelector('#mp-meter');
+        if (e) e.textContent = `Making the model at ${st.sizeMm} mm… ${pc}%`;
+        if (m) { m.setAttribute('aria-valuenow', pc); m.firstChild.style.width = `${pc}%`; }
+      });
       if (opts() !== mine) return; // changed meanwhile
       last = r.check; show(r.check); files.hidden = false;
       price(mine);

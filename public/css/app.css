@@ -112,6 +112,7 @@ body[data-view="splat"] .dock, body[data-view="model"] .dock { display: none; }
   transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .btn:active { transform: scale(.97); }
+@media (hover: hover) { .btn:hover { filter: brightness(1.12); } .btn.ghost:hover { background: var(--line); filter: none; } }
 .btn.big { min-height: var(--control-lg); font-size: var(--t-md); }
 .btn.primary { background: var(--accent); color: var(--accent-ink); }
 .btn.danger { background: var(--signal-soft); color: var(--signal); }
@@ -350,8 +351,19 @@ dialog.cam::backdrop { background: var(--ink-0); }
 @media (prefers-reduced-motion: reduce) { .room-walk .rw-phone { animation: none; offset-distance: 10%; } }
 
 /* Model export page (js/print-page.js) */
-.models-link { margin-top: var(--s4); display: grid; grid-template-columns: auto 1fr; column-gap: var(--s2); justify-items: start; text-align: left; }
-.models-link span { grid-column: 2; font: 400 var(--t-sm)/1.4 var(--font-text); color: var(--paper-2); }
+/* The splat page's way to the Model export page: a row that leads somewhere, not another button (2026-12-06) */
+.nav-row { display: flex; align-items: center; gap: var(--s3); min-height: var(--row-h); padding: var(--s3) var(--s4) var(--s3) var(--s3); border-radius: var(--r-card); background: var(--ink-1); border: 1px solid var(--line); color: var(--paper); text-decoration: none; transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
+.nav-row:hover { background: var(--ink-2); border-color: var(--line-strong); }
+.nav-row:active { background: var(--ink-2); }
+.nav-ico { width: var(--step-h); height: var(--step-h); display: grid; place-items: center; border-radius: var(--r-row); background: var(--accent-soft); color: var(--accent); flex: none; }
+.nav-text { flex: 1; min-width: 0; display: grid; gap: var(--s0); }
+.nav-text b { font: 600 var(--t-md)/1.3 var(--font-text); }
+.nav-text span { font: 400 var(--t-sm)/1.4 var(--font-text); color: var(--paper-2); }
+.nav-row .chev { color: var(--paper-3); }
+/* Delete last and quiet: the one action that can't be undone */
+.tools-end { display: flex; justify-content: center; }
+.tools-end #del { color: var(--signal); min-height: var(--control); font-size: var(--t-sm); }
+.tools-end #del svg { width: var(--icon-sm); height: var(--icon-sm); }
 #model-page { display: grid; gap: var(--s4); padding-bottom: var(--s7); }
 #model-page[hidden] { display: none; }
 .mp-title { font-size: var(--t-xl); }
@@ -377,7 +389,7 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .mp-files[hidden] { display: none; }
 .mp-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
 .mp-apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s2); } /* ds-allow-hardcode: a column's least width */
-.mp-app { display: grid; justify-items: start; text-align: left; gap: var(--s0); min-height: var(--control-lg); padding: var(--s2) var(--s3); }
+.mp-app { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; text-align: left; gap: var(--s0); min-height: var(--row-h); padding: var(--s3) var(--s4); border-radius: var(--r-row); }
 .mp-app span { font: 400 var(--t-xs)/1.3 var(--font-text); color: var(--paper-2); }
 .mp-app:disabled { opacity: .6; cursor: progress; }
 

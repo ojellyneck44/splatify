@@ -11,6 +11,7 @@ import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const ICON = {
+  cube: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>',
   chev: '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>',
   tick: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>',
   expand: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
@@ -499,11 +500,11 @@ function renderSplat(page, j) {
         <button class="icon-btn glass fs-btn" id="fs" aria-label="Full screen">${ICON.expand}</button>
       </div>
       <div class="tools">
-        <button class="btn big" id="share">${ICON.share}Share link</button>
+        <button class="btn big primary" id="share">${ICON.share}Share link</button>
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
-        ${ownButton(j, 'wide', 'Delete')}
       </div>
-      ${ext(j) === 'ply' ? `<a class="btn big models-link" href="#/s/${j.id}/model">${ICON.down}3D model and printing<span>Print it in colour, or files for 3D apps and AR</span></a>` : ''}`;
+      ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or files for 3D apps and AR</span></span>${ICON.chev}</a>` : ''}
+      <div class="tools-end">${ownButton(j, 'wide', 'Delete')}</div>`;
     wireReady(j);
     return;
   }
@@ -696,7 +697,7 @@ async function showModelPage(id) {
   const page = $('model-page'); page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null);
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=3');
+  const { renderModelPage } = await import('./print-page.js?v=4');
   renderModelPage(page, j, { toast, room: roomIds().includes(j.id) });
 }
 addEventListener('hashchange', route);
