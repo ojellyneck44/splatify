@@ -738,4 +738,10 @@ if (/[?&]awake\b/.test(location.search)) setInterval(() => toast(`Screen kept on
 initAccount({ toast, changed: () => { if (document.body.dataset.view === 'home') { renderHome(); refreshRows(); } } });
 canTrainHere().then(v => { here = v; paintMac(); if (document.body.dataset.view === 'home') renderHome(); else if (shownId) { $('splat').dataset.state = ''; showSplat(shownId); } runPending(); });
 setInterval(() => { if (!document.hidden) { if (document.body.dataset.view === 'home') refreshRows(); runPending(); } }, 15000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) route(); });
+// Back on the tab: fresh statuses, nothing redrawn. A whole route() here rebuilt the Model export page, which stopped the
+// model being made and started it again at 0%, and scrolled every page to the top (2026-12-06).
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const v = document.body.dataset.view;
+  if (v === 'home') refreshRows(); else if (v === 'splat' && shownId) showSplat(shownId);
+});
