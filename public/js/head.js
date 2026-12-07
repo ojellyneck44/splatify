@@ -24,6 +24,10 @@ export function headSphere(cams, points) {
   const floor = box.floor ?? median(at.map(p => p.h).sort((x, y) => x - y).slice(0, Math.max(1, at.length >> 6)));
   const H = top - floor;
   if (!(H > 0)) return null;
+  // Only something standing up like a person: at least 1.5 times as tall as it is wide (Thomas, Gabe, Nick and the user
+  // stand 1.8 to 2.0; a shoe 1.0, and rooms, cars and furniture are wider than tall). Everything else keeps the plain
+  // training it had before head crops (2026-12-06): splatify scans anything, and the top of a shoe isn't a head.
+  if (H < 1.5 * 2 * r) return null;
   const head = at.filter(p => p.h >= top - 0.16 * H);
   if (head.length < 8) return null;
   const side = [0, 1, 2].map(k => median(head.map(p => p.side[k])));

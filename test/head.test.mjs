@@ -24,6 +24,13 @@ function scene() {
   return { cams, pts };
 }
 
+test('no head on something wider than tall (a shoe, a chair, a room): the plain training', () => {
+  const { cams, pts } = scene();
+  // the same scene with the person squashed into a box 0.4 m tall and 0.8 m wide, like a footstool
+  const flat = pts.map(([x, y, z]) => (Math.hypot(x, z) < 0.25 && y < 0 && y > -1.8 ? [2 * x, y * 0.25, 2 * z] : [x, y, z]));
+  assert.equal(headSphere(cams, flat), null);
+});
+
 test('finds the head and frames it in every view', () => {
   const { cams, pts } = scene(), head = headSphere(cams, pts);
   assert.ok(head, 'no head');

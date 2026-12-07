@@ -5,7 +5,7 @@
 import { hold } from './wake.js?v=3';
 
 const SIZES = [50, 75, 100, 150, 200]; // mm tall; Otto prints 30-200 mm online
-const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D apps, web'], ['zip', 'OBJ', '3D apps'], ['figure', 'Posable figure', 'a GLB in pieces that turn at the joints'], ['splatglb', 'Splat GLB', 'the splat itself, glTF’s splat standard']];
+const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D apps, web'], ['zip', 'OBJ', '3D apps'], ['figure', 'Posable figure', 'people only: a GLB in pieces that turn at the joints'], ['splatglb', 'Splat GLB', 'the splat itself, glTF’s splat standard']];
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false;
@@ -20,7 +20,7 @@ export function renderModelPage(el, j, { toast, room }) {
       <p class="muted">A solid model in full colour, checked and made ready for a 3D printing service.</p>
       <fieldset class="mp-sizes"><legend>Height</legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v} mm</span></label>`).join('')}</fieldset>
       <div class="mp-opts">
-        ${[['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Fingers, glasses and loose hair grown to 1.5 mm so they print and don’t snap'], ['stand', 'Stand', 'A round base under the feet, 3 mm thick, so it stays up']].map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}
+        ${[['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap'], ['stand', 'Stand', 'A round base underneath, 3 mm thick, so it stands up']].map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}
       </div>
       <div class="mp-result" id="mp-result" aria-live="polite"><p class="muted">Making the model…</p></div>
       <div class="mp-files" id="mp-files" hidden>
@@ -35,7 +35,7 @@ export function renderModelPage(el, j, { toast, room }) {
       <div class="mp-apps">${APPS.map(([f, t, d]) => `<button class="btn mp-app" type="button" data-model="${f}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
     </section>`;
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
-  const fresh = () => new Worker(new URL('./mesh-worker.js?v=38', import.meta.url), { type: 'module' });
+  const fresh = () => new Worker(new URL('./mesh-worker.js?v=39', import.meta.url), { type: 'module' });
   worker ??= fresh();
   let last = null, pricing = 0, queue = Promise.resolve(), current = null;
   // one request at a time: the worker's reply is matched to the request in front of the queue

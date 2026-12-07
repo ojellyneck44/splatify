@@ -125,7 +125,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=3'), { cutWindows } = await import('./head.js?v=4');
+  const { straighten } = await import('./colmap.js?v=4'), { cutWindows } = await import('./head.js?v=5');
   const straight = lens && Math.abs(lens.k1) >= 0.005 ? await Promise.all(files.map(f => straighten(f, lens))) : files;
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
 }
@@ -306,7 +306,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (!recon && localStorage.getItem('splatlet.solver') !== 'splatjs') {
         const all = PHONE ? evenly(count, count) : pick, allFiles = PHONE ? await getFiles(all) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=3');
+          const { appCameras } = await import('./colmap.js?v=4');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
@@ -470,7 +470,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const headPose = new Map();
       if (HEADFREE()) for (const m of session?.trainer?.camMeta || []) { const nm = session.frames?.[m.imgIdx]?.name || ''; if (/-head\.\w+$/.test(nm)) headPose.set(nm.replace(/-head(\.\w+)$/, '$1'), { R: Array.from(m.R), t: Array.from(m.t) }); }
       try {
-        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=4'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=5'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         const head = fc.length >= 8 ? headSphere(fc, recon.points.map(p => p.X)) : null;
@@ -505,7 +505,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // their cameras: a 3D model's fine detail (a print, the letters on trousers) comes from them, on the splat's colour
       // (js/texture.js). The splat alone is too soft to read lettering (the user's track pants, 2026-12-05).
       try {
-        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=4'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=5'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         if (view.box && fc.length >= 8) {
