@@ -8,6 +8,7 @@
 //   samples/<id>.json, samples/<id>.<ext>  (whole test videos sent from a phone in sample mode, for the developer)
 import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
 import { repackOldRotations } from '../../public/js/ply-rot.js';
+import { currentUser } from '../_lib/auth.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, message) => json({ error: message }, status);
@@ -59,6 +60,21 @@ export async function onRequest({ request, env, params }) {
       return json({ mac: await getMac(B), queue: (await listAll(B, 'queue/')).length, live: await liveCount(B) });
     }
 
+    // The render queue (2026-12-07): videos sent from one device under your account, made later on another (a computer
+    // with a bigger GPU) signed in to the same account. rq/<user>/<job> marks each; GET lists yours with the token that
+    // lets a device claim it, and drops the ones that are done or gone.
+    if (p[0] === 'queue' && m === 'GET') {
+      const u = await currentUser(env, request);
+      if (!u) return err(401, 'Sign in to see your render queue.');
+      const out = [];
+      for (const key of await listAll(B, `rq/${u.id}/`)) {
+        const j = await getJob(B, key.split('/').pop());
+        if (!j || j.owner !== u.id || j.status === 'ready' || j.status === 'failed') { await B.delete(key); continue; }
+        out.push({ ...publicJob(j), ...(j.status === 'queued' ? { token: j.linkToken } : {}) });
+      }
+      return json({ jobs: out.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)) });
+    }
+
     if (p[0] !== 'jobs') return err(404, 'Not found');
     const [, id, sub, n] = p;
 
@@ -66,7 +82,14 @@ export async function onRequest({ request, env, params }) {
       const body = await request.json().catch(() => null), bad = validateCreate(body);
       if (bad) return err(400, bad);
       if ((await listAll(B, 'queue/')).length >= LIMITS.queue) return err(429, 'The line is full right now. Try again in a little while.');
-      const job = { id: newId(), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), isolate: body.isolate === true || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
+      let owner;
+      if (body.queue) {
+        const u = await currentUser(env, request);
+        if (!u) return err(401, 'Sign in to use the render queue.');
+        if ((await listAll(B, `rq/${u.id}/`)).length >= LIMITS.renderQueue) return err(429, `Your render queue is full (${LIMITS.renderQueue}). Make some of them first.`);
+        owner = u.id;
+      }
+      const job = { id: newId(), ...(owner ? { owner, renderQueue: true } : {}), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), isolate: body.isolate === true || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
       await putJob(B, job);
       return json(publicJob(job), 201);
     }
@@ -83,6 +106,7 @@ export async function onRequest({ request, env, params }) {
 
     if (!sub && m === 'DELETE') {
       await deletePrefix(B, `jobs/${id}/`); await B.delete(`live/${id}`);
+      if (job.owner) await B.delete(`rq/${job.owner}/${id}`);
       if (job.queueKey) await B.delete(job.queueKey);
       return json({ ok: true });
     }
@@ -112,6 +136,7 @@ export async function onRequest({ request, env, params }) {
       if (!(job.prefer === 'mac' && job.keepFrames)) { // waits for the device that opens its link; never the Mac's line
         Object.assign(job, { status: 'queued', stage: 'queued', progress: 0, queuedAt: Date.now(), prefer: 'link', linkToken: newId() });
         await putJob(B, job);
+        if (job.renderQueue) await B.put(`rq/${job.owner}/${id}`, '');
         return json({ ...publicJob(job), token: job.linkToken });
       }
       job.queueKey = queueKey(Date.now(), id); // test mode only: the owner asked for their Mac

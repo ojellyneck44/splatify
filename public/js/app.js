@@ -3,7 +3,7 @@
 import './move-first.js?v=1'; // first: the move from splattle.com (js/move.js)
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
-import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard } from './account.js?v=2';
+import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=3';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
 import { cameraSupported, openCamera } from './capture.js?v=6';
 import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=11';
@@ -83,7 +83,7 @@ const mine = () => JSON.parse(localStorage.getItem(KEY) || '[]');
 const saveMine = list => { localStorage.setItem(KEY, JSON.stringify(list)); pushAccount(); };
 // Entries are splats made on this phone, or (saved: true) ones someone shared that were saved here: those can be
 // removed from the list but never deleted from the server, and this phone never makes them.
-const remember = job => { const old = mine().find(j => j.id === job.id); saveMine([{ id: job.id, name: job.name, createdAt: job.createdAt, status: job.status, saved: job.saved ?? old?.saved }, ...mine().filter(j => j.id !== job.id)]); };
+const remember = job => { const old = mine().find(j => j.id === job.id); saveMine([{ id: job.id, name: job.name, createdAt: job.createdAt, status: job.status, saved: job.saved ?? old?.saved, ...(job.renderQueue || old?.renderQueue ? { renderQueue: true, prefer: 'link' } : {}) }, ...mine().filter(j => j.id !== job.id)]); };
 const entry = id => mine().find(j => j.id === id);
 const isSaved = id => !!entry(id)?.saved;
 const forget = id => { saveMine(mine().filter(j => j.id !== id)); removedFromAccount(id); };
@@ -105,7 +105,7 @@ const VERSION_KEY = 'splatlet.version';
 const chosenVersion = () => { const v = localStorage.getItem(VERSION_KEY), n = { v1: 'stamp', v2fast: 'chisel', v2: 'chisel', forge: 'chisel' }[v] || v; return VERSIONS[n] ? n : DEFAULT_VERSION; };
 function statusLine(j) {
   if (j.status === 'uploading') return ['Not sent yet', ''];
-  if (j.status === 'queued') return [waitsForLink(j) ? 'Waiting for your other device' : `Starting on this ${DEVICE}`, 'working'];
+  if (j.status === 'queued') return [j.renderQueue && waitsForLink(j) ? 'In your render queue' : waitsForLink(j) ? 'Waiting for your other device' : `Starting on this ${DEVICE}`, 'working'];
   if (j.status === 'processing') return [`${STAGES[stageIndex(j.stage)]?.[1] || 'Working'} · ${Math.round((j.progress || 0) * 100)}%`, 'working'];
   if (j.status === 'ready') return ['Ready', 'ready'];
   if (j.status === 'failed') return ["Didn't work", 'failed'];
@@ -124,7 +124,8 @@ function ago(t) {
 const WHERE_KEY = 'splatlet.where', intentKey = id => `splatlet.w.${id}`;
 // A computer only ever makes its own splats (its GPU is the better one). A phone chooses, and photo sets always go to
 // another device from a phone: dozens of full photos need more memory than a phone browser gets.
-const chosenWhere = () => (!PHONE || (here && localStorage.getItem(WHERE_KEY) !== 'link') ? 'here' : 'link');
+// 'queue': the render queue, signed in only (sent now, made later on a computer signed in to the same account)
+const chosenWhere = () => { const w = localStorage.getItem(WHERE_KEY); if (PHONE && w === 'queue' && accountUser()) return 'queue'; return !PHONE || (here && w !== 'link') ? 'here' : 'link'; };
 const photosOnPhone = j => PHONE && j.kind === 'photos';
 // A splat sent to wait for its link, and not one this device was asked to make (see "Make it here instead").
 const waitsForLink = j => j.prefer === 'link' && j.status === 'queued' && localStorage.getItem(intentKey(j.id)) !== 'here' && !claimNow.has(j.id);
@@ -168,7 +169,7 @@ function makeHere(job, token, frames = null) {
   paintMac();
   claimNow.delete(job.id);
   const r = running;
-  r.promise.then(() => toast(`${job.name} is ready`))
+  return r.promise.then(() => toast(`${job.name} is ready`))
     .catch(e => {
       tried.add(job.id);
       if (e.name !== 'AbortError') { console.warn('making the splat failed', e); toast(r.state.error ? `${job.name} didn't work` : `${job.name} stopped. It'll try again next time.`); }
@@ -184,7 +185,7 @@ function makeHere(job, token, frames = null) {
     });
 }
 async function runPending() {
-  if (!here || running || claiming || sending) return;
+  if (!here || running || claiming || sending || queueRun) return;
   claiming = true;
   try {
     for (const j of [...mine()].reverse()) { // oldest first
@@ -201,6 +202,57 @@ async function runPending() {
     }
   } finally { claiming = false; }
 }
+// ── The render queue (2026-12-07) ──
+// Videos sent to your account from another device (a phone), listed here with a tick each; Make selected claims and
+// makes them one after another on this device, each straight after the one before (makeHere). Accounts only.
+let queueRun = null, queueItems = [];
+const QSTATE = { queued: 'Waiting', processing: 'Being made', uploading: 'Still sending' };
+async function refreshQueue() {
+  const card = $('rq-card');
+  if (!accountUser()) { card.hidden = true; return; }
+  const r = await fetch('/api/queue').then(x => (x.ok ? x.json() : null)).catch(() => null);
+  if (!r) return;
+  queueItems = r.jobs;
+  let added = 0; for (const j of queueItems) if (!entry(j.id)) { remember(j); added++; } // on your dashboard too, from any device
+  if (added && document.body.dataset.view === 'home') renderHome();
+  paintQueue();
+}
+function paintQueue() {
+  const card = $('rq-card'), list = $('rq-list'), was = new Set([...list.querySelectorAll('input:checked')].map(i => i.value)), first = !list.children.length;
+  card.hidden = !accountUser() || (!queueItems.length && !queueRun);
+  if (card.hidden) return;
+  const waiting = queueItems.filter(j => j.status === 'queued');
+  $('rq-text').textContent = queueRun ? `Making ${Math.min(queueRun.done + 1, queueRun.ids.length)} of ${queueRun.ids.length}. Keep this page open.`
+    : !here ? 'Open splatify in Chrome or Edge on a computer to make these.' : waiting.length ? `${waiting.length} waiting. Each is made after the one before it.` : 'Nothing waiting.';
+  list.innerHTML = queueItems.map(j => `<li><label><input type="checkbox" value="${j.id}"${j.status !== 'queued' || queueRun || !here ? ' disabled' : ''}${(first || was.has(j.id)) && j.status === 'queued' ? ' checked' : ''}>
+    <span class="rq-name">${esc(j.name)}</span><span class="rq-meta">${j.frames} frames · ${new Date(j.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${queueRun?.ids.includes(j.id) && running?.id === j.id ? 'Being made here' : QSTATE[j.status] || j.status}</span></label></li>`).join('');
+  const n = list.querySelectorAll('input:checked').length;
+  $('rq-start').disabled = !here || !!queueRun || !n; $('rq-start').textContent = queueRun ? 'Making…' : n ? `Make ${n === waiting.length && n > 1 ? `all ${n}` : n}` : 'Make selected';
+}
+$('rq-list').addEventListener('change', paintQueue);
+$('rq-start').addEventListener('click', async () => {
+  const ids = [...$('rq-list').querySelectorAll('input:checked')].map(i => i.value);
+  if (!ids.length || queueRun || !here) return;
+  if (running) return toast('This device is making another splat. The queue starts once it is done.');
+  queueRun = { ids, done: 0 }; paintQueue();
+  let made = 0;
+  for (const id of ids) {
+    const j = queueItems.find(x => x.id === id);
+    try {
+      const c = await api(`jobs/${id}/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: j.token }) });
+      remember({ ...j, status: c.status }); claimNow.add(id); paintQueue();
+      await makeHere(c, c.token); // the whole pipeline; the next one starts when this one is done
+      if ((await api(`jobs/${id}`).catch(() => null))?.status === 'ready') made++;
+    } catch (e) { toast(`${j.name} couldn't start: ${e.message}`); }
+    queueRun.done++; await refreshQueue();
+  }
+  queueRun = null; await refreshQueue(); paintQueue();
+  toast(`Render queue done: ${made} of ${ids.length} made. They're in your splats.`);
+  if (document.body.dataset.view === 'home') renderHome();
+  runPending();
+});
+addEventListener('splatify-account', () => { refreshQueue(); if (sheet.open) paintVersions(); });
+
 // Live progress for the job this tab is making: its row on the home page, and its page if open.
 function paintLive(id, s) {
   const cached = { ...(statusCache.get(id) || {}), status: 'processing', stage: s.stage, progress: s.progress, eta: s.eta, detail: s.detail };
@@ -332,6 +384,11 @@ function paintVersions() {
   $('where-link-eta').textContent = `${computerMinutes(v)} min`;
   document.querySelector(`input[name=where][value=${where}]`).checked = true;
   $('phone-catch').hidden = !(onPhone && here && !isRoom()); // the phone's downsides, next to the buttons (the user, 2026-12-06)
+  // the render queue is for accounts (the user, 2026-12-07: a reason to sign in)
+  const qIn = document.querySelector('input[name=where][value=queue]'); qIn.disabled = !accountUser();
+  $('where-queue-note').innerHTML = accountUser() ? 'Send it now and make it later on a computer signed in to your account. Queue up several, then start them all there.'
+    : 'For accounts: queue up videos here, then make them all on a computer. <button type="button" class="linkish" id="where-queue-signin">Sign in</button>';
+  $('where-queue-signin')?.addEventListener('click', e => { e.preventDefault(); $('account-btn').click(); });
   $('versions-where').textContent = onPhone ? 'times on this phone' : PHONE ? 'times on a recent computer' : 'times on a recent computer like this one';
   for (const el of document.querySelectorAll('[data-eta]')) el.textContent = `About ${minutes(el.dataset.eta)} min`;
   for (const el of document.querySelectorAll('[data-note]')) el.textContent = NOTES[onPhone ? 'phone' : 'computer'][el.dataset.note];
@@ -425,7 +482,7 @@ async function start(files) {
       if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', method: version, isolate: !isRoom() && $('isolate').checked || undefined }), signal: ctrl.signal });
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', queue: where === 'queue' || undefined, method: version, isolate: !isRoom() && $('isolate').checked || undefined }), signal: ctrl.signal });
     if (isRoom()) localStorage.setItem(ROOMS_KEY, JSON.stringify([...roomIds(), job.id].slice(-200)));
 
     // Read and send at the same time: up to 4 frames in flight while the next ones are cut.
@@ -454,6 +511,11 @@ async function start(files) {
     const done = await api(`jobs/${job.id}/submit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: local }), signal: ctrl.signal });
     remember({ ...job, status: done.status, prefer: done.prefer });
     if (video) keepVideo(job.id, video);
+    if (where === 'queue') { // in the render queue: back home to film the next one
+      setMeter(meter, 1); sending = null; closeSheet(sheet); if (location.hash !== '#/') location.hash = '#/'; else renderHome(true);
+      toast(`${name} is in your render queue. Start it on a computer signed in to your account.`); refreshQueue();
+      return;
+    }
     if (local && done.token) makeHere(done, done.token, kept);
     else if (done.token) { localStorage.setItem(tokenKey(job.id), done.token); localStorage.setItem(intentKey(job.id), where); } // its link's key, and whether this device makes it once free
     setMeter(meter, 1);
@@ -562,6 +624,9 @@ function renderSplat(page, j) {
     const details = j.pick || j.hasLog ? `<details class="fine"><summary>Details</summary>${j.pick ? `Frames: ${esc(j.pick)}` : ''}
       ${j.hasLog ? `<p><button class="btn" id="copy-log">Copy the log</button></p><textarea id="log-text" readonly hidden rows="8" style="width:100%"></textarea>` : ''}</details>` : '';
     top = `<div class="callout bad" role="alert"><strong>This one didn't work.</strong> ${esc(j.error || 'Try again with a slower, steadier video.')}${details}</div>`;
+  } else if (waitsForLink(j) && j.renderQueue) {
+    top = `<p class="eta">In your render queue<small>Open splatify on a computer signed in to your account and start it from Render queue. You can close splatify here.</small></p>`;
+    note = here && !photosOnPhone(j) ? `<div class="tools"><button class="btn big ghost wide" id="make-here">Make it on this ${DEVICE} instead</button></div>` : '';
   } else if (waitsForLink(j)) {
     top = `<p class="eta">Waiting for your other device<small>${j.kind === 'photos' ? 'Photo sets are made on a computer. Open' : 'Open'} this splat's link on a computer with Chrome or Edge${j.kind === 'photos' ? '' : ' (or another phone)'}. That device makes it, and it shows up here when it's done.</small></p>`;
     note = `<div class="tools"><button class="btn big primary wide" id="send-link">${ICON.share}Send the link</button></div>
@@ -806,8 +871,8 @@ startWake();
 // ?awake: a note every 5 s saying whether the screen is being kept on, and how (for checking on real phones)
 if (/[?&]awake\b/.test(location.search)) setInterval(() => toast(`Screen kept on: ${{ lock: 'yes (wake lock)', video: 'yes (video fallback)' }[awake()] || `no (${awakeWhy()}). Tap the page.`}`), 5000);
 initAccount({ toast, changed: () => { if (document.body.dataset.view === 'home') { renderHome(); refreshRows(); } } });
-canTrainHere().then(v => { here = v; paintMac(); if (document.body.dataset.view === 'home') renderHome(); else if (shownId) { $('splat').dataset.state = ''; showSplat(shownId); } runPending(); });
-setInterval(() => { if (!document.hidden) { if (document.body.dataset.view === 'home') refreshRows(); runPending(); } }, 15000);
+canTrainHere().then(v => { here = v; paintMac(); paintQueue(); if (document.body.dataset.view === 'home') renderHome(); else if (shownId) { $('splat').dataset.state = ''; showSplat(shownId); } runPending(); });
+setInterval(() => { if (!document.hidden) { if (document.body.dataset.view === 'home') { refreshRows(); if (!queueRun) refreshQueue(); } runPending(); } }, 15000);
 // Back on the tab: fresh statuses, nothing redrawn. A whole route() here rebuilt the Model export page, which stopped the
 // model being made and started it again at 0%, and scrolled every page to the top (2026-12-06).
 document.addEventListener('visibilitychange', () => {

@@ -42,3 +42,8 @@ assert.equal(validateCreate({ name: 'a', kind: 'video', frames: 80, method: 'v2f
 assert.ok(validateCreate({ name: 'a', kind: 'video', frames: 80, method: 'v9' }));
 assert.equal(publicJob({ id: 'a', method: 'v2' }).method, 'v2');
 console.log('versions ok');
+// the render queue (2026-12-07): a job asks for it with queue: true; the owner never leaves the server
+assert.equal(validateCreate({ name: 'a', kind: 'video', frames: 80, queue: true }), null);
+assert.ok(validateCreate({ name: 'a', kind: 'video', frames: 80, queue: 'yes' }));
+assert.deepEqual(Object.keys(publicJob({ id: 'a', owner: 'u1', renderQueue: true, linkToken: 't' })).sort(), ['id', 'renderQueue']);
+console.log('render queue ok');

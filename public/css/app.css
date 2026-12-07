@@ -83,6 +83,15 @@ body[data-view="splat"] .brand span { display: none; }
 .account-btn.on span { display: none; }
 @media (max-width: 479px) { /* ds-allow-hardcode: media queries cannot read vars */ .account-btn { width: var(--control); padding: 0; justify-content: center; } .account-btn span { display: none; } }
 .sync-card { margin-bottom: var(--s3); border-color: var(--accent-soft); }
+.rq-card { margin-bottom: var(--s3); border-color: var(--accent-soft); }
+.rq-card .mac-icon { color: var(--accent); }
+.rq-body { flex: 1; min-width: 0; }
+.rq-list { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; gap: var(--s1); }
+.rq-list label { display: grid; grid-template-columns: auto 1fr; gap: 0 var(--s2); align-items: center; min-height: var(--control); padding: var(--s1) var(--s2); border-radius: var(--r-row); background: var(--ink-2); cursor: pointer; }
+.rq-list input { grid-row: 1 / span 2; width: var(--icon); height: var(--icon); margin: 0; accent-color: var(--accent); }
+.rq-name { font-weight: 600; font-size: var(--t-sm); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rq-meta { font: 500 var(--t-xs)/1.3 var(--font-mono); color: var(--paper-3); }
+.linkish { border: 0; padding: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
 .mac-note.sync-card .mac-icon { color: var(--accent); }
 .sync-card-actions { display: flex; gap: var(--s2); margin-top: var(--s3); }
 .perks { list-style: none; padding: 0; margin: 0 0 var(--s4); display: grid; gap: var(--s3); }
@@ -442,8 +451,9 @@ dialog.cam::backdrop { background: var(--ink-0); }
   .hero-new { display: inline-flex; justify-self: start; margin-top: var(--s2); }
 
   #home { grid-template-columns: var(--rail-w) minmax(0, 1fr); gap: var(--s4); align-items: start;
-    grid-template-areas: "hero how" "sync how"; }
-  body.has-splats #home { grid-template-areas: "hero title" "hero rows" "sync rows" "sync miss"; grid-template-rows: auto auto 1fr; }
+    grid-template-areas: "hero how" "queue how" "sync how"; }
+  body.has-splats #home { grid-template-areas: "hero title" "hero rows" "queue rows" "sync rows" "sync miss"; grid-template-rows: auto auto auto auto 1fr; }
+  #rq-card { grid-area: queue; margin: 0; }
   body.has-splats #list-head { grid-area: title; padding: var(--s2) var(--s1) 0; }
   body.has-splats #find-none { grid-area: miss; }
   #home > .hero { grid-area: hero; padding: var(--s5); border-radius: var(--r-card); background: var(--ink-1); border: 1px solid var(--line); }

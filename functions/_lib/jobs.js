@@ -1,5 +1,5 @@
 // Pure helpers for the API, kept apart so they can be tested without Cloudflare.
-export const LIMITS = { minFrames: 20, maxFrames: 250, frameBytes: 6 * 1024 * 1024, queue: 12, nameLen: 60 };
+export const LIMITS = { minFrames: 20, maxFrames: 250, frameBytes: 6 * 1024 * 1024, queue: 12, nameLen: 60, renderQueue: 20 };
 // Splat versions a job can ask for (phone.js VERSIONS, mac/pipeline.mjs PRESETS).
 export const VERSIONS = ['stamp', 'chisel', 'forge'];
 // Their names before 2026-11-30; jobs made then still say these, and are read as the new names.
@@ -21,12 +21,13 @@ export function validateCreate(b) {
   if (b.method !== undefined && !VERSIONS.includes(versionOf(b.method))) return `method must be one of ${VERSIONS.join(', ')}.`;
   if (b.prefer !== undefined && !['mac', 'phone', 'link'].includes(b.prefer)) return 'prefer must be phone, link or mac.';
   if (b.isolate !== undefined && typeof b.isolate !== 'boolean') return 'isolate must be true or false.';
+  if (b.queue !== undefined && typeof b.queue !== 'boolean') return 'queue must be true or false.';
   if (!Number.isInteger(b.frames) || b.frames < LIMITS.minFrames || b.frames > LIMITS.maxFrames)
     return `Use between ${LIMITS.minFrames} and ${LIMITS.maxFrames} frames.`;
   return null;
 }
 
-const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size', 'worker', 'format', 'updatedAt', 'pick', 'hasLog', 'keepFrames', 'prefer', 'method', 'isolate'];
+const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size', 'worker', 'format', 'updatedAt', 'pick', 'hasLog', 'keepFrames', 'prefer', 'method', 'isolate', 'renderQueue'];
 export const publicJob = j => Object.fromEntries(PUBLIC.filter(k => j[k] !== undefined).map(k => [k, j[k]]));
 
 export function macState(hb, now) {

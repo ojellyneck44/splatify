@@ -56,7 +56,10 @@ export function removed(id) { localStorage.setItem(GONE, JSON.stringify([...read
 const sheet = () => $('account-sheet');
 const ERR = { invalid_email: "That doesn't look like an email address.", rate_limited: 'Too many tries. Wait a while and try again.', wrong_code: "That code isn't right.", code_expired: 'That code has run out. Ask for a new one.', email_failed: "The email couldn't be sent. Try again in a minute." };
 const canSignIn = () => !!(providers.email || providers.google || providers.github);
+// Who's signed in (null when nobody); app.js listens for 'splatify-account' to show the render queue.
+export const accountUser = () => user;
 function paint() {
+  dispatchEvent(new Event('splatify-account'));
   $('account-btn').hidden = !canSignIn() && !user;
   $('account-btn').classList.toggle('on', !!user);
   $('account-btn').setAttribute('aria-label', user ? `Your account (${user.email || user.name}): your splats are saved` : 'Sign in to save your splats');
