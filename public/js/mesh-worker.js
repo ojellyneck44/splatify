@@ -6,7 +6,7 @@
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
 import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf } from './mesh.js?v=10';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=4';
-import { ringCams, textureMesh } from './texture.js?v=14';
+import { ringCams, textureMesh } from './texture.js?v=23';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=4';
 import { rig } from './rig.js?v=3';

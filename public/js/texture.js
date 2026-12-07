@@ -307,6 +307,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   const sees = score.slice(); // which pictures see each triangle at all, before the face's rules: the seams blend between them (feathered seams, below)
   // the face from its photo alone wherever the photo sees it, and nothing else from the photo; the photo's colours scaled
   // to the splat's around it (each channel's mean over the face), so no seam shows where the face meets the head
+  const overlay = pics.some(q => q.part === 'head'); let overlayK = null;
   if (face) {
     const Vp = pics.length, W = face.weight, hf = mesh.face, kfs = pics.map((q, k) => (q.face ? k : -1)).filter(k => k >= 0), match = [];
     // The photo is used only where it agrees with the splat's own drawing from the same camera (luminance correlation over
@@ -336,55 +337,63 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = Math.min(1, q.rgb[i] * gain[i % 3]);
       sharpenFace(q.rgb, q.w, q.h);
     }
-    const before = score.slice(), pick = new Int32Array(nt).fill(-2); // pick: the face photo or -1 per triangle near the face, -2 elsewhere
-    for (let f = 0; f < nt; f++) {
-      const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
-      // the face and the rest of the head (forehead, fringe, ears) from the one face photo wherever it sees them at all
-      // (cos > 0.1): one solid picture, no seam. Two photos left a seam down the face; one photo stopping at cos 0.6 split
-      // it; body photos round its edge flecked the fringe, as the hair moved between them (the user, 2026-12-05). The far
-      // side is the photo slanted, not torn: the photo moves as one piece, never warped. The head: a ball 0.65 x the
-      // face's size (20 cm) across, centred 0.45 x behind its middle.
-      const onFace = W[a] > 0.5 && W[b] > 0.5 && W[c] > 0.5, inHead = hf && Math.hypot(...[0, 1, 2].map(i => G[3 * f + i] - (hf.centre[i] - 0.45 * hf.size * hf.forward[i]))) < 0.65 * hf.size;
-      if (!onFace && !inHead) { for (const kf of kfs) score[f * Vp + kf] = 0; continue; }
-      let bk = -1;
-      for (const kf of ok) {
-        if (!(score[f * Vp + kf] > 0)) continue; const q = pics[kf], o = 2 * kf * nv, toCam = norm(sub(q.C, [G[3 * f], G[3 * f + 1], G[3 * f + 2]])), cos = N[3 * f] * toCam[0] + N[3 * f + 1] * toCam[1] + N[3 * f + 2] * toCam[2];
-        if (!(cos > 0.1)) continue;
-        // and where the photo shows this spot at all: near the face's edge in the photo (the far cheek, the jaw) it sees past
-        // it, and the background came out as a dark patch on the jaw (the user, 2026-12-05). The photo's colour round the
-        // spot (9 x 9 px) against the splat's drawing there, both from the photo's camera: far apart, the photo isn't used
-        const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * a] + proj[o + 2 * b] + proj[o + 2 * c]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * a + 1] + proj[o + 2 * b + 1] + proj[o + 2 * c + 1]) / 3) | 0));
-        let d = 0; for (let ch = 0; ch < 3; ch++) { let pa = 0, pb = 0; for (let j = -4; j <= 4; j += 4) for (let i = -4; i <= 4; i += 4) { const p = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))) + ch; pa += q.rgb[p]; pb += q.splatRgb[p]; } d += ((pa - pb) / 9) ** 2; }
-        if (cos > 0.45 || Math.sqrt(d) < 0.2) bk = kf; // seen squarely it's the face itself; the check is for the edge (small patches of other photos inside the face otherwise)
+    // head free (the other photos carry the head's own pose, so they line up with it): the face photo claims no triangles;
+    // it's laid over the head afterwards with a smooth weight (below), so it fades into the rest instead of stopping at a
+    // jagged edge decided triangle by triangle, a mosaic on the far cheek (Gabe, 2026-12-06)
+    if (overlay && ok.length === 1) {
+      overlayK = ok[0];
+      for (let f = 0; f < nt; f++) for (const kf of kfs) score[f * Vp + kf] = 0;
+    } else {
+      const before = score.slice(), pick = new Int32Array(nt).fill(-2); // pick: the face photo or -1 per triangle near the face, -2 elsewhere
+      for (let f = 0; f < nt; f++) {
+        const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
+        // the face and the rest of the head (forehead, fringe, ears) from the one face photo wherever it sees them at all
+        // (cos > 0.1): one solid picture, no seam. Two photos left a seam down the face; one photo stopping at cos 0.6 split
+        // it; body photos round its edge flecked the fringe, as the hair moved between them (the user, 2026-12-05). The far
+        // side is the photo slanted, not torn: the photo moves as one piece, never warped. The head: a ball 0.65 x the
+        // face's size (20 cm) across, centred 0.45 x behind its middle.
+        const onFace = W[a] > 0.5 && W[b] > 0.5 && W[c] > 0.5, inHead = hf && Math.hypot(...[0, 1, 2].map(i => G[3 * f + i] - (hf.centre[i] - 0.45 * hf.size * hf.forward[i]))) < 0.65 * hf.size;
+        if (!onFace && !inHead) { for (const kf of kfs) score[f * Vp + kf] = 0; continue; }
+        let bk = -1;
+        for (const kf of ok) {
+          if (!(score[f * Vp + kf] > 0)) continue; const q = pics[kf], o = 2 * kf * nv, toCam = norm(sub(q.C, [G[3 * f], G[3 * f + 1], G[3 * f + 2]])), cos = N[3 * f] * toCam[0] + N[3 * f + 1] * toCam[1] + N[3 * f + 2] * toCam[2];
+          if (!(cos > 0.1)) continue;
+          // and where the photo shows this spot at all: near the face's edge in the photo (the far cheek, the jaw) it sees past
+          // it, and the background came out as a dark patch on the jaw (the user, 2026-12-05). The photo's colour round the
+          // spot (9 x 9 px) against the splat's drawing there, both from the photo's camera: far apart, the photo isn't used
+          const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * a] + proj[o + 2 * b] + proj[o + 2 * c]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * a + 1] + proj[o + 2 * b + 1] + proj[o + 2 * c + 1]) / 3) | 0));
+          let d = 0; for (let ch = 0; ch < 3; ch++) { let pa = 0, pb = 0; for (let j = -4; j <= 4; j += 4) for (let i = -4; i <= 4; i += 4) { const p = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))) + ch; pa += q.rgb[p]; pb += q.splatRgb[p]; } d += ((pa - pb) / 9) ** 2; }
+          if (cos > 0.45 || Math.sqrt(d) < 0.2) bk = kf; // seen squarely it's the face itself; the check is for the edge (small patches of other photos inside the face otherwise)
+        }
+        for (const kf of kfs) if (kf !== bk) score[f * Vp + kf] = 0;
+        if (bk >= 0) for (let k = 0; k < Vp; k++) if (k !== bk) score[f * Vp + k] = 0;
+        pick[f] = bk;
       }
-      for (const kf of kfs) if (kf !== bk) score[f * Vp + kf] = 0;
-      if (bk >= 0) for (let k = 0; k < Vp; k++) if (k !== bk) score[f * Vp + k] = 0;
-      pick[f] = bk;
-    }
-    // The face photo's edge as a clean line: decided a triangle at a time, the colour check at the jaw's underside (in the
-    // shadow there) flipped from triangle to triangle and the chin's edge came out a jagged mosaic (the user, 2026-12-05).
-    // A few rounds of majority among each triangle's neighbours near the face; a triangle joins the face photo only where
-    // that photo sees it.
-    if (ok.length === 1) {
-      const kf = ok[0], em = new Map(), tn = new Int32Array(3 * nt).fill(-1);
-      for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) {
-        const a = T[3 * f + j], b = T[3 * f + (j + 1) % 3], key = a < b ? a * nv + b : b * nv + a, g = em.get(key);
-        if (g == null) em.set(key, 3 * f + j); else { tn[3 * f + j] = (g / 3) | 0; tn[g] = f; em.delete(key); }
-      }
-      for (let it = 0; it < 4; it++) {
-        let flips = 0;
+      // The face photo's edge as a clean line: decided a triangle at a time, the colour check at the jaw's underside (in the
+      // shadow there) flipped from triangle to triangle and the chin's edge came out a jagged mosaic (the user, 2026-12-05).
+      // A few rounds of majority among each triangle's neighbours near the face; a triangle joins the face photo only where
+      // that photo sees it.
+      if (ok.length === 1) {
+        const kf = ok[0], em = new Map(), tn = new Int32Array(3 * nt).fill(-1);
+        for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) {
+          const a = T[3 * f + j], b = T[3 * f + (j + 1) % 3], key = a < b ? a * nv + b : b * nv + a, g = em.get(key);
+          if (g == null) em.set(key, 3 * f + j); else { tn[3 * f + j] = (g / 3) | 0; tn[g] = f; em.delete(key); }
+        }
+        for (let it = 0; it < 4; it++) {
+          let flips = 0;
+          for (let f = 0; f < nt; f++) {
+            if (pick[f] === -2) continue;
+            let same = 0, other = 0; for (let j = 0; j < 3; j++) { const g = tn[3 * f + j]; if (g < 0 || pick[g] === -2) continue; if ((pick[g] === kf) === (pick[f] === kf)) same++; else other++; }
+            if (other < 2 || other <= same) continue;
+            if (pick[f] === kf) { pick[f] = -1; flips++; } else if (before[f * Vp + kf] > 0) { pick[f] = kf; flips++; }
+          }
+          if (!flips) break;
+        }
         for (let f = 0; f < nt; f++) {
           if (pick[f] === -2) continue;
-          let same = 0, other = 0; for (let j = 0; j < 3; j++) { const g = tn[3 * f + j]; if (g < 0 || pick[g] === -2) continue; if ((pick[g] === kf) === (pick[f] === kf)) same++; else other++; }
-          if (other < 2 || other <= same) continue;
-          if (pick[f] === kf) { pick[f] = -1; flips++; } else if (before[f * Vp + kf] > 0) { pick[f] = kf; flips++; }
+          if (pick[f] === kf) { for (let k = 0; k < Vp; k++) score[f * Vp + k] = k === kf ? before[f * Vp + kf] : 0; }
+          else { for (let k = 0; k < Vp; k++) score[f * Vp + k] = pics[k].face ? 0 : before[f * Vp + k]; }
         }
-        if (!flips) break;
-      }
-      for (let f = 0; f < nt; f++) {
-        if (pick[f] === -2) continue;
-        if (pick[f] === kf) { for (let k = 0; k < Vp; k++) score[f * Vp + k] = k === kf ? before[f * Vp + kf] : 0; }
-        else { for (let k = 0; k < Vp; k++) score[f * Vp + k] = pics[k].face ? 0 : before[f * Vp + k]; }
       }
     }
   }
@@ -551,6 +560,47 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
         acc[0] = acc[1] = acc[2] = 0; let ws = 0;
         ls.forEach((l, k) => { const w = Math.max(0, b0 * wv[k][0] + b1 * wv[k][1] + b2 * wv[k][2]); if (w > 0) ws += sample(pics[l], X, Y, Z, acc, w * w * (3 - 2 * w)); }); // smoothstep: no crease at the band's edge
         if (ws > 0) { const o = 4 * (y * A + x); rgba[o] = 255 * acc[0] / ws; rgba[o + 1] = 255 * acc[1] / ws; rgba[o + 2] = 255 * acc[2] / ws; }
+      }
+    }
+  }
+  // The face photo over the head (head free): per vertex, full where the photo sees the head squarely (cos 0.6 and up),
+  // none by cos 0.3, smoothstep between; texels blended from what's there towards the photo by that weight, and never
+  // where the photo shows something other than the splat's drawing there (past the head's edge, the background).
+  if (overlayK != null && inHeadBall) {
+    const q = pics[overlayK], VN = new Float32Array(3 * nv), wv = new Float32Array(nv), FW = face.weight || new Float32Array(nv);
+    for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) { const v = T[3 * f + j]; VN[3 * v] += N[3 * f]; VN[3 * v + 1] += N[3 * f + 1]; VN[3 * v + 2] += N[3 * f + 2]; }
+    for (let v = 0; v < nv; v++) {
+      const d = norm(sub(q.C, [P[3 * v], P[3 * v + 1], P[3 * v + 2]])), l = Math.hypot(VN[3 * v], VN[3 * v + 1], VN[3 * v + 2]) || 1;
+      const c = (VN[3 * v] * d[0] + VN[3 * v + 1] * d[1] + VN[3 * v + 2] * d[2]) / l, t = Math.min(1, Math.max(0, (c - 0.3) / 0.3));
+      wv[v] = Math.max(t * t * (3 - 2 * t), Math.min(1, Math.max(0, 2 * (FW[v] - 0.25)))); // the face itself (eyes, nose, mouth) always at full: half and half there showed two faces (the user, 2026-12-06)
+    }
+    for (let f = 0; f < nt; f++) {
+      if (!(sees[f * V + overlayK] > 0) || !inHeadBall(f) || label[f] < 0) continue;
+      const vs = [T[3 * f], T[3 * f + 1], T[3 * f + 2]]; if (!(wv[vs[0]] + wv[vs[1]] + wv[vs[2]] > 0)) continue;
+      // seen squarely the photo can't be showing the background: no check there (along every edge in the face, an eyelid or
+      // a curl, it cut thin outlines out of the photo, 2026-12-06); only towards the head's outline
+      const toC = norm(sub(q.C, [G[3 * f], G[3 * f + 1], G[3 * f + 2]])), squarely = N[3 * f] * toC[0] + N[3 * f + 1] * toC[1] + N[3 * f + 2] * toC[2] > 0.5;
+      const ax = vs.map((v, j) => uv[6 * f + 2 * j] * A), ay = vs.map((v, j) => uv[6 * f + 2 * j + 1] * A);
+      const ar = (ax[1] - ax[0]) * (ay[2] - ay[0]) - (ax[2] - ax[0]) * (ay[1] - ay[0]); if (!ar) continue;
+      // and the few texels of padding round it: a renderer reads into them at the triangle's edges, and left as they were
+      // they showed the old patches' edges as thin lines across the face (2026-12-06)
+      const pad = 3, m = Math.min(0.5, pad / Math.sqrt(Math.abs(ar)));
+      for (let y = Math.max(0, Math.floor(Math.min(...ay)) - pad); y <= Math.min(A - 1, Math.ceil(Math.max(...ay)) + pad); y++) for (let x = Math.max(0, Math.floor(Math.min(...ax)) - pad); x <= Math.min(A - 1, Math.ceil(Math.max(...ax)) + pad); x++) {
+        const px = x + 0.5, py = y + 0.5, b0 = ((ax[1] - px) * (ay[2] - py) - (ax[2] - px) * (ay[1] - py)) / ar, b1 = ((ax[2] - px) * (ay[0] - py) - (ax[0] - px) * (ay[2] - py)) / ar, b2 = 1 - b0 - b1;
+        if (b0 < -m || b1 < -m || b2 < -m) continue;
+        const w = b0 * wv[vs[0]] + b1 * wv[vs[1]] + b2 * wv[vs[2]]; if (!(w > 0.002)) continue;
+        const X = b0 * P[3 * vs[0]] + b1 * P[3 * vs[1]] + b2 * P[3 * vs[2]], Y = b0 * P[3 * vs[0] + 1] + b1 * P[3 * vs[1] + 1] + b2 * P[3 * vs[2] + 1], Z = b0 * P[3 * vs[0] + 2] + b1 * P[3 * vs[1] + 2] + b2 * P[3 * vs[2] + 2];
+        const R2 = q.R, t2 = q.t, z = R2[6] * X + R2[7] * Y + R2[8] * Z + t2[2]; if (z < 1e-3) continue;
+        const u = q.fx * (R2[0] * X + R2[1] * Y + R2[2] * Z + t2[0]) / z + q.cx - 0.5, v = q.fy * (R2[3] * X + R2[4] * Y + R2[5] * Z + t2[1]) / z + q.cy - 0.5;
+        if (u < 0 || v < 0 || u >= q.w - 1 || v >= q.h - 1) continue;
+        const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, i0 = 3 * (y0 * q.w + x0);
+        // background past the head's edge: the photo's colour round here (9 x 9 px) far from the splat's drawing there. Round
+        // here, not this pixel: a sharp photo always differs from the soft drawing at an eyelash or a strand of hair, and
+        // checked pixel by pixel those fell back to what's underneath, a speckle that read as two faces (2026-12-06)
+        let dd = 0; for (let c = 0; c < 3; c++) { let pa = 0, pb = 0; for (let j = -4; j <= 4; j += 4) for (let i = -4; i <= 4; i += 4) { const k = 3 * (Math.min(q.h - 1, Math.max(0, y0 + j)) * q.w + Math.min(q.w - 1, Math.max(0, x0 + i))) + c; pa += q.rgb[k]; pb += q.splatRgb[k]; } dd += ((pa - pb) / 9) ** 2; }
+        const keep = squarely ? 1 : Math.min(1, Math.max(0, (0.3 - Math.sqrt(dd)) / 0.12)); if (!(keep > 0)) continue;
+        const o = 4 * (y * A + x), ww = w * keep;
+        for (let c = 0; c < 3; c++) { const j0 = i0 + c, j1 = j0 + 3 * q.w, ph = (q.rgb[j0] * (1 - fx) + q.rgb[j0 + 3] * fx) * (1 - fy) + (q.rgb[j1] * (1 - fx) + q.rgb[j1 + 3] * fx) * fy; rgba[o + c] = rgba[o + c] * (1 - ww) + 255 * ph * ww; }
       }
     }
   }
