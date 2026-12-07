@@ -178,7 +178,7 @@ function makeHere(job, token, frames = null) {
     .finally(() => {
       localStorage.removeItem(tokenKey(job.id));
       running = null; paintMac();
-      statusCache.delete(job.id);
+      statusCache.delete(job.id); if (!queueRun) refreshQueue();
       if (shownId === job.id) { $('splat').dataset.state = ''; showSplat(job.id); }
       else if (document.body.dataset.view === 'home') refreshRows();
       setTimeout(runPending, 1500);
@@ -193,7 +193,11 @@ async function runPending() {
       const f = await api(`jobs/${j.id}`).catch(() => null);
       if (!f || f.prefer === 'mac' || waitsForLink(f) || photosOnPhone(f) || !(f.status === 'queued' || (f.status === 'processing' && f.worker === 'phone'))) continue;
       try {
-        const c = await api(`jobs/${j.id}/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: localStorage.getItem(tokenKey(j.id)) }) });
+        // a render-queue splat's key comes from your account's queue, not this device (it was sent from another one):
+        // without it the claim was refused and its page sat at "Starting on this computer" (the user, 2026-12-07)
+        let token = localStorage.getItem(tokenKey(j.id));
+        if (!token && f.renderQueue) { if (!queueItems.some(q => q.id === j.id)) await refreshQueue(); token = queueItems.find(q => q.id === j.id)?.token; }
+        const c = await api(`jobs/${j.id}/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
         if (running || sending) return; // something else started meanwhile; this one goes stale and is picked up later
         remember({ ...j, status: c.status });
         makeHere(c, c.token);
@@ -645,8 +649,9 @@ function renderSplat(page, j) {
       ${j.hasLog ? `<p><button class="btn" id="copy-log">Copy the log</button></p><textarea id="log-text" readonly hidden rows="8" style="width:100%"></textarea>` : ''}</details>` : '';
     top = `<div class="callout bad" role="alert"><strong>This one didn't work.</strong> ${esc(j.error || 'Try again with a slower, steadier video.')}${details}</div>`;
   } else if (waitsForLink(j) && j.renderQueue) {
-    top = `<p class="eta">In your render queue<small>Open splatify on a computer signed in to your account and start it from Render queue. You can close splatify here.</small></p>`;
-    note = here && !photosOnPhone(j) ? `<div class="tools"><button class="btn big ghost wide" id="make-here">Make it on this ${DEVICE} instead</button></div>` : '';
+    const now = here && !photosOnPhone(j);
+    top = `<p class="eta">In your render queue<small>${now && !PHONE ? 'Make it here now, or with the others from Render queue on your home page.' : 'Open splatify on a computer signed in to your account and start it from Render queue. You can close splatify here.'}</small></p>`;
+    note = now ? `<div class="tools"><button class="btn big ${PHONE ? 'ghost' : 'primary'} wide" id="make-here">${PHONE ? `Make it on this ${DEVICE} instead` : 'Make it now'}</button></div>` : '';
   } else if (waitsForLink(j)) {
     top = `<p class="eta">Waiting for your other device<small>${j.kind === 'photos' ? 'Photo sets are made on a computer. Open' : 'Open'} this splat's link on a computer with Chrome or Edge${j.kind === 'photos' ? '' : ' (or another phone)'}. That device makes it, and it shows up here when it's done.</small></p>`;
     note = `<div class="tools"><button class="btn big primary wide" id="send-link">${ICON.share}Send the link</button></div>
