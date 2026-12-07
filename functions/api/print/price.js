@@ -21,7 +21,7 @@ export async function onRequest({ request, env }) {
   if (!(await env.BUCKET.head(`jobs/${job}/job.json`))) return json({ error: 'no such splat' }, 404);
   const otto = (path, init = {}) => fetch(`${API}${path}`, { ...init, headers: { authorization: `Bearer ${env.OTTO_API_KEY}`, 'content-type': 'application/json', ...(init.headers || {}) } })
     .then(async r => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) }));
-  const keyR2 = `jobs/${job}/otto-g1-${opts}.json`; // g1: GLB uploads, priced then deleted from Otto (2026-12-06)
+  const keyR2 = `jobs/${job}/otto-g2-${opts}.json`; // g2: limbs no longer hollowed (g1: GLB uploads, priced then deleted from Otto), 2026-12-06
   let rec = await env.BUCKET.get(keyR2).then(o => (o ? o.json() : null));
   if (rec?.prices) return json({ status: 'ready', prices: rec.prices });
   if (!rec) {

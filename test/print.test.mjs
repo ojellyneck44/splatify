@@ -38,6 +38,16 @@ test('hollowed with a drain hole to the outside; a stand added under it', () => 
   assert.ok(g.field[g.at(7, 20, 3)] > 0 && g.field[g.at(1, 20, 3)] <= 0, 'the stand reaches past the block, not to the edge');
 });
 
+test('a limb stays solid: only parts whose hollow could be 8 mm across are hollowed', () => {
+  const g = scene();
+  // an arm 9 cells across (1 mm a cell) on the block: with a 2 mm shell its hollow would be 5 mm, under the 8 mm core
+  for (let z = 35; z < 55; z++) for (let y = 16; y < 25; y++) for (let x = 16; x < 25; x++) g.field[g.at(x, y, z)] = 1;
+  const r = prepareForPrint(g, [0, 0, 1], { sizeMm: 55, minWallMm: 1, shellMm: 2, coreMm: 8, holeMm: 4, thicken: false, stand: false });
+  assert.ok(r.hollow?.cells > 1000, JSON.stringify(r));
+  assert.ok(g.field[g.at(20, 20, 20)] <= 0, 'the block is hollow');
+  assert.ok(g.field[g.at(20, 20, 45)] > 0, 'the arm stays solid');
+});
+
 test('printCheck: a closed cube is one piece with no open edges', () => {
   const P = Float32Array.of(0, 0, 0, 10, 0, 0, 10, 10, 0, 0, 10, 0, 0, 0, 10, 10, 0, 10, 10, 10, 10, 0, 10, 10);
   const T = Uint32Array.of(0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7);

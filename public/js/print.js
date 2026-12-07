@@ -2,7 +2,7 @@
 // (js/mesh.js tsdfMesh `post`), so the result stays one closed piece:
 // - thin parts thickened: anything a ball of half the minimum wall can't fit inside (fingers, glasses, a strand of hair:
 //   about 0.9 mm at 100 mm tall) is grown until it can, so it prints and doesn't snap
-// - hollowed: everything deeper than the shell is emptied (resin prints are priced and weighed by what's printed), with a
+// - hollowed: everything deeper than the shell is emptied where the hollow can be 8 mm across (limbs stay solid) (resin prints are priced and weighed by what's printed), with a
 //   drain hole from the hollow's lowest point straight down to the outside (resin left inside a closed hollow spoils the
 //   print). The hole also makes the inside and outside one surface, so the model builder keeps it (it keeps one piece).
 // - a stand: a round base under the feet, as wide as the figure's footprint, so a figure with its arms out stays up.
@@ -37,7 +37,7 @@ export function distance2(set, NX, NY, NZ) {
 
 // grid: { field (inside positive), NX, NY, NZ, lo, h } (changed in place). up: the splat's up. sizeMm: the print's height.
 // Returns a report.
-export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, holeMm = 4, standMm = 3, thicken = true, hollow = true, stand = true } = {}) {
+export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm = 8, holeMm = 4, standMm = 3, thicken = true, hollow = true, stand = true } = {}) {
   const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, n = NX * NY * NZ, report = {};
   const ul = Math.hypot(...up), U = up.map(v => v / ul);
   const height = i => { const x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0; return (lo[0] + x * h) * U[0] + (lo[1] + y * h) * U[1] + (lo[2] + z * h) * U[2]; };
@@ -89,7 +89,12 @@ export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shell
   if (hollow) {
     // the hollow: deeper than the shell from the outside. Only worth it (and only kept) if it's a real space
     const out = new Uint8Array(n); for (let i = 0; i < n; i++) out[i] = S[i] ? 0 : 1;
-    const dOut = distance2(out, NX, NY, NZ), w2 = cells(shellMm) ** 2, cav = []; for (let i = 0; i < n; i++) if (S[i] && dOut[i] > w2) cav.push(i);
+    const dOut = distance2(out, NX, NY, NZ), w2 = cells(shellMm) ** 2;
+    // only where the hollow can be at least coreMm across: arms, legs and necks stay solid at every size (a 200 mm figure's
+    // 9 mm arm hollowed was a 2 mm tube with its own drain hole, the user, 2026-12-06). The core: cells deep enough for a
+    // ball of coreMm / 2 inside the hollow, grown back by that radius (an opening), so the torso's hollow keeps its shape.
+    const rc = cells(coreMm / 2), deep = new Uint8Array(n); for (let i = 0; i < n; i++) if (S[i] && dOut[i] > (Math.sqrt(w2) + rc) ** 2) deep[i] = 1;
+    const dDeep = distance2(deep, NX, NY, NZ), cav = []; for (let i = 0; i < n; i++) if (S[i] && dOut[i] > w2 && dDeep[i] <= rc * rc) cav.push(i);
     // the hollow comes in pockets where the body narrows (Nick's torso, legs and head, 2026-12-06): each gets its own
     // drain hole, or is filled back in if it's too small to matter or can't be drained
     const isCav = new Uint8Array(n); for (const i of cav) isCav[i] = 1;
