@@ -18,7 +18,7 @@ const STYLE = `
 .sv-bar label { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: rgba(243, 236, 226, .75); }
 .sv-bar input[type=range] { width: 76px; accent-color: #c6f24e; margin: 0; height: 28px; }
 .sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 10px; border-radius: 999px; background: rgba(11, 10, 9, .6);
-  color: rgba(243, 236, 226, .8); font: 400 11px/1.3 system-ui, sans-serif; pointer-events: none; transition: opacity .6s; white-space: nowrap; max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; }
+  color: rgba(243, 236, 226, .8); font: 400 12px/1.35 system-ui, sans-serif; pointer-events: none; transition: opacity .6s; text-align: center; max-width: calc(100% - 128px); }
 @media (max-width: 420px) { .sv-bar input[type=range] { width: 54px; } .sv-bar .sv-word { display: none; } }
 `; // ds-allow-hardcode: this module also runs on the scans page, which doesn't share the app's design tokens
 const ICONS = {

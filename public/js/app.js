@@ -228,7 +228,8 @@ $('mac-pill').addEventListener('click', () => {
 const statusCache = new Map();
 function rowHtml(j) {
   const [text, cls] = statusLine(statusCache.get(j.id) || j);
-  return `<li data-key="${j.id}"><a class="row-link" href="#/s/${j.id}">
+  return `<li data-key="${j.id}"><a class="row-link" href="#/s/${j.id}" data-id="${j.id}">
+    <input type="checkbox" class="pick" tabindex="-1" aria-hidden="true"${picked.has(j.id) ? ' checked' : ''}>
     <img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" loading="lazy" onerror="this.removeAttribute('src')">
     <span class="row-text"><strong>${esc(j.name)}</strong><span class="status ${cls}">${esc(text)}${j.saved ? ' · saved' : ''}</span></span>${ICON.chev}</a></li>`;
 }
@@ -254,21 +255,49 @@ function dayGroups(list) {
   return groups;
 }
 function dayHtml(g, i) {
-  const f = folds(), open = g.k in f ? f[g.k] : i === 0;
+  const f = folds(), open = query() ? true : g.k in f ? f[g.k] : i === 0; // a search opens every day it found something in
   return `<li class="day" data-key="day ${esc(g.k)}"><details data-day="${esc(g.k)}"${open ? ' open' : ''}>
-    <summary><span>${esc(dayLabel(g.k))}</span><span class="day-count">${g.items.length}</span>${ICON.chev}</summary>
+    <summary><h3 class="day-name">${esc(dayLabel(g.k))}</h3><span class="day-count">${g.items.length}</span>${ICON.chev}</summary>
     <ul class="day-rows">${g.items.map(rowHtml).join('')}</ul></details></li>`;
 }
 $('rows').addEventListener('toggle', e => { const d = e.target.closest?.('details[data-day]'); if (!d) return; localStorage.setItem(FOLDS, JSON.stringify({ ...folds(), [d.dataset.day]: d.open })); }, true);
+// Search by name, and Select for deleting several at once (the audit, 2026-12-06: 221 splats and no way through them).
+const query = () => $('find').value.trim().toLowerCase();
+const picked = new Set();
 function renderHome(animate) {
-  const list = mine();
-  document.body.classList.toggle('has-splats', list.length > 0);
-  $('list-title').hidden = !list.length;
-  syncCard(list.length);
+  const all = mine(), q = query(), list = q ? all.filter(j => (j.name || '').toLowerCase().includes(q)) : all;
+  document.body.classList.toggle('has-splats', all.length > 0);
+  $('list-head').hidden = !all.length;
+  $('find').hidden = all.length < 6; // a short list needs neither
+  $('select-btn').hidden = all.length < 6 || document.body.classList.contains('selecting');
+  $('find-none').hidden = !q || list.length > 0;
+  $('find-none').textContent = `No splats called “${$('find').value.trim()}”.`;
+  syncCard(all.length);
   const rows = $('rows');
   flip(rows.children, () => { rows.innerHTML = dayGroups(list).map(dayHtml).join(''); }, { targets: rows.children });
   if (animate) settleIn([...$('home').children].filter(e => !e.hidden));
 }
+$('find').addEventListener('input', () => renderHome());
+function paintPicked() {
+  const n = picked.size;
+  $('select-count').textContent = n ? `${n} selected` : 'Tap splats to select them';
+  $('select-del').disabled = !n; $('select-del').textContent = n ? `Delete ${n}` : 'Delete';
+}
+function selecting(on) {
+  document.body.classList.toggle('selecting', on); $('select-bar').hidden = !on; $('select-btn').hidden = on || mine().length < 6;
+  if (!on) { picked.clear(); for (const c of document.querySelectorAll('#rows .pick')) c.checked = false; }
+  paintPicked();
+}
+$('select-btn').addEventListener('click', () => selecting(true));
+$('select-cancel').addEventListener('click', () => selecting(false));
+$('rows').addEventListener('click', e => {
+  const a = e.target.closest('a.row-link'); if (!a || !document.body.classList.contains('selecting')) return;
+  e.preventDefault();
+  const id = a.dataset.id, box = a.querySelector('.pick');
+  if (picked.has(id)) picked.delete(id); else picked.add(id);
+  box.checked = picked.has(id); a.setAttribute('aria-pressed', String(box.checked)); paintPicked();
+});
+$('select-del').addEventListener('click', () => askDelete(mine().filter(j => picked.has(j.id))));
 async function refreshRows() {
   const open = mine().filter(j => !final(j.status));
   await Promise.all(open.map(async j => {
@@ -297,11 +326,12 @@ function paintVersions() {
   document.querySelectorAll('#pick .actions button, #pick .actions input').forEach(b => { b.disabled = !PHONE && !here; });
   $('where-here-title').textContent = `This ${DEVICE}`;
   $('where-here-note').textContent = !here ? "This browser can't make splats itself (it needs WebGPU)."
-    : PHONE ? 'Nothing leaves your phone but the frames. Keep splatify open with the screen on while it works: it gets warm, uses battery, and a phone trains with less detail than a computer.'
+    : PHONE ? "Nothing leaves your phone but the frames. The catch: less detail than a computer, and faces on people can come out doubled (only computers take close-ups of the head). Keep splatify open with the screen on while it works: it gets warm and uses battery."
     : 'Keep splatify open while it works.';
   $('where-here-eta').textContent = here ? `${PHONE ? phoneMinutes(v) : computerMinutes(v)} min` : '';
   $('where-link-eta').textContent = `${computerMinutes(v)} min`;
   document.querySelector(`input[name=where][value=${where}]`).checked = true;
+  $('phone-catch').hidden = !(onPhone && here && !isRoom()); // the phone's downsides, next to the buttons (the user, 2026-12-06)
   $('versions-where').textContent = onPhone ? 'times on this phone' : PHONE ? 'times on a recent computer' : 'times on a recent computer like this one';
   for (const el of document.querySelectorAll('[data-eta]')) el.textContent = `About ${minutes(el.dataset.eta)} min`;
   for (const el of document.querySelectorAll('[data-note]')) el.textContent = NOTES[onPhone ? 'phone' : 'computer'][el.dataset.note];
@@ -313,7 +343,7 @@ function paintVersions() {
 const WHAT_KEY = 'splatlet.what', ROOMS_KEY = 'splatlet.rooms';
 const isRoom = () => document.querySelector('input[name=what]:checked')?.value === 'room';
 const roomIds = () => { try { return JSON.parse(localStorage.getItem(ROOMS_KEY) || '[]'); } catch { return []; } };
-const paintWhat = () => { sheet.dataset.what = isRoom() ? 'room' : 'thing'; $('isolate-row').hidden = isRoom(); };
+const paintWhat = () => { sheet.dataset.what = isRoom() ? 'room' : 'thing'; $('isolate-row').hidden = isRoom(); paintVersions(); };
 { const w = localStorage.getItem(WHAT_KEY) === 'room' ? 'room' : 'thing'; document.querySelector(`input[name=what][value=${w}]`).checked = true; }
 document.querySelectorAll('input[name=what]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(WHAT_KEY, r.value); paintWhat(); }));
 paintWhat();
@@ -322,11 +352,14 @@ $('isolate').addEventListener('change', e => localStorage.setItem('splatlet.isol
 document.querySelectorAll('input[name=where]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(WHERE_KEY, r.value); paintVersions(); }));
 document.querySelectorAll('input[name=version]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(VERSION_KEY, r.value); paintVersions(); }));
 $('hero-new').addEventListener('click', () => $('new-btn').click()); // the dashboard's own New splat (wide screens hide the dock)
+// Wide screens: once the rail's New splat has scrolled away, the floating one comes back (css: .hero-off)
+new IntersectionObserver(([e]) => document.body.classList.toggle('hero-off', !e.isIntersecting)).observe($('hero-new'));
 $('new-btn').addEventListener('click', () => {
   paintVersions();
   canTrainHere().then(v => { here = v; paintVersions(); }); // the WebGPU check may still be running if New splat is tapped right away
   $('pick').hidden = false; $('send').hidden = true; $('send-error').hidden = true;
-  $('name').placeholder = `Splat ${mine().length + 1}`;
+  $('name').placeholder = `Splat ${nextNumber()}`;
+  $('tips-fold').open = mine().length < 3; // the tips first for a newcomer; folded once there are splats, so the buttons are in reach
   openSheet(sheet);
 });
 sheet.addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === sheet) cancelOrClose(); });
@@ -338,6 +371,11 @@ function cancelOrClose() {
 $('send-cancel').addEventListener('click', cancelOrClose);
 // The in-app camera where the browser can film (live advice, 60 fps); the phone's own camera app otherwise.
 if (cameraSupported()) { $('cam-btn').hidden = false; $('record-label').hidden = true; }
+// A computer's webcam can't walk round anything: choosing a video comes first there, the webcam second.
+if (!PHONE) { $('cam-btn').classList.remove('primary'); $('library-label').classList.add('primary'); $('library-label').parentElement.prepend($('library-label')); }
+$('ios-tip').hidden = !/iPhone|iPad|iPod/.test(navigator.userAgent);
+// "Splat N" counts on from the highest one there is, so a delete doesn't bring back a name already in the list
+const nextNumber = () => 1 + Math.max(0, ...mine().map(j => +(/^Splat (\d+)$/.exec(j.name || '')?.[1] || 0)));
 $('cam-btn').addEventListener('click', () => openCamera({ onUse: file => start([file]), room: isRoom() }));
 for (const id of ['record', 'library']) $(id).addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) start(files); });
 
@@ -609,7 +647,7 @@ async function wireReady(j) {
   stage.addEventListener('wheel', e => e.preventDefault(), { passive: false });
   wireOwn(j);
   $('share').addEventListener('click', async () => {
-    const url = `${location.origin}/#/s/${j.id}`;
+    const url = `${location.origin}/s/${j.id}`; // functions/s/[id].js: a link preview, then the app at #/s/<id>
     try { if (navigator.share) await navigator.share({ title: j.name, text: `${j.name}: a 3D splat`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch {}
   });
   $('fs').addEventListener('click', () => {
@@ -633,10 +671,28 @@ async function wireReady(j) {
 // ── Delete ──
 const confirmDlg = $('confirm');
 let toDelete = null;
-function askDelete(j) { toDelete = j; openSheet(confirmDlg); }
+function askDelete(j) {
+  toDelete = j;
+  const many = Array.isArray(j), n = many ? j.length : 1, theirs = many ? j.filter(x => x.saved).length : 0;
+  $('confirm-title').textContent = many ? `Delete ${n} splat${n === 1 ? '' : 's'}?` : 'Delete this splat?';
+  $('confirm-text').textContent = many
+    ? `${n - theirs ? `${n - theirs === n ? 'They\'re' : `${n - theirs} of yours are`} removed from the server, and their share links stop working. ` : ''}${theirs ? `${theirs} saved from someone else ${theirs === 1 ? 'is' : 'are'} only taken off your list. ` : ''}This can't be undone.`
+    : "It's removed from the server, and the share link stops working. This can't be undone.";
+  openSheet(confirmDlg);
+}
 confirmDlg.addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === confirmDlg) closeSheet(confirmDlg); });
 $('confirm-yes').addEventListener('click', async () => {
   const j = toDelete; closeSheet(confirmDlg);
+  if (Array.isArray(j)) {
+    let failed = 0;
+    for (const x of j) {
+      if (running?.id === x.id) running.stop();
+      if (!x.saved) try { await api(`jobs/${x.id}`, { method: 'DELETE' }); } catch (e) { if (e.status !== 404) { failed++; continue; } }
+      forget(x.id);
+    }
+    selecting(false); renderHome();
+    return toast(failed ? `Deleted ${j.length - failed}; ${failed} couldn't be deleted` : `Deleted ${j.length}`);
+  }
   if (running?.id === j.id) running.stop();
   try { await api(`jobs/${j.id}`, { method: 'DELETE' }); } catch (e) { if (e.status !== 404) return toast(e.message); }
   forget(j.id); toast('Deleted'); location.hash = '#/';
