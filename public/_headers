@@ -19,3 +19,6 @@
 /vendor/splatjs-a84620c/*
   ! Cache-Control
   Cache-Control: no-cache
+# Animations for the Pose page (scripts/bake-anim.mjs): re-baked now and then
+/anims/*
+  Cache-Control: no-cache

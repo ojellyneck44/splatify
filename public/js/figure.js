@@ -41,7 +41,9 @@ const jointNodes = (rig, base) => rig.joints.map((j, i) => {
   return { name: j.name, translation: j.pos.map((v, a) => v - par[a]), children: rig.joints.map((k, c) => (k.parent === i ? base + c : -1)).filter(c => c >= 0) };
 });
 
-export function toRiggedGlb(mesh, uv, jpeg, rig, name = 'splatify') {
+// turns: each joint's turn from its parent (9 per joint, row-major) to open posed; anim: { title, fps, frames, L (9 per
+// joint per frame), T (the hips' move per frame) } for an animation any glTF viewer plays (js/retarget.js).
+export function toRiggedGlb(mesh, uv, jpeg, rig, name = 'splatify', { turns = null, anim = null } = {}) {
   const { pos, nrm, st, idx, from } = split(mesh.positions, mesh.indices, uv, mesh.outward !== false);
   const nv = from.length, J = new Uint16Array(4 * nv), W = new Float32Array(4 * nv);
   from.forEach((v, i) => { for (let k = 0; k < 4; k++) { J[4 * i + k] = rig.J[4 * v + k]; W[4 * i + k] = rig.W[4 * v + k]; } });
@@ -50,7 +52,7 @@ export function toRiggedGlb(mesh, uv, jpeg, rig, name = 'splatify') {
   const json = {
     asset: { version: '2.0', generator: 'splatify' }, extensionsUsed: ['KHR_materials_unlit'], scene: 0,
     scenes: [{ nodes: [0, 1] }],
-    nodes: [{ name, mesh: 0, skin: 0 }, ...jointNodes(rig, 1)],
+    nodes: [{ name, mesh: 0, skin: 0 }, ...jointNodes(rig, 1).map((nd, i) => (turns ? { ...nd, rotation: quat3(Array.from(turns.slice(9 * i, 9 * i + 9))) } : nd))],
     skins: [{ joints: rig.joints.map((_, i) => 1 + i), inverseBindMatrices: 6, skeleton: 1 }],
     meshes: [{ name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2, JOINTS_0: 3, WEIGHTS_0: 4 }, indices: 5, material: 0 }] }],
     materials: [material], textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }], images: [{ bufferView: 7, mimeType: 'image/jpeg' }],
@@ -61,7 +63,19 @@ export function toRiggedGlb(mesh, uv, jpeg, rig, name = 'splatify') {
       { bufferView: 6, componentType: 5126, count: nj, type: 'MAT4' },
     ],
   };
-  return glb(json, [pos, nrm, st, J, W, idx, ibm, jpeg]);
+  const bufs = [pos, nrm, st, J, W, idx, ibm, jpeg];
+  if (anim) {
+    const F = anim.frames, add = (arr, type) => { bufs.push(arr); json.accessors.push({ bufferView: bufs.length - 1, componentType: 5126, count: arr.length / { SCALAR: 1, VEC3: 3, VEC4: 4 }[type], type }); return json.accessors.length - 1; };
+    const time = Float32Array.from({ length: F }, (_, f) => f / anim.fps), ti = add(time, 'SCALAR'); json.accessors[ti].min = [0]; json.accessors[ti].max = [time[F - 1]];
+    const samplers = [], channels = [];
+    rig.joints.forEach((j, i) => {
+      const q = new Float32Array(4 * F); for (let f = 0; f < F; f++) q.set(quat3(Array.from(anim.L.slice(9 * (f * nj + i), 9 * (f * nj + i) + 9))), 4 * f);
+      samplers.push({ input: ti, output: add(q, 'VEC4'), interpolation: 'LINEAR' }); channels.push({ sampler: samplers.length - 1, target: { node: 1 + i, path: 'rotation' } });
+      if (j.parent < 0) { const t = new Float32Array(3 * F); for (let f = 0; f < F; f++) for (let a = 0; a < 3; a++) t[3 * f + a] = j.pos[a] + anim.T[3 * f + a]; samplers.push({ input: ti, output: add(t, 'VEC3'), interpolation: 'LINEAR' }); channels.push({ sampler: samplers.length - 1, target: { node: 1 + i, path: 'translation' } }); }
+    });
+    json.animations = [{ name: anim.title || 'dance', samplers, channels }];
+  }
+  return glb(json, bufs);
 }
 
 // Each body part (the bone each triangle mostly follows) as its own closed piece: the cut where it meets its neighbour
@@ -141,83 +155,26 @@ export function posed(P, rig, pose) {
   return out;
 }
 
-// ── The pose page (js/pose-page.js, 2026-12-07) ──
-// Rigid pieces, one per bone, that each turn at their joint as a whole: nothing between two bones is blended, so nothing
-// stretches when a limb turns (the skinned figures stretched a band of the body round every bent joint). Each cut is
-// closed by a rounded cap, a dome the size of the cut bulging out of the piece, like an action figure's ball joint: the
-// flat caps showed a gap and a sharp edge as soon as a joint bent.
-// Returns [{ b, name, parent, joint, P (Float32Array, the mesh's own units), T (Uint32Array), uv (6 per triangle),
-// from (the mesh vertex each piece vertex comes from; a cap's from its cut) }].
-export function figurePieces(mesh, uv, rig, { dome = 0.6 } = {}) {
-  const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nj = rig.joints.length, tri = Array.from({ length: nj }, () => []);
-  const lab = new Int32Array(nt);
-  for (let f = 0; f < nt; f++) { const c = new Map(); for (let k = 0; k < 3; k++) { const r = rig.region[T[3 * f + k]]; c.set(r, (c.get(r) || 0) + 1); } let best = -1, bc = 0; for (const [r, n] of c) if (n > bc) { bc = n; best = r; } lab[f] = best; }
-  // One connected piece per part: a few triangles of the shirt bound to the arm left holes in the chest when the arm
-  // moved (2026-12-07). Every island but each part's biggest goes to the part it borders most, until none are left.
-  const nbr = new Int32Array(3 * nt).fill(-1), edge = new Map();
-  for (let f = 0; f < nt; f++) for (let k = 0; k < 3; k++) { const a = T[3 * f + k], b = T[3 * f + (k + 1) % 3], key = a < b ? `${a},${b}` : `${b},${a}`, g = edge.get(key); if (g == null) edge.set(key, 3 * f + k); else { nbr[3 * f + k] = (g / 3) | 0; nbr[g] = f; } }
-  for (let pass = 0; pass < 6; pass++) {
-    const comp = new Int32Array(nt).fill(-1), comps = []; let moved = 0;
-    for (let f0 = 0; f0 < nt; f0++) { if (comp[f0] >= 0) continue; const id = comps.length, list = [f0]; comp[f0] = id; for (let q = 0; q < list.length; q++) for (let k = 0; k < 3; k++) { const g = nbr[3 * list[q] + k]; if (g >= 0 && comp[g] < 0 && lab[g] === lab[f0]) { comp[g] = id; list.push(g); } } comps.push(list); }
-    const biggest = new Map(); comps.forEach((l, id) => { const b = lab[l[0]]; if (!biggest.has(b) || comps[biggest.get(b)].length < l.length) biggest.set(b, id); });
-    comps.forEach((l, id) => {
-      if (biggest.get(lab[l[0]]) === id) return;
-      const votes = new Map(); for (const f of l) for (let k = 0; k < 3; k++) { const g = nbr[3 * f + k]; if (g >= 0 && lab[g] !== lab[f]) votes.set(lab[g], (votes.get(lab[g]) || 0) + 1); }
-      let to = -1, n = 0; for (const [b, c] of votes) if (c > n) { n = c; to = b; } if (to < 0) return;
-      for (const f of l) lab[f] = to; moved++;
-    });
-    if (!moved) break;
-  }
-  for (let f = 0; f < nt; f++) tri[lab[f]].push(f);
-  const out = [];
-  for (let b = 0; b < nj; b++) {
-    if (!tri[b].length) continue;
-    const local = new Map(), Pp = [], from = [], Tp = [], uvp = [];
-    const li = v => { let i = local.get(v); if (i == null) { local.set(v, i = from.length); from.push(v); Pp.push(P[3 * v], P[3 * v + 1], P[3 * v + 2]); } return i; };
-    for (const f of tri[b]) for (let k = 0; k < 3; k++) { Tp.push(li(T[3 * f + k])); uvp.push(uv[6 * f + 2 * k], uv[6 * f + 2 * k + 1]); }
-    const nOwn = from.length, ctr = [0, 1, 2].map(a => { let s = 0; for (let i = a; i < 3 * nOwn; i += 3) s += Pp[i]; return s / nOwn; });
-    // the cut's loops: edges with one triangle on them, walked in order. A vertex where the cut pinches has two of them
-    // leaving it: each edge is used once, so a pinched cut still closes (both thighs kept open holes at the hip, 2026-12-07)
-    const half = new Map(); for (let i = 0; i < Tp.length / 3; i++) for (let k = 0; k < 3; k++) { const a = Tp[3 * i + k], c = Tp[3 * i + (k + 1) % 3]; half.set(`${a},${c}`, [a, c, i, k]); }
-    const outOf = new Map(); for (const [a, c, i, k] of half.values()) if (!half.has(`${c},${a}`)) { let l = outOf.get(a); if (!l) outOf.set(a, l = []); l.push({ c, i, k, used: false }); }
-    const loops = [];
-    for (const [a0, list] of outOf) for (const e0 of list) {
-      if (e0.used) continue; const loop = [], corner = []; let a = a0, e = e0;
-      while (e && !e.used) { e.used = true; loop.push(a); corner.push([e.i, e.k]); a = e.c; if (a === a0) break; e = (outOf.get(a) || []).find(x => !x.used); }
-      loops.push({ loop, corner });
-    }
-    for (const { loop, corner } of loops) {      if (loop.length < 3) continue;
-      const at = i => [Pp[3 * i], Pp[3 * i + 1], Pp[3 * i + 2]], m = [0, 1, 2].map(a => loop.reduce((s, q) => s + Pp[3 * q + a], 0) / loop.length);
-      let rad = 0; for (const q of loop) rad += Math.hypot(...at(q).map((x, a) => x - m[a])); rad /= loop.length;
-      // the loop's plane (Newell), turned to point out of the piece
-      const n = [0, 0, 0]; for (let k = 0; k < loop.length; k++) { const p = at(loop[k]), q = at(loop[(k + 1) % loop.length]); n[0] += (p[1] - q[1]) * (p[2] + q[2]); n[1] += (p[2] - q[2]) * (p[0] + q[0]); n[2] += (p[0] - q[0]) * (p[1] + q[1]); }
-      const nl = Math.hypot(...n) || 1; for (let a = 0; a < 3; a++) n[a] /= nl;
-      if (n[0] * (m[0] - ctr[0]) + n[1] * (m[1] - ctr[1]) + n[2] * (m[2] - ctr[2]) < 0) for (let a = 0; a < 3; a++) n[a] = -n[a];
-      // each strip of the cap takes one colour, the cut edge's own where it starts: blended between two edge points it
-      // ran across the texture between their patches, black gaps and all (dark dashes on the shirt, 2026-12-07)
-      const tc = corner.map(([ti, tk]) => [uvp[6 * ti + 2 * tk], uvp[6 * ti + 2 * tk + 1]]);
-      const h = dome * rad, RINGS = 3, [u0, v0] = tc[0];
-      let prev = loop;
-      for (let r = 1; r <= RINGS; r++) {
-        const th = (r / (RINGS + 1)) * Math.PI / 2, cs = Math.cos(th), sn = Math.sin(th), ring = [];
-        for (const q of loop) { const p = at(q), i = from.length; from.push(from[q]); Pp.push(...[0, 1, 2].map(a => m[a] + (p[a] - m[a]) * cs + n[a] * h * sn)); ring.push(i); }
-        for (let k = 0; k < loop.length; k++) { const k1 = (k + 1) % loop.length, a = tc[k]; Tp.push(prev[k1], prev[k], ring[k], prev[k1], ring[k], ring[k1]); for (let q = 0; q < 6; q++) uvp.push(...a); }
-        prev = ring;
-      }
-      const apex = from.length; from.push(from[loop[0]]); Pp.push(...m.map((x, a) => x + n[a] * h));
-      for (let k = 0; k < loop.length; k++) { const a = tc[k]; Tp.push(prev[(k + 1) % loop.length], prev[k], apex); uvp.push(...a, ...a, ...a); }
-    }
-    const j = rig.joints[b];
-    out.push({ b, name: j.name, parent: j.parent, joint: j.pos.slice(), P: Float32Array.from(Pp), T: Uint32Array.from(Tp), uv: Float32Array.from(uvp), from: Int32Array.from(from) });
-  }
-  return out;
+// ── The Pose page (js/pose-page.js, 2026-12-07) ──
+// One surface that bends at the joints, as the rigged figure: each point follows one bone, or two blended where they
+// meet (js/rig.js J, W). The user asked for this over rigid pieces: a bent knee or elbow stretches smoothly instead of
+// showing a cut. Arrays for drawing: one vertex per texture point, its two bones and weights, and the part it belongs to.
+// Bridges cut: where the scan touched two parts that aren't joined in the body (a hand against the thigh, two legs
+// pressed together), the surface ran across between them, and posing them apart drew it out as a long thin spike
+// (the user's raised hand, 2026-12-07). A triangle stays only if its points follow one bone, or a bone and the one it
+// hangs from. Returns { indices, uv } without those triangles.
+export function cutBridges(indices, uv, rig) {
+  const keep = [], par = rig.joints.map(j => j.parent), near = (a, b) => a === b || par[a] === b || par[b] === a;
+  for (let f = 0; f < indices.length / 3; f++) { const r = [0, 1, 2].map(k => rig.region[indices[3 * f + k]]); if (near(r[0], r[1]) && near(r[1], r[2]) && near(r[0], r[2])) keep.push(f); }
+  const T = new Uint32Array(3 * keep.length), U = new Float32Array(6 * keep.length);
+  keep.forEach((f, i) => { T.set(indices.subarray(3 * f, 3 * f + 3), 3 * i); U.set(uv.subarray(6 * f, 6 * f + 6), 6 * i); });
+  return { indices: T, uv: U, cut: indices.length / 3 - keep.length };
 }
 
-// a piece's arrays for drawing (the pose page): one vertex per texture point, normals, its positions about its joint
-export function pieceArrays(p, outward = true) {
-  const sp = split(p.P, p.T, p.uv, outward);
-  for (let i = 0; i < sp.pos.length; i += 3) for (let a = 0; a < 3; a++) sp.pos[i + a] -= p.joint[a];
-  return { name: p.name, b: p.b, pos: sp.pos, nrm: sp.nrm, st: sp.st, idx: sp.idx };
+export function skinArrays(mesh, uv, rig, outward = true) {
+  const sp = split(mesh.positions, mesh.indices, uv, outward), n = sp.from.length, j = new Uint8Array(2 * n), w = new Float32Array(2 * n), region = new Uint8Array(n);
+  sp.from.forEach((v, i) => { j[2 * i] = rig.J[4 * v]; j[2 * i + 1] = rig.J[4 * v + 1]; w[2 * i] = rig.W[4 * v]; w[2 * i + 1] = rig.W[4 * v + 1]; region[i] = rig.region[v]; });
+  return { pos: sp.pos, st: sp.st, idx: sp.idx, j, w, region };
 }
 
 // pose: { bone: [x, y, z] degrees }, each a turn about the joint in its parent's frame (the figure faces +z, y up, its
@@ -244,42 +201,3 @@ export function quat3(m) {
   const s = 2 * Math.sqrt(1 + i - a - e); return [(c + g) / s, (f + h) / s, 0.25 * s, (d - b) / s];
 }
 
-// The pieces in a pose as one mesh: { positions, indices, uv (6 per triangle), colors (per vertex, from `colors` by
-// `from`), outward }, for the model writers (js/model-files.js, js/mesh.js).
-export function posedMesh(pieces, joints, pose, { colors = null, outward = true } = {}) {
-  const { R, G } = poseTransforms(joints, pose);
-  let nv = 0, ni = 0; for (const p of pieces) { nv += p.P.length / 3; ni += p.T.length; }
-  const pos = new Float32Array(3 * nv), idx = new Uint32Array(ni), uv = new Float32Array(2 * ni), col = colors ? new Float32Array(3 * nv) : null;
-  let v0 = 0, i0 = 0;
-  for (const p of pieces) {
-    const r = R[p.b], g = G[p.b], n = p.P.length / 3;
-    for (let v = 0; v < n; v++) {
-      const q = app3(r, [p.P[3 * v] - p.joint[0], p.P[3 * v + 1] - p.joint[1], p.P[3 * v + 2] - p.joint[2]]);
-      for (let a = 0; a < 3; a++) pos[3 * (v0 + v) + a] = q[a] + g[a];
-      if (col) for (let a = 0; a < 3; a++) col[3 * (v0 + v) + a] = colors[3 * p.from[v] + a];
-    }
-    for (let k = 0; k < p.T.length; k++) idx[i0 + k] = p.T[k] + v0;
-    uv.set(p.uv, 2 * i0); v0 += n; i0 += p.T.length;
-  }
-  return { positions: pos, indices: idx, uv, colors: col, outward };
-}
-
-// The pieces as a posable .glb in a pose: a node per joint turned to the pose (so it opens posed, and any 3D app can
-// turn it further), each piece hanging from its joint.
-export function toPosedPartsGlb(pieces, joints, pose, jpeg, name = 'splatify', outward = true) {
-  const nodes = joints.map((j, i) => {
-    const par = j.parent >= 0 ? joints[j.parent].pos : [0, 0, 0], q = quat3(turn3(pose[j.name] || [0, 0, 0]));
-    return { name: j.name, translation: j.pos.map((v, a) => v - par[a]), rotation: q, children: joints.map((k, c) => (k.parent === i ? c : -1)).filter(c => c >= 0) };
-  });
-  const meshes = [], accessors = [], bufs = [], add = (arr, comp, type, mm) => { bufs.push(arr); accessors.push({ bufferView: bufs.length - 1, componentType: comp, count: arr.length / { VEC3: 3, VEC2: 2, SCALAR: 1 }[type], type, ...(mm ? minmax(arr) : {}) }); return accessors.length - 1; };
-  for (const p of pieces) {
-    const sp = split(p.P, p.T, p.uv, outward);
-    for (let i = 0; i < sp.pos.length; i += 3) for (let a = 0; a < 3; a++) sp.pos[i + a] -= p.joint[a];
-    meshes.push({ name: p.name, primitives: [{ attributes: { POSITION: add(sp.pos, 5126, 'VEC3', true), NORMAL: add(sp.nrm, 5126, 'VEC3'), TEXCOORD_0: add(sp.st, 5126, 'VEC2') }, indices: add(sp.idx, 5125, 'SCALAR'), material: 0 }] });
-    const ni = nodes.length; nodes.push({ name: `${p.name}_piece`, mesh: meshes.length - 1 }); nodes[p.b].children.push(ni);
-  }
-  for (const nd of nodes) if (nd.children && !nd.children.length) delete nd.children;
-  bufs.push(jpeg);
-  const root = joints.findIndex(j => j.parent < 0);
-  return glb({ asset: { version: '2.0', generator: 'splatify' }, extensionsUsed: ['KHR_materials_unlit'], scene: 0, scenes: [{ nodes: [root] }], nodes, meshes, accessors, materials: [material], textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }], images: [{ bufferView: bufs.length - 1, mimeType: 'image/jpeg' }] }, bufs);
-}

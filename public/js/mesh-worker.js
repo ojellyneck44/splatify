@@ -10,7 +10,8 @@ import { ringCams, textureMesh } from './texture.js?v=23';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=4';
 import { rig } from './rig.js?v=4';
-import { toPartsGlb, figurePieces, pieceArrays, posedMesh, toPosedPartsGlb } from './figure.js?v=4';
+import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=6';
+import { retarget, localTurns } from './retarget.js?v=2';
 import { toSplatGlb } from './splat-glb.js?v=1';
 import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
@@ -21,9 +22,10 @@ let splat = null, made = new Map(); // url -> { s, view }; `${url} ${scope}` -> 
 
 // print: { sizeMm, hollow, thicken, stand } for a model made ready to print at that height (js/print.js): its own mesh,
 // on a coarser grid (fewer triangles than a print can show), with the print check and a price estimate in the reply.
-// pose page (js/pose-page.js): format 'pose' -> { pose: { ok, why, joints, pieces, jpeg } }, the figure in rigid pieces;
-// format 'posed' with pose { bone: [x, y, z] } and out ('glb', 'usdz', 'zip', '3mf', 'stl', 'parts') -> { blob }.
-onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', print = null, pose = null, out = 'glb' } }) => {
+// pose page (js/pose-page.js): format 'pose' -> { pose: { ok, why, joints, skin, jpeg } }, the figure as one surface
+// that bends at its joints; format 'posed' with pose { bone: [x, y, z] } and out ('glb', 'usdz', 'zip', '3mf', 'stl',
+// 'rigged', or 'animated' with anim, the name of a clip in /anims) -> { blob }.
+onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', print = null, pose = null, out = 'glb', anim = null } }) => {
   try {
     if (splat?.url !== url) {
       const [buf, view] = await Promise.all([
@@ -94,25 +96,29 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       if (!made.has(pk)) {
         const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: realHeight(mesh, view, box) }); // metres, as the figure
         const ck = poseCheck(placed.positions);
-        if (!ck.ok) { made.set(pk, { ck }); } else {
-          const R = rig(placed.positions, tex.colors), outward = tex.outward !== false;
-          made.set(pk, { ck, R, outward, pieces: figurePieces({ positions: R.positions, indices: placed.indices }, tex.uv, R) });
-        }
+        let R = null, cb = null; if (ck.ok) { R = rig(placed.positions, tex.colors); cb = cutBridges(placed.indices, tex.uv, R); }
+        made.set(pk, ck.ok ? { ck, R, indices: cb.indices, uv: cb.uv, outward: tex.outward !== false } : { ck });
       }
       const F = made.get(pk);
-      if (!F.pieces) { postMessage({ pose: { ok: false, why: F.ck.why } }); return; }
-      const joints = F.R.joints.map(j => ({ name: j.name, parent: j.parent, pos: j.pos }));
-      if (format === 'pose') {
-        const arrays = F.pieces.map(p => pieceArrays(p, F.outward));
-        postMessage({ pose: { ok: true, joints, pieces: arrays, jpeg } }); return;
+      if (!F.R) { postMessage({ pose: { ok: false, why: F.ck.why } }); return; }
+      const joints = F.R.joints.map(j => ({ name: j.name, parent: j.parent, pos: j.pos })), surf = { positions: F.R.positions, indices: F.indices, outward: F.outward };
+      if (format === 'pose') { postMessage({ pose: { ok: true, joints, skin: skinArrays(surf, F.uv, F.R, F.outward), jpeg } }); return; }
+      if (out === 'rigged' || out === 'animated') {
+        let turns = null, clip = null;
+        if (out === 'animated') {
+          if (!/^[a-z0-9-]{1,40}$/.test(anim || '')) throw new Error('no such animation');
+          const c = await fetch(`/anims/${anim}.json`).then(r => { if (!r.ok) throw new Error('no such animation'); return r.json(); }), RT = retarget(joints, c), nj = joints.length;
+          const L = new Float32Array(9 * nj * RT.frames); for (let f = 0; f < RT.frames; f++) L.set(localTurns(joints, RT.W.subarray(9 * nj * f, 9 * nj * (f + 1))), 9 * nj * f);
+          clip = { title: c.title, fps: RT.fps, frames: RT.frames, L, T: RT.T };
+        } else { turns = new Float32Array(9 * joints.length); joints.forEach((j, i) => turns.set(turn3((pose || {})[j.name] || [0, 0, 0]), 9 * i)); }
+        postMessage({ blob: new Blob([toRiggedGlb(surf, F.uv, jpeg, F.R, name, { turns, anim: clip })], { type: 'model/gltf-binary' }) }); return;
       }
-      if (out === 'parts') { postMessage({ blob: new Blob([toPosedPartsGlb(F.pieces, joints, pose || {}, jpeg, name, F.outward)], { type: 'model/gltf-binary' }) }); return; }
-      const M = posedMesh(F.pieces, joints, pose || {}, { colors: tex.colors, outward: F.outward });
-      if (TEXTURED[out]) blob = TEXTURED[out]({ positions: M.positions, indices: M.indices, outward: M.outward }, M.uv, jpeg, name);
+      const P = posed(F.R.positions, F.R, pose || {});
+      if (TEXTURED[out]) blob = TEXTURED[out]({ ...surf, positions: P }, F.uv, jpeg, name);
       else {
         // for printing: Z up, 100 mm tall on the plate; the 3MF with the texture (at most 4096, as Otto takes it)
-        const placed = placeMesh({ positions: M.positions, indices: M.indices, colors: M.colors, outward: M.outward }, { up: [0, 1, 0], zUp: true, heightMm: 100 });
-        blob = out === '3mf' ? to3mfTextured(placed, M.uv, await jpegAtMost(tex, 4096, jpeg), name) : toStl(placed, name);
+        const placed = placeMesh({ ...surf, positions: P, colors: tex.colors }, { up: [0, 1, 0], zUp: true, heightMm: 100 });
+        blob = out === '3mf' ? to3mfTextured(placed, F.uv, await jpegAtMost(tex, 4096, jpeg), name) : toStl(placed, name);
       }
       postMessage({ blob }); return;
     }
