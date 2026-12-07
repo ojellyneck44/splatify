@@ -723,11 +723,18 @@ async function takeOver(id, token) {
 function route() {
   const hand = location.hash.match(/^#\/make\/([\w-]{22})\/([\w-]+)$/);
   if (hand) { takeOver(hand[1], hand[2]); return; }
-  const m = location.hash.match(/^#\/s\/([\w-]{22})$/), mp = location.hash.match(/^#\/s\/([\w-]{22})\/model$/);
+  const m = location.hash.match(/^#\/s\/([\w-]{22})$/), mp = location.hash.match(/^#\/s\/([\w-]{22})\/model$/), mpose = location.hash.match(/^#\/s\/([\w-]{22})\/pose$/);
   const was = document.body.dataset.view;
   clearTimeout(poll);
   $('model-page').hidden = !mp;
-  if (mp) { // the Model export page (js/print-page.js)
+  if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
+  $('pose-page').hidden = !mpose;
+  if (mpose) { // the Pose page (js/pose-page.js)
+    viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
+    document.body.dataset.view = 'pose';
+    $('home').hidden = true; $('splat').hidden = true; $('back').hidden = false;
+    scrollTo(0, 0); showPosePage(mpose[1]);
+  } else if (mp) { // the Model export page (js/print-page.js)
     viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
     document.body.dataset.view = 'model';
     $('home').hidden = true; $('splat').hidden = true; $('back').hidden = false;
@@ -748,12 +755,19 @@ function route() {
   }
   tapped = undefined;
 }
-$('back').addEventListener('click', () => { const mp = location.hash.match(/^#\/s\/([\w-]{22})\/model$/); location.hash = mp ? `#/s/${mp[1]}` : '#/'; });
+$('back').addEventListener('click', () => { const mp = location.hash.match(/^#\/s\/([\w-]{22})\/(model|pose)$/); location.hash = mp ? (mp[2] === 'pose' ? `#/s/${mp[1]}/model` : `#/s/${mp[1]}`) : '#/'; });
+async function showPosePage(id) {
+  const page = $('pose-page'); page.innerHTML = '<p class="muted">Loading…</p>';
+  const j = await api(`jobs/${id}`).catch(() => null);
+  if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
+  const { renderPosePage } = await import('./pose-page.js?v=1');
+  renderPosePage(page, j, { toast });
+}
 async function showModelPage(id) {
   const page = $('model-page'); page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null);
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=12');
+  const { renderModelPage } = await import('./print-page.js?v=13');
   renderModelPage(page, j, { toast, room: roomIds().includes(j.id) });
 }
 addEventListener('hashchange', route);

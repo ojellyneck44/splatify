@@ -167,5 +167,8 @@ export function rig(positions, colors = null) {
     J[4 * i] = ia; J[4 * i + 1] = ib; W[4 * i] = 1 - wb; W[4 * i + 1] = wb; if (ia === ib) { W[4 * i] = 1; W[4 * i + 1] = 0; }
     region[i] = wb > 0.5 ? ib : ia;
   }
-  return { positions: P, turn, armSpan: { L: span(1) / H, R: span(-1) / H }, joints, J, W, region, report, H, fixed, bones: BONES.map(b => b[0]) };
+  // how many people: big pieces standing side by side at shin and knee height (one person: two legs, or one where they
+  // touch); three or more there is a group, which one skeleton can't pose
+  const legPieces = Math.max(...[0.12, 0.2, 0.28].map(f => sliceAt(f * H).blobs.filter(b => b.verts.length > 0.12 * sliceAt(f * H).total).length));
+  return { legs: found, legPieces, positions: P, turn, armSpan: { L: span(1) / H, R: span(-1) / H }, joints, J, W, region, report, H, fixed, bones: BONES.map(b => b[0]) };
 }

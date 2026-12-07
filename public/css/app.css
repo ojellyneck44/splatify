@@ -103,7 +103,7 @@ body[data-view="splat"] .brand span { display: none; }
 
 .dock { position: fixed; left: 50%; bottom: calc(var(--safe-b) + var(--s4)); transform: translateX(-50%); z-index: 20; padding: var(--s1h); border-radius: var(--r-full); width: min(var(--dock-w), calc(100% - var(--s6))); }
 .dock .btn { width: 100%; }
-body[data-view="splat"] .dock, body[data-view="model"] .dock { display: none; }
+body[data-view="splat"] .dock, body[data-view="model"] .dock, body[data-view="pose"] .dock { display: none; }
 
 /* ── Buttons and fields ── */
 .btn {
@@ -386,6 +386,25 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .tools-end #del svg { width: var(--icon-sm); height: var(--icon-sm); }
 #model-page { display: grid; gap: var(--s4); padding-bottom: var(--s7); }
 #model-page[hidden] { display: none; }
+/* Pose page (js/pose-page.js) */
+#pose-page { display: grid; gap: var(--s4); padding-bottom: var(--s7); }
+#pose-page[hidden] { display: none; }
+.pose-stage { aspect-ratio: 3 / 4; }
+.pose-stage canvas { touch-action: none; cursor: grab; }
+.pose-wait { display: grid; gap: var(--s2); width: min(18rem, 80%); text-align: center; }
+.pose-panel h2 { margin-bottom: var(--s1); }
+.pose-sliders { display: grid; gap: var(--s3); }
+.pose-slider { display: grid; grid-template-columns: 1fr auto; gap: var(--s1) var(--s2); align-items: center; font-size: var(--t-sm); }
+.pose-slider > span { grid-column: 1 / -1; }
+.pose-slider input { width: 100%; accent-color: var(--accent); min-height: var(--control); margin: 0; }
+.pose-slider output { font: 500 var(--t-sm)/1 var(--font-mono); color: var(--paper-2); min-width: 3.5em; text-align: right; }
+.pose-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.pose-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: var(--s3); }
+.pose-group { display: grid; gap: var(--s1); align-content: start; }
+.pose-group h3 { font: 650 var(--t-xs)/1.2 var(--font-text); color: var(--paper-3); text-transform: uppercase; letter-spacing: .06em; margin: 0 0 var(--s0); }
+.pose-part { min-height: var(--control); padding: 0 var(--s3); border-radius: var(--r-row); border: 1px solid var(--line); background: var(--ink-1); color: var(--paper); font: 500 var(--t-sm)/1 var(--font-text); text-align: left; cursor: pointer; }
+.pose-part[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--paper); }
+@media (hover: hover) { .pose-part:hover { background: var(--ink-2); } }
 .mp-title { font-size: var(--t-xl); }
 .mp-card { display: grid; gap: var(--s3); padding: var(--s4); border-radius: var(--r-card); background: var(--ink-1); border: 1px solid var(--line); }
 .mp-card h2 { font-size: var(--t-lg); }
@@ -418,7 +437,7 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .hero-new { display: none; }
 @media (min-width: 1024px) { /* ds-allow-hardcode: media queries cannot read vars */
   .bar { width: min(var(--dash-w), 100% - 2 * var(--s4)); margin-inline: auto; }
-  body[data-view="home"] main, body[data-view="model"] main { max-width: calc(var(--dash-w) + 2 * var(--s4)); padding-bottom: var(--s7); }
+  body[data-view="home"] main, body[data-view="model"] main, body[data-view="pose"] main { max-width: calc(var(--dash-w) + 2 * var(--s4)); padding-bottom: var(--s7); }
   body[data-view="home"]:not(.hero-off) .dock { display: none; } /* the floating New splat comes back once the rail's has scrolled away (audit #1) */
   .hero-new { display: inline-flex; justify-self: start; margin-top: var(--s2); }
 
@@ -453,6 +472,10 @@ dialog.cam::backdrop { background: var(--ink-0); }
   /* Model export: print on the left, 3D apps on the right */
   #model-page { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
   #model-page > .pass { grid-column: 1 / -1; }
+  /* Pose: the figure on the left at the screen's height, the parts and sliders beside it, saving below them */
+  #pose-page { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+  #pose-page > .pass { grid-column: 1 / -1; }
+  #pose-page > .pose-stage { grid-row: 2 / span 2; aspect-ratio: auto; height: calc(100dvh - var(--bar-h) - var(--s5) * 4); min-height: 30rem; }
 
   /* A splat: the 3D view takes the left two-thirds at the screen's height, its details and actions beside it (audit #4) */
   body[data-view="splat"] main { max-width: calc(var(--dash-w) + 2 * var(--s4)); padding-bottom: var(--s5); }

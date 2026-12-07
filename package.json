@@ -5,7 +5,7 @@
   "license": "MIT",
   "scripts": {
     "dev": "wrangler pages dev --port 8788",
-    "test": "node test/jobs.test.mjs && node test/move.test.mjs && node test/view.test.mjs && node test/policy.test.mjs && node test/pipeline.test.mjs && node test/versions.test.mjs && node test/deblur.test.mjs && node test/orbit.test.mjs && node test/ply-compress.test.mjs && node test/capture.test.mjs && node test/walk.test.mjs && node test/isolate.test.mjs && node test/head.test.mjs && node test/orbit-up.test.mjs && node test/ply-read.test.mjs && node test/mesh.test.mjs && node test/hdr.test.mjs && node test/texture.test.mjs && node test/face.test.mjs && node test/account.test.mjs && node test/splat-glb.test.mjs && node test/print.test.mjs",
+    "test": "node test/jobs.test.mjs && node test/move.test.mjs && node test/view.test.mjs && node test/policy.test.mjs && node test/pipeline.test.mjs && node test/versions.test.mjs && node test/deblur.test.mjs && node test/orbit.test.mjs && node test/ply-compress.test.mjs && node test/capture.test.mjs && node test/walk.test.mjs && node test/isolate.test.mjs && node test/head.test.mjs && node test/orbit-up.test.mjs && node test/ply-read.test.mjs && node test/mesh.test.mjs && node test/hdr.test.mjs && node test/texture.test.mjs && node test/face.test.mjs && node test/account.test.mjs && node test/splat-glb.test.mjs && node test/print.test.mjs && node test/pose.test.mjs",
     "deploy": "node scripts/deploy-lab.mjs main",
     "worker": "node mac/worker.mjs",
     "deploy:lab": "node scripts/deploy-lab.mjs"
