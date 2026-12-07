@@ -28,13 +28,12 @@ test('the scan\'s own pose is the scan; a bend moves the arm and blends across t
   for (let r = 0; r < 20; r++) { const a = 8 * r, b = a + 8, d = Math.hypot(bent[3 * a] - bent[3 * b], bent[3 * a + 1] - bent[3 * b + 1], bent[3 * a + 2] - bent[3 * b + 2]); assert.ok(d < 0.3, `rows ${r} and ${r + 1} ${d.toFixed(3)} apart`); }
 });
 
-test('a bridge between two parts that aren\'t joined (a hand on the thigh) is cut; joints keep their surface', () => {
-  // bones: hips (root), hand (child of hips' child arm), thigh (child of hips); points 0-2 on the hand, 3-5 on the thigh
-  const rig = { joints: [{ name: 'hips', parent: -1 }, { name: 'arm', parent: 0 }, { name: 'hand', parent: 1 }, { name: 'thigh', parent: 0 }], region: Uint8Array.from([2, 2, 1, 3, 3, 0]) };
-  const T = Uint32Array.from([0, 1, 2, /* hand-arm: kept */ 0, 1, 3, /* hand-thigh: cut */ 3, 4, 5 /* thigh-hips: kept */]), uv = new Float32Array(18).map((_, i) => i);
-  const r = cutBridges(T, uv, rig);
-  assert.deepEqual(Array.from(r.indices), [0, 1, 2, 3, 4, 5]); assert.equal(r.cut, 1);
-  assert.deepEqual(Array.from(r.uv), [0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 16, 17]);
+test('a bridge between two limbs, or the body and a hand, is cut; where a limb meets the body is kept', () => {
+  const rig = { joints: [{ name: 'hips', parent: -1 }, { name: 'spine', parent: 0 }, { name: 'shoulder_L', parent: 1 }, { name: 'wrist_L', parent: 2 }, { name: 'hip_L', parent: 0 }],
+    region: Uint8Array.from([3, 3, 2, 4, 4, 0, 2, 1, 1]) }; // 0-2 hand and upper arm, 3-5 thigh and hips, 6-8 upper arm and waist
+  const T = Uint32Array.from([0, 1, 2, /* hand-arm: kept */ 0, 1, 3, /* hand-thigh: cut */ 3, 4, 5, /* thigh-hips: kept */ 6, 7, 8, /* the armpit: kept */ 0, 7, 8 /* hand-waist: cut */]);
+  const r = cutBridges(T, new Float32Array(30), rig);
+  assert.deepEqual(Array.from(r.indices), [0, 1, 2, 3, 4, 5, 6, 7, 8]); assert.equal(r.cut, 2);
 });
 
 test('skin arrays: two bones and weights per drawn point', () => {

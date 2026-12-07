@@ -32,6 +32,7 @@ function swing(a, b) {
 }
 // an orthonormal frame (columns: side, up, forward) from up and a left-right line
 const basis = (up, side) => { const y = unit(up), x = unit(sub(side, y.map(v => v * dot(side, y)))), z = cross(x, y); return [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]]; };
+const mul = (a, b) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => a[3 * i] * b[j] + a[3 * i + 1] * b[3 + j] + a[3 * i + 2] * b[6 + j]));
 const mulT = (a, b) => [0, 1, 2].flatMap(i => [0, 1, 2].map(j => a[3 * i] * b[3 * j] + a[3 * i + 1] * b[3 * j + 1] + a[3 * i + 2] * b[3 * j + 2])); // a · bᵀ
 
 // joints: [{ name, parent, pos }] (y up, facing +z). Returns { fps, frames, W (9 per joint per frame: each bone's turn in
@@ -57,7 +58,17 @@ export function retarget(joints, clip) {
     joints.forEach((j, i) => {
       let m;
       if (FRAME[j.name]) { const [[u0, u1], [s0, s1]] = FRAME[j.name]; m = mulT(basis(sub(P(f, u1), P(f, u0)), sub(P(f, s1), P(f, s0))), basis(sub(Q(u1), Q(u0)), sub(Q(s1), Q(s0)))); }
-      else if (AIM[j.name] && rest[j.name]) { const [a, b] = AIM[j.name], to = unit(sub(P(f, b), P(f, a))); m = REL.has(j.name) ? swing(unit(sub(Q(b), Q(a))), to) : swing(rest[j.name], to); }
+      else if (AIM[j.name] && rest[j.name]) {
+        const [a, b] = AIM[j.name], to = unit(sub(P(f, b), P(f, a)));
+        if (REL.has(j.name)) m = swing(unit(sub(Q(b), Q(a))), to);
+        else {
+          // turned from where its parent has carried it, the shortest way: a forearm only bends at the elbow, never
+          // wrings round its own length. Aimed on its own, each bone took any twist, which wrung the skin at elbows
+          // and knees and flipped hands to face backwards (the user, 2026-12-07)
+          const pw = W.subarray(9 * (f * nj + j.parent), 9 * (f * nj + j.parent) + 9), r = rest[j.name], carried = [0, 1, 2].map(k => pw[3 * k] * r[0] + pw[3 * k + 1] * r[1] + pw[3 * k + 2] * r[2]);
+          m = mul(swing(carried, to), pw);
+        }
+      }
       else m = [1, 0, 0, 0, 1, 0, 0, 0, 1];
       W.set(m, 9 * (f * nj + i));
     });

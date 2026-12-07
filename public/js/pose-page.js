@@ -6,8 +6,8 @@
 // The surface bends and stretches round each joint like the rigged figure (the user, 2026-12-07: rigid pieces looked
 // segmented).
 import { hold } from './wake.js?v=3';
-import { poseTransforms } from './figure.js?v=5';
-import { retarget, chain } from './retarget.js?v=2';
+import { poseTransforms } from './figure.js?v=7';
+import { retarget, chain } from './retarget.js?v=3';
 
 const PC = 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/build/playcanvas.mjs';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -52,7 +52,7 @@ export function renderPosePage(el, j, { toast }) {
       <div class="mp-apps">${FORMATS.map(([f, t, d]) => `<button class="btn mp-app" type="button" data-out="${f}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
     </section>`;
   const stage = el.querySelector('#pose-stage'), $$ = s => el.querySelectorAll(s);
-  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=42', import.meta.url), { type: 'module' });
+  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=43', import.meta.url), { type: 'module' });
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
   let queue = Promise.resolve();
   const run = (msg, onProgress) => { const p = queue.then(() => new Promise((res, rej) => {

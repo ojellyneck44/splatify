@@ -3,7 +3,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { retarget, chain } from '../public/js/retarget.js';
+import { retarget, chain, localTurns } from '../public/js/retarget.js';
+import { quat3 } from '../public/js/figure.js';
 
 const OURS = [['hips', -1, 'Hips'], ['spine', 0, 'Spine1'], ['chest', 1, 'Spine2'], ['neck', 2, 'Neck'], ['head', 3, 'Head'],
   ['shoulder_L', 2, 'LeftArm'], ['elbow_L', 5, 'LeftForeArm'], ['wrist_L', 6, 'LeftHand'], ['shoulder_R', 2, 'RightArm'], ['elbow_R', 8, 'RightForeArm'], ['wrist_R', 9, 'RightHand'],
@@ -24,4 +25,23 @@ for (const file of readdirSync(new URL('../public/anims/', import.meta.url)).fil
     }
   }
   assert.ok(worst < 10, `worst ${worst.toFixed(1)} cm off`); // Mixamo shrugs its collarbones (arms overhead in jumping jacks: 8 cm); ours have none
+});
+
+// No twist where a limb bends: the forearm turns from where the upper arm carried it the shortest way, so its turn has no
+// part round its own length (that wrung the skin at elbows and knees, and turned hands backwards: the user, 2026-12-07)
+test('elbows, knees and wrists bend without twisting', () => {
+  for (const file of ['locking', 'samba', 'jumping-jacks']) {
+    const clip = JSON.parse(readFileSync(new URL(`../public/anims/${file}.json`, import.meta.url)));
+    const rest = n => { const o = 3 * clip.joints.indexOf(n); return clip.rest.slice(o, o + 3); };
+    const joints = OURS.map(([name, parent, m]) => ({ name, parent, pos: rest(m) })), R = retarget(joints, clip), nj = joints.length;
+    const child = { elbow_L: 7, elbow_R: 10, knee_L: 13, knee_R: 16, shoulder_L: 6, hip_L: 12 };
+    for (let f = 0; f < R.frames; f += 7) {
+      const L = localTurns(joints, R.W.subarray(9 * nj * f, 9 * nj * (f + 1)));
+      for (const [b, c] of Object.entries(child)) {
+        const i = joints.findIndex(j => j.name === b), d = joints[c].pos.map((v, a) => v - joints[i].pos[a]), l = Math.hypot(...d);
+        const q = quat3(Array.from(L.slice(9 * i, 9 * i + 9))), tw = Math.abs((q[0] * d[0] + q[1] * d[1] + q[2] * d[2]) / l);
+        assert.ok(tw < 1e-4, `${file} frame ${f}: ${b} twists (${tw.toFixed(4)})`);
+      }
+    }
+  }
 });

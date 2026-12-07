@@ -160,12 +160,17 @@ export function posed(P, rig, pose) {
 // meet (js/rig.js J, W). The user asked for this over rigid pieces: a bent knee or elbow stretches smoothly instead of
 // showing a cut. Arrays for drawing: one vertex per texture point, its two bones and weights, and the part it belongs to.
 // Bridges cut: where the scan touched two parts that aren't joined in the body (a hand against the thigh, two legs
-// pressed together), the surface ran across between them, and posing them apart drew it out as a long thin spike
-// (the user's raised hand, 2026-12-07). A triangle stays only if its points follow one bone, or a bone and the one it
-// hangs from. Returns { indices, uv } without those triangles.
+// pressed together), the surface ran across between them, and posing them apart drew it out as a long thin spike (the
+// user's raised hand, 2026-12-07). A triangle is cut only when it joins two different limbs, or the body and a limb
+// past its first bone (forearm, hand, shin, foot). Cutting every pair not joined bone to bone also cut where the upper
+// arm meets the waist at the armpit, and moving the arm opened a hole there (2026-12-07). Returns { indices, uv, cut }.
+const TORSO = new Set(['hips', 'spine', 'chest', 'neck', 'head']);
 export function cutBridges(indices, uv, rig) {
-  const keep = [], par = rig.joints.map(j => j.parent), near = (a, b) => a === b || par[a] === b || par[b] === a;
-  for (let f = 0; f < indices.length / 3; f++) { const r = [0, 1, 2].map(k => rig.region[indices[3 * f + k]]); if (near(r[0], r[1]) && near(r[1], r[2]) && near(r[0], r[2])) keep.push(f); }
+  const J = rig.joints, limb = J.map((j, i) => { if (TORSO.has(j.name)) return -1; let k = i; while (J[k].parent >= 0 && !TORSO.has(J[J[k].parent].name)) k = J[k].parent; return k; });
+  const first = J.map((j, i) => limb[i] === i); // a limb's first bone: upper arm, thigh
+  const ok = (a, b) => (limb[a] < 0 && limb[b] < 0) || (limb[a] >= 0 && limb[a] === limb[b]) || (limb[a] < 0 ? first[b] : limb[b] < 0 ? first[a] : false);
+  const keep = [];
+  for (let f = 0; f < indices.length / 3; f++) { const r = [0, 1, 2].map(k => rig.region[indices[3 * f + k]]); if (ok(r[0], r[1]) && ok(r[1], r[2]) && ok(r[0], r[2])) keep.push(f); }
   const T = new Uint32Array(3 * keep.length), U = new Float32Array(6 * keep.length);
   keep.forEach((f, i) => { T.set(indices.subarray(3 * f, 3 * f + 3), 3 * i); U.set(uv.subarray(6 * f, 6 * f + 6), 6 * i); });
   return { indices: T, uv: U, cut: indices.length / 3 - keep.length };
