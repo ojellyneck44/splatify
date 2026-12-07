@@ -219,14 +219,16 @@ async function refreshQueue() {
 }
 function paintQueue() {
   const card = $('rq-card'), list = $('rq-list'), was = new Set([...list.querySelectorAll('input:checked')].map(i => i.value)), first = !list.children.length;
-  card.hidden = !accountUser() || (!queueItems.length && !queueRun);
+  card.hidden = !accountUser(); // always there once signed in, so it can be found before anything is in it
   if (card.hidden) return;
   const waiting = queueItems.filter(j => j.status === 'queued');
   $('rq-text').textContent = queueRun ? `Making ${Math.min(queueRun.done + 1, queueRun.ids.length)} of ${queueRun.ids.length}. Keep this page open.`
+    : !queueItems.length ? (PHONE ? 'Nothing queued. When you send a video, choose Render queue under Make it on, then make them all later on a computer signed in here.' : 'Nothing queued yet. On your phone, send a video with Render queue chosen under Make it on: it shows up here to make.')
     : !here ? 'Open splatify in Chrome or Edge on a computer to make these.' : waiting.length ? `${waiting.length} waiting. Each is made after the one before it.` : 'Nothing waiting.';
   list.innerHTML = queueItems.map(j => `<li><label><input type="checkbox" value="${j.id}"${j.status !== 'queued' || queueRun || !here ? ' disabled' : ''}${(first || was.has(j.id)) && j.status === 'queued' ? ' checked' : ''}>
     <span class="rq-name">${esc(j.name)}</span><span class="rq-meta">${j.frames} frames · ${new Date(j.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${queueRun?.ids.includes(j.id) && running?.id === j.id ? 'Being made here' : QSTATE[j.status] || j.status}</span></label></li>`).join('');
   const n = list.querySelectorAll('input:checked').length;
+  $('rq-start').hidden = !queueItems.length;
   $('rq-start').disabled = !here || !!queueRun || !n; $('rq-start').textContent = queueRun ? 'Making…' : n ? `Make ${n === waiting.length && n > 1 ? `all ${n}` : n}` : 'Make selected';
 }
 $('rq-list').addEventListener('change', paintQueue);
@@ -432,6 +434,17 @@ if (cameraSupported()) { $('cam-btn').hidden = false; $('record-label').hidden =
 if (!PHONE) { $('cam-btn').classList.remove('primary'); $('library-label').classList.add('primary'); $('library-label').parentElement.prepend($('library-label')); }
 $('ios-tip').hidden = !/iPhone|iPad|iPod/.test(navigator.userAgent);
 // "Splat N" counts on from the highest one there is, so a delete doesn't bring back a name already in the list
+// A send the page didn't live to finish (see start): said once, its half-sent splat deleted
+const SEND_KEY = 'splatlet.sending';
+function unfinishedSend() {
+  let m = null; try { m = JSON.parse(localStorage.getItem(SEND_KEY) || 'null'); } catch {}
+  localStorage.removeItem(SEND_KEY);
+  if (!m || Date.now() - m.at > 86400000) return;
+  console.warn('a send did not finish', m);
+  if (m.id) api(`jobs/${m.id}`).then(j => { if (j.status === 'uploading') api(`jobs/${m.id}`, { method: 'DELETE' }).catch(() => {}); }).catch(() => {});
+  const big = m.width && m.height ? ` (${m.width}×${m.height}, ${m.seconds} s)` : '';
+  showNotice(`“${m.name}” didn’t finish sending${m.stage === 'sending' ? ` (${m.frames} frames)` : ''}: the page reloaded while it was ${m.stage === 'sending' ? 'uploading' : 'reading the video'}${big}. Phones reload a page that runs out of memory. Try again with splatify open the whole time; if it happens again, film at 1080p or trim the video shorter.`);
+}
 const nextNumber = () => 1 + Math.max(0, ...mine().map(j => +(/^Splat (\d+)$/.exec(j.name || '')?.[1] || 0)));
 $('cam-btn').addEventListener('click', () => openCamera({ onUse: file => start([file]), room: isRoom() }));
 for (const id of ['record', 'library']) $(id).addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) start(files); });
@@ -449,6 +462,10 @@ async function start(files) {
   $('pick').hidden = true; $('send').hidden = false; err.hidden = true; film.innerHTML = ''; setMeter(meter, 0);
   $('send-cancel').textContent = 'Cancel';
   const ctrl = new AbortController(); sending = ctrl;
+  // a send in progress, kept so a reload partway through (iOS reloads a tab that runs out of memory) is noticed next
+  // time and said, not just a dashboard with nothing new on it (the user, 2026-12-07)
+  const mark = (stage, extra = {}) => { try { localStorage.setItem(SEND_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(SEND_KEY) || '{}'), name, stage, at: Date.now(), ...extra })); } catch {} };
+  localStorage.removeItem(SEND_KEY); mark('opening', { size: (video || photos[0])?.size, type: video?.type });
   let job = null, wake = null;
   try {
     wake = hold(); // the screen stays on while sending (js/wake.js)
@@ -460,6 +477,7 @@ async function start(files) {
     if (video) {
       label.textContent = 'Opening the video…';
       opened = await openVideo(video); // checks the length before the slower scan
+      mark('picking', { seconds: Math.round(opened.duration), width: opened.video?.videoWidth, height: opened.video?.videoHeight });
       const seconds = opened.duration; opened.close(); opened = null;
       kind = 'video';
       try {
@@ -483,6 +501,7 @@ async function start(files) {
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
     job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', queue: where === 'queue' || undefined, method: version, isolate: !isRoom() && $('isolate').checked || undefined }), signal: ctrl.signal });
+    mark('sending', { id: job.id, frames: count, where });
     if (isRoom()) localStorage.setItem(ROOMS_KEY, JSON.stringify([...roomIds(), job.id].slice(-200)));
 
     // Read and send at the same time: up to 4 frames in flight while the next ones are cut.
@@ -512,10 +531,11 @@ async function start(files) {
     remember({ ...job, status: done.status, prefer: done.prefer });
     if (video) keepVideo(job.id, video);
     if (where === 'queue') { // in the render queue: back home to film the next one
-      setMeter(meter, 1); sending = null; closeSheet(sheet); if (location.hash !== '#/') location.hash = '#/'; else renderHome(true);
+      localStorage.removeItem(SEND_KEY); setMeter(meter, 1); sending = null; closeSheet(sheet); if (location.hash !== '#/') location.hash = '#/'; else renderHome(true);
       toast(`${name} is in your render queue. Start it on a computer signed in to your account.`); refreshQueue();
       return;
     }
+    localStorage.removeItem(SEND_KEY);
     if (local && done.token) makeHere(done, done.token, kept);
     else if (done.token) { localStorage.setItem(tokenKey(job.id), done.token); localStorage.setItem(intentKey(job.id), where); } // its link's key, and whether this device makes it once free
     setMeter(meter, 1);
@@ -525,7 +545,7 @@ async function start(files) {
     location.hash = `#/s/${job.id}`;
     if (!local) runPending();
   } catch (e) {
-    sending = null;
+    sending = null; localStorage.removeItem(SEND_KEY);
     if (job) api(`jobs/${job.id}`, { method: 'DELETE' }).catch(() => {});
     if (e.name === 'AbortError') return;
     err.textContent = e.message; err.hidden = false;
@@ -764,6 +784,9 @@ $('confirm-yes').addEventListener('click', async () => {
 });
 
 let toastTimer;
+// A notice that stays until it's closed (home, above your splats): for what a toast would be gone before it's read
+function showNotice(text) { $('notice-text').textContent = text; $('notice').hidden = false; }
+$('notice-close').addEventListener('click', () => { $('notice').hidden = true; });
 function toast(text) {
   const t = $('toast'); t.textContent = text; t.hidden = false;
   globalThis.gsap?.fromTo(t, { y: -16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: 'back.out(1.6)' });
@@ -866,6 +889,7 @@ function installPrompt() {
 setTimeout(installPrompt, 1200); // after the home screen has settled in
 
 route();
+unfinishedSend();
 paintMac();
 startWake();
 // ?awake: a note every 5 s saying whether the screen is being kept on, and how (for checking on real phones)

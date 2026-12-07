@@ -84,6 +84,9 @@ body[data-view="splat"] .brand span { display: none; }
 @media (max-width: 479px) { /* ds-allow-hardcode: media queries cannot read vars */ .account-btn { width: var(--control); padding: 0; justify-content: center; } .account-btn span { display: none; } }
 .sync-card { margin-bottom: var(--s3); border-color: var(--accent-soft); }
 .rq-card { margin-bottom: var(--s3); border-color: var(--accent-soft); }
+.notice { display: grid; gap: var(--s2); margin-bottom: var(--s3); }
+.notice .btn { justify-self: start; }
+.notice[hidden] { display: none; }
 .rq-card .mac-icon { color: var(--accent); }
 .rq-body { flex: 1; min-width: 0; }
 .rq-list { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; gap: var(--s1); }
@@ -451,9 +454,10 @@ dialog.cam::backdrop { background: var(--ink-0); }
   .hero-new { display: inline-flex; justify-self: start; margin-top: var(--s2); }
 
   #home { grid-template-columns: var(--rail-w) minmax(0, 1fr); gap: var(--s4); align-items: start;
-    grid-template-areas: "hero how" "queue how" "sync how"; }
-  body.has-splats #home { grid-template-areas: "hero title" "hero rows" "queue rows" "sync rows" "sync miss"; grid-template-rows: auto auto auto auto 1fr; }
+    grid-template-areas: "notice notice" "hero how" "queue how" "sync how"; }
+  body.has-splats #home { grid-template-areas: "notice notice" "hero title" "hero rows" "queue rows" "sync rows" "sync miss"; grid-template-rows: auto auto auto auto auto 1fr; }
   #rq-card { grid-area: queue; margin: 0; }
+  #notice { grid-area: notice; margin: 0; }
   body.has-splats #list-head { grid-area: title; padding: var(--s2) var(--s1) 0; }
   body.has-splats #find-none { grid-area: miss; }
   #home > .hero { grid-area: hero; padding: var(--s5); border-radius: var(--r-card); background: var(--ink-1); border: 1px solid var(--line); }
