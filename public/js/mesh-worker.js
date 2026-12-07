@@ -8,7 +8,7 @@ import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf } f
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=5';
 import { ringCams, textureMesh } from './texture.js?v=23';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
-import { isolationBox } from './isolate.js?v=4';
+import { isolationBox } from './isolate.js?v=6';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';

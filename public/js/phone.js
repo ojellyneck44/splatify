@@ -4,7 +4,7 @@
 // Settings are the lab's (public/lab/lab.js), measured on an iPhone and on the benchmark videos (test/BENCHMARK.md).
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
 import { hold } from './wake.js?v=3';
-import { walkSpan } from './walk.js?v=3';
+import { walkSpan } from './walk.js?v=4';
 export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // Splat versions, matching the Mac's presets (mac/pipeline.mjs) by name. On an iPhone they differ in training steps and
 // training size; the splat ceiling and degree-1 colour stay, since iOS closes the tab for memory before the GPU runs out.
@@ -125,7 +125,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=4'), { cutWindows } = await import('./head.js?v=5');
+  const { straighten } = await import('./colmap.js?v=5'), { cutWindows } = await import('./head.js?v=5');
   const straight = lens && Math.abs(lens.k1) >= 0.005 ? await Promise.all(files.map(f => straighten(f, lens))) : files;
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
 }
@@ -306,7 +306,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (!recon && localStorage.getItem('splatlet.solver') !== 'splatjs') {
         const all = PHONE ? evenly(count, count) : pick, allFiles = PHONE ? await getFiles(all) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=4');
+          const { appCameras } = await import('./colmap.js?v=5');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
@@ -368,7 +368,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const frameCams = () => recon.cams.filter(c => !/-head\.jpg$/.test(session?.frames?.[c.imgIdx]?.name || ''));
       const plant = async () => {
         if (isolate) {
-          const { isolationBox, maskFrames, boxAlphas } = await import('./isolate.js?v=3');
+          const { isolationBox, maskFrames, boxAlphas } = await import('./isolate.js?v=6');
           isoBox ??= isolationBox(frameCams(), recon.points.map(p => p.X));
           let cutouts = null;
           // Each frame also has the object cut out (js/cutout.js, U2-Net-p, 4.6 MB): what's behind it inside the box goes too.
@@ -450,7 +450,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const view = cameraView(metas);
       // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
       try {
-        const { isolationBox } = await import('./isolate.js?v=3'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
+        const { isolationBox } = await import('./isolate.js?v=6'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
         if (box) view.box = { c: box.c, up: box.up, floor: box.floor, r: box.r, top: box.top };
       } catch (e) { keepLog(`subject box not saved: ${e.message}`); }
       try { // and the filming cameras (whole frames, at most 60), so a mesh can be fused from depth drawn from each of them
@@ -528,13 +528,13 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const { compressPlyBlob } = await import('./ply-compress.js?v=3');
       let raw = await session.exportPlyBlob();
       if (isolate) { // only the filmed object: no floor, walls or things around it (js/isolate.js)
-        const { isolationBox, isolatePly } = await import('./isolate.js?v=3'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
+        const { isolationBox, isolatePly } = await import('./isolate.js?v=6'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
         if (box) { const o = await isolatePly(raw, box); raw = o.blob; keepLog(`isolated the object: kept ${o.kept} of ${o.of} splats`); }
         else keepLog('isolation: too little to find the object by, so the whole scene is kept');
       }
       // stray splats far out in empty space dropped (isolate.js strayKeep): the walk's middle and radius from the cameras
       try {
-        const { dropStrays } = await import('./isolate.js?v=5'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
+        const { dropStrays } = await import('./isolate.js?v=6'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
         if (C.length >= 4) {
           const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));
           const o = await dropStrays(raw, m, R); if (o.kept < o.of) { raw = o.blob; keepLog(`dropped ${o.of - o.kept} stray splats far from the scene`); }

@@ -80,7 +80,11 @@ function raysTarget(cams) {
 // near 0.6 since 2026-12-03 (was 0.8): squeezing past a kitchen island put 14 frames of Gabe's walk at 0.65-0.80 of the
 // usual distance, which broke the walk in two and kept a third of it; close-ups are caught by the one-circle rule below
 // (Thomas's sat at 0.8-0.9, inside the old band anyway).
-export function walkAround(cams, { points = [], near = 0.6, far = 1.6, gap = 2, loop = 360 } = {}) {
+// loop 0 since 2026-12-07: the filming guide asks for three laps (eye level, high, low) since 2026-12-05, and cutting at
+// the first closed circle kept only the first: every scan lost its high and low views (the user's dad came out
+// see-through from above, empty under his chair and between his back and the chair; every logged run had been cut).
+// Close-ups are still dropped by the distance band. loop: 360 brings the old rule back.
+export function walkAround(cams, { points = [], near = 0.6, far = 1.6, gap = 2, loop = 0 } = {}) {
   const T = lookTarget(cams, points);
   const dist = cams.map(c => Math.hypot(...center(c).map((v, k) => v - T[k])));
   const med = median(dist), ok = dist.map(d => d >= near * med && d <= far * med);
@@ -91,7 +95,7 @@ export function walkAround(cams, { points = [], near = 0.6, far = 1.6, gap = 2, 
     if (start >= 0 && last - start > best[1] - best[0]) best = [start, last];
     start = -1; miss = 0;
   }
-  // One time around: the run ends where the camera has gone a full circle about the subject. A person's 59 s video went
+  // One time around (only with loop set): the run ends where the camera has gone a full circle about the subject. A person's 59 s video went
   // round once at chest height (22 s), then again closer, down at the legs and over the top of the head: those cameras
   // sat at 0.8-0.9 of the walk's distance, inside the band above, and the app trained on all 37 s (23.0 dB on the frames
   // the Mac held out, against 26.4 for the Mac's own 22 s walk; 2026-12-02).
