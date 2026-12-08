@@ -589,7 +589,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   ctrl.promise = new Promise((resolve, reject) => {
     const tick = setInterval(async () => {
       if (ctrl.stopped || document.visibilityState !== 'visible') return;
-      if ((stillFor += TICK) < STALL) return;
+      // COLMAP's mapping says nothing while it runs ("placing cameras (a few minutes)"): with all three laps a
+      // computer took 5 minutes there on the user's friend Hank (2026-12-08), and a phone takes longer, so 3x the limit
+      if ((stillFor += TICK) < STALL * (/a few minutes/.test(ctrl.state.detail || '') ? 3 : 1)) return;
       clearInterval(tick);
       const at = ctrl.state.detail || ctrl.state.stage;
       keepLog(`watchdog: no progress for ${Math.round(STALL / 6e3) / 10} minutes on screen, at "${at}"`);
