@@ -304,6 +304,18 @@ async function worker(request, env, p) {
   const auth = request.headers.get('authorization') || '';
   if (!env.WORKER_TOKEN || auth !== `Bearer ${env.WORKER_TOKEN}`) return err(401, 'Unauthorized');
 
+  // For the developer: every splat created since a time (ms), newest first, with where each got to. Splats aren't
+  // listed anywhere else, and a first-time user's stuck run had no other way to be found (2026-12-08).
+  if (p[0] === 'recent' && m === 'GET') {
+    const since = Number(new URL(request.url).searchParams.get('since')) || Date.now() - 864e5, out = [];
+    let cursor; do {
+      const l = await B.list({ prefix: 'jobs/', cursor });
+      for (const o of l.objects) if (o.key.endsWith('/job.json') && o.uploaded.getTime() >= since) { const j = await B.get(o.key).then(x => x?.json()); if (j && j.createdAt >= since) out.push({ ...publicJob(j), phoneTries: j.phoneTries, owner: !!j.owner, renderQueue: j.renderQueue }); }
+      cursor = l.truncated ? l.cursor : undefined;
+    } while (cursor);
+    return json({ jobs: out.sort((a, b) => b.createdAt - a.createdAt) });
+  }
+
   // Heartbeat. When the Mac says it can take work, hand it the oldest waiting job.
   if (p[0] === 'heartbeat' && m === 'POST') {
     const hb = await request.json().catch(() => ({}));

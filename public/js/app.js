@@ -7,7 +7,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=12';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=13';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -384,7 +384,7 @@ function paintVersions() {
   $('no-gpu').hidden = PHONE || here;
   document.querySelectorAll('#pick .actions button, #pick .actions input').forEach(b => { b.disabled = !PHONE && !here; });
   $('where-here-title').textContent = `This ${DEVICE}`;
-  $('where-here-note').textContent = !here ? "This browser can't make splats itself (it needs WebGPU)."
+  $('where-here-note').textContent = !here ? (inAppBrowser ? `${inAppBrowser}'s built-in browser can't make splats. Open splatify in Safari or Chrome to make them on this phone.` : "This browser can't make splats itself (it needs WebGPU).")
     : PHONE ? "Nothing leaves your phone but the frames. The catch: less detail than a computer, and faces on people can come out doubled (only computers take close-ups of the head). Keep splatify open with the screen on while it works: it gets warm and uses battery."
     : 'Keep splatify open while it works.';
   $('where-here-eta').textContent = here ? `${PHONE ? phoneMinutes(v) : computerMinutes(v)} min` : '';
@@ -943,6 +943,8 @@ setTimeout(installPrompt, 1200); // after the home screen has settled in
 
 route();
 unfinishedSend();
+// inside an app's own browser (Instagram…): splats aren't made here (phone.js inAppBrowser), said up front
+if (inAppBrowser) showNotice(`You're in ${inAppBrowser}'s built-in browser, which can't make splats on this phone. Tap ⋯ or the share icon and choose Open in browser (Safari or Chrome). From here you can still send a video to a computer.`);
 paintMac();
 startWake();
 // ?awake: a note every 5 s saying whether the screen is being kept on, and how (for checking on real phones)

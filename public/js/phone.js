@@ -85,10 +85,15 @@ export const PHONE_COLMAP_MAX = 70; // frames of the walk a phone trains on afte
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
 
 let can = null;
-// Whether this browser can make splats itself: it needs WebGPU with a real adapter.
+// An app's own browser (Instagram, Facebook, TikTok, Snapchat…): little memory and no say over the GPU. A first-time
+// user's splat stopped dead inside Instagram's and sat there 30 minutes (2026-12-08), so splats aren't made in one:
+// it sends them on (another device, the render queue) and says to open splatify in Safari or Chrome.
+const IN_APP = /Instagram|FBAN|FBAV|FB_IAB|FBIOS|Snapchat|TikTok|musical_ly|Bytedance|LinkedInApp|Pinterest|Line\/|Twitter|GSA\//i.exec(navigator.userAgent);
+export const inAppBrowser = IN_APP && PHONE ? ({ instagram: 'Instagram', fban: 'Facebook', fbav: 'Facebook', fb_iab: 'Facebook', fbios: 'Facebook', snapchat: 'Snapchat', tiktok: 'TikTok', musical_ly: 'TikTok', bytedance: 'TikTok', linkedinapp: 'LinkedIn', pinterest: 'Pinterest', 'line/': 'LINE', twitter: 'X', 'gsa/': 'Google' })[IN_APP[0].toLowerCase()] || 'this app' : null;
+// Whether this browser can make splats itself: it needs WebGPU with a real adapter, outside an app's own browser.
 export function canTrainHere() {
   return can ??= (async () => {
-    if (!navigator.gpu || localStorage.getItem('splatlet.mac') === '1') return false; // 'splatlet.mac' forces the Mac, for testing
+    if (inAppBrowser || !navigator.gpu || localStorage.getItem('splatlet.mac') === '1') return false; // 'splatlet.mac' forces the Mac, for testing
     try { return !!(await navigator.gpu.requestAdapter()); } catch { return false; }
   })();
 }
@@ -155,6 +160,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
 
   // Progress to the server every 8 s (it's also how the server knows this phone is still at it).
   function set(s, force = false) {
+    if ((s.progress != null && s.progress !== ctrl.state.progress) || (s.detail != null && s.detail !== ctrl.state.detail) || (s.stage && s.stage !== ctrl.state.stage)) stillFor = 0;
     Object.assign(ctrl.state, s);
     onState(ctrl.state, ctrl);
     const now = Date.now();
@@ -170,7 +176,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   const onVis = () => { keepAwake(); if (document.visibilityState === 'visible') set({}, true); };
   const onLeave = e => { e.preventDefault(); e.returnValue = ''; };
 
-  ctrl.promise = (async () => {
+  let stillFor = 0; // ms on screen without any progress (the watchdog below)
+  const run = (async () => {
     document.addEventListener('visibilitychange', onVis); addEventListener('beforeunload', onLeave);
     document.documentElement.classList.add('making'); // turns off the page's blur effects, which share the GPU (app.css)
     keepAwake();
@@ -573,5 +580,28 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       try { session?.dispose(); } catch {}
     }
   })();
+  // The watchdog: a run that shows no progress for 10 minutes while on screen has hung (a GPU or a worker that never
+  // answers: a first-time user's sat at "Matching frames 1263 of 2260" for 30 minutes inside Instagram's browser,
+  // 2026-12-08). It's failed with its log, so it says so and can be tried again, instead of hanging there. Off screen
+  // doesn't count: the phone pauses then. 10 minutes: one COLMAP step can be silent for several on a phone.
+  const STALL = +localStorage.getItem('splatlet.stall') || 10 * 60e3; // splatlet.stall: a shorter limit, for testing
+  const TICK = Math.min(15e3, STALL / 4);
+  ctrl.promise = new Promise((resolve, reject) => {
+    const tick = setInterval(async () => {
+      if (ctrl.stopped || document.visibilityState !== 'visible') return;
+      if ((stillFor += TICK) < STALL) return;
+      clearInterval(tick);
+      const at = ctrl.state.detail || ctrl.state.stage;
+      keepLog(`watchdog: no progress for ${Math.round(STALL / 6e3) / 10} minutes on screen, at "${at}"`);
+      const e = new Friendly(`This ${PHONE ? 'phone' : 'computer'} stopped making progress (stuck at “${at}” for ${Math.round(STALL / 6e3) / 10} minutes), probably out of memory${inAppBrowser ? ` in ${inAppBrowser}'s built-in browser` : ''}. Try again${PHONE ? ' in Safari or Chrome, or make it on a computer instead (Another device or Render queue)' : ''}.`);
+      ctrl.stopped = true; ctrl.state.error = e.message; runs.delete(id);
+      await api('progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'failed', error: e.message, log: logLines.join('\n') }) }).catch(() => {});
+      document.removeEventListener('visibilitychange', onVis); removeEventListener('beforeunload', onLeave);
+      wake?.(); wake = null; document.documentElement.classList.remove('making');
+      try { session?.dispose(); } catch {}
+      reject(e);
+    }, TICK);
+    run.then(v => { clearInterval(tick); resolve(v); }, e => { clearInterval(tick); reject(e); });
+  });
   return ctrl;
 }
