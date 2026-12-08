@@ -75,6 +75,8 @@ export async function onRequest({ request, env, params }) {
       return json({ jobs: out.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)) });
     }
 
+    if (p[0] === 'videos') return await videos(request, env, p.slice(1));
+
     if (p[0] !== 'jobs') return err(404, 'Not found');
     const [, id, sub, n] = p;
 
@@ -82,15 +84,20 @@ export async function onRequest({ request, env, params }) {
       const body = await request.json().catch(() => null), bad = validateCreate(body);
       if (bad) return err(400, bad);
       if ((await listAll(B, 'queue/')).length >= LIMITS.queue) return err(429, 'The line is full right now. Try again in a little while.');
-      let owner;
+      const u = await currentUser(env, request).catch(() => null);
+      let owner = u?.id, vmeta = null; // a signed-in maker owns the splat (its saved video, its render queue)
+      if (body.video) { // a remake from a video kept with your account
+        if (!u) return err(401, 'Sign in to remake from a saved video.');
+        vmeta = await videoMeta(B, u.id, body.video);
+        if (!vmeta || vmeta.status !== 'kept') return err(404, 'That video is no longer kept with your account.');
+      }
       if (body.queue) {
-        const u = await currentUser(env, request);
         if (!u) return err(401, 'Sign in to use the render queue.');
         if ((await listAll(B, `rq/${u.id}/`)).length >= LIMITS.renderQueue) return err(429, `Your render queue is full (${LIMITS.renderQueue}). Make some of them first.`);
-        owner = u.id;
       }
-      const job = { id: newId(), ...(owner ? { owner, renderQueue: true } : {}), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), isolate: body.isolate === true || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
+      const job = { id: newId(), ...(owner ? { owner } : {}), ...(body.queue ? { renderQueue: true } : {}), ...(vmeta ? { video: vmeta.id } : {}), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), isolate: body.isolate === true || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
       await putJob(B, job);
+      if (vmeta) await B.put(videoMetaKey(u.id, vmeta.id), JSON.stringify({ ...vmeta, jobs: [...(vmeta.jobs || []), job.id] }));
       return json(publicJob(job), 201);
     }
 
@@ -107,6 +114,10 @@ export async function onRequest({ request, env, params }) {
     if (!sub && m === 'DELETE') {
       await deletePrefix(B, `jobs/${id}/`); await B.delete(`live/${id}`);
       if (job.owner) await B.delete(`rq/${job.owner}/${id}`);
+      if (job.owner && job.video) { // the saved video goes once no splat made from it is left
+        const v = await videoMeta(B, job.owner, job.video);
+        if (v) { const rest = (v.jobs || []).filter(x => x !== id); if (rest.length) await B.put(videoMetaKey(job.owner, v.id), JSON.stringify({ ...v, jobs: rest })); else await dropVideo(B, job.owner, v.id, null); }
+      }
       if (job.queueKey) await B.delete(job.queueKey);
       return json({ ok: true });
     }
@@ -223,6 +234,68 @@ export async function onRequest({ request, env, params }) {
   } catch (e) {
     return err(500, 'Something went wrong on our side. Try again.');
   }
+}
+
+// ── Videos kept with an account (2026-12-07) ──
+// The video a splat was made from, as filmed, so it can be made again later (a newer version, a fix to the pipeline):
+// accounts only, up to LIMITS.videoCap each, the oldest dropped to make room. videos/<user>/<vid>.<ext> and its
+// videos/<user>/<vid>.json ({ id, key, name, type, size, jobs: splats made from it, status, uploadId, createdAt }).
+// Sent in pieces after the splat's frames (POST, then PUT /<vid>/<n>?u=<uploadId>, then POST /<vid>/done); only its
+// owner can fetch it. It goes when the last splat made from it is deleted, or with the account.
+const videoMetaKey = (uid, vid) => `videos/${uid}/${vid}.json`;
+async function videoMeta(B, uid, vid) { if (!/^[\w-]{1,40}$/.test(vid || '')) return null; const o = await B.get(videoMetaKey(uid, vid)); return o ? o.json() : null; }
+async function videosOf(B, uid) { const out = []; for (const k of (await listAll(B, `videos/${uid}/`)).filter(k => k.endsWith('.json'))) { const o = await B.get(k); if (o) out.push(await o.json()); } return out; }
+async function dropVideo(B, uid, vid, keepJob) {
+  const v = await videoMeta(B, uid, vid); if (!v) return;
+  if (v.status === 'uploading' && v.uploadId) await B.resumeMultipartUpload(v.key, v.uploadId).abort().catch(() => {});
+  await B.delete(v.key); await B.delete(videoMetaKey(uid, vid));
+  for (const jid of v.jobs || []) { if (jid === keepJob) continue; const j = await getJob(B, jid); if (j?.video === vid) { delete j.video; await putJob(B, j); } }
+}
+async function videos(request, env, [vid, sub]) {
+  const B = env.BUCKET, m = request.method, url = new URL(request.url), u = await currentUser(env, request);
+  if (!u) return err(401, 'Sign in to keep your videos.');
+  const ext = t => (/quicktime/.test(t) ? 'mov' : /webm/.test(t) ? 'webm' : 'mp4');
+  if (!vid && m === 'GET') { const all = await videosOf(B, u.id); return json({ videos: all.map(({ uploadId, key, ...v }) => v), total: all.reduce((a, v) => a + (v.size || 0), 0), cap: LIMITS.videoCap }); }
+  if (!vid && m === 'POST') {
+    const b = await request.json().catch(() => ({})), size = Number(b.size);
+    if (!(size > 0) || size > Math.min(LIMITS.videoMax, LIMITS.videoCap)) return err(413, 'Videos up to 4 GB can be kept.');
+    const job = /^[A-Za-z0-9_-]{22}$/.test(b.job || '') ? await getJob(B, b.job) : null;
+    if (!job || job.owner !== u.id) return err(404, 'Not your splat.');
+    if (job.video) { const v = await videoMeta(B, u.id, job.video); if (v?.status === 'kept') return json({ id: v.id, kept: true }); }
+    // room: the oldest go first (a half-sent one over a day old too)
+    let all = (await videosOf(B, u.id)).sort((a, c) => a.createdAt - c.createdAt);
+    for (const v of all.filter(v => v.status !== 'kept' && Date.now() - v.createdAt > 864e5)) await dropVideo(B, u.id, v.id, null);
+    all = (await videosOf(B, u.id)).sort((a, c) => a.createdAt - c.createdAt);
+    let total = all.reduce((a, v) => a + (v.size || 0), 0);
+    while (total + size > LIMITS.videoCap && all.length) { const v = all.shift(); total -= v.size || 0; await dropVideo(B, u.id, v.id, null); }
+    const id = newId(), key = `videos/${u.id}/${id}.${ext(b.type || '')}`;
+    const up = await B.createMultipartUpload(key, { httpMetadata: { contentType: b.type || 'video/mp4' } });
+    await B.put(videoMetaKey(u.id, id), JSON.stringify({ id, key, name: String(b.name || 'video').slice(0, 120), type: b.type || 'video/mp4', size, jobs: [job.id], status: 'uploading', uploadId: up.uploadId, createdAt: Date.now() }));
+    job.video = id; await putJob(B, job);
+    return json({ id, uploadId: up.uploadId });
+  }
+  const v = await videoMeta(B, u.id, vid);
+  if (!v) return err(404, 'That video is no longer kept.');
+  if (m === 'PUT' && /^\d+$/.test(sub || '')) {
+    if (v.status !== 'uploading' || url.searchParams.get('u') !== v.uploadId) return err(409, 'This video is already sent.');
+    const part = await B.resumeMultipartUpload(v.key, v.uploadId).uploadPart(+sub, request.body);
+    return json({ etag: part.etag });
+  }
+  if (m === 'POST' && sub === 'done') {
+    if (v.status === 'kept') return json({ ok: true });
+    const b = await request.json().catch(() => ({}));
+    await B.resumeMultipartUpload(v.key, v.uploadId).complete((b.parts || []).map(x => ({ partNumber: +x.partNumber, etag: String(x.etag) })));
+    const { uploadId, ...rest } = v; await B.put(videoMetaKey(u.id, vid), JSON.stringify({ ...rest, status: 'kept', keptAt: Date.now() }));
+    return json({ ok: true });
+  }
+  if (m === 'GET' && !sub) {
+    const o = await B.get(v.key); if (!o || v.status !== 'kept') return err(404, 'Not sent yet.');
+    const h = new Headers(); o.writeHttpMetadata(h); h.set('cache-control', 'private, no-store'); h.set('content-length', String(o.size));
+    h.set('content-disposition', `attachment; filename="${v.name.replace(/[^\w .-]/g, '') || 'video'}"`);
+    return new Response(o.body, { headers: h });
+  }
+  if (m === 'DELETE' && !sub) { await dropVideo(B, u.id, vid, null); return json({ ok: true }); }
+  return err(405, 'Not allowed');
 }
 
 // Mac worker endpoints. Bearer token must match the WORKER_TOKEN secret.

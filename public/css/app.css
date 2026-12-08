@@ -87,6 +87,7 @@ body[data-view="splat"] .brand span { display: none; }
 .notice { display: grid; gap: var(--s2); margin-bottom: var(--s3); }
 .notice .btn { justify-self: start; }
 .notice[hidden] { display: none; }
+#acct-keep { margin: var(--s3) 0 var(--s4); }
 .rq-card .mac-icon { color: var(--accent); }
 .rq-body { flex: 1; min-width: 0; }
 .rq-list { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; gap: var(--s1); }

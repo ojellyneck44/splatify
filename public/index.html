@@ -16,11 +16,11 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=11">
+<link rel="stylesheet" href="/css/app.css?v=12">
 <link rel="stylesheet" href="/vendor/animate-4.1.1.min.css" media="print" onload="this.media='all'">
 <script src="/vendor/gsap-3.15.1.min.js" defer></script>
 <script src="/vendor/gsap-flip-3.15.1.min.js" defer></script>
-<script src="/js/app.js?v=25" type="module"></script>
+<script src="/js/app.js?v=26" type="module"></script>
 </head>
 <body data-view="home">
 <div class="aura" aria-hidden="true"><img id="aura-img" alt=""></div>
@@ -311,6 +311,12 @@
   </div>
   <div id="acct-in" hidden>
     <p class="muted">Signed in as <b id="acct-who"></b>. Your splats are saved to your account and show up wherever you sign in.</p>
+    <label class="toggle" id="acct-keep" hidden>
+      <input type="checkbox" id="acct-keepv" role="switch">
+      <span class="toggle-text"><span class="m-title">Keep my videos for remakes</span>
+        <span class="m-note">Each video you send is saved to your account after its frames, so its splat can be made again later with a newer version. <span id="acct-keep-note"></span></span></span>
+      <span class="toggle-track" aria-hidden="true"><i></i></span>
+    </label>
     <div class="actions">
       <button class="btn big" id="acct-signout">Sign out</button>
       <button class="btn big ghost" id="acct-delete">Delete account</button>

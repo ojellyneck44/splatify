@@ -47,3 +47,8 @@ assert.equal(validateCreate({ name: 'a', kind: 'video', frames: 80, queue: true 
 assert.ok(validateCreate({ name: 'a', kind: 'video', frames: 80, queue: 'yes' }));
 assert.deepEqual(Object.keys(publicJob({ id: 'a', owner: 'u1', renderQueue: true, linkToken: 't' })).sort(), ['id', 'renderQueue']);
 console.log('render queue ok');
+// a remake names the kept video it's made from (2026-12-07)
+assert.equal(validateCreate({ name: 'a', kind: 'video', frames: 80, video: 'TWtgg8bvKTIheKFhZDsDXw' }), null);
+assert.ok(validateCreate({ name: 'a', kind: 'video', frames: 80, video: '../other' }));
+assert.equal(publicJob({ id: 'a', video: 'v1' }).video, 'v1');
+console.log('kept videos ok');

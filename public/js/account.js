@@ -112,7 +112,7 @@ export async function initAccount({ toast, changed }) {
     user = null; localStorage.removeItem(SIGNED); paint(); closeSheet(s); toast('Signed out. Your splats stay on this device too.');
   });
   $('acct-delete').addEventListener('click', async () => {
-    if (!confirm('Delete your account? Your splats stay on this device and their links keep working; the list kept with your account is deleted.')) return;
+    if (!confirm('Delete your account? Your splats stay on this device and their links keep working; the list and the videos kept with your account are deleted.')) return;
     await api('delete', { method: 'POST', body: '{}' }).catch(() => {});
     user = null; localStorage.removeItem(SIGNED); paint(); closeSheet(s); toast('Account deleted');
   });

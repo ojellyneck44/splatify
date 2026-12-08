@@ -45,6 +45,10 @@ export async function onRequest({ request, env, params }) {
       const user = await currentUser(env, request);
       if (!user) return json({ error: 'signed_out' }, 401);
       await deleteAccount(env, user);
+      // the videos kept with the account (and its render queue's markers) go with it
+      for (const prefix of [`videos/${user.id}/`, `rq/${user.id}/`]) {
+        let cursor; do { const l = await env.BUCKET.list({ prefix, cursor }); if (l.objects.length) await env.BUCKET.delete(l.objects.map(o => o.key)); cursor = l.truncated ? l.cursor : undefined; } while (cursor);
+      }
       return withCookie(json({ ok: true }), clearCookie());
     }
     return json({ error: 'not_found' }, 404);

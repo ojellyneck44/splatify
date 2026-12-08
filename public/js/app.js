@@ -3,7 +3,8 @@
 import './move-first.js?v=1'; // first: the move from splattle.com (js/move.js)
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
-import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=3';
+import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=4';
+import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
 import { cameraSupported, openCamera } from './capture.js?v=6';
 import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes } from './phone.js?v=12';
@@ -72,7 +73,7 @@ async function keepVideo(id, file) {
     const w = await (await d.getFileHandle(id, { create: true })).createWritable(); await w.write(file); await w.close();
     localStorage.setItem(`splatlet.video.${id}`, JSON.stringify({ name: file.name, type: file.type, at: Date.now() }));
     const kept = Object.keys(localStorage).filter(k => k.startsWith('splatlet.video.')).map(k => ({ id: k.slice(15), at: JSON.parse(localStorage.getItem(k)).at })).sort((a, b) => b.at - a.at);
-    for (const old of kept.slice(3)) dropVideo(old.id);
+    for (const old of kept.slice(3).filter(k => !isPending(k.id))) dropVideo(old.id); // a copy still going to your account stays
   } catch {} // no room or no private storage: Try again picks a video instead
 }
 async function keptVideo(id) {
@@ -438,6 +439,48 @@ if (cameraSupported()) { $('cam-btn').hidden = false; $('record-label').hidden =
 if (!PHONE) { $('cam-btn').classList.remove('primary'); $('library-label').classList.add('primary'); $('library-label').parentElement.prepend($('library-label')); }
 $('ios-tip').hidden = !/iPhone|iPad|iPod/.test(navigator.userAgent);
 // "Splat N" counts on from the highest one there is, so a delete doesn't bring back a name already in the list
+// ── Videos kept with your account (js/videos.js, 2026-12-07) ──
+const KEEPV = 'splatlet.keepvideos', keepVideos = () => localStorage.getItem(KEEPV) !== '0';
+let remakeOf = null; // the kept video the next send makes a splat from again
+function uploads() {
+  if (!accountUser()) return;
+  runUploads({ getFile: keptVideo, canRun: () => !sending, onState: s => {
+    if (s.done) { toast(`${s.name}: its video is saved to your account, for remakes`); if (shownId === s.job) { $('splat').dataset.state = ''; showSplat(s.job); } }
+    const el = $('video-state'); if (el && shownId === s.job) el.textContent = s.done ? 'Video saved to your account' : s.size ? `Saving the video to your account… ${Math.round(100 * s.sent / s.size)}%` : '';
+  } });
+}
+addEventListener('online', uploads);
+// The Remake button on a splat made from a video your account keeps: the video comes back down and is made again with
+// this device's current choices (version, where), as a new splat beside this one.
+function remakeButton(j) {
+  if (!accountUser() || isSaved(j.id)) return '';
+  if (j.video) return `<div class="tools"><button class="btn big wide" id="remake" data-vid="${esc(j.video)}">${ICON.redo}Remake from the video</button></div><p class="fine" id="video-state">Its video is kept with your account, so it can be made again with the latest version.</p>`;
+  if (isPending(j.id)) return '<p class="fine" id="video-state">Saving the video to your account…</p>';
+  return '';
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('#remake'); if (!b || sending) return;
+  const j = statusCache.get(shownId) || entry(shownId) || {}, label = b.innerHTML; b.disabled = true;
+  try {
+    const file = await fetchVideo(b.dataset.vid, `${j.name || 'video'}.mp4`, p => { b.textContent = `Getting the video… ${Math.round(100 * p)}%`; });
+    remakeOf = b.dataset.vid;
+    $('new-btn').click(); $('name').value = `${j.name || 'Splat'} (remake)`;
+    start([file]);
+  } catch (err) { toast(`The video couldn't be fetched: ${err.message}`); remakeOf = null; }
+  finally { b.disabled = false; b.innerHTML = label; }
+});
+// Your account's kept videos, in the account sheet: the switch and how much is kept
+async function paintKept() {
+  const box = $('acct-keep'); if (!box) return;
+  box.hidden = !accountUser(); if (!accountUser()) return;
+  $('acct-keepv').checked = keepVideos();
+  const r = await accountVideos().catch(() => null);
+  $('acct-keep-note').textContent = r ? `${r.videos.filter(v => v.status === 'kept').length} kept, ${(r.total / 1e9).toFixed(1)} of ${Math.round(r.cap / 1e9)} GB; the oldest go first when it's full. Each goes when its splats are deleted.` : '';
+}
+$('acct-keepv').addEventListener('change', e => { localStorage.setItem(KEEPV, e.target.checked ? '1' : '0'); if (e.target.checked) uploads(); });
+$('account-btn').addEventListener('click', paintKept);
+addEventListener('splatify-account', () => { paintKept(); uploads(); });
+
 // A send the page didn't live to finish (see start): said once, its half-sent splat deleted
 const SEND_KEY = 'splatlet.sending';
 function unfinishedSend() {
@@ -504,7 +547,7 @@ async function start(files) {
       if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', queue: where === 'queue' || undefined, method: version, isolate: !isRoom() && $('isolate').checked || undefined }), signal: ctrl.signal });
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', queue: where === 'queue' || undefined, video: remakeOf || undefined, method: version, isolate: !isRoom() && $('isolate').checked || undefined }), signal: ctrl.signal });
     mark('sending', { id: job.id, frames: count, where });
     if (isRoom()) localStorage.setItem(ROOMS_KEY, JSON.stringify([...roomIds(), job.id].slice(-200)));
 
@@ -533,7 +576,10 @@ async function start(files) {
     opened?.close();
     const done = await api(`jobs/${job.id}/submit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: local }), signal: ctrl.signal });
     remember({ ...job, status: done.status, prefer: done.prefer });
-    if (video) keepVideo(job.id, video);
+    if (video) await keepVideo(job.id, video);
+    // the video itself to your account, in the background (not for a remake: that one is kept already)
+    if (video && !remakeOf && accountUser() && keepVideos()) { queueUpload(job.id, name); setTimeout(uploads, 500); }
+    remakeOf = null;
     if (where === 'queue') { // in the render queue: back home to film the next one
       localStorage.removeItem(SEND_KEY); setMeter(meter, 1); sending = null; closeSheet(sheet); if (location.hash !== '#/') location.hash = '#/'; else renderHome(true);
       toast(`${name} is in your render queue. Start it on a computer signed in to your account.`); refreshQueue();
@@ -549,7 +595,7 @@ async function start(files) {
     location.hash = `#/s/${job.id}`;
     if (!local) runPending();
   } catch (e) {
-    sending = null; localStorage.removeItem(SEND_KEY);
+    sending = null; localStorage.removeItem(SEND_KEY); remakeOf = null;
     if (job) api(`jobs/${job.id}`, { method: 'DELETE' }).catch(() => {});
     if (e.name === 'AbortError') return;
     err.textContent = e.message; err.hidden = false;
@@ -614,7 +660,7 @@ function renderSplat(page, j) {
     <div><h1>${esc(j.name)}</h1><p class="meta">${date} · ${j.frames} frames${j.method ? ` · ${j.method}` : ''}${j.keepFrames ? ' · frames kept for testing' : ''}${j.size ? ` · ${(j.size / 1048576).toFixed(1)} MB` : ''}</p></div></div>`;
 
   if (j.status === 'ready') {
-    if (localStorage.getItem(`splatlet.video.${j.id}`)) dropVideo(j.id);
+    if (localStorage.getItem(`splatlet.video.${j.id}`) && !isPending(j.id)) dropVideo(j.id);
     if (page.dataset.state === 'ready') return;
     page.dataset.state = 'ready';
     page.innerHTML = `
@@ -628,6 +674,7 @@ function renderSplat(page, j) {
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
       </div>
       ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or files for 3D apps and AR</span></span>${ICON.chev}</a>` : ''}
+      ${remakeButton(j)}
       <div class="tools-end">${ownButton(j, 'wide', 'Delete')}</div>`;
     wireReady(j);
     return;
@@ -675,6 +722,7 @@ function renderSplat(page, j) {
   else if (j.status === 'processing' && j.worker === 'phone') note = `<p class="fine">Another device is making this one. It's here when it's done.</p>`;
   else if (!failed && j.status !== 'uploading' && !(phoneMakes && j.status === 'queued')) note = '<p class="fine">You can close this page. It keeps going, and it\'s here when you come back.</p>';
   page.innerHTML = `<div class="pass">${head}${top}${j.status === 'uploading' ? '' : `<ol class="steps" aria-label="Progress">${steps}</ol>`}</div>${note}
+    ${failed ? remakeButton(j) : ''}
     <div class="tools">${failed ? `<button class="btn big primary" id="again">${ICON.redo}Try again</button>` : ''}
     ${ownButton(j, failed ? '' : 'wide', failed || j.status === 'uploading' ? 'Delete' : 'Cancel and delete')}</div>`;
   if ($('again')) keptVideo(j.id).then(f => { const b = $('again'); if (b) b.innerHTML = `${ICON.redo}${f ? 'Try again with the same video' : 'Pick the video again'}`; }); // say which it does
