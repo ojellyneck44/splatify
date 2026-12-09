@@ -17,6 +17,7 @@ const STYLE = `
 .sv-bar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .sv-bar label { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: rgba(243, 236, 226, .75); }
 .sv-bar input[type=range] { width: 76px; accent-color: #c6f24e; margin: 0; height: 28px; }
+.sv-unfilmed { position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(11, 10, 9, .72); color: rgba(243, 236, 226, .9); font: 500 12px/1.3 system-ui, sans-serif; pointer-events: none; white-space: nowrap; transition: opacity .3s; }
 .sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 10px; border-radius: 999px; background: rgba(11, 10, 9, .6);
   color: rgba(243, 236, 226, .8); font: 400 12px/1.35 system-ui, sans-serif; pointer-events: none; transition: opacity .6s; text-align: center; max-width: calc(100% - 128px); }
 @media (max-width: 420px) { .sv-bar input[type=range] { width: 54px; } .sv-bar .sv-word { display: none; } }
@@ -90,6 +91,13 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // The camera may orbit almost straight over and under the subject (89°: at 90° "up" is undefined). It was held to
   // the filming cameras' angles (unfilmed views smear: under the chin, the top of the head); the user wants the full range.
   const minEl = -1.55, maxEl = 1.55;
+  // Past the filming: the highest and lowest the cameras went, as seen from the target. Looked at from well above them
+  // (more than 15°) nothing filmed the top of the head, which comes out thin and the face doubled (the user's Splat 4,
+  // highest camera 8° over the head, 2026-12-08); the view says so instead of leaving it a mystery.
+  const camEl = (view.cams || []).map(k => { const C = V([0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))).sub(T0), l = C.length(); return l > 0 ? Math.asin(Math.max(-1, Math.min(1, C.dot(U) / l))) : 0; });
+  const elTop = camEl.length >= 8 ? Math.max(...camEl) + 0.26 : Infinity, elLow = camEl.length >= 8 ? Math.min(...camEl) - 0.26 : -Infinity;
+  const unfilmed = bar && camEl.length >= 8 ? Object.assign(document.createElement('div'), { className: 'sv-unfilmed', hidden: true }) : null;
+  if (unfilmed) { unfilmed.setAttribute('role', 'status'); stage.append(unfilmed); }
   // Sky cut (patchNearCut). No margin above the line: the blobs lie flat just above the cameras, seen edge-on.
   const sky = skyHeight(view);
   const skyV = new Float32Array([U.x, U.y, U.z, sky ?? 1e30]), skyU = app.graphicsDevice.scope.resolve('sv_sky'), eyeU = app.graphicsDevice.scope.resolve('sv_eyeh');
@@ -109,6 +117,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     const eyeH = p.dot(U);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < sky ? -1e30 : eyeH); // eye below the sky line: nothing hidden
     eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(floorH);
+    if (unfilmed) { const up = st.el > elTop, down = st.el < elLow; unfilmed.hidden = !(up || down); if (up || down) unfilmed.textContent = up ? 'Not filmed from this high: the top may look thin' : 'Not filmed from this low'; }
   };
   // Shift the target in the camera's own right / up / forward directions (in units of the current distance).
   const shift = (dx, dy, dz) => {
@@ -218,7 +227,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
       for (const [t, f] of [['pointerdown', onDown], ['pointermove', onMove], ['pointerup', onEnd], ['pointercancel', onEnd], ['wheel', onWheel], ['dblclick', onDbl], ['contextmenu', noMenu], ['pointerenter', enter], ['pointerleave', leave]]) stage.removeEventListener(t, f);
       removeEventListener('wheel', guard, { capture: true });
       removeEventListener('keydown', onKey); removeEventListener('keyup', onKey); removeEventListener('blur', leave);
-      ui?.remove(); tip?.remove();
+      ui?.remove(); tip?.remove(); unfilmed?.remove();
     },
   };
 }

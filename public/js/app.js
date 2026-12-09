@@ -674,6 +674,7 @@ function renderSplat(page, j) {
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
       </div>
       ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or files for 3D apps and AR</span></span>${ICON.chev}</a>` : ''}
+      <p class="fine" id="coverage-note" hidden></p>
       ${remakeButton(j)}
       <div class="tools-end">${ownButton(j, 'wide', 'Delete')}</div>`;
     wireReady(j);
@@ -778,7 +779,21 @@ function swapOwn(j) { // replace the button in place, keeping its width class
   old.outerHTML = ownButton(j, cls, 'Delete');
   wireOwn(j);
 }
+// Was the top filmed from above? The highest camera's angle over the subject's top (its head, for a person): under 20°
+// nothing looked down on it, so from high up it's thin (hair looks balding) and a face can look doubled (the user's
+// Splat 4: 8°, Hank 15°, 2026-12-08). Said under the splat, with how to film it, for old splats too (view.json's cameras).
+async function coverageNote(j) {
+  const v = await fetch(`/api/jobs/${j.id}/view.json`).then(r => (r.ok ? r.json() : null)).catch(() => null), el = $('coverage-note');
+  if (!el || !v?.box || !(v.cams?.length >= 8)) return;
+  const b = v.box, u = b.up, fl = b.plane ?? b.floor; if (fl == null) return;
+  const H = b.top - fl, hd = [0, 1, 2].map(i => b.c[i] + u[i] * (b.top - 0.08 * H));
+  let hi = -90; for (const k of v.cams) { const C = [0, 1, 2].map(a => -(k.R[a] * k.t[0] + k.R[3 + a] * k.t[1] + k.R[6 + a] * k.t[2])), d = C.map((x, i) => x - hd[i]), h = d[0] * u[0] + d[1] * u[1] + d[2] * u[2], r = Math.sqrt(Math.max(1e-9, d[0] ** 2 + d[1] ** 2 + d[2] ** 2 - h * h)); hi = Math.max(hi, Math.atan2(h, r) * 180 / Math.PI); }
+  if (hi >= 20) return;
+  el.textContent = `Nothing filmed the top from above (the highest view was ${Math.max(0, Math.round(hi))}° over it), so seen from high up it looks thin, and a face can look doubled. Next time, on the second lap hold the phone above your head, tilted down at the top.`;
+  el.hidden = false;
+}
 async function wireReady(j) {
+  coverageNote(j);
   const stage = $('stage');
   // The wheel over the viewer is the viewer's from the start: the viewer's own zoom only takes it once the 3D engine
   // has loaded, and until then (a 35 MB splat loading, or a browser that can't show it) it scrolled the page.
@@ -795,7 +810,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   });
   try {
-    const { mountViewer } = await import('./viewer.js?v=4');
+    const { mountViewer } = await import('./viewer.js?v=5');
     viewer = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}`, filename: `splat.${ext(j)}`, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
