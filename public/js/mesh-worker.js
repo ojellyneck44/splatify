@@ -96,13 +96,13 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       if (!made.has(pk)) {
         const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: realHeight(mesh, view, box) }); // metres, as the figure
         const ck = poseCheck(placed.positions);
-        let R = null, cb = null; if (ck.ok) { R = rig(placed.positions, tex.colors); cb = cutBridges(placed.indices, tex.uv, R); }
+        let R = null, cb = null; if (ck.ok) { R = rig(placed.positions, tex.colors); if (!R.legs) legsWithHips(R); cb = cutBridges(placed.indices, tex.uv, R); }
         made.set(pk, ck.ok ? { ck, R, indices: cb.indices, uv: cb.uv, outward: tex.outward !== false } : { ck });
       }
       const F = made.get(pk);
       if (!F.R) { postMessage({ pose: { ok: false, why: F.ck.why } }); return; }
       const joints = F.R.joints.map(j => ({ name: j.name, parent: j.parent, pos: j.pos })), surf = { positions: F.R.positions, indices: F.indices, outward: F.outward };
-      if (format === 'pose') { postMessage({ pose: { ok: true, joints, skin: skinArrays(surf, F.uv, F.R, F.outward), jpeg } }); return; }
+      if (format === 'pose') { postMessage({ pose: { ok: true, joints, fixed: F.R.fixed, kept: F.ck.kept, skin: skinArrays(surf, F.uv, F.R, F.outward), jpeg } }); return; }
       if (out === 'rigged' || out === 'animated') {
         let turns = null, clip = null;
         if (out === 'animated') {
@@ -188,14 +188,25 @@ async function bodyPhotos(url, bodies) {
 
 // Can it be posed? One person standing, two legs apart, both arms free of the body (js/rig.js): { ok, why: [...] }.
 // positions: y up, feet at 0.
+// Since 2026-12-08 (the user: "for all human models, just omitting any limbs you can't find"): any one person standing
+// can be posed; arms against the body (hands in pockets) and legs that don't stand apart stay with the body, and the
+// page leaves them out. Only something that isn't a person, or a group, is refused.
 function poseCheck(positions) {
   try {
     const R = rig(positions), why = [];
-    if (!R.legs) why.push('the legs don’t stand apart');
     if (R.legPieces > 2) why.push('it looks like more than one person');
-    for (const L of ['L', 'R']) if (R.fixed.includes(`shoulder_${L}`)) why.push(`the ${L === 'L' ? 'left' : 'right'} arm is against the body`);
-    return { ok: !why.length, why };
+    const arms = ['L', 'R'].filter(L => R.fixed.includes(`shoulder_${L}`)), kept = arms.length === 2 ? ['arms'] : arms.map(L => `${L === 'L' ? 'left' : 'right'} arm`); if (!R.legs) kept.push('legs');
+    return { ok: !why.length, why, kept };
   } catch (e) { return { ok: false, why: [e.notPerson ? 'it doesn’t look like one person standing up' : e.message] }; }
+}
+
+// Legs that never stand apart in the scan can't be told left from right: they're bound to the hips (they move with the
+// body) and left out of posing, rather than split down a guessed middle and torn apart when one moves
+function legsWithHips(R) {
+  const legs = new Set(['hip_L', 'knee_L', 'ankle_L', 'hip_R', 'knee_R', 'ankle_R'].map(n => R.joints.findIndex(j => j.name === n))), hips = R.joints.findIndex(j => j.name === 'hips');
+  for (let i = 0; i < R.J.length; i++) if (legs.has(R.J[i])) R.J[i] = hips;
+  for (let v = 0; v < R.region.length; v++) if (legs.has(R.region[v])) R.region[v] = hips;
+  R.fixed = [...new Set([...R.fixed, 'hip_L', 'knee_L', 'ankle_L', 'hip_R', 'knee_R', 'ankle_R'])];
 }
 
 function solidPoints(s) {

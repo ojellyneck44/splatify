@@ -37,7 +37,7 @@ export function renderModelPage(el, j, { toast, room }) {
       <a class="nav-row" id="mp-pose" href="#/s/${j.id}/pose" hidden><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4.5" r="2"/><path d="M12 7v7M12 9l-5 3M12 9l5-2M12 14l-3 7M12 14l4 6"/></svg></span><span class="nav-text"><b>Pose it</b><span>Move the arms, legs and head, then save it in that pose</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a>
     </section>`;
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
-  const fresh = () => new Worker(new URL('./mesh-worker.js?v=45', import.meta.url), { type: 'module' });
+  const fresh = () => new Worker(new URL('./mesh-worker.js?v=46', import.meta.url), { type: 'module' });
   worker ??= fresh();
   let last = null, pricing = 0, queue = Promise.resolve(), current = null;
   // one request at a time: the worker's reply is matched to the request in front of the queue

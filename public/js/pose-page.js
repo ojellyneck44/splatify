@@ -38,6 +38,7 @@ export function renderPosePage(el, j, { toast }) {
     </div>
     <section class="mp-card pose-panel" aria-labelledby="pose-part-h" hidden id="pose-panel">
       <h2 id="pose-part-h">Upper arm</h2>
+      <p class="fine" id="pose-kept" hidden></p>
       <div class="pose-sliders">${AXES.map(([a, t, d]) => `<label class="pose-slider"><span><b>${t}</b> <span class="muted">${d}</span></span><input type="range" min="-180" max="180" step="1" value="0" data-axis="${a}" aria-label="${t} ${d}"><output data-val="${a}">0°</output></label>`).join('')}</div>
       <div class="pose-actions"><button class="btn ghost" type="button" id="pose-reset-part">Straighten this part</button><button class="btn ghost" type="button" id="pose-reset-all">Back to the scan’s pose</button></div>
       <div class="pose-parts">${PARTS.map(([g, ps]) => `<div class="pose-group"><h3>${g}</h3>${ps.map(([b, t]) => `<button class="pose-part" type="button" data-bone="${b}" aria-pressed="false">${t}</button>`).join('')}</div>`).join('')}</div>
@@ -52,7 +53,7 @@ export function renderPosePage(el, j, { toast }) {
       <div class="mp-apps">${FORMATS.map(([f, t, d]) => `<button class="btn mp-app" type="button" data-out="${f}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
     </section>`;
   const stage = el.querySelector('#pose-stage'), $$ = s => el.querySelectorAll(s);
-  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=45', import.meta.url), { type: 'module' });
+  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=46', import.meta.url), { type: 'module' });
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
   let queue = Promise.resolve();
   const run = (msg, onProgress) => { const p = queue.then(() => new Promise((res, rej) => {
@@ -69,12 +70,23 @@ export function renderPosePage(el, j, { toast }) {
     if (e) e.textContent = `Making the model… ${pc}%`; if (m) { m.setAttribute('aria-valuenow', pc); m.firstChild.style.width = `${pc}%`; }
   }).then(async ({ pose: F }) => {
     if (!alive) return;
-    if (!F?.ok) { el.querySelector('#pose-loading').innerHTML = `<p class="muted">This one can’t be posed: ${esc((F?.why || []).join(', ') || 'no person found')}. Posing needs one person standing, legs apart and arms away from the body.</p>`; return; }
+    if (!F?.ok) { el.querySelector('#pose-loading').innerHTML = `<p class="muted">This one can’t be posed: ${esc((F?.why || []).join(', ') || 'no person found')}. Posing needs one person standing.</p>`; return; }
     joints = F.joints;
     const known = new Set(joints.map(jt => jt.name)); for (const k of Object.keys(pose)) if (!known.has(k)) delete pose[k];
     view = await mountPose(stage, F, b => { if (!clipName) pick(b); });
     if (!alive) { view.destroy(); return; }
     el.querySelector('#pose-loading').remove(); for (const id of ['pose-panel', 'pose-anim', 'pose-save']) el.querySelector(`#${id}`).hidden = false;
+    // limbs the scan couldn't separate (arms against the body, legs together) move with the body and aren't listed
+    const fixed = new Set(F.fixed || []);
+    for (const b of $$('.pose-part')) if (fixed.has(b.dataset.bone)) b.hidden = true;
+    for (const g of $$('.pose-group')) g.hidden = ![...g.querySelectorAll('.pose-part')].some(b => !b.hidden);
+    pose = Object.fromEntries(Object.entries(pose).filter(([k]) => !fixed.has(k)));
+    if (F.kept?.length) {
+      const many = F.kept.length > 1 || F.kept[0] === 'legs' || F.kept[0] === 'arms', t = el.querySelector('#pose-kept');
+      t.textContent = `The ${F.kept.join(' and ')} ${many ? 'move' : 'moves'} with the body: ${many ? 'they were' : 'it was'} against it in the scan, so ${many ? 'they' : 'it'} can't be posed on ${many ? 'their' : 'its'} own.`;
+      t.hidden = false;
+    }
+    if (fixed.has(sel)) sel = [...$$('.pose-part')].find(b => !b.hidden)?.dataset.bone || 'head';
     view.setPose(pose); pick(sel);
   }).catch(e => { if (alive) el.querySelector('#pose-loading').innerHTML = `<p class="error">The model couldn’t be made: ${esc(e.message)}</p>`; });
 

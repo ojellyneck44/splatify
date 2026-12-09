@@ -916,14 +916,14 @@ async function showPosePage(id) {
   const page = $('pose-page'); page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null);
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderPosePage } = await import('./pose-page.js?v=3');
+  const { renderPosePage } = await import('./pose-page.js?v=4');
   renderPosePage(page, j, { toast });
 }
 async function showModelPage(id) {
   const page = $('model-page'); page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null);
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=15');
+  const { renderModelPage } = await import('./print-page.js?v=16');
   renderModelPage(page, j, { toast, room: roomIds().includes(j.id) });
 }
 addEventListener('hashchange', route);
