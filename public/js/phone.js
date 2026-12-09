@@ -481,6 +481,13 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         const head = fc.length >= 8 ? headSphere(fc, recon.points.map(p => p.X)) : null;
+        // how far the head turned against the body while filming: each head crop's pose as training left it against its
+        // frame's (degrees). A head that kept moving comes out soft however it's trained (the user's friend Hank looked
+        // around and up through a minute of filming, 2026-12-08); saved with the view so the page can say why
+        if (headPose.size >= 6) {
+          const turns = fc.filter(c => headPose.has(c.name)).map(c => { const A = headPose.get(c.name).R, B = c.R; let tr = 0; for (let i = 0; i < 9; i++) tr += A[i] * B[i]; return Math.acos(Math.max(-1, Math.min(1, (tr - 1) / 2))) * 180 / Math.PI; }).sort((x, y) => x - y);
+          if (turns.length >= 6) { view.headTurn = { median: +turns[turns.length >> 1].toFixed(1), p90: +turns[Math.floor(0.9 * (turns.length - 1))].toFixed(1), n: turns.length }; keepLog(`head turned against the body: median ${view.headTurn.median}°, 90% under ${view.headTurn.p90}° (${turns.length} crops)`); }
+        }
         if (head) {
           // the frames as files may be larger than the cameras' pixels: windows are cut in the file's own pixels
           const bm = await createImageBitmap(files.find(f => f.name === fc[0].name)), sc = bm.width / fc[0].w; bm.close();

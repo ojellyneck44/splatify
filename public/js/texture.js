@@ -258,7 +258,10 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   if (mesh.outward != null ? !mesh.outward : out < 0) for (let i = 0; i < N.length; i++) N[i] = -N[i]; // a room's walls face in: the grid knows
   const proj = new Float32Array(2 * nv * pics.length), score = new Float32Array(nt * pics.length);
   // the head, as the face rules below take it: a ball 0.65 x the face's size across, 0.45 x its size behind its middle
-  const hb = mesh.face && pics.some(q => q.part) ? { c: [0, 1, 2].map(i => mesh.face.centre[i] - 0.45 * mesh.face.size * mesh.face.forward[i]), r: 0.65 * mesh.face.size } : null;
+  // r 0.85 (was 0.65): the chin sits about 0.67 of the face's size from the ball's middle, so the jaw fell outside it and
+  // took the photos posed for the body; Hank's head had turned, and those showed the sky past his jaw: a pale patch with a
+  // jagged edge along it in profile (2026-12-08)
+  const hb = mesh.face && pics.some(q => q.part) ? { c: [0, 1, 2].map(i => mesh.face.centre[i] - 0.45 * mesh.face.size * mesh.face.forward[i]), r: 0.85 * mesh.face.size } : null;
   const inHeadBall = hb && (f => Math.hypot(G[3 * f] - hb.c[0], G[3 * f + 1] - hb.c[1], G[3 * f + 2] - hb.c[2]) < hb.r);
   pics.forEach((q, k) => {
     const R = q.R, t = q.t, zv = new Float32Array(nv), o = 2 * k * nv;
@@ -572,8 +575,13 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     for (let v = 0; v < nv; v++) {
       const d = norm(sub(q.C, [P[3 * v], P[3 * v + 1], P[3 * v + 2]])), l = Math.hypot(VN[3 * v], VN[3 * v + 1], VN[3 * v + 2]) || 1;
       const c = (VN[3 * v] * d[0] + VN[3 * v + 1] * d[1] + VN[3 * v + 2] * d[2]) / l, t = Math.min(1, Math.max(0, (c - 0.3) / 0.3));
-      wv[v] = Math.max(t * t * (3 - 2 * t), Math.min(1, Math.max(0, 2 * (FW[v] - 0.25)))); // the face itself (eyes, nose, mouth) always at full: half and half there showed two faces (the user, 2026-12-06)
+      // the face itself (eyes, nose, mouth) at full: half and half there showed two faces (the user, 2026-12-06); but not
+      // where the photo sees the surface nearly edge-on: there its pixels are the face's edge blended with what's behind
+      // (sky), painted at full strength onto the cheek as a pale patch with a sharp edge (Hank in profile, 2026-12-08)
+      const g = Math.min(1, Math.max(0, (c - 0.15) / 0.25)), graze = g * g * (3 - 2 * g);
+      wv[v] = Math.max(t * t * (3 - 2 * t), graze * Math.min(1, Math.max(0, 2 * (FW[v] - 0.25))));
     }
+    const lay = []; // each texel the photo goes on: atlas offset, weight, its colour (applied below, matched where it fades)
     for (let f = 0; f < nt; f++) {
       if (!(sees[f * V + overlayK] > 0) || !inHeadBall(f) || label[f] < 0) continue;
       const vs = [T[3 * f], T[3 * f + 1], T[3 * f + 2]]; if (!(wv[vs[0]] + wv[vs[1]] + wv[vs[2]] > 0)) continue;
@@ -594,14 +602,22 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
         const u = q.fx * (R2[0] * X + R2[1] * Y + R2[2] * Z + t2[0]) / z + q.cx - 0.5, v = q.fy * (R2[3] * X + R2[4] * Y + R2[5] * Z + t2[1]) / z + q.cy - 0.5;
         if (u < 0 || v < 0 || u >= q.w - 1 || v >= q.h - 1) continue;
         const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, i0 = 3 * (y0 * q.w + x0);
+        // the photo sees past the head here: what the splat has at that pixel is well behind this point (or nothing at
+        // all). From a high lap the ground at the feet shows past the jaw, and the splat draws that ground too, so the
+        // colour check below let grass onto Hank's jaw as a yellow-green patch (2026-12-08)
+        const zs = q.depth[y0 * q.w + x0]; if (!(zs > 0) || zs > 1.06 * z) continue;
         // background past the head's edge: the photo's colour round here (9 x 9 px) far from the splat's drawing there. Round
         // here, not this pixel: a sharp photo always differs from the soft drawing at an eyelash or a strand of hair, and
         // checked pixel by pixel those fell back to what's underneath, a speckle that read as two faces (2026-12-06)
         let dd = 0; for (let c = 0; c < 3; c++) { let pa = 0, pb = 0; for (let j = -4; j <= 4; j += 4) for (let i = -4; i <= 4; i += 4) { const k = 3 * (Math.min(q.h - 1, Math.max(0, y0 + j)) * q.w + Math.min(q.w - 1, Math.max(0, x0 + i))) + c; pa += q.rgb[k]; pb += q.splatRgb[k]; } dd += ((pa - pb) / 9) ** 2; }
         const keep = squarely ? 1 : Math.min(1, Math.max(0, (0.3 - Math.sqrt(dd)) / 0.12)); if (!(keep > 0)) continue;
         const o = 4 * (y * A + x), ww = w * keep;
-        for (let c = 0; c < 3; c++) { const j0 = i0 + c, j1 = j0 + 3 * q.w, ph = (q.rgb[j0] * (1 - fx) + q.rgb[j0 + 3] * fx) * (1 - fy) + (q.rgb[j1] * (1 - fx) + q.rgb[j1 + 3] * fx) * fy; rgba[o + c] = rgba[o + c] * (1 - ww) + 255 * ph * ww; }
+        lay.push(o, ww); for (let c = 0; c < 3; c++) { const j0 = i0 + c, j1 = j0 + 3 * q.w; lay.push((q.rgb[j0] * (1 - fx) + q.rgb[j0 + 3] * fx) * (1 - fy) + (q.rgb[j1] * (1 - fx) + q.rgb[j1 + 3] * fx) * fy); }
       }
+    }
+    for (let k = 0; k < lay.length; k += 5) {
+      const o = lay[k], ww = lay[k + 1];
+      for (let c = 0; c < 3; c++) rgba[o + c] = rgba[o + c] * (1 - ww) + 255 * lay[k + 2 + c] * ww;
     }
   }
   // triangles no picture sees (under a shoe, inside an armpit, between the legs): a small cell each, of the colour of the
