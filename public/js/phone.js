@@ -81,7 +81,7 @@ const FLAT = () => { const v = globalThis.localStorage?.getItem('splatlet.flat')
 const HEADFREE = () => globalThis.localStorage?.getItem('splatlet.headfree') !== '0';
 const GHOST = () => { const v = globalThis.localStorage?.getItem('splatlet.ghost'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 0; };
-// Frames a phone places the cameras from, by try: all 212 of Splat 5's (three laps) ran an iPhone out of memory three
+// Frames a phone places the cameras from, by try (a computer too, after a crash: 2nd and 3rd): all 212 of Splat 5's (three laps) ran an iPhone out of memory three
 // times over (2026-12-09), where 189 had worked. Each try after a crash uses fewer, still spread over the whole walk.
 export const PHONE_SOLVE_MAX = [160, 110, 80];
 export const PHONE_COLMAP_MAX = 70; // frames of the walk a phone trains on after COLMAP places them (under PHONE_MAX_FRAMES, for memory)
@@ -314,13 +314,16 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // stay off on phones: on the same solve of Gabe's yard, 7,000 steps shared with 42 crops left the face no sharper
       // (a little softer) than without them. localStorage splatlet.solver = 'splatjs' (#solver=splatjs) goes back to Splat.js.
       if (!recon && localStorage.getItem('splatlet.solver') !== 'splatjs') {
-        const all = PHONE ? evenly(count, PHONE_SOLVE_MAX[Math.min(tries, PHONE_SOLVE_MAX.length) - 1]) : pick, allFiles = PHONE ? await getFiles(all) : files;
+        // a try after a crash goes easy on memory on any device: Splat 5 was a desktop PC (Opera GX) dying three times (2026-12-09)
+        const cap = PHONE_SOLVE_MAX[Math.min(tries, PHONE_SOLVE_MAX.length) - 1], lean = PHONE || tries > 1;
+        const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
+        const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
           const { appCameras } = await import('./colmap.js?v=5');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : COLMAP_MAX, crops: !PHONE, sift: PHONE ? PHONE_SIFT : {}, log: keepLog, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? COLMAP_MAX : cap), crops: !PHONE, sift: lean ? PHONE_SIFT : {}, log: keepLog, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };

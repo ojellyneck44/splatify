@@ -7,7 +7,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=16';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=17';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -695,7 +695,7 @@ function renderSplat(page, j) {
   if (failed) {
     const details = j.pick || j.hasLog ? `<details class="fine"><summary>Details</summary>${j.pick ? `Frames: ${esc(j.pick)}` : ''}
       ${j.hasLog ? `<p><button class="btn" id="copy-log">Copy the log</button></p><textarea id="log-text" readonly hidden rows="8" style="width:100%"></textarea>` : ''}</details>` : '';
-    top = `<div class="callout bad" role="alert"><strong>This one didn't work.</strong> ${esc(j.error || 'Try again with a slower, steadier video.')}${details}</div>`;
+    top = `<div class="callout bad" role="alert"><strong>This one didn't work.</strong> ${esc(j.error || 'Try again with a slower, steadier video.')}${/memory/.test(j.error || '') && /OPR\//.test(navigator.userAgent) ? ' In Opera GX, turn off the RAM limiter in GX Control (or use Chrome or Edge): it closes a tab that needs a lot of memory.' : ''}${details}</div>`;
   } else if (waitsForLink(j) && j.renderQueue) {
     const now = here && !photosOnPhone(j);
     top = `<p class="eta">In your render queue<small>${now && !PHONE ? 'Make it here now, or with the others from Render queue on your home page.' : 'Open splatify on a computer signed in to your account and start it from Render queue. You can close splatify here.'}</small></p>`;

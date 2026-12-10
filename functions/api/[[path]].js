@@ -164,7 +164,7 @@ export async function onRequest({ request, env, params }) {
       if (!canClaim(job, Date.now(), token)) return err(409, job.prefer === 'mac' ? 'This one is waiting for the Mac.' : job.status === 'queued' && job.prefer === 'link' ? 'This one is waiting for the device with its link.' : job.worker === 'phone' ? 'Another device is making this one.' : 'The Mac is making this one.');
       const tries = (job.worker === 'phone' ? job.phoneTries || 1 : 0) + 1;
       if (tries > PHONE_TRIES) {
-        Object.assign(job, { status: 'failed', error: "Your phone stopped partway through this one a few times, probably running out of memory. Try a shorter video, or close other apps first." });
+        Object.assign(job, { status: 'failed', error: "The device making it stopped partway through a few times, probably running out of memory. Close other tabs and apps and try again, or try a shorter video." });
         await putJob(B, job); await dropFrames(B, job);
         return err(409, job.error);
       }
