@@ -203,6 +203,12 @@ export async function onRequest({ request, env, params }) {
       await B.put(`jobs/${id}/${sub}`, request.body, { httpMetadata: { contentType: 'image/jpeg' } });
       return json({ ok: true });
     }
+    if (sub === 'log.txt' && m === 'PUT') { // the run's log, kept with a finished splat too
+      if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
+      const log = (await request.text()).slice(-60000);
+      if (log) { await B.put(`jobs/${id}/log.txt`, log, { httpMetadata: { contentType: 'text/plain; charset=utf-8' } }); job.hasLog = true; await putJob(B, job); }
+      return json({ ok: true });
+    }
     if ((sub === 'splat.ply' || sub === 'view.json') && m === 'PUT') {
       if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
       const len = Number(request.headers.get('content-length') || 0);

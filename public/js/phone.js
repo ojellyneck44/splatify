@@ -573,6 +573,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       };
       for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
       await put('view.json', JSON.stringify(view), 'application/json');
+      await put('log.txt', logLines.join('\n').slice(-60000), 'text/plain').catch(() => {}); // kept with good runs too, for working out a rough one (Splat 5's remake, 2026-12-10)
       if (PHONE && lastIps && !localStorage.getItem('splatlet.iters')) learn(`splatlet.speed.${DIM}`, lastIps); // this phone's training speed at this size
       await put('splat.ply', ply, 'application/octet-stream');
       set({ stage: 'ready', progress: 1, eta: 0, detail: 'Ready' });
