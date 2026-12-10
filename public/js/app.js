@@ -1,9 +1,9 @@
 // Local imports carry ?v=2, which the deploy script (scripts/deploy-lab.mjs) swaps for the commit: splatify.net's Cloudflare
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=1'; // first: the move from splattle.com (js/move.js)
-import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll } from './motion.js?v=2';
+import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim } from './motion.js?v=3';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
-import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=4';
+import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=5';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
 import { cameraSupported, openCamera } from './capture.js?v=6';
@@ -226,6 +226,7 @@ function paintQueue() {
   const card = $('rq-card'), list = $('rq-list'), was = new Set([...list.querySelectorAll('input:checked')].map(i => i.value)), first = !list.children.length;
   card.hidden = !accountUser(); // always there once signed in, so it can be found before anything is in it
   if (card.hidden) return;
+  card.classList.toggle('rq-empty', !queueItems.length);
   const waiting = queueItems.filter(j => j.status === 'queued');
   $('rq-text').textContent = queueRun ? `Making ${Math.min(queueRun.done + 1, queueRun.ids.length)} of ${queueRun.ids.length}. Keep this page open.`
     : !queueItems.length ? (PHONE ? 'Nothing queued. When you send a video, choose Render queue under Make it on, then make them all later on a computer signed in here.' : 'Nothing queued yet. On your phone, send a video with Render queue chosen under Make it on: it shows up here to make.')
@@ -313,13 +314,21 @@ function dayGroups(list) {
   }
   return groups;
 }
-function dayHtml(g, i) {
-  const f = folds(), open = query() ? true : g.k in f ? f[g.k] : i === 0; // a search opens every day it found something in
+function dayHtml(g) {
+  const f = folds(), todayKey = dayKey(Date.now()), open = query() ? true : g.k in f ? f[g.k] : g.k === todayKey; // all days collapsed by default except today
   return `<li class="day" data-key="day ${esc(g.k)}"><details data-day="${esc(g.k)}"${open ? ' open' : ''}>
     <summary><h3 class="day-name">${esc(dayLabel(g.k))}</h3><span class="day-count">${g.items.length}</span>${ICON.chev}</summary>
     <ul class="day-rows">${g.items.map(rowHtml).join('')}</ul></details></li>`;
 }
-$('rows').addEventListener('toggle', e => { const d = e.target.closest?.('details[data-day]'); if (!d) return; localStorage.setItem(FOLDS, JSON.stringify({ ...folds(), [d.dataset.day]: d.open })); }, true);
+$('rows').addEventListener('toggle', e => {
+  const d = e.target.closest?.('details[data-day]'); if (!d) return;
+  localStorage.setItem(FOLDS, JSON.stringify({ ...folds(), [d.dataset.day]: d.open }));
+  if (d.open) anim(d.querySelectorAll('.day-rows > li'), { opacity: 0, y: -10, scale: 0.98 }, { opacity: 1, y: 0, scale: 1, duration: 0.3, stagger: 0.025 });
+}, true);
+$('tips-fold')?.addEventListener('toggle', e => {
+  const d = e.currentTarget;
+  if (d.open) anim(d.querySelectorAll('.tips-body > *'), { opacity: 0, y: -8 }, { opacity: 1, y: 0, duration: 0.28, stagger: 0.03 });
+});
 // Search by name, and Select for deleting several at once (the audit, 2026-12-06: 221 splats and no way through them).
 const query = () => $('find').value.trim().toLowerCase();
 const picked = new Set();
@@ -333,7 +342,10 @@ function renderHome(animate) {
   $('find-none').textContent = `No splats called “${$('find').value.trim()}”.`;
   syncCard(all.length);
   const rows = $('rows');
-  flip(rows.children, () => { rows.innerHTML = dayGroups(list).map(dayHtml).join(''); }, { targets: rows.children });
+  const skeletonRows = !all.length && !accountUser() && localStorage.getItem('splatlet.account')
+    ? `<li class="day"><ul class="day-rows">${Array(3).fill('<li class="skel-row"><span class="skeleton skel-thumb"></span><span class="skel-lines"><span class="skeleton skel-line"></span><span class="skeleton skel-line short"></span></span></li>').join('')}</ul></li>`
+    : '';
+  flip(rows.children, () => { rows.innerHTML = skeletonRows || dayGroups(list).map(dayHtml).join(''); }, { targets: rows.children });
   if (animate) settleIn([...$('home').children].filter(e => !e.hidden));
 }
 $('find').addEventListener('input', () => renderHome());
@@ -344,7 +356,12 @@ function paintPicked() {
 }
 function selecting(on) {
   document.body.classList.toggle('selecting', on); $('select-bar').hidden = !on; $('select-btn').hidden = on || mine().length < 6;
-  if (!on) { picked.clear(); for (const c of document.querySelectorAll('#rows .pick')) c.checked = false; }
+  if (on) {
+    anim(document.querySelectorAll('#rows .pick'), { x: -20, opacity: 0, scale: 0.6 }, { x: 0, opacity: 1, scale: 1, duration: 0.3, stagger: 0.02, ease: 'back.out(1.6)' });
+    anim($('select-bar'), { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.32 });
+  } else {
+    picked.clear(); for (const c of document.querySelectorAll('#rows .pick')) c.checked = false;
+  }
   paintPicked();
 }
 $('select-btn').addEventListener('click', () => selecting(true));
@@ -354,7 +371,9 @@ $('rows').addEventListener('click', e => {
   e.preventDefault();
   const id = a.dataset.id, box = a.querySelector('.pick');
   if (picked.has(id)) picked.delete(id); else picked.add(id);
-  box.checked = picked.has(id); a.setAttribute('aria-pressed', String(box.checked)); paintPicked();
+  box.checked = picked.has(id); a.setAttribute('aria-pressed', String(box.checked));
+  anim(box, { scale: 0.65 }, { scale: 1, duration: 0.25, ease: 'back.out(2)' });
+  paintPicked();
 });
 $('select-del').addEventListener('click', () => askDelete(mine().filter(j => picked.has(j.id))));
 async function refreshRows() {
@@ -666,7 +685,7 @@ function renderSplat(page, j) {
     page.innerHTML = `
       <div class="pass">${head}</div>
       <div class="stage" id="stage" role="group" aria-label="3D view of ${esc(j.name)}. Drag to turn it, pinch to zoom, double-tap to reset; the bar below has auto-orbit and Clear view.">
-        <div class="loading" id="stage-loading">Loading the splat…</div>
+        <div class="loading skeleton" id="stage-loading"><span>Loading the splat…</span></div>
         <button class="icon-btn glass fs-btn" id="fs" aria-label="Full screen">${ICON.expand}</button>
       </div>
       <div class="tools">
@@ -923,7 +942,7 @@ async function showModelPage(id) {
   const page = $('model-page'); page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null);
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=16');
+  const { renderModelPage } = await import('./print-page.js?v=17');
   renderModelPage(page, j, { toast, room: roomIds().includes(j.id) });
 }
 addEventListener('hashchange', route);

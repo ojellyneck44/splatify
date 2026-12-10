@@ -40,9 +40,9 @@ export function closeSheet(dlg) {
   } else g.to(dlg, { y: r.height, duration: 0.3, ease: 'power2.in', onComplete: done });
 }
 
-// A row gives a little under the finger, wider than tall like something soft, and springs back.
+// A row or control gives a little under the finger, wider than tall like something soft, and springs back.
 addEventListener('pointerdown', e => {
-  const t = e.target.closest?.('.row-link, .btn'), g = G();
+  const t = e.target.closest?.('.row-link, .btn, .method-opt, .nav-row, .mp-opt, .day summary, .account-btn, .mac-pill, .rq-list label'), g = G();
   if (!t || !g || e.button) return;
   g.to(t, { scaleX: 0.975, scaleY: 0.955, duration: 0.18, ease: 'power2.out', overwrite: 'auto' });
   const up = () => { g.to(t, { scaleX: 1, scaleY: 1, duration: 0.6, ease: 'elastic.out(1, 0.45)', overwrite: 'auto', clearProps: 'transform' }); ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => t.removeEventListener(n, up)); };
@@ -68,6 +68,13 @@ export function openFrom(page, rect) {
 export function settleIn(els) {
   const g = G();
   if (g && els.length) g.fromTo(els, { opacity: 0, y: 12 }, { opacity: 1, y: 0, duration: 0.45, stagger: 0.04, ease: 'expo.out', clearProps: 'all' });
+}
+
+// Smooth reveal for folding menus, checkboxes flying in, and action bars.
+export function anim(els, from, to = {}) {
+  const g = G(), list = [...(els?.length != null ? els : [els])].filter(Boolean);
+  if (!g || !list.length) return;
+  return g.fromTo(list, from, { duration: 0.32, ease: 'expo.out', clearProps: 'transform,opacity', ...to });
 }
 
 // Lists and the full-screen viewer reflow with Flip.

@@ -31,13 +31,34 @@ export async function refineFace(mesh, up, face, { iters = 12 } = {}) {
   // starts: the face model's nose at the front of the head, at five heights around a little under the middle of the
   // head (hair and the neck joint make that guess rough: Nick's and Thomas's faces first fitted a few cm low), the best kept
   let top = -Infinity; for (const i of hidx) top = Math.max(top, P[3 * i + 1]);
+  // Find the scan's own nose peak in the front-center of the head (most forward +z, avoiding dark hair/cap) so the
+  // fitted face can't slide up onto the brow/forehead on a smooth TSDF head and cause a double-nose with the texture.
+  const bands = [];
+  for (let y = headY + 0.05; y < top - 0.05; y += 0.01) {
+    let maxZ = -Infinity, lum = 0, cnt = 0;
+    for (const i of hidx) if (Math.abs(P[3 * i + 1] - y) < 0.008 && Math.abs(P[3 * i]) < 0.035 && P[3 * i + 2] > 0) {
+      if (P[3 * i + 2] > maxZ) maxZ = P[3 * i + 2];
+      lum += 0.3 * mesh.colors[3 * i] + 0.6 * mesh.colors[3 * i + 1] + 0.1 * mesh.colors[3 * i + 2]; cnt++;
+    }
+    if (cnt >= 3) bands.push({ y, maxZ, lum: lum / cnt });
+  }
+  let scanNoseY = null;
+  if (bands.length >= 3) {
+    const lums = bands.map(b => b.lum), lumSpan = Math.max(...lums) - Math.min(...lums);
+    const midLum = lumSpan > 0.08 ? Math.min(...lums) + 0.4 * lumSpan : -1;
+    let bestB = null;
+    for (const b of bands) if (b.lum >= midLum && (!bestB || b.maxZ > bestB.maxZ)) bestB = b;
+    if (bestB) scanNoseY = bestB.y;
+  }
   const use = []; for (let v = 0; v < F.skin; v++) if (F.mask[v] > 0.3) use.push(v); // the skin, not the eyeballs
   let best = null;
-  for (const dy of [-0.04, -0.02, 0, 0.02, 0.04]) {
-    const noseY = top - 0.62 * (top - headY) + dy, band = hidx.filter(i => Math.abs(P[3 * i + 1] - noseY) < 0.03);
+  const baseY = scanNoseY ?? (top - 0.62 * (top - headY));
+  const offsets = scanNoseY != null ? [-0.015, 0, 0.015] : [-0.04, -0.02, 0, 0.02, 0.04];
+  for (const dy of offsets) {
+    const noseY = baseY + dy, band = hidx.filter(i => Math.abs(P[3 * i + 1] - noseY) < 0.03);
     if (band.length < 20) continue;
     let fx = 0, fz = -Infinity; for (const i of band) { fx += P[3 * i]; fz = Math.max(fz, P[3 * i + 2]); } fx /= band.length;
-    const f = fitFace(F, P, Nv, grid, use, [fx, noseY - F.tmpl[3 * F.nose + 1], fz - F.tmpl[3 * F.nose + 2]], iters);
+    const f = fitFace(F, P, Nv, grid, use, [fx, noseY - F.tmpl[3 * F.nose + 1], fz - F.tmpl[3 * F.nose + 2]], iters, baseY);
     if (f && (!best || f.score < best.score)) best = f;
   }
   if (!best) return { mesh, report: ['no face: the face model found too little of a face on the head'] };
@@ -59,7 +80,7 @@ export async function refineFace(mesh, up, face, { iters = 12 } = {}) {
 
 // the face model fitted from one start: pose and size, then shape and expression, alternately (point-to-plane, each
 // face point against the scan point nearest it). Returns null when too little of the face finds the scan.
-function fitFace(F, P, Nv, grid, use, t0, iters) {
+function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY) {
   let s = 1, rot = [0, 0, 0], t = t0.slice(), beta = new Float32Array(F.M), rms = Infinity, cut = 0.03, found = 0;
   const shaped = () => { const V = F.tmpl.slice(); for (let m = 0; m < F.M; m++) { const b = beta[m]; if (!b) continue; const o = m * 3 * F.N; for (let i = 0; i < 3 * F.N; i++) V[i] += b * F.B[o + i]; } return V; };
   const pose = V => { const Rm = rotm(rot), out = new Float32Array(V.length); for (let v = 0; v < V.length / 3; v++) for (let a = 0; a < 3; a++) out[3 * v + a] = s * (Rm[3 * a] * V[3 * v] + Rm[3 * a + 1] * V[3 * v + 1] + Rm[3 * a + 2] * V[3 * v + 2]) + t[a]; return out; };
@@ -79,6 +100,7 @@ function fitFace(F, P, Nv, grid, use, t0, iters) {
     { const A = zeros(7), b = new Float64Array(7), k = pairs.length;
       for (const p of pairs) { const x = [X[3 * p.v] - t[0], X[3 * p.v + 1] - t[1], X[3 * p.v + 2] - t[2]], c = cross(x, p.n), row = [c[0], c[1], c[2], p.n[0], p.n[1], p.n[2], dot(p.n, x)]; addRow(A, b, row, -p.r, p.w); }
       for (let q = 0; q < 3; q++) A[q][q] += 1e-3 * k;
+      if (noseAnchorY != null) { A[4][4] += 5e-3 * k; b[4] += 5e-3 * k * (noseAnchorY - X[3 * F.nose + 1]); }
       A[6][6] += 2e-3 * k; b[6] += 2e-3 * k * (1 - s);
       const d = solve(A, b); rot = compose(d.slice(0, 3), rot); t = t.map((v, a) => v + d[3 + a]); s = Math.max(0.85, Math.min(1.15, s * (1 + Math.max(-0.1, Math.min(0.1, d[6]))))); }
     // shape and expression: linear in beta, pulled toward the average face (each component has unit spread)
@@ -95,7 +117,8 @@ function fitFace(F, P, Nv, grid, use, t0, iters) {
       for (let m = 0; m < F.M; m++) { A[m][m] += lam * (m < F.K ? 1 : 10); b[m] -= lam * (m < F.K ? 1 : 10) * beta[m]; }
       const d = solve(A, b); for (let m = 0; m < F.M; m++) beta[m] = Math.max(-3, Math.min(3, beta[m] + d[m])); }
   }
-  return { rms, s, found, score: rms / found, pose, shaped, beta };
+  const Xf = pose(shaped()), noseErr = noseAnchorY != null ? Math.abs(Xf[3 * F.nose + 1] - noseAnchorY) : 0;
+  return { rms, s, found, score: (rms + 0.15 * noseErr) / found, pose, shaped, beta };
 }
 
 // the scan's face made finer (edges split twice where the fitted face is near) and pulled onto the fitted face

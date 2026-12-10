@@ -343,13 +343,25 @@ export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 51
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2])) && !floorLike(i)) ids.push(i);
   if (ids.length < 50) throw new Error('Too few splats to make a mesh from');
   // the grid: the middle 98% of the solid splats, plus a margin
-  const solid = ids.filter(i => s.alpha[i] > 0.3);
-  const lo = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), 0.01)), hi = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), 0.99));
+  // Whole scene (no box): keep splats near the filmed area so distant background/sky splats don't blow up the voxel grid.
+  let sceneIds = ids;
+  if (!box && cams.length) {
+    const Cs = cams.map(c => { const R = c.R, t = c.t; return [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])); });
+    const cm = [0, 1, 2].map(a => Cs.reduce((acc, c) => acc + c[a], 0) / Cs.length);
+    const cr = Math.max(1e-3, pct(Cs.map(c => Math.hypot(c[0] - cm[0], c[1] - cm[1], c[2] - cm[2])), 0.9));
+    const near = ids.filter(i => Math.hypot(s.pos[3 * i] - cm[0], s.pos[3 * i + 1] - cm[1], s.pos[3 * i + 2] - cm[2]) <= 2.5 * cr);
+    if (near.length >= 200) sceneIds = near;
+  }
+  const solid = sceneIds.filter(i => s.alpha[i] > 0.3);
+  const qLo = box ? 0.01 : 0.03, qHi = box ? 0.99 : 0.97;
+  const lo = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), qLo)), hi = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), qHi));
   const corners = Array.from({ length: 8 }, (_, c) => [0, 1, 2].map(a => ((c >> a) & 1 ? hi[a] : lo[a])));
-  const cov = covariances(s, ids), all = cams.map(c => windowed(c, corners, imgW)).filter(Boolean);
+  const cov = covariances(s, sceneIds);
+  const fullView = c => { const k = imgW / Math.max(c.w, c.h), R = c.R, t = c.t; return { R, t, f: c.f * k, fy: (c.fy ?? c.f) * k, cx: c.cx * k, cy: c.cy * k, w: Math.ceil(c.w * k), h: Math.ceil(c.h * k), C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) }; };
+  const all = box ? cams.map(c => windowed(c, corners, imgW)).filter(Boolean) : cams.map(fullView);
   const pick = all.length <= views ? all : Array.from({ length: views }, (_, k) => all[Math.round(k * (all.length - 1) / (views - 1))]);
   if (pick.length < 4) throw new Error('Too few cameras see the subject to make a mesh');
-  const maps = pick.map((c, k) => { const m = renderView(s, ids, cov, c, c.w, { opaque }); onProgress(0.5 * (k + 1) / pick.length); return m; });
+  const maps = pick.map((c, k) => { const m = renderView(s, sceneIds, cov, c, c.w, { opaque }); onProgress(0.5 * (k + 1) / pick.length); return m; });
   // Each depth picture cleaned before it's fused: a pixel takes the median of its neighbourhood (2 * clean + 1 square) when
   // most of it has depth, and none otherwise. A splat's depth is its centre's, so the surface jittered by a splat's
   // thickness, and pixels a splat barely covered read as empty space and carved pits all over the body (Gabe, 2026-12-03).
@@ -381,9 +393,10 @@ export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 51
         if (sdf < -tau) { hidden++; continue; } // behind the surface this view sees: it can't tell
         sum += Math.min(sdf, tau); wsum += 1;
       }
-      // inside positive. Hidden behind the surface from every view that has it in the picture is inside (counted as
-      // outside, a body came out hollow: a second, inside-out skin a fifth of the mesh, 2026-12-03); never seen is outside.
-      field[xi + yi * NX + zi * NXY] = wsum ? -sum / wsum : hidden ? tau : -tau;
+      // inside positive. For an isolated subject, hidden behind every view is inside; for a whole scene, space behind
+      // walls/ground is left outside (-tau) so it doesn't fill the outer box with a solid slab.
+      const edge = !box && (xi === 0 || yi === 0 || zi === 0 || xi === NX - 1 || yi === NY - 1 || zi === NZ - 1);
+      field[xi + yi * NX + zi * NXY] = edge ? -tau : wsum ? -sum / wsum : hidden ? tau : -tau;
       seenThrough[xi + yi * NX + zi * NXY] = Math.min(255, clear);
     }
     onProgress(0.5 + 0.35 * (zi + 1) / NZ);

@@ -3,6 +3,7 @@
 // estimate), and the files for 3D apps that the splat page used to list. The model is made in a worker
 // (js/mesh-worker.js), once per size and settings.
 import { hold } from './wake.js?v=3';
+import { anim } from './motion.js?v=3';
 
 const SIZES = [50, 75, 100, 150, 200]; // mm tall; Otto prints 30-200 mm online
 const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D apps, web'], ['zip', 'OBJ', '3D apps'], ['splatglb', 'Splat GLB', 'the splat itself, glTF’s splat standard']];
@@ -12,7 +13,7 @@ let worker = null, busy = false;
 
 export function renderModelPage(el, j, { toast, room }) {
   const saved = (() => { try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch { return {}; } })();
-  const st = { sizeMm: SIZES.includes(saved.sizeMm) ? saved.sizeMm : 100, hollow: saved.hollow ?? true, thicken: saved.thicken ?? true, stand: saved.stand ?? false };
+  const st = { sizeMm: SIZES.includes(saved.sizeMm) ? saved.sizeMm : 100, hollow: saved.hollow ?? true, thicken: saved.thicken ?? false, stand: saved.stand ?? false };
   el.innerHTML = `
     <div class="pass"><h1 class="mp-title">${esc(j.name)}</h1><p class="muted">3D model and printing</p></div>
     <section class="mp-card" aria-labelledby="mp-print-h">
@@ -37,7 +38,7 @@ export function renderModelPage(el, j, { toast, room }) {
       <a class="nav-row" id="mp-pose" href="#/s/${j.id}/pose" hidden><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4.5" r="2"/><path d="M12 7v7M12 9l-5 3M12 9l5-2M12 14l-3 7M12 14l4 6"/></svg></span><span class="nav-text"><b>Pose it</b><span>Move the arms, legs and head, then save it in that pose</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a>
     </section>`;
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
-  const fresh = () => new Worker(new URL('./mesh-worker.js?v=46', import.meta.url), { type: 'module' });
+  const fresh = () => new Worker(new URL('./mesh-worker.js?v=47', import.meta.url), { type: 'module' });
   worker ??= fresh();
   let last = null, pricing = 0, queue = Promise.resolve(), current = null;
   // one request at a time: the worker's reply is matched to the request in front of the queue
@@ -68,7 +69,7 @@ export function renderModelPage(el, j, { toast, room }) {
     // a change while a model is being made: that one is stopped (the worker replaced), not waited for
     if (busy) { worker.terminate(); worker = fresh(); current?.rej(new Error('stopped')); current = null; queue = Promise.resolve(); pricing++; }
     const mine = opts(); files.hidden = true; last = null;
-    result.innerHTML = `<p class="muted" id="mp-progress">Making the model at ${st.sizeMm} mm… 0%</p><div class="meter" role="progressbar" aria-labelledby="mp-progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="mp-meter"><i></i></div>`;
+    result.innerHTML = `<p class="muted" id="mp-progress">Making the model at ${st.sizeMm} mm… 0%</p><div class="meter" role="progressbar" aria-labelledby="mp-progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="mp-meter"><i></i></div><div class="mp-skel" aria-hidden="true"><span class="skeleton skel-price"></span><span class="skeleton skel-line"></span><span class="skeleton skel-line short"></span></div>`;
     try {
       const r = await run({ format: 'check', print: { ...st } }, p => {
         const pc = Math.round(100 * p), e = el.querySelector('#mp-progress'), m = el.querySelector('#mp-meter');
@@ -77,7 +78,9 @@ export function renderModelPage(el, j, { toast, room }) {
       });
       if (opts() !== mine) return; // changed meanwhile
       last = r.check; show(r.check); files.hidden = false;
-      el.querySelector('#mp-pose').hidden = !r.check.pose?.ok;
+      anim([result, files], { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3, stagger: 0.05 });
+      const poseEl = el.querySelector('#mp-pose'); poseEl.hidden = !r.check.pose?.ok;
+      if (!poseEl.hidden) anim(poseEl, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3 });
       price(mine);
     } catch (e) { if (e.message !== 'stopped' && opts() === mine) result.innerHTML = `<p class="error">The model couldn’t be made: ${esc(e.message)}</p>`; }
   }
