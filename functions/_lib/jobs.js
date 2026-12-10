@@ -28,7 +28,7 @@ export function validateCreate(b) {
   return null;
 }
 
-const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size', 'worker', 'format', 'updatedAt', 'pick', 'hasLog', 'keepFrames', 'prefer', 'method', 'isolate', 'renderQueue', 'video'];
+const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size', 'worker', 'format', 'updatedAt', 'pick', 'hasLog', 'keepFrames', 'prefer', 'method', 'isolate', 'renderQueue', 'video', 'phoneTries'];
 export const publicJob = j => Object.fromEntries(PUBLIC.filter(k => j[k] !== undefined).map(k => [k, j[k]]));
 
 export function macState(hb, now) {

@@ -81,6 +81,9 @@ const FLAT = () => { const v = globalThis.localStorage?.getItem('splatlet.flat')
 const HEADFREE = () => globalThis.localStorage?.getItem('splatlet.headfree') !== '0';
 const GHOST = () => { const v = globalThis.localStorage?.getItem('splatlet.ghost'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 0; };
+// Frames a phone places the cameras from, by try: all 212 of Splat 5's (three laps) ran an iPhone out of memory three
+// times over (2026-12-09), where 189 had worked. Each try after a crash uses fewer, still spread over the whole walk.
+export const PHONE_SOLVE_MAX = [160, 110, 80];
 export const PHONE_COLMAP_MAX = 70; // frames of the walk a phone trains on after COLMAP places them (under PHONE_MAX_FRAMES, for memory)
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
 
@@ -139,7 +142,7 @@ const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k
 
 // Trains one job. `frames` are the JPEG blobs just sent (null for a job picked up later: they're fetched back).
 // onState gets { stage, progress, eta, detail, live } as it goes; `live` is the element showing the splat as it trains.
-export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', isolate = false, onState = () => {} }) {
+export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', isolate = false, tries = 1, onState = () => {} }) {
   const V = (PHONE ? VERSIONS : COMPUTER)[versionHere(version)] || (PHONE ? VERSIONS : COMPUTER)[DEFAULT_VERSION];
   const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = V.dim;
   const estimate = phoneMinutes(version) * 60;
@@ -311,7 +314,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // stay off on phones: on the same solve of Gabe's yard, 7,000 steps shared with 42 crops left the face no sharper
       // (a little softer) than without them. localStorage splatlet.solver = 'splatjs' (#solver=splatjs) goes back to Splat.js.
       if (!recon && localStorage.getItem('splatlet.solver') !== 'splatjs') {
-        const all = PHONE ? evenly(count, count) : pick, allFiles = PHONE ? await getFiles(all) : files;
+        const all = PHONE ? evenly(count, PHONE_SOLVE_MAX[Math.min(tries, PHONE_SOLVE_MAX.length) - 1]) : pick, allFiles = PHONE ? await getFiles(all) : files;
         try {
           const { appCameras } = await import('./colmap.js?v=5');
           let lastStage = '';
