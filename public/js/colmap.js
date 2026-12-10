@@ -136,8 +136,11 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   const probeSel = evenly(files.length, probe);
   const first = await lensPass(probeSel.map(i => files[i]), { kind, sift, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
   let from = 0, to = files.length - 1;
-  const w1 = walkOf(first, probeSel);
+  // A walk read from a weak first pass is a guess: Splat 5's placed 18 of 60 in 3 pieces, called frames 0-46 of 212 the
+  // walk, and the splat had cameras round 150° of the person (2026-12-10). Then the whole video, as for the lens below.
+  const w1 = first.placed >= 0.5 * probeSel.length ? walkOf(first, probeSel) : null;
   if (w1) { [from, to] = w1; log(`walk around: frames ${from}-${to} of ${files.length}`); }
+  else if (first.placed < 0.5 * probeSel.length) log(`walk around: not judged from ${first.placed} of ${probeSel.length} placed; the whole video`);
   // 2
   // The lens measured from a weak first pass (under half its frames placed) or outside a phone camera's range is worse
   // than a typical one: Thomas's phone run placed 16 of 40 and measured k1 0.078, and every frame was straightened wrong
