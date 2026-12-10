@@ -62,8 +62,8 @@ function paint() {
   dispatchEvent(new Event('splatify-account'));
   $('account-btn').hidden = !canSignIn() && !user;
   $('account-btn').classList.toggle('on', !!user);
-  $('account-btn').setAttribute('aria-label', user ? `Signed in as ${user.email || user.name}: your splats are saved` : 'Sign in to save your splats');
-  $('account-btn-text').textContent = user ? (user.name || user.email?.split('@')[0] || 'Signed in') : 'Sign in';
+  $('account-btn').setAttribute('aria-label', user ? 'Signed in: your splats are saved' : 'Sign in to save your splats');
+  $('account-btn-text').textContent = user ? 'Signed in' : 'Sign in';
   $('account-title').textContent = user ? 'Your account' : 'Save your splats';
   paintCard();
   $('acct-out').hidden = !!user; $('acct-in').hidden = !user;

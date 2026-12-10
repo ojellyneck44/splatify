@@ -79,10 +79,8 @@ body[data-view="splat"] .brand span { display: none; }
 .account-btn { display: flex; align-items: center; gap: var(--s1h); min-height: var(--control); padding: 0 var(--s3); border: 1px solid var(--line-strong); border-radius: var(--r-full); background: transparent; color: var(--paper); font: 700 var(--t-sm)/1 var(--font-text); cursor: pointer; white-space: nowrap; transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .account-btn svg { width: var(--icon-sm); height: var(--icon-sm); flex: none; }
 .account-btn span { max-width: 8.5rem; overflow: hidden; text-overflow: ellipsis; }
-.acct-dot { width: var(--s2); height: var(--s2); border-radius: 50%; border: 1.5px solid var(--paper-3); flex: none; transition: background var(--dur-fast), border-color var(--dur-fast), box-shadow var(--dur-fast); }
 .account-btn.on { border-color: var(--accent); background: var(--accent-soft); color: var(--paper); }
 .account-btn.on svg { color: var(--accent); }
-.account-btn.on .acct-dot { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 @media (max-width: 479px) { /* ds-allow-hardcode: media queries cannot read vars */ .account-btn { padding: 0 var(--s2h); font-size: var(--t-xs); } .account-btn span { max-width: 5.5rem; } }
 .sync-card { margin-bottom: var(--s3); border-color: var(--accent-soft); }
 .rq-card { margin-bottom: var(--s3); border-color: var(--accent-soft); }

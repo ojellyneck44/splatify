@@ -95,7 +95,15 @@ export const windowCamera = (k, win, name) => ({ ...k, name, cx: k.cx - win.x0, 
 export async function headCrops(files, cams, points) {
   const head = headSphere(cams, points);
   if (!head) return null;
-  const windows = headWindows(cams, head).map(w => ({ frame: cams[w.i].name, name: cams[w.i].name.replace(/\.\w+$/, '') + '-head.jpg', x0: w.x0, y0: w.y0, w: w.w, h: w.h }));
+  let windows = headWindows(cams, head).map(w => ({ frame: cams[w.i].name, name: cams[w.i].name.replace(/\.\w+$/, '') + '-head.jpg', x0: w.x0, y0: w.y0, w: w.w, h: w.h }));
+  // Drop motion-blurred head crops before training: with headMask active, even a few blurry crops smear the face.
+  if (windows.length >= 8 && typeof createImageBitmap === 'function' && typeof OffscreenCanvas === 'function') {
+    const byName = new Map(files.map(f => [f.name, f]));
+    const scored = await Promise.all(windows.map(async w => ({ w, s: await sharpness(byName.get(w.frame), w).catch(() => 1) })));
+    const med = [...scored].map(x => x.s).sort((a, b) => a - b)[scored.length >> 1];
+    const sharp = scored.filter(x => x.s >= 0.65 * med).map(x => x.w);
+    if (sharp.length >= 6) windows = sharp;
+  }
   const byName = new Map(cams.map(k => [k.name, k]));
   return { files: await cutWindows(files, windows), cams: windows.map(w => windowCamera(byName.get(w.frame), w, w.name)), windows, head };
 }

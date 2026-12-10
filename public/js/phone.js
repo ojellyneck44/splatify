@@ -133,7 +133,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=6'), { cutWindows } = await import('./head.js?v=5');
+  const { straighten } = await import('./colmap.js?v=7'), { cutWindows } = await import('./head.js?v=6');
   const straight = lens && Math.abs(lens.k1) >= 0.005 ? await Promise.all(files.map(f => straighten(f, lens))) : files;
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
 }
@@ -253,7 +253,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // expComp: each frame's brightness learnt alongside the splat (Splat.js's exposure compensation, made to work
           // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
           // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain, camOpt: true, camOptOnly: 'crop' } : {}) },
+          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video', ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain, camOpt: true, camOptOnly: 'crop' } : {}) },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });
@@ -319,7 +319,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=6');
+          const { appCameras } = await import('./colmap.js?v=7');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
@@ -405,6 +405,29 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         else await session.seed();
       };
       await plant(); check();
+      // Balance training steps evenly around the 360° orbit so sparse back-walk angles get as much background detail
+      // as dense front-walk angles, and cap head crops at ~25% of steps so they don't starve the background.
+      try {
+        const metas = session?.trainer?.camMeta;
+        if (metas?.length >= 8) {
+          const isCrop = m => /-head\.\w+$/.test(session.frames?.[m.imgIdx]?.name || '');
+          const body = metas.map((m, i) => ({ m, i })).filter(x => !isCrop(x.m));
+          const crops = metas.map((m, i) => ({ m, i })).filter(x => isCrop(x.m));
+          const pos = m => [0, 1, 2].map(a => -(m.R[a] * m.t[0] + m.R[3 + a] * m.t[1] + m.R[6 + a] * m.t[2]));
+          const Cs = body.map(x => pos(x.m));
+          const ctr = [0, 1, 2].map(a => Cs.reduce((s, c) => s + c[a], 0) / (Cs.length || 1));
+          const bins = new Array(12).fill(0), binOf = body.map((_, k) => {
+            const b = Math.floor(((Math.atan2(Cs[k][0] - ctr[0], Cs[k][2] - ctr[2]) + Math.PI) / (2 * Math.PI)) * 12) % 12;
+            bins[b]++; return b;
+          });
+          const active = bins.filter(Boolean).length || 1, avg = body.length / active;
+          const w = new Float32Array(metas.length);
+          let bodyTot = 0;
+          body.forEach((x, k) => { const wt = Math.min(3, avg / Math.max(1, bins[binOf[k]])); w[x.i] = wt; bodyTot += wt; });
+          if (crops.length) { const cw = (0.3 * bodyTot) / crops.length; crops.forEach(x => { w[x.i] = cw; }); }
+          session.trainer.opts.camWeights = w;
+        }
+      } catch {}
       // Every CHECKPOINT_STEPS, and on leaving the app: the trainer's exact state, for plant() after a closed tab or lost GPU.
       let saving = false;
       const checkpoint = async () => {

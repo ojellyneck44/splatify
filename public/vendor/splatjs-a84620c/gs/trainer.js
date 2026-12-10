@@ -1033,18 +1033,35 @@ export class GSTrainer {
     return out;
   }
 
+  _pickCam() {
+    const n = this.camMeta.length, w = this.opts.camWeights;
+    if (w && w.length === n) {
+      let tot = 0;
+      for (let i = 0; i < n; i++) if (i !== this.holdout && !(this.excluded && this.excluded.has(i))) tot += Math.max(0, w[i]);
+      if (tot > 0) {
+        let r = this.rand() * tot;
+        for (let i = 0; i < n; i++) {
+          if (i === this.holdout || (this.excluded && this.excluded.has(i))) continue;
+          r -= Math.max(0, w[i]);
+          if (r <= 0) return i;
+        }
+      }
+    }
+    let ci = (this.rand() * n) | 0;
+    for (let tries = 0; tries < 16; tries++) {
+      const bad = ci === this.holdout || (this.excluded && this.excluded.has(ci));
+      if (!bad) break;
+      ci = (ci + 1) % n;
+    }
+    return ci;
+  }
+
   /** Run one training iteration (own submit; queue-ordered).
    *  Set trainer.holdout = <camIdx> to exclude a camera from training
    *  (evaluate it with evalCamPsnr for an honest novel-view metric). */
   stepOnce() {
     const d = this.device;
-    let ci = (this.rand() * this.camMeta.length) | 0;
-    // skip the holdout and any excluded (e.g. motion-blurred) cameras
-    for (let tries = 0; tries < 16; tries++) {
-      const bad = ci === this.holdout || (this.excluded && this.excluded.has(ci));
-      if (!bad) break;
-      ci = (ci + 1) % this.camMeta.length;
-    }
+    const ci = this._pickCam();
     const meta = this.camMeta[ci];
     this.lastCam = ci; // which camera this step trains on (UI pulse)
     if (this.shK && (this.opts.shRamp ?? true)) {

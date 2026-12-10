@@ -116,7 +116,7 @@ export async function colmapCameras(files, { kind = 'video', lens = null, sift, 
 async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
 
 export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], crops = true, sift, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
-  const { walkSpan, walkAround } = await import('./walk.js?v=4'), { headCrops } = await import('./head.js?v=5');
+  const { walkSpan, walkAround } = await import('./walk.js?v=4'), { headCrops } = await import('./head.js?v=6');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
   const choose = (from, to) => [...new Set([...evenly(to - from + 1, max).map(i => from + i), ...[...must].filter(i => i >= from && i <= to)])].sort((a, b) => a - b);
