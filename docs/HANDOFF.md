@@ -1,0 +1,120 @@
+# Handoff: from Claude Code to Google Antigravity (2026-12-10)
+
+This continues work done with Claude Code (Anthropic's coding agent) over roughly two weeks. You, the Antigravity
+agent, can't see Claude's memory, transcripts or scratch files. Everything you need from them is written here or
+in AGENTS.md. Read both before starting.
+
+## 1. What you can and can't rely on
+
+What Antigravity can do here (check your own settings):
+- Edit files and run terminal commands in this repo, if the terminal policy allows it: tests, the dev server,
+  `wrangler`, `git`, `gh`.
+- Drive a browser (Antigravity's browser agent and Chrome extension) to load http://localhost:8797, click through
+  the app and take screenshots. Use it to **look** at splats: that's how quality is judged here.
+- Keep rules (this repo's AGENTS.md, which is always on) and workflows (`.agents/workflows/*.md`, run as slash
+  commands). Make a workflow if you repeat something like "re-run a video".
+
+What carried over from Claude's setup, and what didn't:
+- **Didn't carry over:**
+  - Claude's memory, which is summarised in section 5.
+  - Claude's scratchpad in /private/tmp, which may already be wiped. The useful helpers were copied to
+    `scripts/dev/` (section 3).
+  - The claude.ai "artifact" pages that held old comparison galleries. Antigravity can't update them; finished
+    test splats now go to the owner's splatify account instead (section 3).
+  - The owner's own Chrome profile, where Claude had the owner's sign-ins (for example Mixamo). Antigravity's
+    browser is separate: if a site needs the owner's sign-in, ask them to sign in there.
+- **Needs the owner's hands:**
+  - Anything on a real iPhone. The headless "phone" route is a Mac pretending to be an iPhone, so it can't catch
+    iPhone memory kills.
+  - Anything that needs keys or sign-ins.
+- **Never:** type secrets, accept terms, or create accounts for the owner.
+
+## 2. How the code is laid out
+- `public/`: the whole front end, as plain ES modules with no build step.
+  - `public/index.html` and `public/js/app.js` are the shell, routes and pages.
+  - `public/js/phone.js` makes a splat on this device: frames, camera solve, training, upload. "phone" is an internal
+    name for any browser that makes splats, including desktops. Use `PHONE` (the real-phone check) in phone.js to
+    tell real phones apart.
+  - `public/js/colmap.js` places the cameras with colmap-wasm: a 60-frame probe pass to measure the lens and find the
+    walk, then the full pass.
+  - `public/js/walk.js` finds the walk-around stretch.
+  - `head.js` makes head crops for training, people only.
+  - `mesh-worker.js`, `mesh.js`, `texture.js` and `face.js` make the 3D model. `print.js` and `print-page.js` handle
+    printing and Otto pricing.
+  - `rig.js`, `figure.js`, `retarget.js` and `pose-page.js` make the Pose page: skinning, 8 Mixamo clips baked into
+    `public/anims/*.json`, and rigged GLB export.
+  - `videos.js` keeps the original video with the account, so a splat can be remade.
+- `functions/api/[[path]].js`: the API (jobs, claims, progress, uploads, queue, videos, `/api/worker/recent`).
+  `functions/_lib/` holds jobs (PUBLIC fields), auth and limits.
+- `mac/`: an optional worker on the owner's Mac (`npm run worker`).
+- `public/lab/`: the bench and lab pages. `public/lab/_bench/` (gitignored) holds the test videos.
+- `test/*.test.mjs`: unit tests, all run by `npm test`.
+
+## 3. The dev loop the previous agent used
+1. **Start the dev server** in the background: `npx wrangler pages dev --port 8797`. Its local R2 and D1 live in
+   `.wrangler/state`.
+2. **Run a video through the real app** in headless Chrome (about 15–25 min on a computer route):
+   `node scripts/dev/apptest.mjs computer /abs/path/video.mov chisel "Name"`
+   - Run it from a scratch folder: it writes `apptest-<jobid>.log` there.
+   - Routes: `phone`, `link`, `computer`.
+   - Kill stray test Chrome first: `pkill -f remote-debugging-port=9345`. A leftover Chrome once kept test
+     localStorage and failed a run falsely.
+3. **Read the log** for the decisions. The useful lines:
+   - `colmap: placed N of M`
+   - `walk around: …`
+   - `lens: …`
+   - `known cameras: …`
+4. **Check camera coverage**: `node scripts/dev/cov.mjs <jobid>`. It reads view.json from splatify.net; change the
+   host to http://localhost:8797 for local jobs.
+   - A good scan covers 12 of 12 slices of 30° around the subject.
+5. **Look by eye** at `http://localhost:8797/#/s/<jobid>`: turn it round, look from above and below, and check the face.
+6. **Put the finished run in the owner's account** (every test run, even bad ones):
+   `ACCT_EMAIL=<owner's email> python3 scripts/dev/acct_add.py <jobid>`
+   - It copies the local job to live R2 and adds it to the account list in D1. It must print `"account": "added"`.
+   - Ask the owner for the email: it is deliberately not in the repo.
+7. **Commit, deploy and push**: `npm test`, then `git commit`, then `npm run deploy`, then `git push`. Then restart
+   the dev server.
+
+Other helpers:
+- **Live runs:** `node scripts/dev/recent.mjs [hours]` lists jobs made on the live site. It uses the Mac worker's
+  key from `~/Library/Application Support/Splatlet/config.json`; never print that key.
+- **A job's log:** `https://splatify.net/api/jobs/<id>/log.txt`. Since 698f793 the log is kept for finished runs
+  too; before that, only for failed ones.
+- **A kept video:** read the job's record with
+  `npx wrangler r2 object get splatlet/jobs/<id>/job.json --remote --file job.json`. It gives `owner` (uid) and
+  `video` (vid). Then get `splatlet/videos/<uid>/<vid>.json`; its `key` is the video file to fetch the same way.
+- **Model export check:** `node scripts/dev/e2e-model.mjs <jobid> glb` (headless; drives the model page).
+
+## 4. In progress and open
+| Item | State |
+|---|---|
+| Walk trimmed from a weak first camera pass (Splat 5's remake came out rough) | **Fixed** in 975e3bb. If the 60-frame probe places under half, the whole video is used. Re-run on the Mac placed 164/212 frames, 12/12 slices. Open: *why* the probe places so few on videos with a very close arm-up lap and head turning. |
+| Splat 5 original failed 3× "placing cameras" | Made on a desktop PC in **Opera GX**. Likely cause: GX Control's RAM limiter. Unverified. c77df25: retries after a crash use fewer frames (110, then 80) and half-size features on any device, and the error message suggests turning the limiter off in Opera. 1f3fb06: phones cap the camera solve at 160/110/80 by try. Neither has been tried on a real phone or in Opera. |
+| Pose page for any one-person scan | Shipped (28a3e48). Arms held against the body, or legs that can't be split, stay fixed and are hidden from the list. Checked on the owner's Splat 4 (hands in pockets). Untested: an iPhone, and a scan where only the legs are fixed. |
+| Hank's face blurry in the splat | The cause is head movement while filming. A `headTurn` metric is recorded in view.json but unvalidated on a moving subject and not shown to users. |
+| Glare | A robust loss showed no visible difference. Left off. |
+| Seated people | Get no head crops: head.js only crops when the subject is at least 1.5× as tall as wide. Untested. |
+| Slow camera solve | The COLMAP global positioner is very slow on some videos: Hank's took about 85 min locally. Also, the "placing cameras" ETA wording is weak. |
+| Untracked files in the tree | `public/lab/brush.*`, `public/models/depth-anything-*`, `public/vendor/brush-js/` and `person-video-results.jpg` belong to other work. Don't commit or delete them. |
+
+## 5. What the owner has taught the previous agent (summary of its memory)
+- **Who decides:** the owner wants minimal back-and-forth and plain explanations. Pick, do, report.
+- **Quality bar:** a splat made in the browser on a computer should match the Mac's "trimmed to the walk" run (TTTW).
+  - Faces matter most.
+  - Score on the same held-out frames, but always look in the real viewer too. A display bug once smeared every
+    splat while the scores looked fine.
+- **Test subjects:** call them by name. Test on more than one of them, and on `sneaker.mov` (an object).
+  - Thomas: `person.mov`, `thomas-in.mov`.
+  - Gabe: `gabe*.mov`.
+  - Nick: `nick*.mov`.
+  - The owner: `thomas-out.mov`, despite the name.
+  - Hank.
+- **Three laps:** the filming guide asks for three laps: eye level, high with the arm up, and low. All three are kept
+  since 017f142. Don't judge changes only on eye-level frames.
+- **Accounts:** email, Google and GitHub sign-in. The render queue and kept videos are account-only on purpose.
+- **Printing:** Otto (ottomfg.com) prices models through the API. Print textures must stay at or under 4096 px
+  (Otto refused 8192), and well under 6M triangles. Every price request makes a model in the owner's Otto dashboard.
+- **Not wanted:** hosted GPUs, template hands, rigid segmented posing, and generative fill of unseen parts (it would
+  need a server GPU).
+- **Rename:** the app was splattle until 2026-12-05. The old domain still redirects and hands saved data over
+  (`public/js/move.js`).
