@@ -5,7 +5,7 @@
 import sqlite3, json, sys, os, subprocess, glob, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 jid = sys.argv[1]
-ROOT = '/Users/stevi/Studio/anydaynow/projects/splatlet'
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 R2 = f'{ROOT}/.wrangler/state/v3/r2'
 PUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'put.sh')
 EMAIL = os.environ['ACCT_EMAIL']  # your account's email, set in the shell; never committed
