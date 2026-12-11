@@ -4,7 +4,7 @@
 // under the object; the object is what stands on it near the middle, and its footprint and height come from those
 // points. Every splat outside that space (below the floor, beyond the footprint, above the top) is dropped.
 // Poses are OpenCV world-to-camera (x_cam = R·X + t, R row-major), as Splat.js and COLMAP both give them.
-import { lookTarget, center, sceneUp } from './walk.js?v=4';
+import { lookTarget, center, sceneUp } from './walk.js?v=5';
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

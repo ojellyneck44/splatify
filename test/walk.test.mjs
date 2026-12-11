@@ -53,3 +53,44 @@ console.log('walk ok');
 // 14 frames at 0.65-0.80 broke his walk in two and the app trained on a third of it)
 assert.deepEqual(walkAround(ring([2, 2, 2, 2, 1.4, 1.4, 1.4, 1.4, 1.4, 1.4, 2, 2, 2, 2, 2]), { points }).run, [0, 14], 'a squeeze is not a gap');
 console.log('walk squeeze ok');
+
+// verticalUp: recovers true vertical from vertical edges even when cameras are rolled 8°
+import { verticalUp } from '../public/js/walk.js';
+{
+  const gw = 80, gh = 60, f = 70, cx = 40, cy = 30;
+  const trueUp = [0, -1, 0];
+  const l = Math.hypot(0.14, -1, 0), baseUp = [0.14 / l, -1 / l, 0]; // ~8° tilted
+  const posts = [[0.5, 0], [-0.5, 0], [0, 0.5], [0, -0.5]]; // vertical posts at (x, z)
+  const samples = [];
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2, pos = [2.5 * Math.cos(a), 0, 2.5 * Math.sin(a)];
+    const fwd = [-Math.cos(a), 0, -Math.sin(a)];
+    const cr = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const nm = v => { const k = Math.hypot(...v); return v.map(x => x / k); };
+    const right = nm(cr(fwd, baseUp)), down = cr(fwd, right), R = [...right, ...down, ...fwd];
+    const gray = new Float32Array(gw * gh).fill(40);
+    for (const [px, pz] of posts) {
+      for (let iy = 8; iy < gh - 8; iy++) {
+        // Intersect screen row iy with the vertical line (px, y, pz)
+        const v = (iy - cy) / f;
+        const a0 = R[3] - v * R[6], a1 = R[4] - v * R[7], a2 = R[5] - v * R[8];
+        const py = -(a0 * (px - pos[0]) + a2 * (pz - pos[2])) / (a1 || 1e-6);
+        if (Math.abs(py) > 0.8) continue;
+        const d = [px - pos[0], py - pos[1], pz - pos[2]];
+        const xc = d[0] * R[0] + d[1] * R[1] + d[2] * R[2], zc = d[0] * R[6] + d[1] * R[7] + d[2] * R[8];
+        if (zc <= 0.5) continue;
+        const ex = cx + f * xc / zc;
+        for (let ix = Math.max(4, Math.floor(ex) - 2); ix <= Math.min(gw - 5, Math.ceil(ex) + 4); ix++) {
+          const cov = Math.max(0, Math.min(1, ix - ex)) * Math.max(0, Math.min(1, ex + 4 - ix));
+          gray[iy * gw + ix] = Math.max(gray[iy * gw + ix], 40 + 180 * cov);
+        }
+      }
+    }
+    samples.push({ cam: { R, f, fy: f, cx, cy, w: gw, h: gh }, gray, gw, gh });
+  }
+  const got = verticalUp(samples, baseUp);
+  const errDeg = Math.acos(Math.min(1, Math.abs(got[0] * trueUp[0] + got[1] * trueUp[1] + got[2] * trueUp[2]))) * 180 / Math.PI;
+  assert.ok(errDeg < 1.0, `expected <1° from true vertical, got ${errDeg.toFixed(2)}° (${got})`);
+  assert.deepEqual(verticalUp(samples.map(s => ({ ...s, gray: new Float32Array(gw * gh) })), baseUp), baseUp);
+  console.log('verticalUp ok');
+}

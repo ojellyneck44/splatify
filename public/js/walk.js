@@ -10,15 +10,10 @@ const row = (R, i) => [R[3 * i], R[3 * i + 1], R[3 * i + 2]];
 const dotv = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
 
-// Up, as the Mac's mac/view.mjs works it out: phones are held without much roll, so each frame's sideways axis is level
-// even when it tilts down at the subject; up is the direction perpendicular to all of them (the eigenvector of the
-// sideways axes' scatter with the smallest eigenvalue), on the side the frames' tops point to. Averaging the frames' own
-// up tipped every scan by the phone's downward tilt (16-24 degrees on the person walk, 2026-12-02).
-export function sceneUp(cams) {
-  const a = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
-  for (const c of cams) { const r = row(c.R, 0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) a[i][j] += r[i] * r[j]; }
-  const v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  for (let sweep = 0; sweep < 50; sweep++) { // Jacobi rotations: a -> diagonal, v -> its eigenvectors (columns)
+// Smallest eigenvector + sorted eigenvalues of a 3x3 symmetric matrix via Jacobi rotations.
+function smallestEigen(mat) {
+  const a = mat.map(r => [...r]), v = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 50; sweep++) {
     let off = 0; for (let p = 0; p < 2; p++) for (let q = p + 1; q < 3; q++) off += a[p][q] ** 2;
     if (off < 1e-18) break;
     for (let p = 0; p < 2; p++) for (let q = p + 1; q < 3; q++) {
@@ -30,9 +25,78 @@ export function sceneUp(cams) {
       for (let k = 0; k < 3; k++) { const x = v[k][p], y = v[k][q]; v[k][p] = c * x - s * y; v[k][q] = s * x + c * y; }
     }
   }
-  const m = [0, 1, 2].reduce((b, k) => (a[k][k] < a[b][b] ? k : b), 0);
-  const up = unit([v[0][m], v[1][m], v[2][m]]), avgUp = cams.reduce((s, c) => [s[0] - c.R[3], s[1] - c.R[4], s[2] - c.R[5]], [0, 0, 0]); // camera "down" is +y
+  const order = [0, 1, 2].sort((i, j) => a[i][i] - a[j][j]), m = order[0];
+  return { vec: unit([v[0][m], v[1][m], v[2][m]]), vals: order.map(i => a[i][i]) };
+}
+
+// Up, as the Mac's mac/view.mjs works it out: phones are held without much roll, so each frame's sideways axis is level
+// even when it tilts down at the subject; up is the direction perpendicular to all of them (the eigenvector of the
+// sideways axes' scatter with the smallest eigenvalue), on the side the frames' tops point to. Averaging the frames' own
+// up tipped every scan by the phone's downward tilt (16-24 degrees on the person walk, 2026-12-02).
+export function sceneUp(cams) {
+  const a = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const c of cams) { const r = row(c.R, 0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) a[i][j] += r[i] * r[j]; }
+  const { vec: up } = smallestEigen(a);
+  const avgUp = cams.reduce((s, c) => [s[0] - c.R[3], s[1] - c.R[4], s[2] - c.R[5]], [0, 0, 0]); // camera "down" is +y
   return dotv(up, avgUp) < 0 ? up.map(x => -x) : up;
+}
+
+// Refine `baseUp` (sceneUp) using the 3D vertical vanishing direction of near-vertical edges in the filmed frames.
+// When filming on a sloping yard or with a rolled camcorder, sceneUp tilts with the ground/roll; vertical edges
+// (walls, windows, doors, fence posts, standing people) still point along gravity. Falls back to `baseUp` when a scene
+// lacks crisp vertical lines (e.g. a close-up of an object on a flat floor).
+export function verticalUp(samples, baseUp) {
+  if (!samples || samples.length < 6) return baseUp;
+  const normals = [];
+  let activeCams = 0;
+  for (const { cam, gray, gw, gh } of samples) {
+    const R = cam.R, sc = gw / cam.w;
+    const fx = cam.f * sc, fy = (cam.fy ?? cam.f) * sc, cx = (cam.cx ?? cam.w / 2) * sc, cy = (cam.cy ?? cam.h / 2) * sc;
+    // Separable [1,2,1]/4 blur avoids staircase bias on sharp 1-px edges so Sobel gradient angles stay unbiased.
+    const tmp = new Float32Array(gw * gh), sm = new Float32Array(gw * gh);
+    for (let y = 0; y < gh; y++) for (let x = 1; x < gw - 1; x++) { const i = y * gw + x; tmp[i] = 0.25 * gray[i - 1] + 0.5 * gray[i] + 0.25 * gray[i + 1]; }
+    for (let y = 1; y < gh - 1; y++) for (let x = 1; x < gw - 1; x++) { const i = y * gw + x; sm[i] = 0.25 * tmp[i - gw] + 0.5 * tmp[i] + 0.25 * tmp[i + gw]; }
+    let camHits = 0;
+    for (let y = 4; y < gh - 4; y++) for (let x = 4; x < gw - 4; x++) {
+      const i = y * gw + x;
+      const gx = (sm[i - gw + 1] + 2 * sm[i + 1] + sm[i + gw + 1] - sm[i - gw - 1] - 2 * sm[i - 1] - sm[i + gw - 1]) * 0.125;
+      const gy = (sm[i + gw - 1] + 2 * sm[i + gw] + sm[i + gw + 1] - sm[i - gw - 1] - 2 * sm[i - gw] - sm[i - gw + 1]) * 0.125;
+      const mag = Math.hypot(gx, gy);
+      if (mag < 10 || Math.abs(gx) < 2.2 * Math.abs(gy)) continue;
+      const u = (x - cx) / fx, v = (y - cy) / fy;
+      const nc = [gx, gy, -(gx * u + gy * v)];
+      const nw = unit([
+        R[0] * nc[0] + R[3] * nc[1] + R[6] * nc[2],
+        R[1] * nc[0] + R[4] * nc[1] + R[7] * nc[2],
+        R[2] * nc[0] + R[5] * nc[1] + R[8] * nc[2],
+      ]);
+      if (Math.abs(dotv(nw, baseUp)) > 0.34) continue; // within ~20° of baseUp
+      normals.push({ nw, w: mag });
+      camHits++;
+    }
+    if (camHits > 0) activeCams++;
+  }
+  if (normals.length < 300 || activeCams < 5) return baseUp;
+  let U = unit(baseUp);
+  const cosMax = Math.cos(22 * Math.PI / 180);
+  for (let it = 0; it < 4; it++) {
+    const a = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    let inliers = 0;
+    for (const { nw, w } of normals) {
+      const d = Math.abs(dotv(nw, U));
+      if (d >= 0.22) continue; // reject >12.7° outliers (roofs, hills, branches)
+      const wt = w / (1 + (d / 0.035) ** 2);
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) a[i][j] += wt * nw[i] * nw[j];
+      inliers++;
+    }
+    if (inliers < 200) return baseUp;
+    const { vec, vals } = smallestEigen(a);
+    if (vals[0] / Math.max(1e-12, vals[1]) >= 0.20) return baseUp;
+    const cand = dotv(vec, baseUp) < 0 ? vec.map(x => -x) : vec;
+    if (dotv(cand, baseUp) < cosMax) return baseUp;
+    U = cand;
+  }
+  return U.map(x => +x.toFixed(5));
 }
 
 const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };

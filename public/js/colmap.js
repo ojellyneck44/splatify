@@ -165,7 +165,7 @@ export async function colmapCameras(files, { kind = 'video', lens = null, sift, 
 async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
 
 export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, keep = [], crops = true, sift, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
-  const { walkSpan, walkAround } = await import('./walk.js?v=4'), { headCrops } = await import('./head.js?v=6');
+  const { walkSpan, walkAround } = await import('./walk.js?v=5'), { headCrops } = await import('./head.js?v=6');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
   const choose = (from, to) => [...new Set([...evenly(to - from + 1, max).map(i => from + i), ...[...must].filter(i => i >= from && i <= to)])].sort((a, b) => a - b);
@@ -210,7 +210,7 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
   // pass before placed 35 of 83 and kept 37 s; on the final 70 cameras the walk ended at 22 s (where the Mac's does),
   // with two cameras placed at nearly twice the walk's distance in it (2026-12-02).
   if (!room && kind === 'video' && c.cams.length >= 12) {
-    const { walkAround } = await import('./walk.js?v=4');
+    const { walkAround } = await import('./walk.js?v=5');
     const pos = new Map(sel.map((i, p) => [files[i].name, p]));
     const ord = c.cams.map(k => ({ ...k, imgIdx: pos.get(k.name) })).filter(k => k.imgIdx != null).sort((a, b) => a.imgIdx - b.imgIdx);
     const w = walkAround(ord, { points: c.points.map(p => p.X) }), span = walkSpan(ord, { points: c.points.map(p => p.X), frames: sel.length });
