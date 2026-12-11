@@ -107,20 +107,71 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
   const look = hlg ? await meterLook(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source)) : null; // the video's exposure and warmth (hdr.js meterLook)
   if (hlg) how += `, HLG to SDR (light x${look.exp}, colour ${look.wb.join('/')})`; else if (transfer === 'pq') how += ', HDR10 (PQ) as the browser draws it';
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
+  const border = await detectStaticBorders(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source));
+  const cropNote = border ? `, cropped ${r.videoW}x${r.videoH} -> ${border.w}x${border.h}` : '';
   return {
     count: r.frames.length,
-    how: `${how}, ${r.frames.length} of ${r.sampled} frames, ${r.videoW}x${r.videoH}${blur}`,
+    how: `${how}, ${r.frames.length} of ${r.sampled} frames, ${r.videoW}x${r.videoH}${cropNote}${blur}`,
     frames: (async function* () {
       for (const f of r.frames) {
         // The picker's own JPEG goes as it is: saving it again at 1600 px placed 23 of 74 frames of a person video against
-        // 53 for the originals (2026-11-30). Only frames bigger than 1080p (4K video) are made smaller to send.
+        // 53 for the originals (2026-11-30). Only frames bigger than 1080p (4K video) are made smaller to send, or if
+        // a static black border (VHS / letterbox) was found.
         if (hlg) f.source = await undoChromeHlg(f.source, 0.92, look);
-        if (Math.max(r.videoW, r.videoH) <= 1920) { yield f.source; f.source = null; continue; }
+        if (!border && Math.max(r.videoW, r.videoH) <= 1920) { yield f.source; f.source = null; continue; }
         const bmp = await createImageBitmap(f.source);
-        try { yield await toJpeg(bmp, bmp.width, bmp.height); } finally { bmp.close(); f.source = null; }
+        try {
+          if (border) {
+            const s = Math.min(1, MAX_SIDE / Math.max(border.w, border.h)), c = document.createElement('canvas');
+            c.width = Math.round(border.w * s); c.height = Math.round(border.h * s);
+            c.getContext('2d').drawImage(bmp, border.x, border.y, border.w, border.h, 0, 0, c.width, c.height);
+            yield await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Could not crop frame.'))), 'image/jpeg', 0.92));
+          } else {
+            yield await toJpeg(bmp, bmp.width, bmp.height);
+          }
+        } finally { bmp.close(); f.source = null; }
       }
     })(),
   };
+}
+
+// Detect static black borders (e.g. VHS overscan bars, pillarbox/letterbox) present across all sampled frames.
+// Pure helper exported for tests: given an array of { w, h, data } RGBA frames, returns { x, y, w, h } or null.
+export function findBlackBorders(samples) {
+  if (!samples?.length) return null;
+  const { w, h } = samples[0], maxX = Math.floor(w * 0.14), maxY = Math.floor(h * 0.14);
+  const darkCol = x => samples.every(({ data }) => {
+    let sum = 0, mx = 0;
+    for (let y = 0; y < h; y += 2) { const i = (y * w + x) * 4, v = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]; sum += v; if (v > mx) mx = v; }
+    return (sum / Math.ceil(h / 2)) < 20 && mx < 48;
+  });
+  const darkRow = y => samples.every(({ data }) => {
+    let sum = 0, mx = 0;
+    for (let x = 0; x < w; x += 2) { const i = (y * w + x) * 4, v = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]; sum += v; if (v > mx) mx = v; }
+    return (sum / Math.ceil(w / 2)) < 20 && mx < 48;
+  });
+  let l = 0, r = 0, t = 0, b = 0;
+  while (l < maxX && darkCol(l)) l++;
+  while (r < maxX && darkCol(w - 1 - r)) r++;
+  while (t < maxY && darkRow(t)) t++;
+  while (b < maxY && darkRow(h - 1 - b)) b++;
+  if (l < 2 && r < 2 && t < 2 && b < 2) return null;
+  const cw = w - l - r, ch = h - t - b;
+  if (cw < 0.72 * w || ch < 0.72 * h) return null;
+  return { x: l, y: t, w: cw, h: ch };
+}
+
+async function detectStaticBorders(blobs) {
+  try {
+    const samples = [];
+    for (const blob of blobs) {
+      const bmp = await createImageBitmap(blob), c = document.createElement('canvas');
+      c.width = bmp.width; c.height = bmp.height;
+      const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close();
+      samples.push({ w: c.width, h: c.height, data: g.getImageData(0, 0, c.width, c.height).data });
+    }
+    return findBlackBorders(samples);
+  } catch { return null; }
 }
 
 export async function* photoFrames(files) {

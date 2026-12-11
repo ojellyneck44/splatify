@@ -5,9 +5,9 @@ import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim } from
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
 import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=6';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
-import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
+import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=5';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=25';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=26';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
