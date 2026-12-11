@@ -123,9 +123,9 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
         try {
           if (border) {
             const s = Math.min(1, MAX_SIDE / Math.max(border.w, border.h)), c = document.createElement('canvas');
-            c.width = Math.round(border.w * s); c.height = Math.round(border.h * s);
+            c.width = Math.round(border.w * s) & ~1; c.height = Math.round(border.h * s) & ~1;
             c.getContext('2d').drawImage(bmp, border.x, border.y, border.w, border.h, 0, 0, c.width, c.height);
-            yield await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Could not crop frame.'))), 'image/jpeg', 0.92));
+            yield await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Could not crop frame.'))), 'image/jpeg', 0.96));
           } else {
             yield await toJpeg(bmp, bmp.width, bmp.height);
           }
@@ -156,7 +156,7 @@ export function findBlackBorders(samples) {
   while (t < maxY && darkRow(t)) t++;
   while (b < maxY && darkRow(h - 1 - b)) b++;
   if (l < 2 && r < 2 && t < 2 && b < 2) return null;
-  const cw = w - l - r, ch = h - t - b;
+  const cw = (w - l - r) & ~1, ch = (h - t - b) & ~1;
   if (cw < 0.72 * w || ch < 0.72 * h) return null;
   return { x: l, y: t, w: cw, h: ch };
 }

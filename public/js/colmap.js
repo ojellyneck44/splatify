@@ -31,7 +31,7 @@ async function solveOnce(files, { kind = 'video', sift = {}, log = () => {}, onP
   log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off)` : ''}, ${rc.points.length} points, ` +
     `${Object.entries(timings).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)} s`).join(', ')}`);
   const cams = parseCameras({ cameras: placed.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: [...im.t], fx: focal, fy: focal, cx, cy, width, height })) });
-  return { cams, points: rc.points.map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255) })), placed, features, rc };
+  return { cams, points: rc.points.map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255) })), placed, dropped: reg.length - placed.length, features, rc };
 }
 
 // The lens, measured by Splat.js's bundle adjustment over a solve's tracks: { f (pixels), k1 }.
@@ -147,7 +147,7 @@ export async function colmapCameras(files, { kind = 'video', lens = null, sift, 
   const straight = bends ? await straightenAll(files, lens) : files;
   onProgress(0.5, bends ? 'Straightened the frames' : 'Lens is straight enough');
   const second = await solveOnce(straight, { kind, sift, log, onProgress: stageProgress(0.5, 1, 'Placing cameras', onProgress) });
-  return { files: straight, cams: second.cams, points: second.points, lens, placed: second.placed.length };
+  return { files: straight, cams: second.cams, points: second.points, lens, placed: second.placed.length, dropped: second.dropped };
 }
 
 // The whole camera route a computer runs for a video (js/phone.js), shared with the lab bench so the bench measures
@@ -199,8 +199,8 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   const lens = lensGiven || (weak ? { f: measured?.f && first.placed >= 8 ? measured.f : 0.8 * (await longSide(files[0])), k1: 0.03 } : measured);
   if (!lensGiven && weak) log(`lens: the measurement ${measured ? `(k1 ${measured.k1.toFixed(3)}, ${first.placed} of ${probeSel.length} placed)` : '(none)'} is not trusted; using k1 0.03, a phone camera's usual`);
   let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, lens, sift, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
-  // 3: only re-solve when the walk trims more than 10% of the frames (skipping a redundant full solve for tiny trims)
-  const w2 = walkOf(c, sel);
+  // 3: only re-solve when the walk trims more than 10% of the frames and the solve wasn't fragmented
+  const w2 = !c.dropped || c.dropped < 0.1 * c.placed ? walkOf(c, sel) : null;
   if (w2 && (w2[1] - w2[0] + 1) < 0.9 * (to - from + 1)) {
     [from, to] = w2; log(`walk around (second look): frames ${from}-${to} of ${files.length}; placing the cameras again on those alone`);
     sel = choose(from, to); c = await colmapCameras(sel.map(i => files[i]), { kind, lens, sift, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
