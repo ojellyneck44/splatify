@@ -86,6 +86,7 @@ const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatl
 export const PHONE_SOLVE_MAX = [160, 110, 80];
 export const PHONE_COLMAP_MAX = 70; // frames of the walk a phone trains on after COLMAP places them (under PHONE_MAX_FRAMES, for memory)
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
+export const PHONE_FALLBACK_MAX = 50; // after colmap-wasm fails on a phone, 80x1080p frames in Splat.js OOM'd at "Reading frames 80 of 80" (Splat 6, 2026-12-10)
 
 let can = null;
 // An app's own browser (Instagram, Facebook, TikTok, Snapchat…): little memory and no say over the GPU. A first-time
@@ -340,13 +341,17 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         }
       }
       if (!recon) {
+        if (PHONE && pick.length > PHONE_FALLBACK_MAX) {
+          pick = evenly(count, PHONE_FALLBACK_MAX);
+          files = await getFiles(pick);
+        }
         recon = await solve();
         // A walk around the subject plus close-ups: solved again on the walk's frames alone (js/walk.js).
         const span = walkSpan(recon.cams, { points: recon.points.map(p => p.X), frames: pick.length });
         if (span) {
           const from = pick[span[0]], to = pick[span[1]], first = { pick, files, recon };
           keepLog(`walk around: frames ${from}-${to} of ${count}; placing the cameras again on those alone`);
-          pick = evenly(to - from + 1, PHONE ? PHONE_MAX_FRAMES : to - from + 1).map(i => from + i);
+          pick = evenly(to - from + 1, PHONE ? PHONE_FALLBACK_MAX : to - from + 1).map(i => from + i);
           files = await getFiles(pick);
           try { session.dispose(); } catch {}
           set({ stage: 'cameras', progress: 0.05, detail: `Using the walk around you, frames ${from + 1} to ${to + 1}` }, true);
