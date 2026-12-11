@@ -35,7 +35,7 @@ export const DEFAULT_VERSION = 'stamp';
 // the frames the Mac held out, 27.97 dB at 7,000 and 29.43 at 12,000 (face 26.83 -> 27.35; TTTW chisel 28.16).
 export const COMPUTER = {
   stamp: { iters: 7000, dim: 960, maxSplats: 600000 },
-  chisel: { iters: 20000, dim: 1280, maxSplats: 600000 },
+  chisel: { iters: 20000, dim: 1280, maxSplats: 900000 },
 };
 // Training steps a second at each size, measured in Chrome on an Apple M5 (same runs): a gaming PC is faster, an older
 // laptop slower. Fetching the frames and placing the cameras take about six minutes (COLMAP in the browser, twice:
@@ -241,7 +241,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // 2,500 grows three times in a 12,000-step run): the splat underfit its own training frames and faces came out
           // soft though the video's are sharp. Thomas, the Mac's held-out frames, same cameras: face 27.12 -> 28.76 dB,
           // whole 30.26 -> 31.63 with this, a ceiling of 8x the seed and 20,000 steps (2026-12-03).
-          ...(PHONE ? { initTarget: 60000 } : { refineEvery: 1000 }),
+          ...(PHONE ? { initTarget: 60000 } : { refineEvery: 1200 }),
           // Phones: at most 2 batches of about 120 ms queued on the GPU (Splat.js's phone pacing; its defaults are for
           // desktops and queue up to 4 x 400 ms, which leaves the whole phone stuttering behind the training).
           ...(PHONE ? { lowMem: true, fenceRing: 2, gpuChunkMs: 120 } : {}),
@@ -255,7 +255,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // expComp: each frame's brightness learnt alongside the splat (Splat.js's exposure compensation, made to work
           // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
           // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video', needleReg: 0.01, needleRatio: 4, blobRatio: 8, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain, camOpt: true, camOptOnly: 'crop' } : {}) },
+          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video', needleReg: 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain, camOpt: true, camOptOnly: 'crop' } : {}) },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });
