@@ -7,7 +7,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=6';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=27';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=28';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -164,7 +164,7 @@ function makeHere(job, token, frames = null) {
   localStorage.setItem(tokenKey(job.id), token);
   let painted = 0;
   running = makeSplat({
-    id: job.id, token, count: job.frames, frames, version: job.method, kind: job.kind, isolate: !!job.isolate, tries: job.phoneTries || 1,
+    id: job.id, token, count: job.frames, frames, version: job.method, kind: job.kind, isolate: !!job.isolate, room: !!job.room, tries: job.phoneTries || 1,
     onState: s => { const now = performance.now(); if (now - painted > 400 || s.stage === 'ready') { painted = now; paintLive(job.id, s); } },
   });
   paintMac();
@@ -566,7 +566,7 @@ async function start(files) {
       if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
       count = photos.length; kind = 'photos'; frames = photoFrames(photos);
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', queue: where === 'queue' || undefined, video: remakeOf || undefined, method: version, isolate: !isRoom() && $('isolate').checked || undefined }), signal: ctrl.signal });
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', queue: where === 'queue' || undefined, video: remakeOf || undefined, method: version, isolate: !isRoom() && $('isolate').checked || undefined, room: isRoom() || undefined }), signal: ctrl.signal });
     mark('sending', { id: job.id, frames: count, where });
     if (isRoom()) localStorage.setItem(ROOMS_KEY, JSON.stringify([...roomIds(), job.id].slice(-200)));
 
@@ -840,7 +840,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   });
   try {
-    const { mountViewer } = await import('./viewer.js?v=5');
+    const { mountViewer } = await import('./viewer.js?v=6');
     viewer = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}`, filename: `splat.${ext(j)}`, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
@@ -954,7 +954,7 @@ async function showModelPage(id) {
   const j = await api(`jobs/${id}`).catch(() => null);
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
   const { renderModelPage } = await import('./print-page.js?v=18');
-  renderModelPage(page, j, { toast, room: roomIds().includes(j.id) });
+  renderModelPage(page, j, { toast, room: !!j.room || roomIds().includes(j.id) });
 }
 addEventListener('hashchange', route);
 

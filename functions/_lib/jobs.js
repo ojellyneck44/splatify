@@ -21,6 +21,7 @@ export function validateCreate(b) {
   if (b.method !== undefined && !VERSIONS.includes(versionOf(b.method))) return `method must be one of ${VERSIONS.join(', ')}.`;
   if (b.prefer !== undefined && !['mac', 'phone', 'link'].includes(b.prefer)) return 'prefer must be phone, link or mac.';
   if (b.isolate !== undefined && typeof b.isolate !== 'boolean') return 'isolate must be true or false.';
+  if (b.room !== undefined && typeof b.room !== 'boolean') return 'room must be true or false.';
   if (b.queue !== undefined && typeof b.queue !== 'boolean') return 'queue must be true or false.';
   if (b.video !== undefined && !/^[\w-]{1,40}$/.test(String(b.video))) return 'video must be a saved video id.';
   if (!Number.isInteger(b.frames) || b.frames < LIMITS.minFrames || b.frames > LIMITS.maxFrames)
@@ -28,7 +29,7 @@ export function validateCreate(b) {
   return null;
 }
 
-const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size', 'worker', 'format', 'updatedAt', 'pick', 'hasLog', 'keepFrames', 'prefer', 'method', 'isolate', 'renderQueue', 'video', 'phoneTries'];
+const PUBLIC = ['id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size', 'worker', 'format', 'updatedAt', 'pick', 'hasLog', 'keepFrames', 'prefer', 'method', 'isolate', 'room', 'renderQueue', 'video', 'phoneTries'];
 export const publicJob = j => Object.fromEntries(PUBLIC.filter(k => j[k] !== undefined).map(k => [k, j[k]]));
 
 export function macState(hb, now) {

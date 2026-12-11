@@ -144,7 +144,7 @@ const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k
 
 // Trains one job. `frames` are the JPEG blobs just sent (null for a job picked up later: they're fetched back).
 // onState gets { stage, progress, eta, detail, live } as it goes; `live` is the element showing the splat as it trains.
-export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', isolate = false, tries = 1, onState = () => {} }) {
+export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', isolate = false, room = false, tries = 1, onState = () => {} }) {
   const V = (PHONE ? VERSIONS : COMPUTER)[versionHere(version)] || (PHONE ? VERSIONS : COMPUTER)[DEFAULT_VERSION];
   const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = V.dim;
   const estimate = phoneMinutes(version) * 60;
@@ -255,7 +255,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // expComp: each frame's brightness learnt alongside the splat (Splat.js's exposure compensation, made to work
           // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
           // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video', needleReg: 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}) },
+          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: room ? Math.max(V.maxSplats, 1200000) : V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video', needleReg: 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}) },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });
@@ -326,11 +326,11 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=9');
+          const { appCameras } = await import('./colmap.js?v=10');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? COLMAP_MAX : cap), crops: PHONE ? 8 : true, sift: lean ? PHONE_SIFT : {}, log: keepLog, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? COLMAP_MAX : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, log: keepLog, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };
@@ -496,6 +496,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
 
       set({ stage: 'packing', progress: 0.9, eta: 15, detail: 'Packing it to view on a phone' }, true);
       const view = cameraView(metas);
+      if (room) view.room = true;
       // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
       try {
         const { isolationBox } = await import('./isolate.js?v=6'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
@@ -588,7 +589,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         else keepLog('isolation: too little to find the object by, so the whole scene is kept');
       }
       // stray splats far out in empty space dropped (isolate.js strayKeep): the walk's middle and radius from the cameras
-      try {
+      if (!room) try {
         const { dropStrays } = await import('./isolate.js?v=6'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
         if (C.length >= 4) {
           const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));

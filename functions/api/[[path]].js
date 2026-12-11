@@ -95,7 +95,7 @@ export async function onRequest({ request, env, params }) {
         if (!u) return err(401, 'Sign in to use the render queue.');
         if ((await listAll(B, `rq/${u.id}/`)).length >= LIMITS.renderQueue) return err(429, `Your render queue is full (${LIMITS.renderQueue}). Make some of them first.`);
       }
-      const job = { id: newId(), ...(owner ? { owner } : {}), ...(body.queue ? { renderQueue: true } : {}), ...(vmeta ? { video: vmeta.id } : {}), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), isolate: body.isolate === true || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
+      const job = { id: newId(), ...(owner ? { owner } : {}), ...(body.queue ? { renderQueue: true } : {}), ...(vmeta ? { video: vmeta.id } : {}), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), isolate: body.isolate === true || undefined, room: body.room === true || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
       await putJob(B, job);
       if (vmeta) await B.put(videoMetaKey(u.id, vmeta.id), JSON.stringify({ ...vmeta, jobs: [...(vmeta.jobs || []), job.id] }));
       return json(publicJob(job), 201);

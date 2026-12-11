@@ -164,7 +164,7 @@ export async function colmapCameras(files, { kind = 'video', lens = null, sift, 
 // placed } or { placed, of } when too few were placed to use.
 async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
 
-export async function appCameras(files, { kind = 'video', probe = 60, max = 80, keep = [], crops = true, sift, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
+export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, keep = [], crops = true, sift, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
   const { walkSpan, walkAround } = await import('./walk.js?v=4'), { headCrops } = await import('./head.js?v=6');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
@@ -185,11 +185,10 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   const probeSel = evenly(files.length, probe);
   const first = await lensPass(probeSel.map(i => files[i]), { kind, sift, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
   let from = 0, to = files.length - 1;
-  // A walk read from a weak first pass is a guess: Splat 5's placed 18 of 60 in 3 pieces, called frames 0-46 of 212 the
-  // walk, and the splat had cameras round 150° of the person (2026-12-10). Then the whole video, as for the lens below.
-  const w1 = first.placed >= 0.5 * probeSel.length ? walkOf(first, probeSel) : null;
+  // A walk read from a weak first pass is a guess; rooms keep all laps and corners instead of trimming to a circle.
+  const w1 = !room && first.placed >= 0.5 * probeSel.length ? walkOf(first, probeSel) : null;
   if (w1) { [from, to] = w1; log(`walk around: frames ${from}-${to} of ${files.length}`); }
-  else if (first.placed < 0.5 * probeSel.length) log(`walk around: not judged from ${first.placed} of ${probeSel.length} placed; the whole video`);
+  else if (!room && first.placed < 0.5 * probeSel.length) log(`walk around: not judged from ${first.placed} of ${probeSel.length} placed; the whole video`);
   // 2
   // The lens measured from a weak first pass (under half its frames placed) or outside a phone camera's range is worse
   // than a typical one: Thomas's phone run placed 16 of 40 and measured k1 0.078, and every frame was straightened wrong
@@ -199,8 +198,8 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   const lens = lensGiven || (weak ? { f: measured?.f && first.placed >= 8 ? measured.f : 0.8 * (await longSide(files[0])), k1: 0.03 } : measured);
   if (!lensGiven && weak) log(`lens: the measurement ${measured ? `(k1 ${measured.k1.toFixed(3)}, ${first.placed} of ${probeSel.length} placed)` : '(none)'} is not trusted; using k1 0.03, a phone camera's usual`);
   let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, lens, sift, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
-  // 3: only re-solve when the walk trims more than 10% of the frames and the solve wasn't fragmented
-  const w2 = !c.dropped || c.dropped < 0.1 * c.placed ? walkOf(c, sel) : null;
+  // 3: only re-solve when the walk trims more than 10% of the frames and the solve wasn't fragmented (skipped for rooms)
+  const w2 = !room && (!c.dropped || c.dropped < 0.1 * c.placed) ? walkOf(c, sel) : null;
   if (w2 && (w2[1] - w2[0] + 1) < 0.9 * (to - from + 1)) {
     [from, to] = w2; log(`walk around (second look): frames ${from}-${to} of ${files.length}; placing the cameras again on those alone`);
     sel = choose(from, to); c = await colmapCameras(sel.map(i => files[i]), { kind, lens, sift, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
@@ -210,7 +209,7 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   // again: training keeps the walk's stretch and, inside it, only cameras at walking distance. On a person's video the
   // pass before placed 35 of 83 and kept 37 s; on the final 70 cameras the walk ended at 22 s (where the Mac's does),
   // with two cameras placed at nearly twice the walk's distance in it (2026-12-02).
-  if (kind === 'video' && c.cams.length >= 12) {
+  if (!room && kind === 'video' && c.cams.length >= 12) {
     const { walkAround } = await import('./walk.js?v=4');
     const pos = new Map(sel.map((i, p) => [files[i].name, p]));
     const ord = c.cams.map(k => ({ ...k, imgIdx: pos.get(k.name) })).filter(k => k.imgIdx != null).sort((a, b) => a.imgIdx - b.imgIdx);
@@ -226,7 +225,7 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   // 5
   let train = c.files, cams = c.cams, windows = [], head = null;
   const maxCrops = typeof crops === 'number' ? crops : 0;
-  const hc = crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X), { maxCrops }).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null;
+  const hc = !room && crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X), { maxCrops }).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null;
   if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head; log(`head: ${hc.files.length} full-resolution head crops`); }
   return { sel, files: train, cams, points: c.points, lens: c.lens, windows, head, placed: c.placed };
 }

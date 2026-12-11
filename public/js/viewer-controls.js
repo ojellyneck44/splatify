@@ -85,7 +85,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // Orbit basis: a and b span the ground plane under "up".
   const a = toEye.clone().sub(U.clone().mulScalar(toEye.dot(U))).normalize(), b = new pc.Vec3().cross(U, a).normalize();
   const el0 = Math.asin(Math.max(-1, Math.min(1, toEye.dot(U) / dist0)));
-  const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: store('splatlet.orbit') !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? 0.35) };
+  const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: store('splatlet.orbit') !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? (view.room ? 0.05 : 0.35)) };
   const home = () => Object.assign(st, { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0 });
   if (start) Object.assign(st, { az: start.az, el: start.el, dist: dist0 * start.zoom });
   // The camera may orbit almost straight over and under the subject (89°: at 90° "up" is undefined). It was held to
@@ -111,8 +111,8 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
       .add(b.clone().mulScalar(Math.sin(st.az) * ce * st.dist))
       .add(U.clone().mulScalar(Math.sin(st.el) * st.dist));
     cam.setPosition(p); cam.lookAt(st.T, U);
-    // Clear view: nothing nearer the camera than this share of the way to the target is drawn.
-    cam.camera.nearClip = Math.max(dist0 / 300, st.dist * st.clear);
+    // Clear view: nothing nearer the camera than this share of the way to the target is drawn (rooms keep a tiny clip so furniture isn't hidden when walking inside).
+    cam.camera.nearClip = Math.max(dist0 / 300, st.dist * (view.room ? Math.min(st.clear, 0.12) : st.clear));
     cam.camera.farClip = dist0 * 80;
     const eyeH = p.dot(U);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < sky ? -1e30 : eyeH); // eye below the sky line: nothing hidden
