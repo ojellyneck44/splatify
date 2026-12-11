@@ -495,12 +495,35 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       check();
 
       set({ stage: 'packing', progress: 0.9, eta: 15, detail: 'Packing it to view on a phone' }, true);
-      const view = cameraView(metas);
+      const fc0 = frameCams();
+      const view = cameraView(fc0.length >= 4 ? fc0 : metas);
       if (room) view.room = true;
       // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
       try {
-        const { isolationBox } = await import('./isolate.js?v=6'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
-        if (box) view.box = { c: box.c, up: box.up, floor: box.floor, r: box.r, top: box.top };
+        const { isolationBox } = await import('./isolate.js?v=6'), pts = recon.points.map(p => p.X), box = isoBox || isolationBox(fc0, pts);
+        if (box) {
+          view.box = { c: box.c, up: box.up, floor: box.floor, r: box.r, top: box.top };
+          // Level view.up to a standing person's own ankle-to-shoulder axis so camcorder/phone roll never tilts them.
+          const fl = box.floor ?? box.top - 2 * box.r, H = box.top - fl;
+          if (!room && H >= 1.5 * 2 * box.r && pts.length >= 50) {
+            const u = box.up, c = box.c, band = (h0, h1) => {
+              let sx = 0, sy = 0, sz = 0, n = 0;
+              for (const P of pts) {
+                const dx = P[0] - c[0], dy = P[1] - c[1], dz = P[2] - c[2], h = dx * u[0] + dy * u[1] + dz * u[2];
+                if (h >= h0 && h <= h1 && Math.hypot(dx - h * u[0], dy - h * u[1], dz - h * u[2]) < 0.75 * box.r) { sx += P[0]; sy += P[1]; sz += P[2]; n++; }
+              }
+              return n >= 8 ? [sx / n, sy / n, sz / n] : null;
+            };
+            const lo = band(fl + 0.15 * H, fl + 0.4 * H), hi = band(box.top - 0.35 * H, box.top - 0.15 * H);
+            if (lo && hi) {
+              const d = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], l = Math.hypot(...d);
+              if (l > 0.2 * H) {
+                const pu = d.map(v => +(v / l).toFixed(5));
+                if (pu[0] * view.up[0] + pu[1] * view.up[1] + pu[2] * view.up[2] > 0.94) { view.up = pu; view.box.up = pu; }
+              }
+            }
+          }
+        }
       } catch (e) { keepLog(`subject box not saved: ${e.message}`); }
       try { // and the filming cameras (whole frames, at most 60), so a mesh can be fused from depth drawn from each of them
         const fc = frameCams(), every = Math.max(1, Math.ceil(fc.length / 60)), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
