@@ -4,7 +4,7 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf } from './mesh.js?v=12';
+import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf } from './mesh.js?v=13';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=5';
 import { ringCams, textureMesh } from './texture.js?v=27';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
@@ -18,7 +18,7 @@ import { unfoldArms } from './unfold.js?v=1';
 import { makeFace, refineFace } from './face.js?v=4';
 
 const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
-let splat = null, made = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
+let splat = null, made = new Map(), mapsCache = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
 
 // print: { sizeMm, hollow, thicken, stand } for a model made ready to print at that height (js/print.js): its own mesh,
 // on a coarser grid (fewer triangles than a print can show), with the print check and a price estimate in the reply.
@@ -32,7 +32,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         fetch(url).then(r => { if (!r.ok) throw new Error(`The splat couldn't be fetched (${r.status})`); return r.arrayBuffer(); }),
         fetch(viewUrl).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
       ]);
-      splat = { url, s: readSplats(buf), view }; made = new Map();
+      splat = { url, s: readSplats(buf), view }; made = new Map(); mapsCache = new Map();
     }
     const { s, view } = splat, key = print ? `${url} print ${JSON.stringify(print)}` : `${url} ${scope}`;
     if (print || format === 'pose' || format === 'posed') scope = 'subject';
@@ -53,7 +53,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         box = b && own ? { ...b, floor: b.floor == null || own.floor == null ? null : Math.min(b.floor, own.floor + own.c.reduce((a, v, i) => a + (v - b.c[i]) * b.up[i], 0)), plane: own.plane == null ? null : own.plane + own.c.reduce((a, v, i) => a + (v - b.c[i]) * b.up[i], 0) } : b || own;
         if (!box) throw new Error("The subject couldn't be found on its own: try the whole scene");
       }
-      let mesh = tsdfMesh(s, cams, { box, ...(print ? { res: 200, post: g => prepareForPrint(g, view.up || [0, -1, 0], print) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
+      const mapKey = `${url} ${scope}`;
+      let mesh = tsdfMesh(s, cams, { box, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => mapsCache.set(mapKey, m), ...(print ? { res: 200, post: g => prepareForPrint(g, view.up || [0, -1, 0], print) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
       // a person's face: the face model (public/models/face) fitted to the head and its detail drawn on (js/face.js)
       if (scope === 'subject') try {
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };

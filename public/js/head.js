@@ -92,7 +92,7 @@ export const windowCamera = (k, win, name) => ({ ...k, name, cx: k.cx - win.x0, 
 // own resolution, so the head trains at the size it was filmed rather than shrunk with the frame. windows (plain data)
 // let a run carried on cut the same crops again (cutWindows). On a person's walk: face region 21.6 -> 23.5 dB on held-
 // out frames for a computer's chisel, 20.5 -> 22.6 for a phone's stamp, the whole frame no worse (2026-12-02).
-export async function headCrops(files, cams, points) {
+export async function headCrops(files, cams, points, { maxCrops = 0 } = {}) {
   const head = headSphere(cams, points);
   if (!head) return null;
   let windows = headWindows(cams, head).map(w => ({ frame: cams[w.i].name, name: cams[w.i].name.replace(/\.\w+$/, '') + '-head.jpg', x0: w.x0, y0: w.y0, w: w.w, h: w.h }));
@@ -103,6 +103,9 @@ export async function headCrops(files, cams, points) {
     const med = [...scored].map(x => x.s).sort((a, b) => a - b)[scored.length >> 1];
     const sharp = scored.filter(x => x.s >= 0.65 * med).map(x => x.w);
     if (sharp.length >= 6) windows = sharp;
+  }
+  if (maxCrops > 0 && windows.length > maxCrops) {
+    windows = Array.from({ length: maxCrops }, (_, i) => windows[Math.round(i * (windows.length - 1) / (maxCrops - 1))]);
   }
   const byName = new Map(cams.map(k => [k.name, k]));
   return { files: await cutWindows(files, windows), cams: windows.map(w => windowCamera(byName.get(w.frame), w, w.name)), windows, head };

@@ -7,7 +7,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=4';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=21';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=23';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -728,6 +728,9 @@ function renderSplat(page, j) {
     top = `<p class="eta">Starting on this ${DEVICE}<small>${running ? 'It begins as soon as the one before it is done.' : 'It begins in a moment.'}</small></p>`;
   } else if (j.status === 'queued') {
     top = `<p class="eta">Waiting to start<small>It starts when the device making it is ready.</small></p>`;
+  } else if (j.status === 'processing' && j.worker === 'phone' && !mineHere && Date.now() - (j.updatedAt || 0) > 120_000) {
+    top = `<p class="eta">Stopped partway<small>${esc(j.detail || 'The device stopped sending updates.')}</small></p>`;
+    note = here && !photosOnPhone(j) ? `<div class="tools"><button class="btn big primary wide" id="resume-here">Resume on this ${DEVICE}</button></div>` : '';
   } else if (j.status === 'processing') {
     top = `<p class="eta"><span id="eta">${mins(j.eta || 240)}</span><small id="eta-detail">${esc(STAGES[now]?.[1] || 'Working')}${j.detail ? ` · ${esc(j.detail)}` : ''}</small></p>
       <div class="meter" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round((j.progress || 0) * 100)}"><i style="width:${Math.round((j.progress || 0) * 100)}%"></i></div>`;
@@ -767,6 +770,14 @@ function renderSplat(page, j) {
   if (mineHere) placeLive();
   $('send-link')?.addEventListener('click', () => shareMakeLink(j));
   $('make-here')?.addEventListener('click', () => { localStorage.setItem(intentKey(j.id), 'here'); claimNow.add(j.id); tried.delete(j.id); toast(`Making ${j.name} on this ${DEVICE}`); showSplat(j.id); runPending(); });
+  $('resume-here')?.addEventListener('click', async () => {
+    if (running || sending) return toast('This device is busy with another splat.');
+    try {
+      const token = localStorage.getItem(tokenKey(j.id)) || queueItems.find(q => q.id === j.id)?.token;
+      const c = await api(`jobs/${j.id}/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
+      remember({ ...j, status: c.status }); makeHere(c, c.token); showSplat(j.id);
+    } catch (e) { toast(e.message || "Couldn't resume this splat"); }
+  });
   $('handoff')?.addEventListener('click', () => shareMakeLink(j));
 }
 // The link that lets another device make this splat: the job's key rides in the hash, which browsers never send to a server.
@@ -942,7 +953,7 @@ async function showModelPage(id) {
   const page = $('model-page'); page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null);
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=17');
+  const { renderModelPage } = await import('./print-page.js?v=18');
   renderModelPage(page, j, { toast, room: roomIds().includes(j.id) });
 }
 addEventListener('hashchange', route);

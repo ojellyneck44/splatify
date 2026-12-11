@@ -51,8 +51,51 @@ async function measureLens(s) {
 // A frame with radial distortion (x_d = x_u (1 + k1 r^2), r normalised by f, as COLMAP's SIMPLE_RADIAL and Splat.js's
 // bundle adjustment model it) redrawn as a pinhole frame of the same size and focal: each output pixel samples the
 // source where the lens put it (bilinear). Corners whose source falls outside the frame repeat its edge.
+// Uses WebGL2 when available (hardware bilinear, < 1 ms/frame) and falls back to CPU.
+let glState = null;
+function straightenGL(bmp, f, k1) {
+  const W = bmp.width, H = bmp.height;
+  if (!glState) {
+    const c = new OffscreenCanvas(W, H), gl = c.getContext('webgl2', { preserveDrawingBuffer: true });
+    if (!gl) return null;
+    const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+    const p = gl.createProgram();
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, `#version 300 es
+      out vec2 v_uv;
+      void main() { v_uv = vec2((gl_VertexID & 1) * 2, (gl_VertexID >> 1) * 2); gl_Position = vec4(v_uv * 2.0 - 1.0, 0, 1); }`));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
+      precision highp float;
+      in vec2 v_uv; out vec4 outColor;
+      uniform sampler2D u_tex; uniform vec2 u_size; uniform float u_f, u_k1;
+      void main() {
+        vec2 px = vec2(v_uv.x, 1.0 - v_uv.y) * u_size;
+        vec2 uv = (px - 0.5 * u_size) / u_f;
+        float k = 1.0 + u_k1 * dot(uv, uv);
+        vec2 s = uv * k * u_f + 0.5 * u_size;
+        outColor = texture(u_tex, s / u_size);
+      }`));
+    gl.linkProgram(p);
+    const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    glState = { c, gl, p, tex, uSize: gl.getUniformLocation(p, 'u_size'), uF: gl.getUniformLocation(p, 'u_f'), uK1: gl.getUniformLocation(p, 'u_k1') };
+  }
+  const { c, gl, p, tex, uSize, uF, uK1 } = glState;
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  gl.viewport(0, 0, W, H); gl.useProgram(p);
+  gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
+  gl.uniform2f(uSize, W, H); gl.uniform1f(uF, f); gl.uniform1f(uK1, k1);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  return c;
+}
+
 export async function straighten(file, { f, k1 }) {
   const bmp = await createImageBitmap(file), W = bmp.width, H = bmp.height, cx = W / 2, cy = H / 2;
+  const glCanvas = straightenGL(bmp, f, k1);
+  if (glCanvas) {
+    bmp.close();
+    return new File([await glCanvas.convertToBlob({ type: 'image/jpeg', quality: 0.95 })], file.name, { type: 'image/jpeg' });
+  }
   const c = new OffscreenCanvas(W, H), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close();
   const src = g.getImageData(0, 0, W, H).data, out = new ImageData(W, H), o = out.data;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
@@ -65,6 +108,12 @@ export async function straighten(file, { f, k1 }) {
   }
   g.putImageData(out, 0, 0);
   return new File([await c.convertToBlob({ type: 'image/jpeg', quality: 0.95 })], file.name, { type: 'image/jpeg' });
+}
+
+async function straightenAll(files, lens) {
+  const out = new Array(files.length);
+  for (let i = 0; i < files.length; i++) out[i] = await straighten(files[i], lens);
+  return out;
 }
 
 // The first pass alone: the frames as filmed, solved, and the lens measured over that solve. { lens, cams, points,
@@ -95,7 +144,7 @@ export async function colmapCameras(files, { kind = 'video', lens = null, sift, 
     lens = first.lens;
   }
   const bends = Math.abs(lens.k1) >= 0.005; // below this the corners move under a pixel: resampling would only soften
-  const straight = bends ? await Promise.all(files.map(f => straighten(f, lens))) : files;
+  const straight = bends ? await straightenAll(files, lens) : files;
   onProgress(0.5, bends ? 'Straightened the frames' : 'Lens is straight enough');
   const second = await solveOnce(straight, { kind, sift, log, onProgress: stageProgress(0.5, 1, 'Placing cameras', onProgress) });
   return { files: straight, cams: second.cams, points: second.points, lens, placed: second.placed.length };
@@ -150,9 +199,9 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   const lens = lensGiven || (weak ? { f: measured?.f && first.placed >= 8 ? measured.f : 0.8 * (await longSide(files[0])), k1: 0.03 } : measured);
   if (!lensGiven && weak) log(`lens: the measurement ${measured ? `(k1 ${measured.k1.toFixed(3)}, ${first.placed} of ${probeSel.length} placed)` : '(none)'} is not trusted; using k1 0.03, a phone camera's usual`);
   let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, lens, sift, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
-  // 3
+  // 3: only re-solve when the walk trims more than 10% of the frames (skipping a redundant full solve for tiny trims)
   const w2 = walkOf(c, sel);
-  if (w2 && (w2[0] > from || w2[1] < to)) {
+  if (w2 && (w2[1] - w2[0] + 1) < 0.9 * (to - from + 1)) {
     [from, to] = w2; log(`walk around (second look): frames ${from}-${to} of ${files.length}; placing the cameras again on those alone`);
     sel = choose(from, to); c = await colmapCameras(sel.map(i => files[i]), { kind, lens, sift, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
   }
@@ -176,7 +225,8 @@ export async function appCameras(files, { kind = 'video', probe = 60, max = 80, 
   }
   // 5
   let train = c.files, cams = c.cams, windows = [], head = null;
-  const hc = crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X)).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null; // crops false: phones, until their memory is known to take them
+  const maxCrops = typeof crops === 'number' ? crops : 0;
+  const hc = crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X), { maxCrops }).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null;
   if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head; log(`head: ${hc.files.length} full-resolution head crops`); }
   return { sel, files: train, cams, points: c.points, lens: c.lens, windows, head, placed: c.placed };
 }

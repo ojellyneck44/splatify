@@ -291,7 +291,7 @@ export function windowed(cam, pts, size) {
 // Since 2026-12-05 a finer grid (260 cells, was 200) and 12 smoothing passes (was 8): fewer lumps, folds show. Depth read as
 // each pixel's opacity-weighted mean was steadier still, but sat behind the surface the face photo is matched to and tore
 // the user's face apart; left out.
-export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 512, smooth = 12, clean = 2, close = 2, opaque = 0.7, post = null, onProgress = () => {} } = {}) {
+export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 512, smooth = 12, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
   // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
   // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
   // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
@@ -355,25 +355,26 @@ export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 51
   const solid = sceneIds.filter(i => s.alpha[i] > 0.3);
   const qLo = box ? 0.01 : 0.03, qHi = box ? 0.99 : 0.97;
   const lo = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), qLo)), hi = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), qHi));
-  const corners = Array.from({ length: 8 }, (_, c) => [0, 1, 2].map(a => ((c >> a) & 1 ? hi[a] : lo[a])));
-  const cov = covariances(s, sceneIds);
-  const fullView = c => { const k = imgW / Math.max(c.w, c.h), R = c.R, t = c.t; return { R, t, f: c.f * k, fy: (c.fy ?? c.f) * k, cx: c.cx * k, cy: c.cy * k, w: Math.ceil(c.w * k), h: Math.ceil(c.h * k), C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) }; };
-  const all = box ? cams.map(c => windowed(c, corners, imgW)).filter(Boolean) : cams.map(fullView);
-  const pick = all.length <= views ? all : Array.from({ length: views }, (_, k) => all[Math.round(k * (all.length - 1) / (views - 1))]);
-  if (pick.length < 4) throw new Error('Too few cameras see the subject to make a mesh');
-  const maps = pick.map((c, k) => { const m = renderView(s, sceneIds, cov, c, c.w, { opaque }); onProgress(0.5 * (k + 1) / pick.length); return m; });
-  // Each depth picture cleaned before it's fused: a pixel takes the median of its neighbourhood (2 * clean + 1 square) when
-  // most of it has depth, and none otherwise. A splat's depth is its centre's, so the surface jittered by a splat's
-  // thickness, and pixels a splat barely covered read as empty space and carved pits all over the body (Gabe, 2026-12-03).
-  if (clean > 0) for (const m of maps) {
-    const { w, h, depth: d } = m, out = new Float32Array(w * h), nb = [], need = ((2 * clean + 1) ** 2 >> 1) + 1;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      nb.length = 0;
-      for (let j = Math.max(0, y - clean); j <= Math.min(h - 1, y + clean); j++) for (let i = Math.max(0, x - clean); i <= Math.min(w - 1, x + clean); i++) { const v = d[j * w + i]; if (v > 0) nb.push(v); }
-      if (nb.length >= need) { nb.sort((a, b) => a - b); out[y * w + x] = nb[nb.length >> 1]; }
+  let maps = cachedMaps;
+  if (!maps) {
+    const corners = Array.from({ length: 8 }, (_, c) => [0, 1, 2].map(a => ((c >> a) & 1 ? hi[a] : lo[a])));
+    const cov = covariances(s, sceneIds);
+    const fullView = c => { const k = imgW / Math.max(c.w, c.h), R = c.R, t = c.t; return { R, t, f: c.f * k, fy: (c.fy ?? c.f) * k, cx: c.cx * k, cy: c.cy * k, w: Math.ceil(c.w * k), h: Math.ceil(c.h * k), C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) }; };
+    const all = box ? cams.map(c => windowed(c, corners, imgW)).filter(Boolean) : cams.map(fullView);
+    const pick = all.length <= views ? all : Array.from({ length: views }, (_, k) => all[Math.round(k * (all.length - 1) / (views - 1))]);
+    if (pick.length < 4) throw new Error('Too few cameras see the subject to make a mesh');
+    maps = pick.map((c, k) => { const m = renderView(s, sceneIds, cov, c, c.w, { opaque }); onProgress(0.5 * (k + 1) / pick.length); return m; });
+    if (clean > 0) for (const m of maps) {
+      const { w, h, depth: d } = m, out = new Float32Array(w * h), nb = [], need = ((2 * clean + 1) ** 2 >> 1) + 1;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        nb.length = 0;
+        for (let j = Math.max(0, y - clean); j <= Math.min(h - 1, y + clean); j++) for (let i = Math.max(0, x - clean); i <= Math.min(w - 1, x + clean); i++) { const v = d[j * w + i]; if (v > 0) nb.push(v); }
+        if (nb.length >= need) { nb.sort((a, b) => a - b); out[y * w + x] = nb[nb.length >> 1]; }
+      }
+      m.depth = out;
     }
-    m.depth = out;
-  }
+    onMaps?.(maps);
+  } else { onProgress(0.5); }
   const ext0 = Math.max(...hi.map((v, a) => v - lo[a])), h = 1.2 * ext0 / res, tau = 3 * h, pad = 0.1 * ext0 + 3 * h;
   for (let a = 0; a < 3; a++) { lo[a] -= pad; hi[a] += pad; }
   const NX = Math.ceil((hi[0] - lo[0]) / h) + 1, NY = Math.ceil((hi[1] - lo[1]) / h) + 1, NZ = Math.ceil((hi[2] - lo[2]) / h) + 1, NXY = NX * NY;

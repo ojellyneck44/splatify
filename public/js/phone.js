@@ -134,8 +134,9 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=7'), { cutWindows } = await import('./head.js?v=6');
-  const straight = lens && Math.abs(lens.k1) >= 0.005 ? await Promise.all(files.map(f => straighten(f, lens))) : files;
+  const { straighten } = await import('./colmap.js?v=8'), { cutWindows } = await import('./head.js?v=7');
+  let straight = files;
+  if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
 }
 
@@ -214,7 +215,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       let files = await getFiles(pick);
       // Computers solve with COLMAP (js/colmap.js): the frames are straightened for the lens it measured, and full-
       // resolution head crops join them (js/head.js). A run carried on rebuilds the same frames from what was kept.
-      let colmapInfo = kept?.colmap || null, headForTrain = null;
+      let colmapInfo = kept?.colmap || null, headForTrain = kept?.head || null;
       if (colmapInfo) files = await prepared(files, colmapInfo);
       // Leaving the app (a text, a call) takes the GPU from the tab on iOS. Nothing is lost that can't be rebuilt: the
       // frames and the solved cameras live on the CPU. So training pauses while the app is in the background, and
@@ -314,22 +315,28 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // iPhone placed all 42 of Gabe's frames in his yard without a crash, where Splat.js's solve smeared Nick. Head crops
       // stay off on phones: on the same solve of Gabe's yard, 7,000 steps shared with 42 crops left the face no sharper
       // (a little softer) than without them. localStorage splatlet.solver = 'splatjs' (#solver=splatjs) goes back to Splat.js.
+      if (kept?.cams && !recon) {
+        session = newSession();
+        await session.load(files); check();
+        recon = session.useKnownCameras(kept.cams, { points: kept.points });
+      }
       if (!recon && localStorage.getItem('splatlet.solver') !== 'splatjs') {
         // a try after a crash goes easy on memory on any device: Splat 5 was a desktop PC (Opera GX) dying three times (2026-12-09)
         const cap = PHONE_SOLVE_MAX[Math.min(tries, PHONE_SOLVE_MAX.length) - 1], lean = PHONE || tries > 1;
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=7');
+          const { appCameras } = await import('./colmap.js?v=8');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? COLMAP_MAX : cap), crops: !PHONE, sift: lean ? PHONE_SIFT : {}, log: keepLog, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? COLMAP_MAX : cap), crops: PHONE ? 8 : true, sift: lean ? PHONE_SIFT : {}, log: keepLog, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };
             headForTrain = c.head ? { C: c.head.C, r: c.head.r } : null;
             files = c.files;
+            await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {});
             session = newSession();
             await session.load(files); check();
             recon = session.useKnownCameras(c.cams, { points: c.points });
