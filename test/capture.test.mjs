@@ -50,3 +50,20 @@ assert.match(j.advice(25).text, /ceiling/, 'a room: lap 2 tilted up at the ceili
 for (let t = 25; t < 49; t += 0.1) j.push(sample(t));
 assert.match(j.advice(49).text, /floor/, 'a room: lap 3 tilted down at the floor');
 console.log('capture ok');
+
+import { isInterlaced, deinterlace } from '../public/js/frames.js';
+{
+  const gw = 32, gh = 32, prog = new Uint8ClampedArray(gw * gh * 4), comb = new Uint8ClampedArray(gw * gh * 4);
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) {
+    const i = (y * gw + x) * 4;
+    const vp = x < 16 ? 40 : 200; // clean vertical edge: progressive
+    const vc = (y % 2 ? x < 14 : x < 18) ? 40 : 200; // alternating odd/even rows: interlaced comb
+    prog[i] = prog[i + 1] = prog[i + 2] = vp; prog[i + 3] = 255;
+    comb[i] = comb[i + 1] = comb[i + 2] = vc; comb[i + 3] = 255;
+  }
+  assert.equal(isInterlaced([{ w: gw, h: gh, data: prog }]), false, 'progressive edge not flagged');
+  assert.equal(isInterlaced([{ w: gw, h: gh, data: comb }]), true, 'interlaced comb detected');
+  deinterlace(comb, gw, gh);
+  assert.equal(isInterlaced([{ w: gw, h: gh, data: comb }]), false, 'deinterlace removes combing');
+  console.log('interlace ok');
+}

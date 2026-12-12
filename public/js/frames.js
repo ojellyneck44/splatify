@@ -107,8 +107,8 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
   const look = hlg ? await meterLook(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source)) : null; // the video's exposure and warmth (hdr.js meterLook)
   if (hlg) how += `, HLG to SDR (light x${look.exp}, colour ${look.wb.join('/')})`; else if (transfer === 'pq') how += ', HDR10 (PQ) as the browser draws it';
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
-  const border = await detectStaticBorders(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source));
-  const cropNote = border ? `, cropped ${r.videoW}x${r.videoH} -> ${border.w}x${border.h}` : '';
+  const { border, interlaced } = await detectVideoTraits(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source));
+  const cropNote = (border ? `, cropped ${r.videoW}x${r.videoH} -> ${border.w}x${border.h}` : '') + (interlaced ? ', deinterlaced' : '');
   return {
     count: r.frames.length,
     how: `${how}, ${r.frames.length} of ${r.sampled} frames, ${r.videoW}x${r.videoH}${cropNote}${blur}`,
@@ -116,15 +116,27 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
       for (const f of r.frames) {
         // The picker's own JPEG goes as it is: saving it again at 1600 px placed 23 of 74 frames of a person video against
         // 53 for the originals (2026-11-30). Only frames bigger than 1080p (4K video) are made smaller to send, or if
-        // a static black border (VHS / letterbox) was found.
+        // a static black border (VHS / letterbox) or interlacing was found.
         if (hlg) f.source = await undoChromeHlg(f.source, 0.92, look);
-        if (!border && Math.max(r.videoW, r.videoH) <= 1920) { yield f.source; f.source = null; continue; }
+        if (!border && !interlaced && Math.max(r.videoW, r.videoH) <= 1920) { yield f.source; f.source = null; continue; }
         const bmp = await createImageBitmap(f.source);
         try {
-          if (border) {
-            const s = Math.min(1, MAX_SIDE / Math.max(border.w, border.h)), c = document.createElement('canvas');
-            c.width = Math.round(border.w * s) & ~1; c.height = Math.round(border.h * s) & ~1;
-            c.getContext('2d').drawImage(bmp, border.x, border.y, border.w, border.h, 0, 0, c.width, c.height);
+          if (border || interlaced) {
+            const bx = border?.x || 0, by = border?.y || 0, bw = border?.w || bmp.width, bh = border?.h || bmp.height;
+            const s = Math.min(1, MAX_SIDE / Math.max(bw, bh)), c = document.createElement('canvas');
+            c.width = Math.round(bw * s) & ~1; c.height = Math.round(bh * s) & ~1;
+            const g = c.getContext('2d', { willReadFrequently: interlaced });
+            if (interlaced && c.height === bh) {
+              // Deinterlace at native row spacing before scaling/cropping horizontally
+              const tmp = document.createElement('canvas'); tmp.width = bw; tmp.height = bh;
+              const tg = tmp.getContext('2d', { willReadFrequently: true });
+              tg.drawImage(bmp, bx, by, bw, bh, 0, 0, bw, bh);
+              const id = tg.getImageData(0, 0, bw, bh); deinterlace(id.data, bw, bh); tg.putImageData(id, 0, 0);
+              g.drawImage(tmp, 0, 0, bw, bh, 0, 0, c.width, c.height);
+            } else {
+              g.drawImage(bmp, bx, by, bw, bh, 0, 0, c.width, c.height);
+              if (interlaced) { const id = g.getImageData(0, 0, c.width, c.height); deinterlace(id.data, c.width, c.height); g.putImageData(id, 0, 0); }
+            }
             yield await new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Could not crop frame.'))), 'image/jpeg', 0.96));
           } else {
             yield await toJpeg(bmp, bmp.width, bmp.height);
@@ -161,7 +173,42 @@ export function findBlackBorders(samples) {
   return { x: l, y: t, w: cw, h: ch };
 }
 
-async function detectStaticBorders(blobs) {
+// Detect 480i/1080i interlaced combing across sampled frames (returns true only when alternating scanlines comb).
+export function isInterlaced(samples) {
+  if (!samples?.length) return false;
+  let combed = 0;
+  for (const { w, h, data } of samples) {
+    if (h < 16 || w < 16) continue;
+    let sumComb = 0, sumStep2 = 0, active = 0, total = 0;
+    const lum = (x, y) => { const i = (y * w + x) * 4; return 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]; };
+    for (let y = 1; y < h - 1; y += 2) {
+      for (let x = 2; x < w - 2; x += 2) {
+        total++;
+        const a = lum(x, y - 1), b = lum(x, y), c = lum(x, y + 1);
+        const comb = Math.abs(2 * b - a - c);
+        if (comb <= 16) continue;
+        active++; sumComb += comb; sumStep2 += Math.abs(c - a);
+      }
+    }
+    if (active >= 0.01 * total && sumComb / (sumStep2 + 1) > 1.35) combed++;
+  }
+  return combed * 2 >= samples.length;
+}
+
+// Blend odd scanlines with their even-field neighbors to remove interlaced comb teeth.
+export function deinterlace(data, w, h) {
+  const row = w * 4;
+  for (let y = 1; y < h - 1; y += 2) {
+    const p = (y - 1) * row, o = y * row, n = (y + 1) * row;
+    for (let i = 0; i < row; i++) data[o + i] = (data[p + i] + data[n + i] + 1) >> 1;
+  }
+  if (h >= 2 && h % 2 === 0) {
+    const p = (h - 2) * row, o = (h - 1) * row;
+    for (let i = 0; i < row; i++) data[o + i] = data[p + i];
+  }
+}
+
+async function detectVideoTraits(blobs) {
   try {
     const samples = [];
     for (const blob of blobs) {
@@ -170,8 +217,8 @@ async function detectStaticBorders(blobs) {
       const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0); bmp.close();
       samples.push({ w: c.width, h: c.height, data: g.getImageData(0, 0, c.width, c.height).data });
     }
-    return findBlackBorders(samples);
-  } catch { return null; }
+    return { border: findBlackBorders(samples), interlaced: isInterlaced(samples) };
+  } catch { return { border: null, interlaced: false }; }
 }
 
 export async function* photoFrames(files) {

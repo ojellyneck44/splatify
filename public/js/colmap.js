@@ -190,11 +190,11 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
   if (w1) { [from, to] = w1; log(`walk around: frames ${from}-${to} of ${files.length}`); }
   else if (!room && first.placed < 0.5 * probeSel.length) log(`walk around: not judged from ${first.placed} of ${probeSel.length} placed; the whole video`);
   // 2
-  // The lens measured from a weak first pass (under half its frames placed) or outside a phone camera's range is worse
-  // than a typical one: Thomas's phone run placed 16 of 40 and measured k1 0.078, and every frame was straightened wrong
-  // (iPhone main cameras measured 0.015-0.030 on good passes, 2026-12-03). Then: k1 0.03 at the pass's focal, or 0.8 of
-  // the long side. lensGiven: the lab's way to try a known lens.
-  const measured = first.lens, weak = !measured || first.placed < 0.5 * probeSel.length || !(measured.k1 > -0.01 && measured.k1 < 0.06);
+  // The lens measured from a weak first pass (under half its frames placed, high RMS, or outside physical lens range)
+  // is worse than a typical one: Thomas's phone run placed 16 of 40 and measured k1 0.078, and every frame was
+  // straightened wrong (2026-12-03). Allow k1 in (-0.35, 0.10) when RMS < 1.5 px so barrel-distorted camcorders
+  // (e.g. VHS k1 -0.1765, RMS 0.61 px) and ultrawides keep their real lens instead of getting phone k1 +0.03.
+  const measured = first.lens, weak = !measured || first.placed < 0.5 * probeSel.length || !(measured.rms < 1.5) || !(measured.k1 > -0.35 && measured.k1 < 0.10);
   const lens = lensGiven || (weak ? { f: measured?.f && first.placed >= 8 ? measured.f : 0.8 * (await longSide(files[0])), k1: 0.03 } : measured);
   if (!lensGiven && weak) log(`lens: the measurement ${measured ? `(k1 ${measured.k1.toFixed(3)}, ${first.placed} of ${probeSel.length} placed)` : '(none)'} is not trusted; using k1 0.03, a phone camera's usual`);
   let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, lens, sift, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
