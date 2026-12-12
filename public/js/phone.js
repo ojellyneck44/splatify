@@ -393,7 +393,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const frameCams = () => recon.cams.filter(c => !/-head\.jpg$/.test(session?.frames?.[c.imgIdx]?.name || ''));
       const plant = async () => {
         if (isolate) {
-          const { isolationBox, maskFrames, boxAlphas } = await import('./isolate.js?v=6');
+          const { isolationBox, maskFrames, boxAlphas } = await import('./isolate.js?v=7');
           isoBox ??= isolationBox(frameCams(), recon.points.map(p => p.X));
           let cutouts = null;
           // Each frame also has the object cut out (js/cutout.js, U2-Net-p, 4.6 MB): what's behind it inside the box goes too.
@@ -500,7 +500,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (room) view.room = true;
       // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
       try {
-        const { isolationBox } = await import('./isolate.js?v=6'), box = isoBox || isolationBox(fc0, recon.points.map(p => p.X));
+        const { isolationBox } = await import('./isolate.js?v=7'), box = isoBox || isolationBox(fc0, recon.points.map(p => p.X));
         if (box) view.box = { c: box.c, up: box.up, floor: box.floor, r: box.r, top: box.top };
       } catch (e) { keepLog(`subject box not saved: ${e.message}`); }
       try { // and the filming cameras (whole frames, at most 60), so a mesh can be fused from depth drawn from each of them
@@ -585,17 +585,18 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const { compressPlyBlob } = await import('./ply-compress.js?v=3');
       let raw = await session.exportPlyBlob();
       if (isolate) { // only the filmed object: no floor, walls or things around it (js/isolate.js)
-        const { isolationBox, isolatePly } = await import('./isolate.js?v=6'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
+        const { isolationBox, isolatePly } = await import('./isolate.js?v=7'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
         if (box) { const o = await isolatePly(raw, box); raw = o.blob; keepLog(`isolated the object: kept ${o.kept} of ${o.of} splats`); }
         else keepLog('isolation: too little to find the object by, so the whole scene is kept');
       }
-      // stray splats far out in empty space dropped (isolate.js strayKeep): the walk's middle and radius from the cameras
+      // stray splats far out in empty space and faint stretched wisps dropped (isolate.js)
       if (!room) try {
-        const { dropStrays } = await import('./isolate.js?v=6'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
+        const { dropStrays, dropWisps } = await import('./isolate.js?v=7'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
         if (C.length >= 4) {
           const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));
           const o = await dropStrays(raw, m, R); if (o.kept < o.of && o.kept >= 0.75 * o.of) { raw = o.blob; keepLog(`dropped ${o.of - o.kept} stray splats far from the scene`); }
         }
+        const w = await dropWisps(raw); if (w.kept < w.of && w.kept >= 0.35 * w.of) { raw = w.blob; keepLog(`dropped ${w.of - w.kept} faint wispy splats`); }
       } catch (e) { keepLog(`strays not dropped: ${e.message}`); }
       const ply = await compressPlyBlob(raw);
       set({ progress: 0.94, detail: `Uploading ${(ply.size / 1048576).toFixed(1)} MB` }, true);

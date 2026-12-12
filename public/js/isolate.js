@@ -86,13 +86,32 @@ export function strayKeep(xyz, n, stride, o, c, R, { far = 1.5, cell = 0.1, min 
 }
 export const dropStrays = (blob, c, R, opts) => filterPly(blob, (data, n, stride, o) => strayKeep(data, n, stride, o, c, R, opts));
 
-// A float-only binary .ply with only the splats mask(data, n, stride, xOffset) keeps.
+// Faint, stretched wisps: low-opacity needles (alpha < 0.025, or alpha < 0.07 with aspect ratio > 3.8) that stack up
+// into a fuzzy halo around silhouettes on soft/low-res footage (e.g. VHS camcorders).
+export function wispKeep(data, n, stride, names, { minAlpha = 0.025, wispAlpha = 0.07, maxRatio = 3.8 } = {}) {
+  const op = names.indexOf('opacity'), s0 = names.indexOf('scale_0'), s1 = names.indexOf('scale_1'), s2 = names.indexOf('scale_2');
+  const keep = new Uint8Array(n).fill(1);
+  if (op < 0 || s0 < 0 || s1 < 0 || s2 < 0) return keep;
+  for (let i = 0; i < n; i++) {
+    const b = i * stride, a = 1 / (1 + Math.exp(-data[b + op]));
+    if (a < minAlpha) { keep[i] = 0; continue; }
+    if (a < wispAlpha) {
+      const a0 = data[b + s0], a1 = data[b + s1], a2 = data[b + s2];
+      const rat = Math.exp(Math.max(a0, a1, a2) - Math.min(a0, a1, a2));
+      if (rat > maxRatio) keep[i] = 0;
+    }
+  }
+  return keep;
+}
+export const dropWisps = (blob, opts) => filterPly(blob, (data, n, stride, o, names) => wispKeep(data, n, stride, names, opts));
+
+// A float-only binary .ply with only the splats mask(data, n, stride, xOffset, names) keeps.
 export async function filterPly(blob, mask) {
   const buf = await blob.arrayBuffer(), bytes = new Uint8Array(buf), end = new TextDecoder().decode(bytes.subarray(0, 4096)).indexOf('end_header\n') + 11;
   const header = new TextDecoder().decode(bytes.subarray(0, end)), props = header.split('\n').filter(l => l.startsWith('property'));
   if (!props.every(l => l.startsWith('property float '))) throw new Error('filterPly expects a float-only .ply');
   const n = +header.match(/element vertex (\d+)/)[1], stride = props.length, names = props.map(l => l.split(' ').pop());
-  const data = new Float32Array(buf.slice(end, end + n * stride * 4)), keep = mask(data, n, stride, names.indexOf('x'));
+  const data = new Float32Array(buf.slice(end, end + n * stride * 4)), keep = mask(data, n, stride, names.indexOf('x'), names);
   const kept = keep.reduce((a, b) => a + b, 0), out = new Float32Array(kept * stride);
   for (let i = 0, w = 0; i < n; i++) if (keep[i]) out.set(data.subarray(i * stride, (i + 1) * stride), w++ * stride);
   return { blob: new Blob([header.replace(/element vertex \d+/, `element vertex ${kept}`), out.buffer], { type: 'application/octet-stream' }), kept, of: n };

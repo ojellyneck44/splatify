@@ -52,3 +52,19 @@ console.log('isolate ok');
   assert.equal(keep[n - 3], 0); assert.equal(keep[n - 2], 0); assert.equal(keep[n - 1], 1);
   console.log('strays ok');
 }
+
+// Wisps: near-invisible splats (alpha < 0.025) and faint stretched needles (alpha < 0.07, ratio > 3.8) are dropped;
+// solid splats and compact semi-transparent splats stay.
+{
+  const { wispKeep } = await import('../public/js/isolate.js');
+  const names = ['opacity', 'scale_0', 'scale_1', 'scale_2'];
+  const logit = a => Math.log(a / (1 - a));
+  const data = Float32Array.from([
+    logit(0.01), -4, -4, -4,      // too faint -> drop
+    logit(0.05), -2, -4, -4,      // faint + ratio exp(2)=7.39 > 3.8 -> drop
+    logit(0.05), -4, -4, -4,      // faint but compact (ratio 1) -> keep
+    logit(0.25), -2, -4, -4,      // solid needle -> keep
+  ]);
+  assert.deepEqual(Array.from(wispKeep(data, 4, 4, names)), [0, 0, 1, 1]);
+  console.log('wisps ok');
+}
