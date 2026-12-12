@@ -80,6 +80,8 @@ const FLAT = () => { const v = globalThis.localStorage?.getItem('splatlet.flat')
 // head crops are made (computers); localStorage splatlet.headfree = 0 turns it off for tests.
 const HEADFREE = () => globalThis.localStorage?.getItem('splatlet.headfree') !== '0';
 const GHOST = () => { const v = globalThis.localStorage?.getItem('splatlet.ghost'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
+// any trainer option for a test run: localStorage splatlet.trainer = JSON, e.g. {"shDeg":1}
+const TRAINER = () => { try { return JSON.parse(globalThis.localStorage?.getItem('splatlet.trainer')) || {}; } catch { return {}; } };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 3; };
 // Frames a phone places the cameras from, by try (a computer too, after a crash: 2nd and 3rd): all 212 of Splat 5's (three laps) ran an iPhone out of memory three
 // times over (2026-12-09), where 189 had worked. Each try after a crash uses fewer, still spread over the whole walk.
@@ -255,7 +257,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // expComp: each frame's brightness learnt alongside the splat (Splat.js's exposure compensation, made to work
           // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
           // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: room ? Math.max(V.maxSplats, 1200000) : V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video', needleReg: 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}) },
+          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: room ? Math.max(V.maxSplats, 1200000) : V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video', needleReg: 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}), ...TRAINER() },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });

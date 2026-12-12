@@ -16,7 +16,14 @@ const STYLE = `
 .sv-bar button[aria-pressed="true"] { background: #c6f24e; color: #1e2a00; }
 .sv-bar svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .sv-bar label { display: flex; align-items: center; gap: 5px; white-space: nowrap; color: rgba(243, 236, 226, .75); }
-.sv-bar input[type=range] { width: 76px; accent-color: #c6f24e; margin: 0; height: 28px; }
+/* drawn here in full: left to the browser, some (Opera GX) draw their own slider over or instead of it (the user, 2026-12-12) */
+.sv-bar input[type=range] { -webkit-appearance: none; appearance: none; width: 76px; margin: 0; height: 28px; background: none; border: 0; padding: 0; cursor: pointer; --track: linear-gradient(90deg, #c6f24e var(--at, 50%), rgba(243, 236, 226, .28) var(--at, 50%)); }
+.sv-bar input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--track); }
+.sv-bar input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--track); }
+.sv-bar input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%; background: #c6f24e; }
+.sv-bar input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #c6f24e; }
+.sv-bar input[type=range]:focus-visible { outline: 2px solid #c6f24e; outline-offset: 2px; border-radius: 6px; }
+.sv-bar button.sv-video { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; min-width: 32px; padding: 0 8px; border-radius: 999px; white-space: nowrap; font: inherit; color: rgba(243, 236, 226, .75); }
 .sv-unfilmed { position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(11, 10, 9, .72); color: rgba(243, 236, 226, .9); font: 500 12px/1.3 system-ui, sans-serif; pointer-events: none; white-space: nowrap; transition: opacity .3s; }
 .sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 10px; border-radius: 999px; background: rgba(11, 10, 9, .6);
   color: rgba(243, 236, 226, .8); font: 400 12px/1.35 system-ui, sans-serif; pointer-events: none; transition: opacity .6s; text-align: center; max-width: calc(100% - 128px); }
@@ -111,8 +118,11 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
       .add(b.clone().mulScalar(Math.sin(st.az) * ce * st.dist))
       .add(U.clone().mulScalar(Math.sin(st.el) * st.dist));
     cam.setPosition(p); cam.lookAt(st.T, U);
+    // Clear view at 0 hides nothing at all: the sky and wall cuts go off with it. Zoomed out past the start, the hidden
+    // part stops growing: it was a share of the whole distance, and ate the scene from the front (the user, 2026-12-12).
+    const all = st.clear === 0; skyV[3] = all || sky == null ? 1e30 : sky; ringV[3] = all || !ring ? 1e30 : 1.1 * ring.r;
     // Clear view: nothing nearer the camera than this share of the way to the target is drawn (rooms keep a tiny clip so furniture isn't hidden when walking inside).
-    cam.camera.nearClip = Math.max(dist0 / 300, st.dist * (view.room ? Math.min(st.clear, 0.12) : st.clear));
+    cam.camera.nearClip = Math.max(dist0 / 300, Math.min(st.dist, dist0) * (view.room ? Math.min(st.clear, 0.12) : st.clear));
     cam.camera.farClip = dist0 * 80;
     const eyeH = p.dot(U);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < sky ? -1e30 : eyeH); // eye below the sky line: nothing hidden
@@ -125,7 +135,9 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     st.T.add(right.mulScalar(dx * st.dist)).add(upv.mulScalar(dy * st.dist)).add(fwd.mulScalar(dz * st.dist));
   };
   const keys = new Set();
+  let drive = null; // a function that sets the view itself each frame (the 360° video)
   const onUpdate = dt => {
+    if (drive) { drive(); place(); return; }
     if (st.auto) st.az += dt * st.speed;
     else { st.az += st.vaz; st.el += st.vel; st.vaz *= 0.9; st.vel *= 0.9; }
     if (keys.size) {
@@ -204,8 +216,10 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     const paint = () => { play.setAttribute('aria-pressed', String(st.auto)); play.innerHTML = st.auto ? ICONS.pause : ICONS.play; play.setAttribute('aria-label', st.auto ? 'Stop auto-orbit' : 'Start auto-orbit'); };
     setAuto = on => { st.auto = on; store('splatlet.orbit', on ? 1 : 0); paint(); };
     play.addEventListener('click', () => setAuto(!st.auto));
-    speed.value = st.speed; speed.addEventListener('input', () => { st.speed = +speed.value; store('splatlet.orbitSpeed', st.speed); if (!st.auto) setAuto(true); });
-    clear.value = st.clear; clear.addEventListener('input', () => { st.clear = +clear.value; store('splatlet.clear', st.clear); });
+    const fill = i => i.style.setProperty('--at', `${100 * (i.value - i.min) / (i.max - i.min)}%`);
+    speed.value = st.speed; speed.addEventListener('input', () => { fill(speed); st.speed = +speed.value; store('splatlet.orbitSpeed', st.speed); if (!st.auto) setAuto(true); });
+    clear.value = st.clear; clear.addEventListener('input', () => { fill(clear); st.clear = +clear.value; store('splatlet.clear', st.clear); });
+    fill(speed); fill(clear);
     ui.querySelector('.sv-reset').addEventListener('click', () => home());
     for (const el of ui.querySelectorAll('button, input')) el.addEventListener('pointerdown', e => e.stopPropagation());
     paint();
@@ -219,6 +233,8 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
 
   return {
     state: st,
+    bar: ui,
+    drive: fn => { drive = fn; },
     angle: () => ({ az: st.az, el: st.el, zoom: st.dist / dist0 }),
     reset: home,
     setAuto: on => setAuto(on),

@@ -175,15 +175,18 @@ body.has-splats .how { display: none; }
 .find { min-height: var(--control); padding: 0 var(--s3h); border-radius: var(--r-full); border: 1px solid var(--line-strong); background: var(--ink-1); color: var(--paper); font-size: var(--t-sm); width: min(100%, 16rem); caret-color: var(--accent); }
 .find:focus-visible { outline: var(--s0) solid var(--accent); outline-offset: 1px; }
 @media (max-width: 479px) { /* ds-allow-hardcode: media queries cannot read vars */ .find { order: 3; width: 100%; } }
-.select-bar { position: fixed; left: 50%; bottom: calc(var(--safe-b) + var(--s4)); transform: translateX(-50%); z-index: 21; display: flex; align-items: center; gap: var(--s2); padding: var(--s1h) var(--s1h) var(--s1h) var(--s4); border-radius: var(--r-full); width: min(32rem, calc(100% - var(--s6))); font-size: var(--t-sm); color: var(--paper-2); }
-.select-bar span { margin-right: auto; }
+.select-bar { display: flex; align-items: center; gap: var(--s2); font-size: var(--t-sm); color: var(--paper-2); }
+.select-bar[hidden] { display: none; }
+body.selecting .list-head { position: sticky; top: calc(var(--safe-t) + var(--bar-h) + var(--s4)); z-index: 19; padding: var(--s2) 0; background: var(--ink-0); }
+body.selecting .find { display: none; }
+@media (max-width: 479px) { /* ds-allow-hardcode: media queries cannot read vars */ body.selecting .section-title { display: none; } .select-bar { flex: 1; } .select-bar span { margin-right: auto; } }
 body.selecting .dock { display: none; }
 .pick { display: none; flex: none; width: var(--icon); height: var(--icon); margin: 0; accent-color: var(--accent); pointer-events: none; }
 body.selecting .pick { display: block; }
 body.selecting .rows .row-link[aria-pressed="true"] { background: var(--ink-2); outline: var(--hair) solid var(--accent); outline-offset: -1px; }
 body.selecting .rows { padding-bottom: var(--s7); }
 .day-count { font: 500 var(--t-xs)/1 var(--font-mono); color: var(--paper-3); }
-.day summary .chev { margin-left: auto; transform: rotate(90deg); transition: transform var(--dur) var(--ease-out); }
+.day summary .chev { margin-left: auto; width: var(--icon); height: var(--icon); color: var(--paper); transform: rotate(90deg); transition: transform var(--dur) var(--ease-out); }
 .day details:not([open]) summary .chev { transform: none; }
 .day-rows { list-style: none; margin: 0 0 var(--s2); padding: 0; display: grid; gap: var(--s0); border-radius: var(--r-card); overflow: hidden; }
 .row-link { display: flex; align-items: center; gap: var(--s3); padding: var(--s3); min-height: var(--row-h); background: var(--ink-1); color: var(--paper); text-decoration: none; }
@@ -417,7 +420,11 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .pose-sliders { display: grid; gap: var(--s3); }
 .pose-slider { display: grid; grid-template-columns: 1fr auto; gap: var(--s1) var(--s2); align-items: center; font-size: var(--t-sm); }
 .pose-slider > span { grid-column: 1 / -1; }
-.pose-slider input { width: 100%; accent-color: var(--accent); min-height: var(--control); margin: 0; }
+.pose-slider input { -webkit-appearance: none; appearance: none; width: 100%; min-height: var(--control); margin: 0; background: none; cursor: pointer; } /* drawn in full, as the viewer's (viewer-controls.js) */
+.pose-slider input::-webkit-slider-runnable-track { height: var(--s1); border-radius: var(--r-full); background: var(--line-strong); }
+.pose-slider input::-moz-range-track { height: var(--s1); border-radius: var(--r-full); background: var(--line-strong); }
+.pose-slider input::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: var(--icon); height: var(--icon); margin-top: calc((var(--s1) - var(--icon)) / 2); border: 0; border-radius: 50%; background: var(--accent); }
+.pose-slider input::-moz-range-thumb { width: var(--icon); height: var(--icon); border: 0; border-radius: 50%; background: var(--accent); }
 .pose-slider output { font: 500 var(--t-sm)/1 var(--font-mono); color: var(--paper-2); min-width: 3.5em; text-align: right; }
 .pose-actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .pose-parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: var(--s3); }
@@ -509,7 +516,7 @@ dialog.cam::backdrop { background: var(--ink-0); }
   .rows .row-link:hover { background: var(--ink-2); border-color: var(--line-strong); }
   .rows .thumb { width: 100%; height: auto; aspect-ratio: 4 / 3; border-radius: var(--r-row); }
   .rows .row-text { padding: 0 var(--s1h); }
-  .rows .chev { display: none; }
+  .row-link .chev { display: none; } /* the tiles' own; the days keep theirs */
 
   /* Model export: print on the left, 3D apps on the right */
   #model-page { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }

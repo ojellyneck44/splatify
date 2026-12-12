@@ -231,8 +231,9 @@ function paintQueue() {
   $('rq-text').textContent = queueRun ? `Making ${Math.min(queueRun.done + 1, queueRun.ids.length)} of ${queueRun.ids.length}. Keep this page open.`
     : !queueItems.length ? (PHONE ? 'Nothing queued. When you send a video, choose Render queue under Make it on, then make them all later on a computer signed in here.' : 'Nothing queued yet. On your phone, send a video with Render queue chosen under Make it on: it shows up here to make.')
     : !here ? 'Open splatify in Chrome or Edge on a computer to make these.' : waiting.length ? `${waiting.length} waiting. Each is made after the one before it.` : 'Nothing waiting.';
-  list.innerHTML = queueItems.map(j => `<li><label><input type="checkbox" value="${j.id}"${j.status !== 'queued' || queueRun || !here ? ' disabled' : ''}${(first || was.has(j.id)) && j.status === 'queued' ? ' checked' : ''}>
+  const items = queueItems.map(j => `<li><label><input type="checkbox" value="${j.id}"${j.status !== 'queued' || queueRun || !here ? ' disabled' : ''}${(first || was.has(j.id)) && j.status === 'queued' ? ' checked' : ''}>
     <span class="rq-name">${esc(j.name)}</span><span class="rq-meta">${j.frames} frames · ${new Date(j.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${queueRun?.ids.includes(j.id) && running?.id === j.id ? 'Being made here' : QSTATE[j.status] || j.status}</span></label></li>`).join('');
+  if (list._html !== items) { list.innerHTML = items; list._html = items; }
   const n = list.querySelectorAll('input:checked').length;
   $('rq-start').hidden = !queueItems.length;
   $('rq-start').disabled = !here || !!queueRun || !n; $('rq-start').textContent = queueRun ? 'Making…' : n ? `Make ${n === waiting.length && n > 1 ? `all ${n}` : n}` : 'Make selected';
@@ -316,12 +317,14 @@ function dayGroups(list) {
 }
 function dayHtml(g) {
   const f = folds(), todayKey = dayKey(Date.now()), open = query() ? true : g.k in f ? f[g.k] : g.k === todayKey; // all days collapsed by default except today
-  return `<li class="day" data-key="day ${esc(g.k)}"><details data-day="${esc(g.k)}"${open ? ' open' : ''}>
+  return `<li class="day" data-key="day ${esc(g.k)}"><details data-day="${esc(g.k)}" data-was="${open}"${open ? ' open' : ''}>
     <summary><h3 class="day-name">${esc(dayLabel(g.k))}</h3><span class="day-count">${g.items.length}</span>${ICON.chev}</summary>
     <ul class="day-rows">${g.items.map(rowHtml).join('')}</ul></details></li>`;
 }
 $('rows').addEventListener('toggle', e => {
   const d = e.target.closest?.('details[data-day]'); if (!d) return;
+  if (d.dataset.was === String(d.open)) return; // just drawn this way (a new <details open> fires toggle too), not opened by hand
+  d.dataset.was = String(d.open);
   localStorage.setItem(FOLDS, JSON.stringify({ ...folds(), [d.dataset.day]: d.open }));
   if (d.open) anim(d.querySelectorAll('.day-rows > li'), { opacity: 0, y: -10, scale: 0.98 }, { opacity: 1, y: 0, scale: 1, duration: 0.3, stagger: 0.025 });
 }, true);
@@ -332,6 +335,16 @@ $('tips-fold')?.addEventListener('toggle', e => {
 // Search by name, and Select for deleting several at once (the audit, 2026-12-06: 221 splats and no way through them).
 const query = () => $('find').value.trim().toLowerCase();
 const picked = new Set();
+// The list is asked for every 15 s. Nothing changed: it's left alone. The same splats with new words (a run moving on):
+// only those rows. Redrawing it all made it blink, pictures and unfolding included (the user, 2026-12-12).
+let drawn = { ids: '', rows: new Map() };
+function drawRows(rows, html, list) {
+  const ids = `${html.startsWith('<li class="day"><ul') ? 'skeleton' : ''}${query()}|${list.map(j => `${j.id} ${dayKey(j.createdAt)}`).join()}`, now = new Map(list.map(j => [j.id, rowHtml(j).replace(' checked>', '>')]));
+  if (ids === drawn.ids && rows.children.length) {
+    for (const [id, h] of now) if (h !== drawn.rows.get(id)) { const li = rows.querySelector(`li[data-key="${id}"]`); if (li) li.outerHTML = rowHtml(list.find(j => j.id === id)); }
+  } else flip(rows.children, () => { rows.innerHTML = html; }, { targets: rows.children });
+  drawn = { ids, rows: now };
+}
 function renderHome(animate) {
   const all = mine(), q = query(), list = q ? all.filter(j => (j.name || '').toLowerCase().includes(q)) : all;
   document.body.classList.toggle('has-splats', all.length > 0);
@@ -345,7 +358,7 @@ function renderHome(animate) {
   const skeletonRows = !all.length && !accountUser() && localStorage.getItem('splatlet.account')
     ? `<li class="day"><ul class="day-rows">${Array(3).fill('<li class="skel-row"><span class="skeleton skel-thumb"></span><span class="skel-lines"><span class="skeleton skel-line"></span><span class="skeleton skel-line short"></span></span></li>').join('')}</ul></li>`
     : '';
-  flip(rows.children, () => { rows.innerHTML = skeletonRows || dayGroups(list).map(dayHtml).join(''); }, { targets: rows.children });
+  drawRows(rows, skeletonRows || dayGroups(list).map(dayHtml).join(''), list);
   if (animate) settleIn([...$('home').children].filter(e => !e.hidden));
 }
 $('find').addEventListener('input', () => renderHome());
@@ -358,7 +371,7 @@ function selecting(on) {
   document.body.classList.toggle('selecting', on); $('select-bar').hidden = !on; $('select-btn').hidden = on || mine().length < 6;
   if (on) {
     anim(document.querySelectorAll('#rows .pick'), { x: -20, opacity: 0, scale: 0.6 }, { x: 0, opacity: 1, scale: 1, duration: 0.3, stagger: 0.02, ease: 'back.out(1.6)' });
-    anim($('select-bar'), { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.32 });
+    anim($('select-bar'), { x: 16, opacity: 0 }, { x: 0, opacity: 1, duration: 0.32 });
   } else {
     picked.clear(); for (const c of document.querySelectorAll('#rows .pick')) c.checked = false;
   }
@@ -840,9 +853,9 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   });
   try {
-    const { mountViewer } = await import('./viewer.js?v=6');
+    const { mountViewer } = await import('./viewer.js?v=7');
     viewer = await mountViewer(stage, {
-      sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}`, filename: `splat.${ext(j)}`, viewUrl: `/api/jobs/${j.id}/view.json`,
+      sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}`, filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
       onError: () => { const l = $('stage-loading'); if (l) l.textContent = "This splat couldn't be shown here. Download it and open it in SuperSplat instead."; },
     });
