@@ -179,6 +179,18 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         .catch(() => {}).finally(() => { sending = null; });
     }
   }
+  // A sign of life every 30 s, however quiet the step: COLMAP's mapping said nothing for 5 minutes and more, the server
+  // took 90 s of that for a closed tab, and any other device signed in to the account took the splat over, ending it
+  // here partway (Thomas's indoor video lost its 3 tries, 2026-12-09). It also says how long the step has taken so far,
+  // and sends the log as it grows, so a run that's stuck can be looked into while it is.
+  let base = '', baseAt = 0, logSent = 0, logAt = 0;
+  const pulse = setInterval(() => {
+    if (ctrl.stopped || !/cameras|training/.test(ctrl.state.stage)) return; // not while the splat is sent: a late word could land after it and undo its "ready"
+    const d = ctrl.state.detail || '', m = Math.floor((Date.now() - baseAt) / 60e3);
+    if (d.startsWith(base) && /a few minutes/.test(base)) { if (m) { ctrl.state.detail = `${base} · ${m} min so far`; onState(ctrl.state, ctrl); } } else { base = d; baseAt = Date.now(); }
+    set({}, true);
+    if (logLines.length !== logSent && Date.now() - logAt > 60e3) { logSent = logLines.length; logAt = Date.now(); api('log.txt', { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: logLines.join('\n').slice(-60000) }).catch(() => {}); }
+  }, 30e3);
   const keepAwake = () => { wake ??= hold(); }; // the screen stays on while making it (js/wake.js; it asks again after the page was hidden)
   const onVis = () => { keepAwake(); if (document.visibilityState === 'visible') set({}, true); };
   const onLeave = e => { e.preventDefault(); e.returnValue = ''; };
@@ -332,7 +344,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? COLMAP_MAX : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, log: keepLog, onProgress: progress });
+          // the mapping's own log says which part it's in; each line is a sign of life too
+          const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
+          const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? COLMAP_MAX : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };
@@ -640,12 +655,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   const STALL = +localStorage.getItem('splatlet.stall') || 10 * 60e3; // splatlet.stall: a shorter limit, for testing
   const TICK = Math.min(15e3, STALL / 4);
   ctrl.promise = new Promise((resolve, reject) => {
+    let last = Date.now();
     const tick = setInterval(async () => {
-      if (ctrl.stopped || document.visibilityState !== 'visible') return;
+      const past = Math.min(Date.now() - last, 120e3); last = Date.now(); // the clock, not the count: a hidden tab's timers run slow; capped, so a laptop's sleep isn't a stall
+      if (ctrl.stopped || (PHONE && document.visibilityState !== 'visible')) return; // a computer works on in a hidden tab, so there it counts
       // COLMAP's mapping says nothing while it runs ("placing cameras (a few minutes)"): with all three laps a
       // computer took 5 minutes there on the user's friend Hank (2026-12-08), and a phone takes longer, so 3x the limit
-      if ((stillFor += TICK) < STALL * (/a few minutes/.test(ctrl.state.detail || '') ? 3 : 1)) return;
-      clearInterval(tick);
+      if ((stillFor += past) < STALL * (/a few minutes/.test(ctrl.state.detail || '') ? 3 : 1)) return;
+      clearInterval(tick); clearInterval(pulse);
       const at = ctrl.state.detail || ctrl.state.stage;
       keepLog(`watchdog: no progress for ${Math.round(STALL / 6e3) / 10} minutes on screen, at "${at}"`);
       const e = new Friendly(`This ${PHONE ? 'phone' : 'computer'} stopped making progress (stuck at “${at}” for ${Math.round(STALL / 6e3) / 10} minutes), probably out of memory${inAppBrowser ? ` in ${inAppBrowser}'s built-in browser` : ''}. Try again${PHONE ? ' in Safari or Chrome, or make it on a computer instead (Another device or Render queue)' : ''}.`);
@@ -656,7 +673,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       try { session?.dispose(); } catch {}
       reject(e);
     }, TICK);
-    run.then(v => { clearInterval(tick); resolve(v); }, e => { clearInterval(tick); reject(e); });
+    const over = () => { clearInterval(tick); clearInterval(pulse); };
+    run.then(v => { over(); resolve(v); }, e => { over(); reject(e); });
   });
   return ctrl;
 }

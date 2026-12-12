@@ -39,6 +39,7 @@ if (process.env.FLAT != null) { await sender.js(`localStorage.setItem('splatlet.
 if (process.env.HEADFREE) { await sender.js(`localStorage.setItem('splatlet.headfree', '1')`); console.log('headfree on'); }
 if (process.env.GHOST != null) { await sender.js(`localStorage.setItem('splatlet.ghost', '${process.env.GHOST}')`); console.log('ghost', process.env.GHOST); }
 if (process.env.ROBUST != null) { await sender.js(`localStorage.setItem('splatlet.robust', '${process.env.ROBUST}')`); console.log('robust', process.env.ROBUST); }
+if (process.env.ROOM) { await sender.js(`const r = document.querySelector('input[name=what][value=room]'); r.checked = true; r.dispatchEvent(new Event('change'))`); console.log('room'); }
 if (process.env.TRAINER) { await sender.js(`localStorage.setItem('splatlet.trainer', ${JSON.stringify(process.env.TRAINER)})`); console.log('trainer', process.env.TRAINER); }
 await sender.js(`document.getElementById('new-btn').click()`); await sleep(800);
 if (ROUTE !== 'computer') await sender.js(`document.querySelector('input[name=where][value=${ROUTE === 'phone' ? 'here' : 'link'}]')?.click()`);

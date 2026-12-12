@@ -41,7 +41,7 @@ export function macState(hb, now) {
 // Phones that can run WebGPU make splats themselves. A phone claims a job, posts progress every few seconds, and
 // uploads the finished splat. If it goes quiet (tab closed, or iOS killed it for memory) the job can be claimed again
 // next time the app is open, up to PHONE_TRIES times.
-export const PHONE_STALE_MS = 90_000, PHONE_TRIES = 3, SPLAT_BYTES = 90 * 1024 * 1024;
+export const PHONE_STALE_MS = 150_000, PHONE_TRIES = 3, SPLAT_BYTES = 90 * 1024 * 1024;
 // The Mac leaves a job someone chose to make on their phone alone this long (their phone may just be busy with another).
 export const PHONE_HOLD_MS = 20 * 60_000;
 export const macMayTake = (job, now) => job.prefer !== 'link' && (job.prefer !== 'phone' || now - (job.queuedAt || 0) > PHONE_HOLD_MS);

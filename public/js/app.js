@@ -7,7 +7,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=8';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=37';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=38';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -197,6 +197,7 @@ async function runPending() {
         // a render-queue splat's key comes from your account's queue, not this device (it was sent from another one):
         // without it the claim was refused and its page sat at "Starting on this computer" (the user, 2026-12-07)
         let token = localStorage.getItem(tokenKey(j.id));
+        if (f.status === 'processing' && !token) continue; // another of your devices is making it: its page has a button to move it here, it's never just taken
         if (!token && f.renderQueue) { if (!queueItems.some(q => q.id === j.id)) await refreshQueue(); token = queueItems.find(q => q.id === j.id)?.token; }
         const c = await api(`jobs/${j.id}/claim`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
         if (running || sending) return; // something else started meanwhile; this one goes stale and is picked up later
