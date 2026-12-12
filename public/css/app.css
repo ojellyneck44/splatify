@@ -233,7 +233,7 @@ body.selecting .rows { padding-bottom: var(--s7); }
 .stage .hint { position: absolute; left: 50%; bottom: var(--s3); transform: translateX(-50%); padding: var(--s2) var(--s3h); border-radius: var(--r-full); font-size: var(--t-xs); color: var(--paper-2); white-space: nowrap; pointer-events: none; transition: opacity .4s; }
 .stage .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--paper-2); font-size: var(--t-sm); }
 .stage .fs-btn { position: absolute; top: var(--s3); right: var(--s3); background: color-mix(in srgb, var(--ink-0) 78%, transparent); box-shadow: inset 0 0 0 1px var(--line-strong); } /* dark behind it, so it shows over a bright sky (audit #8) */
-.stage.full { position: fixed; inset: 0; z-index: 50; aspect-ratio: auto; border-radius: 0; border: 0; background: var(--ink-0); }
+.stage.full { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 50; aspect-ratio: auto; border-radius: 0; border: 0; background: var(--ink-0); }
 .stage.full .fs-btn { top: calc(var(--safe-t) + var(--s3)); }
 .stage .live { position: absolute; inset: 0; }
 .stage .live canvas { object-fit: contain; }
@@ -522,7 +522,7 @@ dialog.cam::backdrop { background: var(--ink-0); }
   /* A splat: the 3D view takes the left two-thirds at the screen's height, its details and actions beside it (audit #4) */
   body[data-view="splat"] main { max-width: calc(var(--dash-w) + 2 * var(--s4)); padding-bottom: var(--s5); }
   #splat[data-state="ready"] { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: start; grid-auto-rows: min-content; gap: var(--s4); }
-  #splat[data-state="ready"] > .stage { grid-column: 1; grid-row: 1 / span 20; aspect-ratio: auto; height: calc(100dvh - var(--bar-h) - var(--s5) * 3); min-height: 30rem; }
+  #splat[data-state="ready"] > .stage:not(.full) { grid-column: 1; grid-row: 1 / span 20; aspect-ratio: auto; height: calc(100dvh - var(--bar-h) - var(--s5) * 3); min-height: 30rem; }
   #splat[data-state="ready"] > :not(.stage) { grid-column: 2; }
   #splat[data-state="ready"] > .tools { grid-template-columns: 1fr; }
   #splat[data-state="ready"] > .tools-end { justify-content: flex-start; }
