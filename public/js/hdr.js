@@ -29,6 +29,7 @@ const srgb = v => (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0
 export function sdrFromHlg(r, g, b, look = NONE) { // 0-1 HLG signal -> 0-1 sRGB
   const E = [r, g, b].map(ioetf), Ys = Math.max(1e-6, 0.2627 * E[0] + 0.678 * E[1] + 0.0593 * E[2]), k = look.exp * 0.7 * Math.pow(Ys, 0.2) * 1000 / 203; // 0.7: at the reference white the sky and a light grey hoodie in sun blew out (Gabe)
   let c = B2.map((row, i) => Math.max(0, (row[0] * E[0] + row[1] * E[1] + row[2] * E[2]) * k * look.wb[i]));
+  if (look.lift) { const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], u = 1 + look.lift * Math.exp(-y / 0.08); c = c.map(v => v * u); } // shadows (faces, dark clothes) given back what exp took
   const Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], K = 0.7; // highlights above 0.7 rolled off toward 1
   if (Y > K) { const Yt = K + (1 - K) * (1 - Math.exp(-(Y - K) / (1 - K))); c = c.map(v => v * Yt / Y); }
   return c.map(v => Math.min(1, srgb(Math.min(1, v))));
@@ -40,9 +41,14 @@ export function sdrFromHlg(r, g, b, look = NONE) { // 0-1 HLG signal -> 0-1 sRGB
 // scaled down to the indoor videos' level when it's brighter (TARGET, the log-average of display light there; never up:
 // a dim room stays as filmed), and the colour moves halfway to their warmth (WARM, R:G:B of the light there).
 export const NONE = { exp: 1, wb: [1, 1, 1] };
-const TARGET = 0.13, WARM = [1.25, 1, 0.78], MIN_EXP = 0.4;
+// The middle alone isn't enough: a black shirt filled it on a pale driveway, so the light was hardly turned down and the
+// concrete came out near white (the user's Splat 7, 2026-12-12). So the brighter part of the picture below the sky has a
+// ceiling too (BRIGHT, its 85th percentile), and the shadows are lifted by part of what that takes. The colour moves
+// 0.3 of the way to WARM (was half, which turned the same grey concrete cream).
+const TARGET = 0.13, BRIGHT = 0.5, WARM = [1.25, 1, 0.78], MIN_EXP = 0.35;
 // samples: [r, g, b] HLG signal triples (0-1) from the middle of the frames
-export function lookFrom(samples) {
+// lower: the same from the whole width below the top third, for the ceiling (the middle when not given)
+export function lookFrom(samples, lower = samples) {
   if (!samples.length) return NONE;
   const lin = v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
   let logY = 0; const ch = [0, 0, 0];
@@ -50,30 +56,35 @@ export function lookFrom(samples) {
     const o = sdrFromHlg(s[0], s[1], s[2]).map(lin);
     logY += Math.log(0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2] + 1e-3); for (let k = 0; k < 3; k++) ch[k] += o[k];
   }
-  const Y = Math.exp(logY / samples.length), exp = Math.max(MIN_EXP, Math.min(1, TARGET / Y));
-  let wb = ch.map((v, k) => Math.sqrt(WARM[k] / Math.max(1e-6, v / ch[1])));
+  const Y = Math.exp(logY / samples.length), mid = Math.max(0.4, Math.min(1, TARGET / Y));
+  let wb = ch.map((v, k) => (WARM[k] / Math.max(1e-6, v / ch[1])) ** 0.3);
   const keep = 0.2126 * wb[0] + 0.7152 * wb[1] + 0.0722 * wb[2]; wb = wb.map(v => v / keep); // colour only, not brightness
-  return { exp: +exp.toFixed(3), wb: wb.map(v => +v.toFixed(3)) };
+  const bright = e => { const a = lower.map(s => { const o = sdrFromHlg(s[0], s[1], s[2], { exp: e, wb }).map(lin); return 0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2]; }).sort((x, y) => x - y); return a[Math.floor(0.85 * a.length)]; };
+  let exp = mid; while (exp > MIN_EXP && bright(exp) > BRIGHT) exp *= 0.93;
+  exp = Math.max(MIN_EXP, exp);
+  return { exp: +exp.toFixed(3), wb: wb.map(v => +v.toFixed(3)), lift: +(0.7 * (mid / exp - 1)).toFixed(3) };
 }
 
 // The middle of a few frames (JPEGs as this browser drew them) -> the video's look.
 export async function meterLook(jpegs, kind = tonemapsHlg() ? 'chrome' : 'signal') {
-  const samples = [];
+  const samples = [], lower = [];
   for (const j of jpegs) {
     const bmp = await createImageBitmap(j), W = 64, H = Math.max(1, Math.round(64 * bmp.height / bmp.width)), c = new OffscreenCanvas(W, H), g = c.getContext('2d');
     g.drawImage(bmp, 0, 0, W, H); bmp.close();
     const d = g.getImageData(0, 0, W, H).data;
-    for (let y = Math.floor(H * 0.2); y < H * 0.8; y++) for (let x = Math.floor(W * 0.25); x < W * 0.75; x++) {
+    for (let y = Math.floor(H * 0.2); y < H; y++) for (let x = 0; x < W; x++) {
       const p = 4 * (y * W + x), v = [d[p] / 255, d[p + 1] / 255, d[p + 2] / 255];
-      samples.push(kind === 'chrome' ? plainHlg(...v) : v);
+      const s = kind === 'chrome' ? plainHlg(...v) : v;
+      if (y < H * 0.8 && x >= W * 0.25 && x < W * 0.75) samples.push(s);
+      if (y > H * 0.35 && (x + y) % 2) lower.push(s);
     }
   }
-  return lookFrom(samples);
+  return lookFrom(samples, lower);
 }
 
 const luts = new Map(); // per kind and look: N^3 grids, 0-255, read with trilinear interpolation: 'chrome' (Chrome's frame -> SDR), 'signal' (HLG signal -> SDR)
 function table(kind, look = NONE) {
-  const key = `${kind} ${look.exp} ${look.wb}`;
+  const key = `${kind} ${look.exp} ${look.wb} ${look.lift || 0}`;
   if (luts.has(key)) return luts.get(key);
   const lut = new Float32Array(N * N * N * 3);
   for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {

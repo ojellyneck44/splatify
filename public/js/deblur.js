@@ -7,7 +7,7 @@
 // Sharpness is Splat.js's focus score (Laplacian variance and Sobel energy), which falls as motion smears edges.
 // On the sneaker video 22% of Splat.js's picks failed this. Dropping every failing frame without a sharp neighbour
 // (floor 55%, radius 0.25 s) left coverage gaps, so the shipped setting swaps within 0.4 s and drops only bad smears.
-export function deblurPicks(frames, picks, { strict = 0.85, floor = 0.4, localSec = 0.5, radiusSec = 0.4, minFrames = 20 } = {}) {
+export function deblurPicks(frames, picks, { strict = 0.85, floor = 0.4, localSec = 0.5, radiusSec = 0.4, minFrames = 20 } = {}) { // a room: floor 0, for its plain ceiling and walls have little detail with no blur at all
   const focus = frames.map(f => f.focus);
   const sorted = focus.slice().sort((a, b) => a - b), p75 = sorted[Math.floor(sorted.length * 0.75)];
   const median = a => { const s = a.slice().sort((x, y) => x - y); return s[s.length >> 1]; };

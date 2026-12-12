@@ -19,7 +19,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   const cam = new pc.Entity('camera');
   cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 60 });
   app.root.addChild(cam);
-  const { mountControls } = await import('./viewer-controls.js?v=7');
+  const { mountControls } = await import('./viewer-controls.js?v=8');
   const controls = mountControls(pc, app, cam, stage, view);
 
   const asset = new pc.Asset('splat', 'gsplat', { url: sogUrl, filename });
@@ -30,7 +30,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     e.addComponent('gsplat', { asset });
     app.root.addChild(e);
     onReady?.();
-    const { orbitVideo, orbitButton } = await import('./orbit-video.js?v=1'), u = new pc.Vec3(...view.up).normalize(), T = controls.state.T;
+    const { orbitVideo, orbitButton } = await import('./orbit-video.js?v=2'), u = new pc.Vec3(...view.up).normalize(), T = controls.state.T;
     const pivot = () => (view.room ? [T.x, T.y, T.z] : view.box?.c || view.target); // round the subject; a room has none, so round what you're looking at
     video = orbitButton({ bar: controls.bar, before: controls.bar.querySelector('.sv-reset'), name, say, make: o => orbitVideo({ pc, app, controls, canvas, stage, pivot: pivot(), up: [u.x, u.y, u.z], ...o }) });
   });

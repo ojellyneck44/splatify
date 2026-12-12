@@ -21,7 +21,7 @@ const BA = '/vendor/splatjs-a84620c/sfm/ba.js';
 async function solveOnce(files, { kind = 'video', sift = {}, log = () => {}, onProgress = () => {} } = {}) {
   const { estimatePoses, sequentialPairs, exhaustivePairs } = await import(COLMAP), { parseCameras } = await import(SPLATJS);
   const n = files.length, pairs = kind === 'video' ? sequentialPairs(n, { window: 15, jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
-  const { reconstruction: rc, features, timings } = await estimatePoses(files, { pairs, ...sift, onLog: m => log(`colmap: ${m}`), onProgress });
+  const { reconstruction: rc, features, matches, timings } = await estimatePoses(files, { pairs, ...sift, onLog: m => log(`colmap: ${m}`), onProgress });
   const { focal, cx, cy, width, height } = rc.camera;
   const centre = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
   const reg = rc.images.filter(im => im.registered), C = reg.map(centre);
@@ -31,7 +31,7 @@ async function solveOnce(files, { kind = 'video', sift = {}, log = () => {}, onP
   log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off)` : ''}, ${rc.points.length} points, ` +
     `${Object.entries(timings).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)} s`).join(', ')}`);
   const cams = parseCameras({ cameras: placed.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: [...im.t], fx: focal, fy: focal, cx, cy, width, height })) });
-  return { cams, points: rc.points.map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255) })), placed, dropped: reg.length - placed.length, features, rc };
+  return { cams, points: rc.points.map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255) })), placed, dropped: reg.length - placed.length, features, matches, rc };
 }
 
 // The lens, measured by Splat.js's bundle adjustment over a solve's tracks: { f (pixels), k1 }.
@@ -148,7 +148,7 @@ export async function colmapCameras(files, { kind = 'video', lens = null, sift, 
   const straight = bends ? await straightenAll(files, lens) : files;
   onProgress(0.5, bends ? 'Straightened the frames' : 'Lens is straight enough');
   const second = await solveOnce(straight, { kind, sift, log, onProgress: stageProgress(0.5, 1, 'Placing cameras', onProgress) });
-  return { files: straight, cams: second.cams, points: second.points, lens, placed: second.placed.length, dropped: second.dropped };
+  return { files: straight, cams: second.cams, points: second.points, lens, placed: second.placed.length, dropped: second.dropped, solve: second };
 }
 
 // The whole camera route a computer runs for a video (js/phone.js), shared with the lab bench so the bench measures
@@ -223,10 +223,20 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
       sel = sel.filter(i => keepNames.has(files[i].name));
     }
   }
-  // 5
+  // 5. Did the subject move between laps? (js/moved.js)
+  let moved = null;
+  if (!room && kind === 'video') try {
+    const { movement } = await import('./moved.js?v=1'), { isolationBox } = await import('./isolate.js?v=8'), { rc, features, matches, cams: all, placed } = c.solve, box = isolationBox(all, c.points.map(p => p.X));
+    if (box) {
+      const at = new Map(placed.map((im, i) => [rc.images.indexOf(im), all[i]]));
+      moved = movement({ matches, features, cams: rc.images.map((_, i) => at.get(i) || null), K: { f: rc.camera.focal, cx: rc.camera.cx, cy: rc.camera.cy }, box });
+      const p = v => (v == null ? '-' : `${Math.round(100 * v)}%`); log(`moved: between laps ${p(moved.subject)} of matches on the subject fit the cameras (${moved.n}), ${p(moved.around)} round it; within a lap ${p(moved.subjectNear)} and ${p(moved.aroundNear)}`);
+    }
+  } catch (e) { log(`moved: not judged (${e.message})`); }
+  c.solve = null; // its features are hundreds of MB
   let train = c.files, cams = c.cams, windows = [], head = null;
   const maxCrops = typeof crops === 'number' ? crops : 0;
   const hc = !room && crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X), { maxCrops }).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null;
   if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head; log(`head: ${hc.files.length} full-resolution head crops`); }
-  return { sel, files: train, cams, points: c.points, lens: c.lens, windows, head, placed: c.placed };
+  return { sel, files: train, cams, points: c.points, lens: c.lens, windows, head, placed: c.placed, moved };
 }

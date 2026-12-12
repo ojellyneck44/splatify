@@ -60,8 +60,8 @@ export async function* videoFrames({ video, count, duration, file }) {
 // frames are checked, and if they look blank the video is scanned again through a <video> element. If that fails
 // too, the caller falls back to the even sampler above, which also reads through a <video> element.
 const SPLATJS_VIDEO = '/vendor/splatjs-a84620c/io/video.js';
-import { deblurPicks } from './deblur.js?v=2';
-import { tonemapsHlg, isHlg, videoTransfer, undoChromeHlg, meterLook } from './hdr.js?v=4';
+import { deblurPicks } from './deblur.js?v=3';
+import { tonemapsHlg, isHlg, videoTransfer, undoChromeHlg, meterLook } from './hdr.js?v=5';
 
 // Brightness of a frame, shrunk to 32x32: [mean, spread], 0-255. (Shrunk by drawImage: Safari has no
 // createImageBitmap resize options, and an earlier version that used them called every iPhone frame blank.)
@@ -86,12 +86,12 @@ async function framesLookBlank(frames) {
 // Returns the frames plus `how`: a short note on what was used, kept with the splat so a failure can be traced.
 // The picker keeps a frame at least every 0.25 s whatever the cap (a 33 s iPhone video gave 147 frames with a cap of
 // 80), so for a cap that matters the longest gap is stretched to fit the video: 33 s into 80 frames is one per 0.5 s.
-export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, seconds = 0) {
+export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, seconds = 0, room = false) {
   const { extractSharpFrames } = await import(SPLATJS_VIDEO);
   const maxGapSec = Math.max(0.25, seconds * 1.2 / maxFrames);
   let blur = '';
   // Second motion-blur pass (deblur.js): a blurry pick is swapped for a sharp frame within 0.4 s, or dropped if it's badly smeared.
-  const review = ({ frames, picks }) => { const d = deblurPicks(frames, picks, { minFrames: LIMITS.min }); blur = `, blur: ${Math.round(d.before * 100)}% of picks, ${d.swapped} swapped, ${d.dropped} dropped`; return { picks: d.picks }; };
+  const review = ({ frames, picks }) => { const d = deblurPicks(frames, picks, { minFrames: LIMITS.min, ...(room && { floor: 0 }) }); blur = `, blur: ${Math.round(d.before * 100)}% of picks, ${d.swapped} swapped, ${d.dropped} dropped`; return { picks: d.picks }; };
   const opts = { maxFrames, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress, maxGapSec, minGapSec: Math.min(0.15, maxGapSec), review };
   let r = await extractSharpFrames(file, opts), how = `sharp ${r.engine}`;
   let check = r.frames.length ? await framesLookBlank(r.frames) : { blank: false };
@@ -105,7 +105,7 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
   }
   const transfer = await videoTransfer(file), hlg = transfer === 'hlg'; // HDR (HLG) frames made into the SDR picture they show, on every browser (hdr.js)
   const look = hlg ? await meterLook(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source)) : null; // the video's exposure and warmth (hdr.js meterLook)
-  if (hlg) how += `, HLG to SDR (light x${look.exp}, colour ${look.wb.join('/')})`; else if (transfer === 'pq') how += ', HDR10 (PQ) as the browser draws it';
+  if (hlg) how += `, HLG to SDR (light x${look.exp}, colour ${look.wb.join('/')}, shadows +${look.lift || 0})`; else if (transfer === 'pq') how += ', HDR10 (PQ) as the browser draws it';
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
   const { border, interlaced } = await detectVideoTraits(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source));
   const cropNote = (border ? `, cropped ${r.videoW}x${r.videoH} -> ${border.w}x${border.h}` : '') + (interlaced ? ', deinterlaced' : '');

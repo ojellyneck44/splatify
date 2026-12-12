@@ -5,9 +5,9 @@ import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim } from
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
 import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=6';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
-import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=8';
+import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=9';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=38';
+import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=40';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -565,7 +565,7 @@ async function start(files) {
           if (ctrl.signal.aborted) return;
           label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
           setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
-        }, PHONE ? 150 : LIMITS.max, seconds)); // phones 150 (240 kept all of them in memory and Safari killed the tab twice in a row, 2026-12-03); computers 240
+        }, PHONE ? 150 : LIMITS.max, seconds, isRoom())); // phones 150 (240 kept all of them in memory and Safari killed the tab twice in a row, 2026-12-03); computers 240
       } catch (e) {
         if (e.message.startsWith('Only ')) throw e;
         // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
@@ -854,7 +854,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   });
   try {
-    const { mountViewer } = await import('./viewer.js?v=7');
+    const { mountViewer } = await import('./viewer.js?v=8');
     viewer = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}`, filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },

@@ -24,6 +24,18 @@ const STYLE = `
 .sv-bar input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #c6f24e; }
 .sv-bar input[type=range]:focus-visible { outline: 2px solid #c6f24e; outline-offset: 2px; border-radius: 6px; }
 .sv-bar button.sv-video { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; min-width: 32px; padding: 0 8px; border-radius: 999px; white-space: nowrap; font: inherit; color: rgba(243, 236, 226, .75); }
+.sv-bar.busy label, .sv-bar.busy .sv-play, .sv-bar.busy .sv-reset { opacity: .35; }
+.sv-panel { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); display: grid; gap: 12px; width: min(280px, calc(100% - 20px)); box-sizing: border-box; padding: 14px; border-radius: 18px; background: rgba(11, 10, 9, .88); border: 1px solid rgba(243, 236, 226, .16); color: #f3ece2; font: 500 13px/1.3 system-ui, sans-serif; z-index: 3; }
+.sv-panel[hidden] { display: none; }
+.sv-panel fieldset { border: 0; margin: 0; padding: 0; display: flex; align-items: center; gap: 6px; }
+.sv-panel legend { float: left; margin-right: auto; padding: 0; }
+.sv-panel fieldset label { position: relative; min-width: 40px; height: 36px; display: grid; place-items: center; border-radius: 10px; border: 1px solid rgba(243, 236, 226, .2); cursor: pointer; }
+.sv-panel fieldset input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.sv-panel fieldset label:has(input:checked) { background: #c6f24e; color: #1e2a00; border-color: #c6f24e; }
+.sv-panel fieldset label:has(input:focus-visible) { outline: 2px solid #c6f24e; outline-offset: 2px; }
+.sv-panel small { color: rgba(243, 236, 226, .7); font: inherit; font-size: 12px; }
+.sv-panel .sv-go { all: unset; box-sizing: border-box; text-align: center; padding: 11px; border-radius: 999px; background: #c6f24e; color: #1e2a00; font-weight: 650; cursor: pointer; }
+.sv-panel .sv-go:focus-visible { outline: 2px solid #f3ece2; outline-offset: 2px; }
 .sv-unfilmed { position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(11, 10, 9, .72); color: rgba(243, 236, 226, .9); font: 500 12px/1.3 system-ui, sans-serif; pointer-events: none; white-space: nowrap; transition: opacity .3s; }
 .sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 10px; border-radius: 999px; background: rgba(11, 10, 9, .6);
   color: rgba(243, 236, 226, .8); font: 400 12px/1.35 system-ui, sans-serif; pointer-events: none; transition: opacity .6s; text-align: center; max-width: calc(100% - 128px); }
@@ -155,7 +167,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const pts = new Map(); let pinch = 0, mid = null, lastTap = 0, panning = false;
   const stopAuto = () => { if (st.auto) setAuto(false); st.vaz = st.vel = 0; };
   const onDown = e => {
-    if (e.target.closest('button, input, .sv-bar')) return;
+    if (drive || e.target.closest('button, input, .sv-bar, .sv-panel')) return; // the 360° video has the view: nothing moves it till it's done
     stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, e); stopAuto();
     panning = e.button === 2 || e.button === 1 || e.shiftKey;
     if (pts.size === 2) { const [p, q] = [...pts.values()]; pinch = Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY); mid = [(p.clientX + q.clientX) / 2, (p.clientY + q.clientY) / 2]; }
@@ -180,8 +192,8 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     }
   };
   const onEnd = e => { pts.delete(e.pointerId); pinch = 0; mid = null; if (!pts.size) panning = false; };
-  const onWheel = e => { e.preventDefault(); e.stopPropagation(); stopAuto(); st.dist = Math.max(dist0 * 0.04, Math.min(dist0 * 6, st.dist * Math.exp(e.deltaY * 0.0012))); };
-  const onDbl = e => { if (!e.target.closest('.sv-bar')) home(); };
+  const onWheel = e => { e.preventDefault(); e.stopPropagation(); if (drive) return; stopAuto(); st.dist = Math.max(dist0 * 0.04, Math.min(dist0 * 6, st.dist * Math.exp(e.deltaY * 0.0012))); };
+  const onDbl = e => { if (!drive && !e.target.closest('.sv-bar, .sv-panel')) home(); };
   const noMenu = e => e.preventDefault();
   stage.addEventListener('pointerdown', onDown); stage.addEventListener('pointermove', onMove);
   stage.addEventListener('pointerup', onEnd); stage.addEventListener('pointercancel', onEnd);
@@ -197,7 +209,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const MOVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
   const onKey = e => {
     if (!(over || stage.contains(document.activeElement)) || e.target.matches?.('input[type=text], textarea')) return;
-    if (!MOVE.includes(e.code)) return;
+    if (!MOVE.includes(e.code) || drive || e.target.matches?.('input')) return;
     if (e.type === 'keydown') { keys.add(e.code); if (!e.code.startsWith('Shift')) { stopAuto(); e.preventDefault(); } } else keys.delete(e.code);
   };
   stage.addEventListener('pointerenter', enter); stage.addEventListener('pointerleave', leave);
@@ -234,7 +246,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   return {
     state: st,
     bar: ui,
-    drive: fn => { drive = fn; },
+    drive: fn => { drive = fn; pts.clear(); keys.clear(); ui?.querySelectorAll('input, .sv-play, .sv-reset').forEach(el => { el.disabled = !!fn; }); ui?.classList.toggle('busy', !!fn); },
     angle: () => ({ az: st.az, el: st.el, zoom: st.dist / dist0 }),
     reset: home,
     setAuto: on => setAuto(on),

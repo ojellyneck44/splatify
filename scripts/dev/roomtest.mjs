@@ -91,7 +91,9 @@ try {
     // which true frame each camera was isn't saved: start from their order, then each takes the true pose nearest its own
     let pick = S.map((_, k) => Math.round(k * (G.length - 1) / (S.length - 1))), A, best = null;
     const where = s => { const inv = sub(s.C, A.t).map(x => x / A.k), C = [0, 1, 2].map(i => A.Q[i] * inv[0] + A.Q[3 + i] * inv[1] + A.Q[6 + i] * inv[2]), R = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => s.R[3 * r] * A.Q[c] + s.R[3 * r + 1] * A.Q[3 + c] + s.R[3 * r + 2] * A.Q[6 + c])); return { C, R }; };
-    for (let it = 0; it < 30; it++) { A = align(S, pick.map(i => G[i])); pick = S.map(s => { const w = where(s); let b = 0, e = 1e9; G.forEach((g, i) => { const d = Math.hypot(...sub(g.C, w.C)) + angle(g.R, w.R) / 30; if (d < e) { e = d; b = i; } }); return b; }); }
+    // the path is nearly a circle, so that can settle a few degrees round from the truth: from many starts, the best fit wins
+    const first = pick, fit = p => { for (let it = 0; it < 25; it++) { A = align(S, p.map(i => G[i])); let cost = 0; p = S.map(s => { const w = where(s); let b = 0, e = 1e9; G.forEach((g, i) => { const d = Math.hypot(...sub(g.C, w.C)) + angle(g.R, w.R) / 30; if (d < e) { e = d; b = i; } }); cost += Math.min(e, 0.5); return b; }); best = !best || cost < best.cost ? { cost, pick: p } : best; } };
+    for (let o = -120; o <= 120; o += 12) fit(first.map(i => Math.max(0, Math.min(G.length - 1, i + o)))); pick = best.pick;
     A = align(S, pick.map(i => G[i])); const off = S.map((s, i) => { const w = where(s), g = G[pick[i]]; return [Math.hypot(...sub(g.C, w.C)) / T.SIZE[0] * 100, angle(g.R, w.R)]; }), third = G.length / 3;
     const p = await page(W, H), up = mul(A.Q, [0, 1, 0]);
     await p.js(`(async () => { localStorage.setItem('splatlet.clear', '0'); localStorage.setItem('splatlet.orbit', '0'); const pc = await import('${PC}'), { mountViewer } = await import(new URL('js/viewer.js', location.origin + '/').href);
@@ -99,6 +101,7 @@ try {
       await new Promise((res, rej) => mountViewer(S, { sogUrl: '/api/jobs/${ID}/splat.ply?r=2', filename: 'splat.ply', viewUrl: '/api/jobs/${ID}/view.json', onReady: res, onError: rej }).catch(rej)); S.insertAdjacentHTML('afterbegin', '<style>#S > :not(canvas) { display: none !important; }</style>');
       const app = pc.Application.getApplication(), cam = app.root.findByName('camera'); let pose = null; window.__at = p => { pose = p; }; app.on('prerender', () => { if (!pose) return; cam.camera.fov = ${T.FOV}; cam.setPosition(...pose[0]); cam.lookAt(new pc.Vec3(...pose[1]), new pc.Vec3(...pose[2])); }); })()`);
     const db = [], rows = [];
+    if (process.env.DEBUG) console.log(await p.js(`JSON.stringify([...document.querySelectorAll('canvas')].map(c => [c.width, c.height, c.getBoundingClientRect().toJSON()]).concat([[innerWidth, innerHeight, document.documentElement.scrollWidth]]))`));
     for (const [i, u] of T.unfilmed.entries()) {
       const eye = mul(A.Q, u.eye).map((x, a) => x * A.k + A.t[a]), f = mul(A.Q, u.fwd); await p.js(`__at(${JSON.stringify([eye, eye.map((x, a) => x + f[a] * A.k), up])})`); await sleep(i ? 1200 : 4000); const o = join(tmp, `s-${i}.png`); await p.shot(o); rows.push(o);
       const raw = f2 => execFileSync('ffmpeg', ['-v', 'error', '-i', f2, '-vf', 'scale=360:-1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], { maxBuffer: 1 << 28 }), x = raw(join(DIR, `true-${i}.png`)), y = raw(o); let e = 0; for (let k = 0; k < x.length; k++) e += (x[k] - y[k]) ** 2; db.push(10 * Math.log10(65025 / (e / x.length)));

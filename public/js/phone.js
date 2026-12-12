@@ -64,7 +64,7 @@ const learn = (key, value) => { const old = +localStorage.getItem(key); localSto
 // frames 85 s, 120 frames 284 s on an M5). Thinning to 120 first left a person's 22 s walk 34 frames, and COLMAP placed
 // 17 (2026-12-02); the Mac's walk was 57 of 150. COLMAP_MAX 150 since 2026-12-03 (was 80): with 240 frames picked the
 // walk had 79, and a cap of 80 would have cut the extra views of the face that lifted it 1.4 dB.
-export const COLMAP_PROBE = 60, COLMAP_MAX = 150;
+export const COLMAP_PROBE = 60, COLMAP_MAX = 150, ROOM_COLMAP_MAX = 200; // a room has walls, ceiling and floor to cover, not one subject
 // Phones find COLMAP's features at half size with 2 workers: Safari doesn't say how much memory it has, so colmap-wasm
 // took 8 GB and ran 5 workers on full 1600 px frames, a few hundred MB each, and the iPhone killed the tab (2026-12-03).
 export const PHONE_SIFT = { workers: 2, maxImageSize: 800 };
@@ -80,6 +80,8 @@ const FLAT = () => { const v = globalThis.localStorage?.getItem('splatlet.flat')
 // head crops are made (computers); localStorage splatlet.headfree = 0 turns it off for tests.
 const HEADFREE = () => globalThis.localStorage?.getItem('splatlet.headfree') !== '0';
 const GHOST = () => { const v = globalThis.localStorage?.getItem('splatlet.ghost'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
+// Whether a subject moved enough between laps to learn it from one (js/moved.js movement). Off until measured on real videos.
+const MOVED = () => false;
 // any trainer option for a test run: localStorage splatlet.trainer = JSON, e.g. {"shDeg":1}
 const TRAINER = () => { try { return JSON.parse(globalThis.localStorage?.getItem('splatlet.trainer')) || {}; } catch { return {}; } };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 3; };
@@ -136,7 +138,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=12'), { cutWindows } = await import('./head.js?v=7');
+  const { straighten } = await import('./colmap.js?v=13'), { cutWindows } = await import('./head.js?v=7');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -269,7 +271,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // expComp: each frame's brightness learnt alongside the splat (Splat.js's exposure compensation, made to work
           // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
           // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: room ? Math.max(V.maxSplats, 1200000) : V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video', needleReg: 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}), ...TRAINER() },
+          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: room ? Math.max(V.maxSplats, 1200000) : V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video' && !room, // a plain ceiling or wall is no blur
+            needleReg: 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}), ...TRAINER() },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });
@@ -340,19 +343,29 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=12');
+          const { appCameras } = await import('./colmap.js?v=13');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? COLMAP_MAX : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, log, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? ROOM_COLMAP_MAX : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };
             headForTrain = c.head ? { C: c.head.C, r: c.head.r } : null;
             files = c.files;
+            // a subject that moved between laps is learnt from its best lap alone (js/moved.js); splatlet.onelap = 1 or 0 decides for tests
+            const one = localStorage.getItem('splatlet.onelap');
+            if (!room && kind === 'video' && (one != null ? one === '1' : MOVED(c.moved))) try {
+              const { bestLap } = await import('./moved.js?v=1'), { isolationBox } = await import('./isolate.js?v=8');
+              const order = new Map(files.map((f, i) => [f.name, i])), whole = c.cams.filter(k => !/-head\.\w+$/.test(k.name)).sort((a, b) => order.get(a.name) - order.get(b.name)), box = isolationBox(whole, c.points.map(p => p.X)), lap = box && bestLap(whole, box);
+              if (lap) { colmapInfo.lap = whole.slice(lap.from, lap.to + 1).map(k => k.name); keepLog(`moved: the subject learnt from frames ${lap.from}-${lap.to} of ${whole.length} (its best lap), the rest from all of them`); } else keepLog('moved: no whole lap to learn it from, so all of them');
+            } catch (e) { keepLog(`moved: ${e.message}`); }
+            if (!isolate && localStorage.getItem('splatlet.ground') === '1') try { // bare ground planted (js/floor.js); off until judged on real runs, splatlet.ground = 1 turns it on
+              const { plantGround } = await import('./floor.js?v=1'); c.points = c.points.concat(await plantGround(files, c.cams, c.points, keepLog));
+            } catch (e) { keepLog(`ground not planted: ${e.message}`); }
             await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {});
             session = newSession();
             await session.load(files); check();
@@ -429,6 +442,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // still sees the room behind the object inside the outline and fakes it with haze; pink shoe, 2026-12-02).
           if (isoBox && cutouts) keepLog(`isolate: masked ${maskFrames(session.frames, recon.cams, isoBox, { cutouts })} frames with cut-outs`);
         }
+        if (colmapInfo?.lap) try {
+          const { isolationBox, boxAlphas } = await import('./isolate.js?v=8'), { leaveOut } = await import('./moved.js?v=1'), box = isolationBox(frameCams(), recon.points.map(p => p.X)), lap = new Set(colmapInfo.lap), base = n => n.replace(/-head(?=\.\w+$)/, '');
+          if (box) keepLog(`moved: the subject left out of ${leaveOut(session.frames, recon.cams, boxAlphas(session.frames, recon.cams, box), n => lap.has(n) || lap.has(base(n)), headForTrain)} frames`);
+        } catch (e) { keepLog(`moved: ${e.message}`); }
         const k = ckptIter ? await runs.get(id) : null;
         if (k?.state) { await session.seedFrom(k.state, { iter: k.iter }); keepLog(`carried on from step ${k.iter}`); }
         else await session.seed();
