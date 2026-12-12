@@ -4,7 +4,7 @@
 // video the head is small (about 150 px of a 1920 px frame) before the frame is shrunk further for training.
 // The head comes from the scan itself: the top of the subject (isolate.js isolationBox), no face detector.
 // Poses are OpenCV world-to-camera (x_cam = R·X + t, R row-major), as Splat.js and COLMAP both give them.
-import { isolationBox } from './isolate.js?v=7';
+import { isolationBox } from './isolate.js?v=8';
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

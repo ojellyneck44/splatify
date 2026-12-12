@@ -86,9 +86,9 @@ export function strayKeep(xyz, n, stride, o, c, R, { far = 1.5, cell = 0.1, min 
 }
 export const dropStrays = (blob, c, R, opts) => filterPly(blob, (data, n, stride, o) => strayKeep(data, n, stride, o, c, R, opts));
 
-// Faint, stretched wisps: low-opacity needles (alpha < 0.025, or alpha < 0.07 with aspect ratio > 3.8) that stack up
-// into a fuzzy halo around silhouettes on soft/low-res footage (e.g. VHS camcorders).
-export function wispKeep(data, n, stride, names, { minAlpha = 0.025, wispAlpha = 0.07, maxRatio = 3.8 } = {}) {
+// Faint, stretched wisps: low-opacity splats (alpha < 0.10, or alpha < 0.22 with aspect ratio > 3.5) that stack up
+// into a fuzzy halo or floating SH ghost shells around silhouettes on soft/noisy footage (e.g. VHS camcorders).
+export function wispKeep(data, n, stride, names, { minAlpha = 0.10, wispAlpha = 0.22, maxRatio = 3.5 } = {}) {
   const op = names.indexOf('opacity'), s0 = names.indexOf('scale_0'), s1 = names.indexOf('scale_1'), s2 = names.indexOf('scale_2');
   const keep = new Uint8Array(n).fill(1);
   if (op < 0 || s0 < 0 || s1 < 0 || s2 < 0) return keep;
