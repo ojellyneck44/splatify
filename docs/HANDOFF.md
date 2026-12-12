@@ -86,13 +86,22 @@ Other helpers:
 - **Model export check:** `node scripts/dev/e2e-model.mjs <jobid> glb` (headless; drives the model page).
 
 ## 4. In progress and open
+Work passes back and forth between Claude Code and Antigravity. Keep this table current: whoever stops updates it.
+Last updated 2026-12-12 by Claude Code, from Antigravity's handoff at d67c5eb.
+
 | Item | State |
 |---|---|
+| **In progress:** fuzzy outline and haze in front of the chest on the VHS camcorder video | Splat 19 (`45rY3knrd0GFyJJDhibPPg`) is the latest: 150/150 cameras, body solid, speckled haze still visible from the side. Next, untested: train with `shDeg: 1` (computers use the trainer's default, phones already use 1), then `anisoReg`/`flatReg`. Fix it in training or frame prep: deleting faint splats afterwards (`dropWisps`) hollowed the chest and face in Splat 18. |
+| **In progress:** VHS deinterlacing (bc76b46, 2321ec0) | Never fired on Splat 19: its `pick` line doesn't say deinterlaced. Look at raw frame rows to see whether the combing is really there and `isInterlaced` misses it. |
+| **Open:** VHS splats lean about 6.7° | The yard slopes and the camera was rolled to match. Two fixes were tried and reverted: up from sparse points (8dceed0) and from vertical edges (2a01b21), which tilted good iPhone scans. |
+| Leftover code | `dropWisps`/`wispKeep` in isolate.js and its test are unused since d67c5eb. |
+| Needs an object check | Training and pose changes since 919b19a (needle and blob limits, robust loss, `camOpt`, border crop, lens rules) have no recorded `sneaker.mov` run. |
+| Needs a real iPhone | 8827e6d (fallback capped at 50 frames), d7c7276 (resume a stalled run, 8 head crops on phones). |
 | Walk trimmed from a weak first camera pass (Splat 5's remake came out rough) | **Fixed** in 975e3bb. If the 60-frame probe places under half, the whole video is used. Re-run on the Mac placed 164/212 frames, 12/12 slices. Open: *why* the probe places so few on videos with a very close arm-up lap and head turning. |
 | Splat 5 original failed 3× "placing cameras" | Made on a desktop PC in **Opera GX**. Likely cause: GX Control's RAM limiter. Unverified. c77df25: retries after a crash use fewer frames (110, then 80) and half-size features on any device, and the error message suggests turning the limiter off in Opera. 1f3fb06: phones cap the camera solve at 160/110/80 by try. Neither has been tried on a real phone or in Opera. |
 | Pose page for any one-person scan | Shipped (28a3e48). Arms held against the body, or legs that can't be split, stay fixed and are hidden from the list. Checked on the owner's Splat 4 (hands in pockets). Untested: an iPhone, and a scan where only the legs are fixed. |
 | Hank's face blurry in the splat | The cause is head movement while filming. A `headTurn` metric is recorded in view.json but unvalidated on a moving subject and not shown to users. |
-| Glare | A robust loss showed no visible difference. Left off. |
+| Glare | A robust loss showed no visible difference on glare. It has been on since 919b19a, for ghosting. |
 | Seated people | Get no head crops: head.js only crops when the subject is at least 1.5× as tall as wide. Untested. |
 | Slow camera solve | The COLMAP global positioner is very slow on some videos: Hank's took about 85 min locally. Also, the "placing cameras" ETA wording is weak. |
 | Untracked files in the tree | `public/lab/brush.*`, `public/models/depth-anything-*`, `public/vendor/brush-js/` and `person-video-results.jpg` belong to other work. Don't commit or delete them. |
