@@ -31,7 +31,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     app.root.addChild(e);
     onReady?.();
     const { orbitVideo, orbitButton } = await import('./orbit-video.js?v=1'), u = new pc.Vec3(...view.up).normalize(), T = controls.state.T;
-    const pivot = () => view.box?.c || (view.room ? [T.x, T.y, T.z] : view.target); // round the subject; a room has none, so round what you're looking at
+    const pivot = () => (view.room ? [T.x, T.y, T.z] : view.box?.c || view.target); // round the subject; a room has none, so round what you're looking at
     video = orbitButton({ bar: controls.bar, before: controls.bar.querySelector('.sv-reset'), name, say, make: o => orbitVideo({ pc, app, controls, canvas, stage, pivot: pivot(), up: [u.x, u.y, u.z], ...o }) });
   });
   app.assets.add(asset);
