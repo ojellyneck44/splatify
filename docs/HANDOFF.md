@@ -87,12 +87,16 @@ Other helpers:
 
 ## 4. In progress and open
 Work passes back and forth between Claude Code and Antigravity. Keep this table current: whoever stops updates it.
-Last updated 2026-12-12 by Claude Code, from Antigravity's handoff at d67c5eb.
+Last updated 2026-12-12 (evening) by Claude Code.
 
 | Item | State |
 |---|---|
-| **In progress:** fuzzy outline and haze in front of the chest on the VHS camcorder video | Splat 19 (`45rY3knrd0GFyJJDhibPPg`) is the latest: 150/150 cameras, body solid, speckled haze still visible from the side. Next, untested: train with `shDeg: 1` (computers use the trainer's default, phones already use 1), then `anisoReg`/`flatReg`. Fix it in training or frame prep: deleting faint splats afterwards (`dropWisps`) hollowed the chest and face in Splat 18. |
-| **In progress:** VHS deinterlacing (bc76b46, 2321ec0) | Never fired on Splat 19: its `pick` line doesn't say deinterlaced. Look at raw frame rows to see whether the combing is really there and `isInterlaced` misses it. |
+| **In progress:** fuzzy outline and haze on the VHS camcorder video | **Cause found:** the subject moved between laps. Trained on the first lap alone, the belly bump, ghost arm and haze are gone; `shDeg: 1` also cuts speckle and halves the file, not shipped (needs an iPhone and sneaker check). `js/moved.js` learns the subject from its best lap (`splatlet.onelap = 1`), off by default: its measure of movement is not usable for switching it on, it scored the sneaker, which can't move, at 2%. Trainer options for a test run: `TRAINER='{"shDeg":1}'` with apptest.mjs. |
+| VHS deinterlacing (bc76b46, 2321ec0) | Not needed on that video: ffmpeg's idet finds it progressive, rows and columns. |
+| **In progress:** isolation cut off shoes, hands and collar | Cut-outs were right; the box over them was too tight, the trainer's carving box stopped at the shins, and side-on head crops left out the shirt. Fix: `looseBox`, `boxPoints` (isolate.js), `withWhole` (cutout.js). Re-runs decide it: user, sneaker, Thomas indoors. |
+| **In progress:** floor missing from some angles | Bare concrete under the walking path gets no splats. `js/floor.js` plants some; off on the live site until judged (`splatlet.ground = 1`). |
+| Room scans | Test: `scripts/dev/roomtest.mjs` (a made-up room with known cameras). First run: cameras within 1 mm and 0.07°, unfilmed views 23.2 dB, weak on the ceiling. Plain frames no longer dropped as blurred since 83a3f89; not yet rescored. No real room video yet. |
+| Exposure of bright HDR videos | Shipped in 83a3f89 (hdr.js `BRIGHT`). |
 | **Open:** VHS splats lean about 6.7° | The yard slopes and the camera was rolled to match. Two fixes were tried and reverted: up from sparse points (8dceed0) and from vertical edges (2a01b21), which tilted good iPhone scans. |
 | Leftover code | `dropWisps`/`wispKeep` in isolate.js and its test are unused since d67c5eb. |
 | Needs an object check | Training and pose changes since 919b19a (needle and blob limits, robust loss, `camOpt`, border crop, lens rules) have no recorded `sneaker.mov` run. |
