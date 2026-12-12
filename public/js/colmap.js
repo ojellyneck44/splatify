@@ -140,8 +140,9 @@ const stageProgress = (from, to, what, onProgress) => e => {
 export async function colmapCameras(files, { kind = 'video', lens = null, sift, log = () => {}, onProgress = () => {} } = {}) {
   if (!lens) {
     const first = await lensPass(files, { kind, sift, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
-    if (!first.lens) return { files, cams: first.cams, points: first.points, lens: null, placed: first.placed };
-    lens = first.lens;
+    const m = first.lens, ok = m && first.placed >= 0.5 * files.length && m.rms < 1.5 && m.k1 > -0.35 && m.k1 < 0.10;
+    if (!ok) return { files, cams: first.cams, points: first.points, lens: null, placed: first.placed, dropped: first.dropped };
+    lens = m;
   }
   const bends = Math.abs(lens.k1) >= 0.005; // below this the corners move under a pixel: resampling would only soften
   const straight = bends ? await straightenAll(files, lens) : files;
@@ -190,13 +191,13 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
   if (w1) { [from, to] = w1; log(`walk around: frames ${from}-${to} of ${files.length}`); }
   else if (!room && first.placed < 0.5 * probeSel.length) log(`walk around: not judged from ${first.placed} of ${probeSel.length} placed; the whole video`);
   // 2
-  // The lens measured from a weak first pass (under half its frames placed, high RMS, or outside physical lens range)
-  // is worse than a typical one: Thomas's phone run placed 16 of 40 and measured k1 0.078, and every frame was
-  // straightened wrong (2026-12-03). Allow k1 in (-0.35, 0.10) when RMS < 1.5 px so barrel-distorted camcorders
-  // (e.g. VHS k1 -0.1765, RMS 0.61 px) and ultrawides keep their real lens instead of getting phone k1 +0.03.
-  const measured = first.lens, weak = !measured || first.placed < 0.5 * probeSel.length || !(measured.rms < 1.5) || !(measured.k1 > -0.35 && measured.k1 < 0.10);
-  const lens = lensGiven || (weak ? { f: measured?.f && first.placed >= 8 ? measured.f : 0.8 * (await longSide(files[0])), k1: 0.03 } : measured);
-  if (!lensGiven && weak) log(`lens: the measurement ${measured ? `(k1 ${measured.k1.toFixed(3)}, ${first.placed} of ${probeSel.length} placed)` : '(none)'} is not trusted; using k1 0.03, a phone camera's usual`);
+  // Trust the probe's lens directly only when the probe was strong (>=75% placed, >=2500 points, tight RMS).
+  // When the probe is sparse (e.g. 39/60, 882 points on soft VHS), let colmapCameras measure the lens from the full
+  // 150-frame solve (~20k points) instead of overfitting k1 on 882 points or forcing phone k1 +0.03.
+  const measured = first.lens;
+  const strongProbe = measured && first.placed >= 0.75 * probeSel.length && first.points.length >= 2500 && measured.rms < 1.5 && measured.k1 > -0.35 && measured.k1 < 0.10;
+  const lens = lensGiven || (strongProbe ? measured : null);
+  if (!lensGiven && !strongProbe) log(`lens: probe ${measured ? `(${first.placed}/${probeSel.length} placed, ${first.points.length} pts, k1 ${measured.k1.toFixed(3)})` : '(none)'} is sparse; measuring on the full solve`);
   let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, lens, sift, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
   // 3: only re-solve when the walk trims more than 10% of the frames and the solve wasn't fragmented (skipped for rooms)
   const w2 = !room && (!c.dropped || c.dropped < 0.1 * c.placed) ? walkOf(c, sel) : null;

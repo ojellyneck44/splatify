@@ -186,11 +186,11 @@ export function isInterlaced(samples) {
         total++;
         const a = lum(x, y - 1), b = lum(x, y), c = lum(x, y + 1);
         const comb = Math.abs(2 * b - a - c);
-        if (comb <= 16) continue;
+        if (comb <= 12) continue;
         active++; sumComb += comb; sumStep2 += Math.abs(c - a);
       }
     }
-    if (active >= 0.01 * total && sumComb / (sumStep2 + 1) > 1.35) combed++;
+    if (active >= 0.005 * total && sumComb / (sumStep2 + 1) > 1.10) combed++;
   }
   return combed * 2 >= samples.length;
 }
