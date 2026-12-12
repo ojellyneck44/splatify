@@ -41,64 +41,6 @@ export function sceneUp(cams) {
   return dotv(up, avgUp) < 0 ? up.map(x => -x) : up;
 }
 
-// Refine `baseUp` (sceneUp) using the 3D vertical vanishing direction of near-vertical edges in the filmed frames.
-// When filming on a sloping yard or with a rolled camcorder, sceneUp tilts with the ground/roll; vertical edges
-// (walls, windows, doors, fence posts, standing people) still point along gravity. Falls back to `baseUp` when a scene
-// lacks crisp vertical lines (e.g. a close-up of an object on a flat floor).
-export function verticalUp(samples, baseUp) {
-  if (!samples || samples.length < 6) return baseUp;
-  const normals = [];
-  let activeCams = 0;
-  for (const { cam, gray, gw, gh } of samples) {
-    const R = cam.R, sc = gw / cam.w;
-    const fx = cam.f * sc, fy = (cam.fy ?? cam.f) * sc, cx = (cam.cx ?? cam.w / 2) * sc, cy = (cam.cy ?? cam.h / 2) * sc;
-    // Separable [1,2,1]/4 blur avoids staircase bias on sharp 1-px edges so Sobel gradient angles stay unbiased.
-    const tmp = new Float32Array(gw * gh), sm = new Float32Array(gw * gh);
-    for (let y = 0; y < gh; y++) for (let x = 1; x < gw - 1; x++) { const i = y * gw + x; tmp[i] = 0.25 * gray[i - 1] + 0.5 * gray[i] + 0.25 * gray[i + 1]; }
-    for (let y = 1; y < gh - 1; y++) for (let x = 1; x < gw - 1; x++) { const i = y * gw + x; sm[i] = 0.25 * tmp[i - gw] + 0.5 * tmp[i] + 0.25 * tmp[i + gw]; }
-    let camHits = 0;
-    for (let y = 4; y < gh - 4; y++) for (let x = 4; x < gw - 4; x++) {
-      const i = y * gw + x;
-      const gx = (sm[i - gw + 1] + 2 * sm[i + 1] + sm[i + gw + 1] - sm[i - gw - 1] - 2 * sm[i - 1] - sm[i + gw - 1]) * 0.125;
-      const gy = (sm[i + gw - 1] + 2 * sm[i + gw] + sm[i + gw + 1] - sm[i - gw - 1] - 2 * sm[i - gw] - sm[i - gw + 1]) * 0.125;
-      const mag = Math.hypot(gx, gy);
-      if (mag < 10 || Math.abs(gx) < 2.2 * Math.abs(gy)) continue;
-      const u = (x - cx) / fx, v = (y - cy) / fy;
-      const nc = [gx, gy, -(gx * u + gy * v)];
-      const nw = unit([
-        R[0] * nc[0] + R[3] * nc[1] + R[6] * nc[2],
-        R[1] * nc[0] + R[4] * nc[1] + R[7] * nc[2],
-        R[2] * nc[0] + R[5] * nc[1] + R[8] * nc[2],
-      ]);
-      if (Math.abs(dotv(nw, baseUp)) > 0.34) continue; // within ~20° of baseUp
-      normals.push({ nw, w: mag });
-      camHits++;
-    }
-    if (camHits > 0) activeCams++;
-  }
-  if (normals.length < 300 || activeCams < 5) return baseUp;
-  let U = unit(baseUp);
-  const cosMax = Math.cos(22 * Math.PI / 180);
-  for (let it = 0; it < 4; it++) {
-    const a = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
-    let inliers = 0;
-    for (const { nw, w } of normals) {
-      const d = Math.abs(dotv(nw, U));
-      if (d >= 0.22) continue; // reject >12.7° outliers (roofs, hills, branches)
-      const wt = w / (1 + (d / 0.035) ** 2);
-      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) a[i][j] += wt * nw[i] * nw[j];
-      inliers++;
-    }
-    if (inliers < 200) return baseUp;
-    const { vec, vals } = smallestEigen(a);
-    if (vals[0] / Math.max(1e-12, vals[1]) >= 0.20) return baseUp;
-    const cand = dotv(vec, baseUp) < 0 ? vec.map(x => -x) : vec;
-    if (dotv(cand, baseUp) < cosMax) return baseUp;
-    U = cand;
-  }
-  return U.map(x => +x.toFixed(5));
-}
-
 const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
 
 // What was filmed. With sparse points (the usual case): each camera looks at the typical depth of the points straight

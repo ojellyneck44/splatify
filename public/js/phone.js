@@ -4,7 +4,7 @@
 // Settings are the lab's (public/lab/lab.js), measured on an iPhone and on the benchmark videos (test/BENCHMARK.md).
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
 import { hold } from './wake.js?v=3';
-import { walkSpan, verticalUp } from './walk.js?v=5';
+import { walkSpan } from './walk.js?v=6';
 export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // Splat versions, matching the Mac's presets (mac/pipeline.mjs) by name. On an iPhone they differ in training steps and
 // training size; the splat ceiling and degree-1 colour stay, since iOS closes the tab for memory before the GPU runs out.
@@ -497,26 +497,6 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       set({ stage: 'packing', progress: 0.9, eta: 15, detail: 'Packing it to view on a phone' }, true);
       const fc0 = frameCams();
       const view = cameraView(fc0.length >= 4 ? fc0 : metas);
-      // Refine view.up from vertical edges in the filmed frames so sloping ground or camcorder roll doesn't tilt the view.
-      try {
-        const byName = new Map(files.map(f => [f.name, f])), step = Math.max(1, Math.ceil(fc0.length / 24)), samples = [];
-        const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
-        for (let i = 0; i < fc0.length; i += step) {
-          const c = fc0[i], fr = session.frames?.[c.imgIdx], f = fr?.name && byName.get(fr.name);
-          const w = c.w ?? fr?.fw, h = c.h ?? fr?.fh;
-          if (!f || !w || !h || !Number.isFinite(c.f)) continue;
-          const bm = await createImageBitmap(f), gw = 160, gh = Math.max(32, Math.round(gw * h / w));
-          if (cv.width !== gw || cv.height !== gh) { cv.width = gw; cv.height = gh; }
-          ctx.drawImage(bm, 0, 0, gw, gh); bm.close();
-          const px = ctx.getImageData(0, 0, gw, gh).data, gray = new Float32Array(gw * gh);
-          for (let k = 0; k < gray.length; k++) gray[k] = 0.299 * px[4 * k] + 0.587 * px[4 * k + 1] + 0.114 * px[4 * k + 2];
-          samples.push({ cam: { R: c.R, f: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }, gray, gw, gh });
-        }
-        const refined = verticalUp(samples, view.up);
-        const dot = Math.max(-1, Math.min(1, refined[0] * view.up[0] + refined[1] * view.up[1] + refined[2] * view.up[2]));
-        const deg = Math.acos(dot) * 180 / Math.PI;
-        if (deg > 0.5) { view.up = refined; keepLog(`up: refined ${deg.toFixed(1)}° from vertical edges`); }
-      } catch (e) { keepLog(`vertical-edge up skipped: ${e.message}`); }
       if (room) view.room = true;
       // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
       try {

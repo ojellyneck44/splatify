@@ -8,7 +8,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const norm = a => mul(a, 1 / (Math.hypot(...a) || 1));
 const row = (R, i) => [R[3 * i], R[3 * i + 1], R[3 * i + 2]];
-import { sceneUp } from '../js/walk.js?v=4';
+import { sceneUp } from '../js/walk.js?v=5';
 const center = ({ R, t }) => mul([R[0] * t[0] + R[3] * t[1] + R[6] * t[2], R[1] * t[0] + R[4] * t[1] + R[7] * t[2], R[2] * t[0] + R[5] * t[1] + R[8] * t[2]], -1);
 
 // The point nearest to every camera's line of sight (least squares), i.e. what was being filmed.
