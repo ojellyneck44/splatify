@@ -488,7 +488,7 @@ export function largestPiece({ positions, colors, indices }) {
 // ── Orientation and size ──
 // The scene's up (view.json, -y is up in COLMAP's world) becomes the format's up (+y for .obj, +z for the printing
 // formats), the mesh sits on z = 0 / y = 0, centred, and is scaled so its height is `heightMm` millimetres.
-export function placeMesh(mesh, { up = [0, -1, 0], zUp = false, heightMm = 100, along = null } = {}) { // along: what lies along the x side (a room's wall)
+export function placeMesh(mesh, { up = [0, -1, 0], zUp = false, heightMm = 100, along = null, mmPer = null } = {}) { // mmPer: millimetres for one of its units, instead of a height; along: what lies along the x side (a room's wall)
   const u = norm(up), a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = along ? norm(along.map((v, i) => v - dot(along, u) * u[i])) : norm(cross(a, u)), y = cross(u, x); // x, y across, u up
   const p = mesh.positions, n = p.length / 3, out = new Float32Array(p.length);
   let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
@@ -496,7 +496,7 @@ export function placeMesh(mesh, { up = [0, -1, 0], zUp = false, heightMm = 100, 
     const v = [p[3 * i], p[3 * i + 1], p[3 * i + 2]], q = [dot(v, x), dot(v, y), dot(v, u)]; // across, across, up
     for (let k = 0; k < 3; k++) { out[3 * i + k] = q[k]; if (q[k] < lo[k]) lo[k] = q[k]; if (q[k] > hi[k]) hi[k] = q[k]; }
   }
-  const s = heightMm / ((hi[2] - lo[2]) || 1), mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
+  const s = mmPer || heightMm / ((hi[2] - lo[2]) || 1), mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2];
   for (let i = 0; i < n; i++) {
     const a0 = (out[3 * i] - mid[0]) * s, a1 = (out[3 * i + 1] - mid[1]) * s, h = (out[3 * i + 2] - lo[2]) * s;
     if (zUp) { out[3 * i] = a0; out[3 * i + 1] = a1; out[3 * i + 2] = h; } else { out[3 * i] = a0; out[3 * i + 1] = h; out[3 * i + 2] = -a1; }

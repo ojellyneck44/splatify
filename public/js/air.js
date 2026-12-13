@@ -9,14 +9,25 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 // cams: { R, t, f?, cx? }, points: [[x, y, z]]. Returns (x, y, z) => whether that's empty air, or null when there's no subject to go by.
 // room: share of the subject's height left over its top (hair stands above the highest points measured on it).
-export function emptyAir(cams, points, { room = 0.07, near = 0.08 } = {}) {
+// outlines: [{ R, t, f, fy?, cx, cy, fw, fh, tw, th, alpha }], the subject cut out of some frames (js/cutout.js): with them the air
+// starts right at the hair, since a fixed gap over the head kept a stub of sky as tall as itself (Matthew again).
+export function emptyAir(cams, points, { room = 0.07, near = 0.08, outlines = [] } = {}) {
   const box = isolationBox(cams, points); if (!box) return null;
   const { c, up, r, top } = box, H = top - (box.plane ?? box.floor ?? -r); if (!(H > 0)) return null;
   const at = p => { const v = [p[0] - c[0], p[1] - c[1], p[2] - c[2]], h = dot(v, up); return [h, Math.hypot(v[0] - h * up[0], v[1] - h * up[1], v[2] - h * up[2])]; };
-  const R = cams.map(k => at(center(k))[1]).sort((a, b) => a - b), reach = 0.9 * R[R.length >> 2], low = top + room * H, g = near * H, key = (x, y, z) => `${Math.floor(x / g)},${Math.floor(y / g)},${Math.floor(z / g)}`, real = new Map();
+  const R = cams.map(k => at(center(k))[1]).sort((a, b) => a - b), reach = 0.9 * R[R.length >> 2], low = top + room * H, brim = outlines.length ? top - 0.04 * H : low, g = near * H, key = (x, y, z) => `${Math.floor(x / g)},${Math.floor(y / g)},${Math.floor(z / g)}`, real = new Map();
   for (const p of points) { const [h, d] = at(p); if (h > top && d < reach + g) { const k = key(...p); real.set(k, (real.get(k) || 0) + 1); } }
   return (x, y, z) => {
-    const [h, d] = at([x, y, z]); if (h < low || d > reach) return false;
+    const [h, d] = at([x, y, z]); if (h < brim || d > reach) return false;
+    if (h < low) { // beside and just over the top: air if most of the views that see it have it outside the subject
+      let seen = 0, out = 0;
+      for (const k of outlines) {
+        const w = k.R[6] * x + k.R[7] * y + k.R[8] * z + k.t[2]; if (w <= 0) continue;
+        const u = (k.f * (k.R[0] * x + k.R[1] * y + k.R[2] * z + k.t[0]) / w + k.cx) * k.tw / k.fw, v = ((k.fy ?? k.f) * (k.R[3] * x + k.R[4] * y + k.R[5] * z + k.t[1]) / w + k.cy) * k.th / k.fh; if (u < 0 || v < 0 || u >= k.tw || v >= k.th) continue;
+        seen++; if (k.alpha[(v | 0) * k.tw + (u | 0)] < 40) out++;
+      }
+      return seen >= 4 && out > 0.6 * seen;
+    }
     let n = 0; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) n += real.get(key(x + i * g, y + j * g, z + k * g)) || 0;
     return n < 3; // a point or two alone is a stray
   };

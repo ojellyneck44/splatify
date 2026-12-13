@@ -195,7 +195,7 @@ function blur1(src, w, h, s) {
 // { uv (2 per triangle corner, 0..1 from the image's top left), atlas { w, h, rgba }, colors (per vertex, from the
 // texture) } for a mesh { positions, indices, colors } (the splat's own units). cams: where to draw it from (filming
 // cameras or ringCams). size: pixels on each picture's long side; atlasSize: the texture's side.
-export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
+export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, pics: given = null, picsOnly = false, /* a room's pieces share the pictures drawn for the whole */ smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
   // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
   // sharp in one photo is a blur or a pixel off in the next), so they get more room: at 0.12 the user's trouser lettering
@@ -220,12 +220,12 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   for (let i = 0; i < nv; i++) for (let a = 0; a < 3; a++) { const v = P[3 * i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
   const m = 0.05 * Math.hypot(...sub(hi, lo)), ids = [];
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && [0, 1, 2].every(a => s.pos[3 * i + a] > lo[a] - m && s.pos[3 * i + a] < hi[a] + m)) ids.push(i);
-  const cov = covariances(s, ids);
+  const cov = given ? null : covariances(s, ids);
   // a camera with a photo is drawn once, the photo's detail on the drawing (photoDetail): the whole model, head too,
   // takes the photos (before photoDetail the head kept plain drawings, as raw photos made faces a quilt of light and
   // dark, 2026-12-04; then the hair came out a jigsaw of drawings round the photo face, 2026-12-05)
   const both = views.map(v => ({ ...v, photo: !!(v.name && photos?.get(v.name)) }));
-  const pics = both.map((v, k) => {
+  const pics = given || both.map((v, k) => {
     const r = renderView(s, ids, cov, v, v.w), ph = v.face ? facePics[v.fn].img : v.photo && photos.get(v.name);
     if (v.face) r.splatRgb = r.rgb.slice(); // the splat's own drawing from the photo's camera: does the photo agree with it?
     const drawn = ph ? r.rgb.slice() : null; // a photo adds its detail to this drawing (photoDetail): lined up, on the splat's colour
@@ -245,6 +245,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     else if (drawn) { const d = photoDetail(drawn, r.rgb, r.w, r.h); r.rgb = d.rgb; r.matched = d.matched; }
     onProgress(0.75 * (k + 1) / both.length); return { ...v, ...r };
   });
+  if (picsOnly) return pics;
 
   // each triangle: its normal (made to point out of the mesh), and how well each picture sees it (projected area x how
   // face-on, 0 when hidden or facing away)

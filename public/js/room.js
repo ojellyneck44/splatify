@@ -28,6 +28,8 @@ export function roomPlanes(cams, points, err = null) {
   const sig = keep.map(i => Math.max(0.00015 * size, err ? err[i] / 3 : 0.002 * size));
   for (let a = 0; a < 3; a++) for (const side of [-1, 1]) {
     const edge = pct(CQ.map(c => side * c[a]), 0.98), v = Q.map((q, i) => ({ h: side * q[a], q, e: sig[i] })).filter(p => p.h > edge + 0.02 * size && p.e < 0.01 * size).sort((p, q) => q.h - p.h); if (v.length < 8) continue;
+    // the room ends at its walls: next to nothing well measured lies beyond one (a level of shelf tops, the real ceiling over it, was taken for it)
+    const sure = v.filter(p => p.e < 0.003 * size), ends = at => { let n = 0; for (const p of sure) { if (p.h <= at + 0.012 * size) break; n++; } return n <= Math.max(5, 0.02 * sure.length); };
     const o = [0, 1, 2].filter(i => i !== a), lo = o.map(i => pct(Q.map(q => q[i]), 0.03)), hi = o.map(i => pct(Q.map(q => q[i]), 0.97)), step = 0.0002 * size, n = Math.ceil((v[0].h - v.at(-1).h) / step) + 1, f = new Float64Array(n), top = v[0].h;
     // counted by how much of the wall backs a sheet, not by points: a picture is hundreds of points in one place
     const G = [16, 10], part = new Map(); for (const p of v) { const c = o.map((b, m) => Math.max(0, Math.min(G[m] - 1, Math.floor(G[m] * (p.q[b] - lo[m]) / (hi[m] - lo[m]))))).join(); if (!part.has(c)) part.set(c, []); part.get(c).push(p); }
@@ -35,15 +37,19 @@ export function roomPlanes(cams, points, err = null) {
       const W = ps.reduce((t, p) => t + 1 / p.e ** 2, 0.15 / (0.0005 * size) ** 2);
       for (const p of ps) { const r = Math.ceil(3 * p.e / step), c = Math.round((top - p.h) / step), w = 0.0005 * size / p.e ** 3 / W; for (let k = Math.max(0, c - r); k <= Math.min(n - 1, c + r); k++) f[k] += w * Math.exp(-0.5 * ((k - c) * step / p.e) ** 2); }
     }
-    const near = Math.round(0.0018 * size / step);
+    const near = Math.round(0.0018 * size / step), cellsOf = on => new Set(on.map(p => o.map((b, m) => Math.max(0, Math.min(3, Math.floor(4 * (p.q[b] - lo[m]) / (hi[m] - lo[m]))))).join())).size, found = [];
     for (let k = 1; k < n - 1; k++) {
       if (!(f[k] >= f[k - 1] && f[k] > f[k + 1])) continue;
       let most = 0; for (let j = Math.max(0, k - near); j < k + near && j < n; j++) most = Math.max(most, f[j]); if (f[k] < most) continue; // the strongest for 2 mm in each metre around
-      const at = top - k * step, on = v.filter(p => Math.abs(p.h - at) < 2.5 * p.e), cells = new Set(on.map(p => o.map((b, m) => Math.max(0, Math.min(3, Math.floor(4 * (p.q[b] - lo[m]) / (hi[m] - lo[m]))))).join()));
-      let next = 0; for (let j = k; j < Math.min(n, k + Math.round(0.01 * size / step)); j++) next = Math.max(next, f[j]);
-      if (on.length < 8 || cells.size < 7 || f[k] < 0.4 || f[k] < 0.08 * next) continue; // strays, or the skirt of the real sheet just further in
-      let W = 0, H = 0; for (const p of on) { const w = 1 / p.e ** 2; W += w; H += w * p.h; } planes.push({ axis: a, side, at: side * H / W, n: on.length, cells: cells.size, f: +f[k].toFixed(1) }); break;
+      const at = top - k * step, on = v.filter(p => Math.abs(p.h - at) < 2.5 * p.e); if (on.length >= 8 && f[k] >= 0.3) found.push({ k, at, on, cells: cellsOf(on), f: f[k] });
     }
+    const put = (on, cells) => { let W = 0, H = 0; for (const p of on) { const w = 1 / p.e ** 2; W += w; H += w * p.h; } planes.push({ axis: a, side, at: side * H / W, n: on.length, cells }); };
+    // the outermost that's spread over the wall, isn't dwarfed by a sheet just further in (then it's that one's skirt, or strays), and ends the room
+    const win = found.find(c => { const next = found.filter(q => q.at <= c.at && q.at > c.at - 0.013 * size); return c.cells >= 7 && c.f >= Math.max(0.4, 0.08 * Math.max(...next.map(q => q.f))) && c.on.length >= 0.035 * Math.max(...next.map(q => q.on.length)) && ends(c.at); });
+    if (win) { put(win.on, win.cells); continue; }
+    // a bare ceiling has a dozen points, none of them good: the densest layer 4 mm in each metre thick, near where the room ends
+    const thick = 0.005 * size; let best = null; for (const c of v) { if (c.h < top - 0.3 * size) break; const on = v.filter(p => Math.abs(p.h - c.h) < thick + p.e), cells = cellsOf(on), w = on.reduce((t, p) => t + 1 / (1 + p.e / thick), 0) * cells; if (on.length >= 8 && cells >= 4 && ends(c.h) && (!best || w > best.w)) best = { w, on, cells }; }
+    if (best) put(best.on.map(p => ({ ...p, e: Math.hypot(p.e, thick) })), best.cells);
   }
   return { ax, planes, size };
 }
@@ -107,4 +113,10 @@ export async function plantRoom(files, cams, points, log = () => {}) {
   const { spots } = wallSpots(g, X, err, views), NAME = [['wall', 'wall'], ['floor', 'ceiling'], ['wall', 'wall']];
   log(`room: found ${g.planes.map(p => `${NAME[p.axis][+(p.side > 0)]} (${p.n} points)`).join(', ') || 'no flat walls'}; planted ${spots.length} spots on them`);
   return { add: spots.map(s => ({ X: s.X, rgb: s.rgb })), shape: roomShape(g, X, err) };
+}
+
+// How far the room reaches along its own directions, [side, height, other side], in the splat's units: from wall to wall, or
+// where a wall wasn't found, over the points.
+export function roomSpans({ ax, planes, points }) {
+  return [0, 1, 2].map(a => { const p = planes.filter(q => q.axis === a); if (p.length === 2) return Math.abs(p[0].at - p[1].at); const v = []; for (let i = 0; i < points.length; i += 4) v.push(dot(ax[a], [points[i], points[i + 1], points[i + 2]])); const lo = p.find(q => q.side < 0)?.at ?? pct(v, 0.01), hi = p.find(q => q.side > 0)?.at ?? pct(v, 0.99); return hi - lo; });
 }

@@ -11,7 +11,7 @@ const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false;
 
-export function renderModelPage(el, j, { toast, room, whole = false }) {
+export function renderModelPage(el, j, { toast, room, whole = null }) {
   const saved = (() => { try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch { return {}; } })();
   if (whole) Object.assign(saved, { hollow: false, stand: false }); // a room is solid and stands by itself
   const st = { sizeMm: SIZES.includes(saved.sizeMm) ? saved.sizeMm : 100, hollow: saved.hollow ?? true, thicken: saved.thicken ?? false, stand: saved.stand ?? false };
@@ -39,7 +39,7 @@ export function renderModelPage(el, j, { toast, room, whole = false }) {
       <a class="nav-row" id="mp-pose" href="#/s/${j.id}/pose" hidden><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4.5" r="2"/><path d="M12 7v7M12 9l-5 3M12 9l5-2M12 14l-3 7M12 14l4 6"/></svg></span><span class="nav-text"><b>Pose it</b><span>Move the arms, legs and head, then save it in that pose</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a>
     </section>`;
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
-  const fresh = () => new Worker(new URL('./mesh-worker.js?v=51', import.meta.url), { type: 'module' });
+  const fresh = () => new Worker(new URL('./mesh-worker.js?v=53', import.meta.url), { type: 'module' });
   worker ??= fresh();
   let last = null, pricing = 0, queue = Promise.resolve(), current = null;
   // one request at a time: the worker's reply is matched to the request in front of the queue
@@ -65,7 +65,7 @@ export function renderModelPage(el, j, { toast, room, whole = false }) {
         ${line(true, `${check.triangles.toLocaleString()} triangles`)}
       </ul>`;
   };
-  async function prepare() {
+  async function prepare() { if (whole) return;
     if (!whole) localStorage.setItem(PREF, JSON.stringify(st));
     // a change while a model is being made: that one is stopped (the worker replaced), not waited for
     if (busy) { worker.terminate(); worker = fresh(); current?.rej(new Error('stopped')); current = null; queue = Promise.resolve(); pricing++; }
@@ -121,5 +121,6 @@ export function renderModelPage(el, j, { toast, room, whole = false }) {
     } catch (e) { toast(format === 'figure' && /^This doesn't look like a person/.test(e.message) ? e.message : `The 3D model couldn't be made: ${e.message}`); }
     finally { b.innerHTML = html; el.querySelectorAll('[data-model]').forEach(x => { x.disabled = false; }); }
   }));
-  prepare();
+  if (whole) import('./room-page.js?v=1').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
+  else prepare();
 }

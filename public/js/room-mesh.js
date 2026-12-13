@@ -17,7 +17,7 @@ export function roomViews(s, cams, { size = 640, onProgress = () => {} } = {}) {
 
 // shape: { ax, planes, size, points: [x, y, z, err, ...] } (view.json `shape`). res: cells along the longest side. wall: the
 // walls' and floor's thickness, as a share of the room's height. Returns { positions, colors, indices, cell, outward, room }.
-export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, post = null, onProgress = () => {} } = {}) {
+export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
   const { ax, planes, size } = shape, n = shape.points.length / 4, pts = Array.from({ length: n }, (_, i) => shape.points.slice(4 * i, 4 * i + 3)), err = Array.from({ length: n }, (_, i) => shape.points[4 * i + 3]);
   const guesses = [], { spots, ends, cell } = wallSpots(shape, pts, err, maps, { near: guesses }), at = (a, b) => planes.findIndex(p => p.axis === a && p.side === b);
   // the confirmed bare places, looked up by plane and cell
@@ -72,7 +72,7 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, post
   const report = post?.({ field, NX, NY, NZ, lo, h }); // js/print.js, along the room's own directions (up is [0, 1, 0])
   const { P, T: F } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]), piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(F) });
   if (smooth > 0) taubin(piece, smooth);
-  piece.cell = h; piece.outward = windsOutward(piece, field, NX, NY, NZ, lo, h); if (report) piece.print = report; const walls = spots.filter(s => planes[s.plane].axis !== 1), mid = a => a.sort((x, y) => x - y)[a.length >> 1]; piece.room = { ax, ends, wall: T, rgb: walls.length ? [0, 1, 2].map(k => mid(walls.map(s => s.rgb[k]))) : [0.8, 0.8, 0.8] };
+  piece.cell = h; piece.outward = windsOutward(piece, field, NX, NY, NZ, lo, h); if (report) piece.print = report; if (keep) piece.grid = { field, NX, NY, NZ, lo, h }; const walls = spots.filter(s => planes[s.plane].axis !== 1), mid = a => a.sort((x, y) => x - y)[a.length >> 1]; piece.room = { ax, ends, wall: T, rgb: walls.length ? [0, 1, 2].map(k => mid(walls.map(s => s.rgb[k]))) : [0.8, 0.8, 0.8] };
   // back to the splat's own directions
   const p = piece.positions; for (let i = 0; i < p.length; i += 3) { const a = p[i], b = p[i + 1], c = p[i + 2]; for (let k = 0; k < 3; k++) p[i + k] = a * ax[0][k] + b * ax[1][k] + c * ax[2][k]; }
   if (dot(ax[0], [ax[1][1] * ax[2][2] - ax[1][2] * ax[2][1], ax[1][2] * ax[2][0] - ax[1][0] * ax[2][2], ax[1][0] * ax[2][1] - ax[1][1] * ax[2][0]]) < 0) piece.outward = !piece.outward; // a mirrored frame turns the triangles round
@@ -84,4 +84,14 @@ export function roomOutside({ positions: p, indices: t, room: { ax, ends, wall, 
   const of = new Uint8Array(t.length / 3);
   for (let f = 0; f < of.length; f++) { const m = [0, 1, 2].map(k => (p[3 * t[3 * f] + k] + p[3 * t[3 * f + 1] + k] + p[3 * t[3 * f + 2] + k]) / 3), q = ax.map(a => dot(a, m)), e = 0.35 * wall; if (q[0] < ends[0][0] - e || q[0] > ends[0][1] + e || q[2] < ends[2][0] - e || q[2] > ends[2][1] + e || q[1] < ends[1][0] - e) of[f] = 1; }
   return { of: f => of[f] === 1, rgb };
+}
+
+// What colour the views show at a place in the room (its own directions), or null where none sees it: (x, y, z) => [r, g, b].
+export function roomColour(maps, { ax }, h) {
+  const V = maps.map(m => ({ ...m, c: ax.map(a => dot(a, [0, 1, 2].map(i => -(m.R[i] * m.t[0] + m.R[3 + i] * m.t[1] + m.R[6 + i] * m.t[2])))), M: ax.map(a => [dot(m.R.slice(0, 3), a), dot(m.R.slice(3, 6), a), dot(m.R.slice(6, 9), a)]) })), mid = a => a.sort((x, y) => x - y)[a.length >> 1];
+  return (X, Y, Z) => {
+    const r = [], g = [], b = [];
+    for (const v of V) { const d = [X - v.c[0], Y - v.c[1], Z - v.c[2]], q = [0, 1, 2].map(k => v.M[0][k] * d[0] + v.M[1][k] * d[1] + v.M[2][k] * d[2]); if (q[2] < 1e-3) continue; const x = (v.fx * q[0] / q[2] + v.cx) | 0, y = (v.fy * q[1] / q[2] + v.cy) | 0; if (x < 0 || y < 0 || x >= v.w || y >= v.h) continue; const o = y * v.w + x; if (v.depth[o] && v.depth[o] < q[2] - 10 * h) continue; r.push(v.rgb[3 * o]); g.push(v.rgb[3 * o + 1]); b.push(v.rgb[3 * o + 2]); }
+    return r.length ? [mid(r), mid(g), mid(b)] : null;
+  };
 }

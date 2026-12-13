@@ -22,5 +22,8 @@ export function lineUp(S, G) {
   // the path is nearly a circle, so that can settle a few degrees round from the truth: from many starts, the best fit wins
   const first = pick, fit = p => { for (let it = 0; it < 25; it++) { A = align(S, p.map(i => G[i])); let cost = 0; p = S.map(s => { const w = where(s); let b = 0, e = 1e9; G.forEach((g, i) => { const d = Math.hypot(...sub(g.C, w.C)) + angle(g.R, w.R) / 30; if (d < e) { e = d; b = i; } }); cost += Math.min(e, 0.5); return b; }); best = !best || cost < best.cost ? { cost, pick: p } : best; } };
   for (let o = -120; o <= 120; o += 12) fit(first.map(i => Math.max(0, Math.min(G.length - 1, i + o)))); pick = best.pick;
-A = align(S, pick.map(i => G[i])); return { A, pick, where };
+A = align(S, pick.map(i => G[i]));
+  // a camera or two can be placed wrong, and pulled the whole fit 2 cm off in the second room: those left out, fitted again
+  for (let r = 0; r < 4; r++) { const e = S.map((s, i) => Math.hypot(...sub(G[pick[i]].C, where(s).C))), m = med(e), ok = S.map((_, i) => i).filter(i => e[i] <= 3 * m + 1e-4); if (ok.length < 8) break; A = align(ok.map(i => S[i]), ok.map(i => G[pick[i]])); pick = S.map(s => { const w = where(s); let b = 0, d0 = 1e9; G.forEach((g, i) => { const d = Math.hypot(...sub(g.C, w.C)) + angle(g.R, w.R) / 30; if (d < d0) { d0 = d; b = i; } }); return b; }); }
+  return { A, pick, where };
 }

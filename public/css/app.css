@@ -463,6 +463,19 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .skel-line.short { width: 42%; height: var(--s2h); }
 .mp-skel { display: grid; gap: var(--s2); margin-top: var(--s1); }
 .skel-price { height: var(--s6); width: 38%; border-radius: var(--r-row); }
+.rm-set { border: 0; padding: 0; margin: 0; display: grid; gap: var(--s2h); }
+.rm-set legend { font: 600 var(--t-md)/1.2 var(--font-text); margin-bottom: var(--s2); }
+.rm-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); align-items: end; }
+.rm-row[hidden] { display: none; }
+.rm-set .field input, .rm-set .field select { width: 100%; min-width: 0; }
+.field select { min-height: var(--control); padding: 0 var(--s3); border-radius: var(--r-field); border: 1px solid var(--line-strong); background: var(--ink-1); color: inherit; font-size: var(--t-md); }
+.field select:focus-visible { outline: var(--s0) solid var(--accent); outline-offset: 1px; }
+.field input[aria-invalid="true"] { border-color: var(--lamp); }
+.rm-scales { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: var(--s1h); align-items: end; }
+.rm-scales .method-opt { grid-template-columns: 1fr; justify-items: center; text-align: center; padding: var(--s2) var(--s1); }
+.rm-scales .m-sub { font-size: var(--t-xs); color: var(--paper-2); }
+.rm-note { font-size: var(--t-sm); color: var(--paper-2); }
+.rm-map { width: 100%; max-height: 60vh; object-fit: contain; border-radius: var(--r-row); background: var(--ink-1); }
 .mp-result { display: grid; gap: var(--s3); padding: var(--s3); border-radius: var(--r-row); background: var(--ink-2); }
 .mp-price { display: grid; gap: var(--s1); }
 .mp-price b { font: 700 var(--t-xl)/1 var(--font-display); color: var(--accent); }

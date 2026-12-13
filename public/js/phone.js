@@ -448,13 +448,20 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const { isolationBox, boxAlphas } = await import('./isolate.js?v=10'), { leaveOut } = await import('./moved.js?v=1'), box = isolationBox(frameCams(), recon.points.map(p => p.X)), lap = new Set(colmapInfo.lap), base = n => n.replace(/-head(?=\.\w+$)/, '');
           if (box) keepLog(`moved: the subject left out of ${leaveOut(session.frames, recon.cams, boxAlphas(session.frames, recon.cams, box), n => lap.has(n) || lap.has(base(n)), headForTrain)} frames`);
         } catch (e) { keepLog(`moved: ${e.message}`); }
+        // the subject's outline in some frames, for the air over it; before seeding, which lets go of the frames' pictures
+        const outlines = [];
+        if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
+          const { cutoutFrames } = await import('./cutout.js?v=2'), fc = frameCams(), want = PHONE ? 12 : 24, some = fc.filter((_, i) => i % Math.max(1, Math.ceil(fc.length / want)) === 0);
+          set({ detail: 'Finding the subject’s outline' }, true); const { cutouts } = await cutoutFrames(session.frames, some, null, {});
+          for (const c of some) { const im = session.frames[c.imgIdx], alpha = cutouts[c.imgIdx]; if (im && alpha) outlines.push({ R: c.R, t: c.t, f: c.f, fy: c.fy, cx: c.cx, cy: c.cy, fw: im.fw, fh: im.fh, tw: im.tw, th: im.th, alpha }); }
+        } catch (e) { keepLog(`air: no outlines (${e.message})`); }
         const k = ckptIter ? await runs.get(id) : null;
         if (k?.state) { await session.seedFrom(k.state, { iter: k.iter }); keepLog(`carried on from step ${k.iter}`); }
         else if (cutDone) { const { looseBox, boxPoints } = await import('./isolate.js?v=10'); await session.seed({ hullOpts: { margin: 0.05, include: boxPoints(looseBox(isoBox)), dilatePx: 3 } }); } // dilatePx: fingers a few cut-outs miss stay
         else await session.seed();
-        // nothing grows in the empty air over the subject (js/air.js); off until judged on real runs, splatlet.air = 1 turns it on
-        if (!isolate && !room && localStorage.getItem('splatlet.air') === '1') try {
-          const { emptyAir } = await import('./air.js?v=1'); air = emptyAir(frameCams(), solved); if (air && session.trainer) { session.trainer.hullKill = air; keepLog('air: kept clear over the subject'); }
+        // nothing grows in the empty air over the subject (js/air.js); splatlet.air = 0 turns it off for tests
+        if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
+          const { emptyAir } = await import('./air.js?v=2'); air = emptyAir(frameCams(), solved, { outlines }); if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
         } catch (e) { keepLog(`air: ${e.message}`); }
       };
       await plant(); check();

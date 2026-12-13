@@ -6,9 +6,10 @@
 //                                       and the splat against the truth from the unfilmed views: PSNR and DIR/JOBID.jpg
 // The dev server must be on :8797. It has no people, clutter or blur: a floor to keep above, not proof about real rooms.
 import { spawn, execFileSync } from 'node:child_process'; import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, rmSync } from 'node:fs'; import { join, resolve } from 'node:path'; import { tmpdir } from 'node:os';
+import { organic } from './organic.mjs';
 import { sub, mat, mul, angle, med, lineUp } from './roomalign.mjs';
 const [CMD, DIR0, ID] = process.argv.slice(2), DIR = resolve(DIR0), HOST = 'http://localhost:8797', PORT = 9348, sleep = ms => new Promise(r => setTimeout(r, ms)); mkdirSync(DIR, { recursive: true });
-const W = 720, H = 1280, FPS = 30, SECONDS = 60, FOV = 2 * Math.atan(0.5 / 0.87) * 180 / Math.PI, OTHER = process.env.OTHER === '1', SIZE = OTHER ? [4.5, 2.4, 5.2] : [5.6, 2.6, 4.6]; // OTHER=1: a second room, to check that what's tuned on the first holds. An iPhone's main camera, held upright
+const W = 720, H = 1280, FPS = 30, SECONDS = 60, FOV = 2 * Math.atan(0.5 / 0.87) * 180 / Math.PI, ORGANIC = process.env.ORGANIC === '1', OTHER = process.env.OTHER === '1', SIZE = ORGANIC ? [5.2, 2.6, 5] : OTHER ? [4.5, 2.4, 5.2] : [5.6, 2.6, 4.6]; // ORGANIC=1: a third, of curved furniture (organic.mjs); OTHER=1: a second room, to check that what's tuned on the first holds. An iPhone's main camera, held upright
 const PC = 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/build/playcanvas.mjs';
 // true poses: eye, where it looks (unit), metres, y up
 const unit = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
@@ -29,11 +30,11 @@ async function page(w, h) {
 }
 
 // runs in the page: the room
-async function build(PC, SIZE, FOV, W, H, OTHER) {
+async function build(PC, SIZE, FOV, W, H, OTHER, SHAPES) {
   const pc = await import(PC); document.body.innerHTML = `<canvas id="C" style="position:fixed;left:0;top:0;width:${W}px;height:${H}px"></canvas>`;
   const canvas = document.getElementById('C'), app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: true, alpha: false, preserveDrawingBuffer: true } });
   app.graphicsDevice.maxPixelRatio = 1; app.setCanvasFillMode(pc.FILLMODE_NONE); app.setCanvasResolution(pc.RESOLUTION_FIXED, W, H);
-  let seed = OTHER ? 4243 : 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  let seed = SHAPES ? 977 : OTHER ? 4243 : 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const tex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); draw(g, w, h); const t = new pc.Texture(app.graphicsDevice, { width: w, height: h, mipmaps: true, anisotropy: 8, minFilter: pc.FILTER_LINEAR_MIPMAP_LINEAR }); t.setSource(c); return t; };
   const noise = (g, w, h, n, a, s = 6) => { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(${rnd() < 0.5 ? '0,0,0' : '255,255,255'},${a * rnd()})`; g.fillRect(rnd() * w, rnd() * h, 1 + s * rnd(), 1 + s * rnd()); } };
   const plain = (c, a = 0.05) => tex(1024, 1024, (g, w, h) => { g.fillStyle = c; g.fillRect(0, 0, w, h); noise(g, w, h, 5000, a); });
@@ -46,11 +47,22 @@ async function build(PC, SIZE, FOV, W, H, OTHER) {
   const [X, Y, Z] = SIZE, wall = mat(plain(OTHER ? '#b9c7c9' : '#d8d0c2')), blank = mat(plain('#e6e3dc', 0.02)), dark = mat(wood('#5b3d26', '#4a301d', 4)), cloth = c => mat(plain(c, 0.16));
   box([X, 0.1, Z], [0, -0.05, 0], mat(wood('#b98a58', '#a87a4a', 12))); box([X, 0.1, Z], [0, Y + 0.05, 0], blank);
   box([X, Y, 0.1], [0, Y / 2, -Z / 2 - 0.05], wall); box([X, Y, 0.1], [0, Y / 2, Z / 2 + 0.05], wall); box([0.1, Y, Z], [-X / 2 - 0.05, Y / 2, 0], wall); box([0.1, Y, Z], [X / 2 + 0.05, Y / 2, 0], blank); // one bare wall, the hard part of real rooms
+  if (SHAPES) {
+    const { surfaceNets } = await import('/js/mesh.js'), all = SHAPES(), put = (name, at, turn, m) => {
+      const { lo, hi, d } = all[name], h = 0.014, [NX, NY, NZ] = lo.map((v, a) => Math.ceil((hi[a] - v) / h) + 4), o = lo.map(v => v - 1.5 * h), f = new Float32Array(NX * NY * NZ); for (let z = 0; z < NZ; z++) for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) f[x + y * NX + z * NX * NY] = -d([o[0] + x * h, o[1] + y * h, o[2] + z * h]);
+      const { P, T } = surfaceNets(f, NX, NY, NZ, o, h, 0, () => [0, 0, 0]), N = [], U = []; for (let i = 0; i < P.length; i += 3) { const p = [P[i], P[i + 1], P[i + 2]], g = [0, 1, 2].map(a => { const u = [...p], v = [...p]; u[a] += 0.004; v[a] -= 0.004; return d(u) - d(v); }), l = Math.hypot(...g) || 1; N.push(...g.map(v => v / l)); U.push(Math.atan2(p[0], p[2]) * 0.35 + p[0] * 0.4, p[1] * 0.8 + p[2] * 0.3); }
+      const mesh = new pc.Mesh(app.graphicsDevice); mesh.setPositions(P); mesh.setNormals(N); mesh.setUvs(0, U); mesh.setIndices(T); mesh.update(); m.cull = pc.CULLFACE_NONE; m.twoSidedLighting = true; m.update(); const e = new pc.Entity(); e.addComponent('render', { meshInstances: [new pc.MeshInstance(mesh, m)], castShadows: true, receiveShadows: true }); e.shape = name; e.setPosition(...at); e.setEulerAngles(0, turn, 0); app.root.addChild(e);
+    };
+    const rep = t => { t.addressU = t.addressV = pc.ADDRESS_REPEAT; return mat(t); }, soft = (c, a = 0.16) => rep(plain(c, a));
+    box([2, 0.02, 2], [0.1, 0.01, 0], mat(rug), 0, 'cylinder'); put('table', [0.1, 0.02, 0], 25, rep(wood('#8a5f3b', '#7a5231', 4))); put('vase', [-0.15, 0.45, 0.08], 0, soft('#2f7f86'));
+    put('sofa', [-0.5, 0, -Z / 2 + 0.28], 0, soft('#7a8f5a')); put('wave', [X / 2 - 0.75, 0, -0.9], -115, soft('#d9472f', 0.06)); put('wave', [X / 2 - 0.7, 0, 0.5], -70, soft('#e8b530', 0.06)); put('ball', [-X / 2 + 0.75, 0, 1.3], 120, soft('#e9e6df', 0.1)); put('pouf', [0.9, 0, 1.75], 0, soft('#7c4d7a')); box([0.35, 0.5, 0.35], [X / 2 - 0.35, 0.25, -Z / 2 + 0.35], cloth('#9a5b3a'), 0, 'cylinder'); put('lamp', [-X / 2 + 0.3, 0, -1.2], 25, soft('#22252a', 0.05));
+  } else {
   box([2, 0.02, 1.4], [0, 0.01, 0], mat(rug)); box([0.9, 0.05, 0.6], [0, 0.42, 0], dark); for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) box([0.05, 0.4, 0.05], [0.4 * a, 0.2, 0.25 * b], dark);
   box([0.25, 0.04, 0.18], [0.15, 0.465, 0.05], mat(art()), 20); box([0.14, 0.2, 0.14], [-0.2, 0.545, -0.05], cloth('#c96f3b'), 0, 'cylinder');
   const sofa = cloth(OTHER ? '#8a8f86' : '#39566b'); box([2, 0.4, 0.75], [-0.3, 0.2, -Z / 2 + 0.42], sofa); box([2, 0.85, 0.2], [-0.3, 0.42, -Z / 2 + 0.12], sofa); for (const s of [-1, 1]) box([0.2, 0.6, 0.75], [-0.3 + s, 0.3, -Z / 2 + 0.42], sofa); box([0.4, 0.4, 0.15], [-0.9, 0.58, -Z / 2 + 0.34], mat(art()), 12); box([0.4, 0.4, 0.15], [0.3, 0.58, -Z / 2 + 0.34], mat(art()), -10);
   box([0.3, 2, 1.5], [-X / 2 + 0.16, 1, 0.3], mat(books())); box([0.45, 0.75, 1.2], [X / 2 - 0.25, 0.375, 0.5], dark); box([0.05, 0.6, 0.9], [X / 2 - 0.3, 1.07, 0.5], mat(plain('#15171a', 0.03)));
   box([1.3, 0.9, 0.45], [0.7, 0.45, Z / 2 - 0.25], dark); box([0.2, 0.35, 0.2], [0.35, 1.07, Z / 2 - 0.25], cloth('#e0b23c'), 0, 'cylinder'); box([0.35, 0.5, 0.35], [X / 2 - 0.35, 0.25, -Z / 2 + 0.35], cloth('#9a5b3a'), 0, 'cylinder');
+  }
   const leaf = cloth('#3c6b35'); for (let i = 0; i < 16; i++) box([0.12 + 0.16 * rnd(), 0.1 + 0.2 * rnd(), 0.12 + 0.12 * rnd()], [X / 2 - 0.4 + 0.45 * (rnd() - 0.6), 0.65 + 0.7 * rnd(), -Z / 2 + 0.4 + 0.45 * (rnd() - 0.4)], leaf, 180 * rnd(), 'sphere');
   for (const [w, h, p, r] of [[0.9, 0.65, [-1.2, 1.6, -Z / 2 + 0.02], 0], [0.5, 0.7, [0.6, 1.6, -Z / 2 + 0.02], 0], [0.7, 0.5, [-1.6, 1.5, Z / 2 - 0.02], 0], [0.6, 0.8, [0.7, 1.75, Z / 2 - 0.02], 0], [0.5, 0.5, [-X / 2 + 0.02, 1.6, -1.2], 90]]) { box([w + 0.07, h + 0.07, 0.02], p, dark, r); box([w, h, 0.035], p, mat(art()), r); }
   box([0.5, 0.06, 0.5], [0, Y - 0.04, 0], cloth('#f3ead2'), 0, 'cylinder'); app.scene.ambientLight = new pc.Color(0.5, 0.49, 0.47);
@@ -69,12 +81,12 @@ async function film(MB, poses, W, H, FPS) {
 
 
 try {
-  const solids = p => p.js(`(async () => { const pc = await import(${JSON.stringify(PC)}); return pc.Application.getApplication().root.children.filter(e => e.render).map(e => ({ type: e.render.type, m: [...e.getWorldTransform().data] })); })()`); // every box, cylinder and ball, for roommodel.mjs
+  const solids = p => p.js(`(async () => { const pc = await import(${JSON.stringify(PC)}); return pc.Application.getApplication().root.children.filter(e => e.render).map(e => ({ type: e.shape || e.render.type, m: [...e.getWorldTransform().data] })); })()`); // every box, cylinder and ball, for roommodel.mjs
   if (CMD === 'solids') { // an older DIR's truth.json given them
-    const p = await page(W, H), F = join(DIR, 'truth.json'); await p.js(`(${build})(${JSON.stringify(PC)}, ${JSON.stringify(SIZE)}, ${FOV}, ${W}, ${H}, ${OTHER})`); const T = JSON.parse(readFileSync(F)); T.solids = await solids(p); writeFileSync(F, JSON.stringify(T)); console.log(T.solids.length, 'solids');
+    const p = await page(W, H), F = join(DIR, 'truth.json'); await p.js(`(${build})(${JSON.stringify(PC)}, ${JSON.stringify(SIZE)}, ${FOV}, ${W}, ${H}, ${OTHER}, ${ORGANIC ? organic : null})`); const T = JSON.parse(readFileSync(F)); T.solids = await solids(p); writeFileSync(F, JSON.stringify(T)); console.log(T.solids.length, 'solids');
   } else if (CMD === 'make') {
     const poses = walk(FPS * SECONDS), p = await page(W, H); writeFileSync(join(DIR, 'truth.json'), JSON.stringify({ poses, unfilmed, SIZE, FOV }));
-    await p.js(`(${build})(${JSON.stringify(PC)}, ${JSON.stringify(SIZE)}, ${FOV}, ${W}, ${H}, ${OTHER})`);
+    await p.js(`(${build})(${JSON.stringify(PC)}, ${JSON.stringify(SIZE)}, ${FOV}, ${W}, ${H}, ${OTHER}, ${ORGANIC ? organic : null})`);
     { const F = join(DIR, 'truth.json'), T = JSON.parse(readFileSync(F)); T.solids = await solids(p); writeFileSync(F, JSON.stringify(T)); }
     for (const [i, v] of unfilmed.entries()) { await p.js(`__draw(${JSON.stringify(v)})`); await sleep(150); await p.shot(join(DIR, `true-${i}.png`)); }
     const F = join(DIR, 'room.mp4'); rmSync(F, { force: true }); await p.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: DIR });

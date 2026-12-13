@@ -5,14 +5,16 @@
 // right), "missed" from the true surface the cameras saw to the model's (what's missing). DIR/JOBID-model.png: both, side by side.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { join } from 'node:path';
 import v8 from 'node:v8'; import { readSplats, covariances, renderView } from '../../public/js/mesh.js';
-import { roomPlanes, roomShape } from '../../public/js/room.js'; import { roomViews, roomMesh } from '../../public/js/room-mesh.js'; import { printCheck } from '../../public/js/print.js';
+import { organic } from './organic.mjs'; import { roomPlanes, roomShape } from '../../public/js/room.js'; import { roomViews, roomMesh } from '../../public/js/room-mesh.js'; import { printCheck } from '../../public/js/print.js';
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = a => Math.hypot(...a);
 
 // the true room: each solid's size, turn (about y) and middle, and the distance to it (under 0 inside)
 export function truth(T) {
+  const shapes = organic();
   const S = T.solids.map(({ type, m }) => { const col = [0, 1, 2].map(c => [m[4 * c], m[4 * c + 1], m[4 * c + 2]]), half = col.map(c => len(c) / 2); return { type, half, ax: col.map((c, i) => c.map(v => v / (2 * half[i]))), c: [m[12], m[13], m[14]] }; });
   const one = (s, p) => {
     const v = sub(p, s.c), q = s.ax.map(a => dot(v, a)), h = s.half;
+    if (shapes[s.type]) { const { lo, hi, d } = shapes[s.type], far = len(q.map((x, i) => Math.max(lo[i] - x, 0, x - hi[i]))); return far > 0.1 ? far : d(q); } // 1:1, so its own metres are the room's
     if (s.type === 'sphere') { const a = len(q.map((x, i) => x / h[i])), b = len(q.map((x, i) => x / h[i] ** 2)); return b < 1e-9 ? -Math.min(...h) : a * (a - 1) / b; }
     const d = s.type === 'cylinder' ? [Math.hypot(q[0], q[2]) - h[0], Math.abs(q[1]) - h[1]] : q.map((x, i) => Math.abs(x) - h[i]);
     return Math.hypot(...d.map(x => Math.max(x, 0))) + Math.min(0, Math.max(...d));
