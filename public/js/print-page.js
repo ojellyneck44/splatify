@@ -121,6 +121,6 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     } catch (e) { toast(format === 'figure' && /^This doesn't look like a person/.test(e.message) ? e.message : `The 3D model couldn't be made: ${e.message}`); }
     finally { b.innerHTML = html; el.querySelectorAll('[data-model]').forEach(x => { x.disabled = false; }); }
   }));
-  if (whole) import('./room-page.js?v=5').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
+  if (whole) import('./room-page.js?v=6').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
   else prepare();
 }
