@@ -467,6 +467,7 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .rm-set legend { font: 600 var(--t-md)/1.2 var(--font-text); margin-bottom: var(--s2); }
 .rm-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); align-items: end; }
 .rm-row[hidden] { display: none; }
+@media (max-width: 479px) { /* ds-allow-hardcode: media queries cannot read vars */ .rm-row:not([data-own]) { grid-template-columns: repeat(2, minmax(0, 1fr)); } .rm-row:not([data-own]) .field:first-child { grid-column: 1 / -1; } }
 .rm-set .field input, .rm-set .field select { width: 100%; min-width: 0; }
 .field select { min-height: var(--control); padding: 0 var(--s3); border-radius: var(--r-field); border: 1px solid var(--line-strong); background: var(--ink-1); color: inherit; font-size: var(--t-md); }
 .field select:focus-visible { outline: var(--s0) solid var(--accent); outline-offset: 1px; }
