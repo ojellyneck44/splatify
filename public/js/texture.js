@@ -453,7 +453,8 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   onProgress(0.8);
 
   // plain: { of (a triangle's number) => whether it's just painted, rgb }: the outside of a room's walls, which no one filmed
-  if (plain) for (let f = 0; f < nt; f++) if (plain.of(f)) label[f] = -1;
+  // plain.hide: a face inside a joint, which takes the colour of what's next to it (as any unseen face does, below)
+  if (plain) for (let f = 0; f < nt; f++) if (plain.of(f) || plain.hide?.(f)) label[f] = -1;
 
   // patches: triangles joined across shared edges when they use the same picture
   const parent = Int32Array.from({ length: nt }, (_, i) => i), find = a => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };

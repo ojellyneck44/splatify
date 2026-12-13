@@ -98,7 +98,7 @@ export function planCuts(grid, costs, bed, lap, { each = 45 } = {}) {
 }
 
 // Every piece's solid. ends: the room's inside; wall: the thickness of floor and walls; gap: clearance left on each face of a
-// joint (grid units); least: a bit smaller than this volume isn't worth a piece,
+// joint (grid units); cut: which triangles are inside a joint; least: a bit smaller than this volume isn't worth a piece,
 // and goes to a neighbour that still fits the printer (bed) with it. Returns [{ name, mesh (positions in the room's own directions), box, cut (triangle -> on a joint?) }].
 export function roomPieces(grid, tree, { ends, wall, gap = 0, smooth = 2, least = (4 * grid.h) ** 3, bed = null }) {
   const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, out = [];
@@ -143,9 +143,10 @@ export function roomPieces(grid, tree, { ends, wall, gap = 0, smooth = 2, least 
   let n = 0;
   return out.flatMap(({ f, nx, nz, o, cuts, node }) => {
     const { P, T } = surfaceNets(f, nx, NY, nz, o, h, 0, () => [0, 0, 0]);
-    return apart({ positions: P, indices: T }, (4 * h) ** 3).map(mesh => { if (smooth > 0) taubin(mesh, smooth);
+    return apart({ positions: P, indices: T }, (4 * h) ** 3).map(mesh => { // smoothed, but not at the joints: rounded, their edges would show as a groove along the seam
+    if (smooth > 0) { const p = mesh.positions, was = p.slice(), at = new Uint8Array(p.length / 3); for (let i = 0; i < at.length; i++) if (cuts.some(([q]) => Math.abs(side(q, p[3 * i], p[3 * i + 1], p[3 * i + 2])) < gap + 1.1 * h)) at[i] = 1; taubin(mesh, smooth); for (let i = 0; i < at.length; i++) if (at[i]) for (let k = 0; k < 3; k++) p[3 * i + k] = was[3 * i + k]; }
     mesh.cell = h; mesh.outward = windsOutward(mesh, f, nx, NY, nz, o, h);
-    const p = mesh.positions, t = mesh.indices, cut = new Uint8Array(t.length / 3); for (let k = 0; k < cut.length; k++) { const c = [0, 1, 2].map(a => (p[3 * t[3 * k] + a] + p[3 * t[3 * k + 1] + a] + p[3 * t[3 * k + 2] + a]) / 3); for (const [q] of cuts) if (Math.abs(side(q, ...c)) < gap + 0.45 * h) { cut[k] = 1; break; } }
+    const p = mesh.positions, t = mesh.indices, cut = new Uint8Array(t.length / 3); for (let k = 0; k < cut.length; k++) { const c = [0, 1, 2].map(a => (p[3 * t[3 * k] + a] + p[3 * t[3 * k + 1] + a] + p[3 * t[3 * k + 2] + a]) / 3); if (depth(...c) > 0.2) for (const [q] of cuts) if (Math.abs(side(q, ...c)) < gap + 0.45 * h) { cut[k] = 1; break; } } // only well inside: the edge that shows keeps its picture
     return { name: String(++n), mesh, box: node.box, mask: node.mask, y: node.y, cut }; });
   });
 }

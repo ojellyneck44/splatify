@@ -6,12 +6,12 @@
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
 import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=15';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=5';
-import { ringCams, textureMesh } from './texture.js?v=29';
+import { ringCams, textureMesh } from './texture.js?v=30';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=10';
 import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=3';
 import { roomSpans } from './room.js?v=2';
-import { cutRoomUp, piecesZip } from './room-print.js?v=2';
+import { cutRoomUp, piecesZip } from './room-print.js?v=3';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';

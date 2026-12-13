@@ -1,11 +1,11 @@
 // A room's model cut into pieces that fit a printer (js/room-pieces.js), each with its colours, and the plan to put them together by.
 // For the mesh worker (js/mesh-worker.js). Sizes in millimetres of the print; mmPer: millimetres for one of the splat's units.
 import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=3';
-import { dropLoose, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=2';
+import { dropLoose, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=3';
 import { roomSpans } from './room.js?v=2';
 import { placeMesh, toStl, to3mfTextured, zip, zipSmall } from './mesh.js?v=15';
 import { prepareForPrint, printCheck } from './print.js?v=5';
-import { textureMesh } from './texture.js?v=29';
+import { textureMesh } from './texture.js?v=30';
 
 const WALL = 3, GAP = 0.08; // floor and walls; clearance on each face of a joint
 
@@ -37,7 +37,7 @@ export async function piecesZip(made, { s, cams, up, ax, mmPer, format, name, ca
     const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up: ax[1], along: ax[0], zUp: true, mmPer }), file = `${safe} piece ${no.padStart(2, '0')}`;
     if (format === 'stl') await put(`${file}.stl`, toStl(placed, file));
     else {
-      const out = roomOutside(mesh), tex = textureMesh(s, mesh, cams, { up, pics: cache.pics, atlasSize: 4096, plain: { of: f => cut[f] === 1 || out.of(f), rgb: out.rgb } }), c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h); c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
+      const out = roomOutside(mesh), tex = textureMesh(s, mesh, cams, { up, pics: cache.pics, atlasSize: 4096, plain: { of: f => !cut[f] && out.of(f), hide: f => cut[f] === 1, rgb: out.rgb } }), c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h); c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
       await put(`${file}.3mf`, await to3mfTextured(placed, tex.uv, new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer()), file, zipSmall));
     }
     onProgress((format === 'stl' ? 0 : 0.4) + (format === 'stl' ? 1 : 0.6) * (i + 1) / pieces.length);
