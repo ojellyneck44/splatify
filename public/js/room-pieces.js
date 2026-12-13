@@ -1,11 +1,11 @@
 // A room's model in pieces that each fit a printer, so it can be printed larger than the printer is (2026-12-12). Not a grid:
 // seen from above, every place has a price (through a sofa or a picture dear, along a floorboard's joint, a rug's edge or the
 // foot of a cabinet cheap), and each cut takes the cheapest winding way across what it splits. Whatever still doesn't fit is
-// split again by a way of its own, so cuts don't line up. Through the floor's and walls' thickness the cut slopes at 45°: the
-// pieces overlap, no light shows through, they find their place when slid together, and neither side needs support to print.
+// split again by a way of its own, so cuts don't line up. What holds the pieces together is hidden in the floor and walls (js/room-joints.js).
 // All on the model's voxel grid (js/room-mesh.js `grid`), so every piece is a closed solid of its own.
 import { wellComposed } from './print.js?v=5';
-import { surfaceNets, taubin, windsOutward } from './mesh.js?v=15';
+import { makeJoints } from './room-joints.js?v=1';
+import { surfaceNets, taubin, windsOutward } from './mesh.js?v=17';
 
 // Specks of haze hanging in the room, off everything, emptied from the grid: only what hangs together with the room is kept.
 export function dropLoose({ field, NX, NY, NZ, h }) {
@@ -20,13 +20,18 @@ export function cutCosts(grid, ends, colour) {
   const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, n = NX * NZ, tall = new Float32Array(n), cost = new Float32Array(n).fill(1), floorY = ends[1][0], roomH = ends[1][1] - floorY, rgb = new Array(n);
   const inX = x => lo[0] + x * h > ends[0][0] && lo[0] + x * h < ends[0][1], inZ = z => lo[2] + z * h > ends[2][0] && lo[2] + z * h < ends[2][1];
   for (let z = 0; z < NZ; z++) for (let x = 0; x < NX; x++) { if (!inX(x) || !inZ(z)) continue; let y = NY - 1; while (y > 0 && field[x + y * NX + z * NXY] <= 0) y--; tall[z * NX + x] = Math.max(0, lo[1] + y * h - floorY); rgb[z * NX + x] = colour(lo[0] + x * h, lo[1] + y * h, lo[2] + z * h); }
+  // lines in the floor (between boards or tiles, a pattern's): darker or lighter than what's a little to either side. 0 to 1
+  const lum = i => (rgb[i] ? 0.3 * rgb[i][0] + 0.6 * rgb[i][1] + 0.1 * rgb[i][2] : null), lines = new Float32Array(n), raw = [new Float32Array(n), new Float32Array(n)];
+  for (let z = 3; z < NZ - 3; z++) for (let x = 3; x < NX - 3; x++) { const i = z * NX + x; if (!inX(x) || !inZ(z) || tall[i] > 0.025 * roomH) continue; const me = lum(i); if (me == null) continue; for (const [k, d] of [[0, 1], [1, NX]]) { const a = lum(i - 3 * d), b = lum(i + 3 * d), c = lum(i - 2 * d), e = lum(i + 2 * d); if (a == null || b == null || c == null || e == null) continue; raw[k][i] = Math.max(0, Math.min(a, b, c, e) - me, 0.7 * (me - Math.max(a, b, c, e))); } }
+  // a line goes on for a while: each place takes the middle of what's 10 cells along it either way, so gaps close and specks go
+  for (let z = 3; z < NZ - 3; z++) for (let x = 3; x < NX - 3; x++) { const i = z * NX + x; if (tall[i] > 0.025 * roomH || !inX(x) || !inZ(z)) continue; let best = 0; for (const [k, d, at, N] of [[0, NX, z, NZ], [1, 1, x, NX]]) { const v = []; for (let j = -10; j <= 10; j++) if (at + j >= 0 && at + j < N) { const q = raw[k][i + j * d], l = raw[k][i + j * d - (k ? NX : 1)] || 0, r = raw[k][i + j * d + (k ? NX : 1)] || 0; v.push(Math.max(q, 0.8 * l, 0.8 * r)); } v.sort((p, q) => p - q); if (raw[k][i] > 0.006 || v[v.length >> 1] > 0.03) best = Math.max(best, v[Math.floor(0.45 * v.length)]); } lines[i] = Math.min(1, Math.max(0, (best - 0.014) / 0.03)); }
   const stands = i => tall[i] > 0.025 * roomH, apart = (a, b) => (a && b ? Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) : 0);
   for (let z = 0; z < NZ; z++) for (let x = 0; x < NX; x++) {
     const i = z * NX + x; if (!inX(x) || !inZ(z)) continue;
     if (stands(i)) { cost[i] = 14 + 40 * tall[i] / roomH; continue; }
     let edge = 0; for (const [a, b] of [[1, 0], [0, 1]]) { const p = x + a < NX && x - a >= 0 && z + b < NZ && z - b >= 0; if (p) edge = Math.max(edge, apart(rgb[i + a + b * NX], rgb[i - a - b * NX])); }
     let foot = false; for (let b = -2; b <= 2 && !foot; b++) for (let a = -2; a <= 2; a++) { const X = x + a, Z = z + b; if (X >= 0 && Z >= 0 && X < NX && Z < NZ && stands(Z * NX + X)) { foot = true; break; } }
-    cost[i] = Math.min(foot ? 0.55 : 1, 1 - 0.75 * Math.min(1, edge / 0.12)); // a line in the floor, or the shadow at a thing's foot, hides it
+    cost[i] = Math.min(foot ? 0.55 : 1, 1 - 0.6 * Math.min(1, edge / 0.12), 1 - 0.93 * lines[i]); // a line in the floor, or the shadow at a thing's foot, hides it
   }
   // the walls' own cells: what the cut would run up there. Their price is the dearest of what stands against the wall and how far
   // its colours stray from plain wall up the whole height (a picture, a window, a door)
@@ -40,7 +45,14 @@ export function cutCosts(grid, ends, colour) {
       const price = 1 + 30 * odd[k] + (by > 0.025 * roomH ? 14 + 40 * by / roomH : 0); for (let e = edge; e >= 0 && e < (axis === 0 ? NX : NZ); e += side) cost[axis === 0 ? k * NX + e : e * NX + k] = price;
     }
   }
-  return { cost, tall, rgb };
+  return { cost, tall, rgb, lines };
+}
+
+// Those lines cut into the floor, `deep` at most (grid units): in a print of one colour they are what's left of its pattern, and
+// a seam that follows one can't be told from the rest.
+export function engrave({ field, NX, NY, NZ, lo, h }, { lines, tall }, floorY, deep) {
+  const NXY = NX * NY, j = Math.round((floorY - lo[1]) / h);
+  for (let z = 1; z < NZ - 1; z++) for (let x = 1; x < NX - 1; x++) { const i = z * NX + x; if (!(lines[i] > 0.15) || tall[i] > 1.5 * h) continue; for (let y = Math.max(0, j - 5); y < Math.min(NY, j + 4); y++) { const c = x + y * NX + z * NXY; field[c] = Math.min(field[c], floorY - deep * lines[i] - (lo[1] + y * h)); } }
 }
 
 // The cheapest way across: for each step along one direction (u), where the cut is in the other (v): v = way[u]. from, to: the
@@ -55,7 +67,7 @@ export function cheapestWay(nu, from, to, at, most = 4) {
   }
   let v = 0; for (let i = 1; i < w; i++) if (best[(nu - 1) * w + i] < best[(nu - 1) * w + v]) v = i;
   const way = new Float64Array(nu); for (let u = nu - 1; u >= 0; u--) { way[u] = from + v; v += back[u * w + v]; }
-  const soft = way.map((_, u) => { let s = 0, t = 0; for (let d = -4; d <= 4; d++) { const g = Math.exp(-d * d / 5); s += g * way[Math.max(0, Math.min(nu - 1, u + d))]; t += g; } return s / t; }); // no stair steps
+  const soft = way.map((_, u) => { let s = 0, t = 0; for (let d = -3; d <= 3; d++) { const g = Math.exp(-d * d / 2.5); s += g * way[Math.max(0, Math.min(nu - 1, u + d))]; t += g; } return s / t; }); // no stair steps
   return { way: soft, price: best[(nu - 1) * w + v] };
 }
 
@@ -63,7 +75,7 @@ export function cheapestWay(nu, from, to, at, most = 4) {
 // neighbour. Returns a tree: { box, mask, y: [from, to] } for a piece, or { axis (0: the cut crosses x = way[z], 2: z = way[x],
 // 1: a level, way its height everywhere), way, a, b } for a cut, a on its lower side. Several layouts are tried: a cut's price
 // is what it goes through, and every piece more costs too, so neither slivers nor a seam through the sofa come cheap.
-export function planCuts(grid, costs, bed, lap, { each = 45 } = {}) {
+export function planCuts(grid, costs, bed, lap, { each = 70 } = {}) {
   const { NX, NZ, lo, h, field, NY } = grid, { cost } = costs, NXY = NX * NY; let x0 = NX, x1 = 0, z0 = NZ, z1 = 0, y0 = NY, y1 = 0;
   for (let z = 0; z < NZ; z++) for (let x = 0; x < NX; x++) for (let y = 0; y < NY; y++) if (field[x + y * NX + z * NXY] > 0) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
   const room = bed.map(b => Math.floor((b - 2 * lap) / h)), big = Math.max(room[0], room[1]), small = Math.min(room[0], room[1]);
@@ -73,7 +85,7 @@ export function planCuts(grid, costs, bed, lap, { each = 45 } = {}) {
     let y1 = y0; for (let z = box[1]; z <= box[3]; z++) for (let x = box[0]; x <= box[2]; x++) if (mask[z * NX + x]) for (let y = NY - 1; y > y1; y--) if (field[x + y * NX + z * NXY] > 0) { y1 = y; break; } // this part's own top
     const tall = y1 - y0 + 1, k = Math.ceil(tall / room[2]); if (k < 2) return { tree: { box, mask, y: [y0, y1] }, price: each };
     const area = y => { let n = 0; for (let z = box[1]; z <= box[3]; z++) for (let x = box[0]; x <= box[2]; x++) if (mask[z * NX + x] && field[x + y * NX + z * NXY] > 0) n += cost[z * NX + x] > 3 ? 3 : 1; return n; };
-    const cut = (from, k) => { if (k < 2) return { box, mask, y: [from, y1] }; const a = Math.max(from + 4, y1 + 1 - (k - 1) * room[2]), b = Math.min(from + room[2], y1 - 4); let at = b, best = Infinity; for (let y = a; y <= b; y++) { const p = area(y); if (p < best) { best = p; at = y; } } return { axis: 1, way: [at], a: { box, mask, y: [from, at] }, b: cut(at, k - 1) }; };
+    const cut = (from, k) => { if (k < 2) return { box, mask, y: [from, y1] }; const a = Math.max(from + 4, y1 + 1 - (k - 1) * room[2]), b = Math.min(from + room[2], y1 - 4); let at = b, best = Infinity; for (let y = a; y <= b; y++) { const p = area(y); if (p < best) { best = p; at = y; } } return { axis: 1, way: [at], mask, a: { box, mask, y: [from, at] }, b: cut(at, k - 1) }; };
     return { tree: cut(y0, k), price: each * k };
   };
   const split = (mask, depth) => {
@@ -90,65 +102,47 @@ export function planCuts(grid, costs, bed, lap, { each = 45 } = {}) {
     let win = null; for (const t of tries.sort((p, q) => p.guess - q.guess).filter((t, i, all) => !all.slice(0, i).some(q => q.along === t.along && Math.abs(q.way[q.way.length >> 1] - t.way[t.way.length >> 1]) < 4)).slice(0, [10, 6, 3][depth] || 2)) {
       const way = new Float64Array(t.along ? NX : NZ); for (let u = 0; u < way.length; u++) way[u] = t.way[Math.max(0, Math.min(t.way.length - 1, u - t.p0))];
       const A = new Uint8Array(mask.length), B = new Uint8Array(mask.length); for (let z = b0; z <= b1; z++) for (let x = a0; x <= a1; x++) { const i = z * NX + x; if (mask[i]) ((t.along ? z <= way[x] : x <= way[z]) ? A : B)[i] = 1; }
-      const a = split(A, depth + 1), b = split(B, depth + 1), price = t.price + a.price + b.price; if (a.tree && b.tree && (!win || price < win.price)) win = { price, tree: { axis: t.along ? 2 : 0, way, price: t.price, a: a.tree, b: b.tree } };
+      const a = split(A, depth + 1), b = split(B, depth + 1), price = t.price + a.price + b.price; if (a.tree && b.tree && (!win || price < win.price)) win = { price, tree: { axis: t.along ? 2 : 0, way, mask, price: t.price, a: a.tree, b: b.tree } };
     }
     return win || { ...floors(mask, box), price: 1e6 };
   };
   const all = new Uint8Array(NX * NZ); for (let z = z0; z <= z1; z++) all.fill(1, z * NX + x0, z * NX + x1 + 1); return split(all, 0).tree;
 }
 
-// Every piece's solid. ends: the room's inside; wall: the thickness of floor and walls; gap: clearance left on each face of a
-// joint (grid units); cut: which triangles are inside a joint; least: a bit smaller than this volume isn't worth a piece,
-// and goes to a neighbour that still fits the printer (bed) with it. Returns [{ name, mesh (positions in the room's own directions), box, cut (triangle -> on a joint?) }].
-export function roomPieces(grid, tree, { ends, wall, gap = 0, smooth = 2, least = (4 * grid.h) ** 3, bed = null }) {
-  const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, out = [];
-  // how deep in the floor or a wall a place is, 0 at the face seen from inside the room, 1 at the outside
-  const depth = (X, Y, Z) => Math.max(0, Math.min(1, Math.max(ends[1][0] - Y, ends[0][0] - X, X - ends[0][1], ends[2][0] - Z, Z - ends[2][1]) / wall));
-  const side = (cut, X, Y, Z) => { // over 0 on the cut's lower side, in grid units: sloped so the lower side reaches under the upper
-    const d = depth(X, Y, Z); if (cut.axis === 1) return (lo[1] + (cut.way[0] + 0.5) * h + wall * depth(X, 1e9, Z) - Y) / (d > 0 && d < 1 ? Math.SQRT2 : 1);
-    const u = ((cut.axis ? X : Z) - lo[cut.axis ? 0 : 2]) / h, N = cut.way.length, i = Math.max(0, Math.min(N - 2, Math.floor(u))), t = Math.max(0, Math.min(1, u - i)), c = cut.way[i] * (1 - t) + cut.way[i + 1] * t, s = cut.way[Math.min(N - 1, i + 2)] - cut.way[Math.max(0, i - 1)], v = cut.axis ? Z : X;
-    return (lo[cut.axis] + (c + 0.5) * h + wall * d - v) / Math.hypot(1, s / 3, d > 0 && d < 1 ? 1 : 0);
-  };
-  const walk = (node, cuts) => {
-    if (node.a) { walk(node.a, [...cuts, [node, 1]]); walk(node.b, [...cuts, [node, -1]]); return; }
-    const [a0, b0, a1, b1] = node.box, m = Math.ceil(wall / h) + 4, x0 = Math.max(0, a0 - m), x1 = Math.min(NX - 1, a1 + m), z0 = Math.max(0, b0 - m), z1 = Math.min(NZ - 1, b1 + m), nx = x1 - x0 + 1, nz = z1 - z0 + 1, f = new Float32Array(nx * NY * nz), o = [lo[0] + x0 * h, lo[1], lo[2] + z0 * h];
-    for (let z = 0; z < nz; z++) for (let y = 0; y < NY; y++) for (let x = 0; x < nx; x++) {
-      let v = field[x0 + x + y * NX + (z0 + z) * NXY]; if (x === 0 && x0 > 0 || x === nx - 1 && x1 < NX - 1 || z === 0 && z0 > 0 || z === nz - 1 && z1 < NZ - 1) v = -h;
-      if (v > -h) { const X = lo[0] + (x0 + x) * h, Y = lo[1] + y * h, Z = lo[2] + (z0 + z) * h; for (const [c, s] of cuts) { const e = s * side(c, X, Y, Z) - gap; if (e < v) v = e; } }
-      f[x + y * nx + z * nx * NY] = v;
+// Every piece's solid, with the joints that hold them together (js/room-joints.js). ends: the room's inside, `top` its rim; mm:
+// millimetres for a grid unit; J: the fit. bed: the printer, in grid units. A bit smaller than `least` mm3 that a cut left on the
+// wrong side goes to a later piece if it can (an earlier one would be in the way of the piece under it), or goes. Returns
+// [{ name (the order they go together in), mesh (positions in the room's own directions), box, mask, cut (triangle -> in a joint?) }].
+export function roomPieces(grid, tree, { ends, mm, J, smooth = 2, least = 10000, onProgress = () => {} }) {
+  const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, { side } = makeJoints(grid, tree, ends, mm, J), leaves = [], H = J.cell / mm, loose = least / mm ** 3 / h ** 3;
+  const walk = (n, cuts) => { if (n.a) { walk(n.a, [...cuts, [n, 1]]); walk(n.b, [...cuts, [n, -1]]); } else leaves.push({ node: n, cuts }); }; walk(tree, []);
+  // whose each cell of the coarse grid is, by the seams alone, and the bits cut off from their piece
+  const seam = (n, x, y, z) => (n.axis === 1 ? n.way[0] + 0.5 - y : (n.axis === 2 ? n.way[x] + 0.5 - z : n.way[z] + 0.5 - x)), id = new Int16Array(field.length).fill(-1), moved = new Map();
+  for (let c = 0; c < field.length; c++) { if (field[c] <= 0) continue; const x = c % NX, y = ((c / NX) | 0) % NY, z = (c / NXY) | 0; let n = tree; while (n.a) n = seam(n, x, y, z) > 0 ? n.a : n.b; id[c] = n.leaf ??= leaves.findIndex(l => l.node === n); }
+  { const seen = new Uint8Array(field.length), parts = leaves.map(() => []); for (let c0 = 0; c0 < field.length; c0++) { if (seen[c0] || id[c0] < 0) continue; seen[c0] = 1; const q = [c0], me = id[c0]; for (let k = 0; k < q.length; k++) { const c = q[k], x = c % NX, y = ((c / NX) | 0) % NY, z = (c / NXY) | 0; for (const [ok, j] of [[x > 0, c - 1], [x < NX - 1, c + 1], [y > 0, c - NX], [y < NY - 1, c + NX], [z > 0, c - NXY], [z < NZ - 1, c + NXY]]) if (ok && !seen[j] && id[j] === me) { seen[j] = 1; q.push(j); } } parts[me].push(q); }
+    parts.forEach((ps, me) => { for (const q of ps) { if (q.length > loose) continue; const n = new Map(); for (const c of q) for (const j of [c - 1, c + 1, c - NX, c + NX, c - NXY, c + NXY]) if (id[j] >= 0 && id[j] !== me) n.set(id[j], (n.get(id[j]) || 0) + 1); const to = [...n].filter(([k]) => k > me).sort((a, b) => b[1] - a[1])[0]?.[0] ?? -1; for (const c of q) moved.set(c, to); } }); }
+  const solid = (X, Y, Z) => { const x = (X - lo[0]) / h, y = (Y - lo[1]) / h, z = (Z - lo[2]) / h, i = Math.floor(x), j = Math.floor(y), k = Math.floor(z); if (i < 0 || j < 0 || k < 0 || i >= NX - 1 || j >= NY - 1 || k >= NZ - 1) return -h; const a = x - i, b = y - j, d = z - k, c = i + j * NX + k * NXY, m = (p, q, t) => p + (q - p) * t; return m(m(m(field[c], field[c + 1], a), m(field[c + NX], field[c + NX + 1], a), b), m(m(field[c + NXY], field[c + NXY + 1], a), m(field[c + NXY + NX], field[c + NXY + NX + 1], a), b), d); };
+  let n = 0; const all = [], joint = (X, Y, Z) => Math.max(ends[1][0] - Y, ends[0][0] - X, X - ends[0][1], ends[2][0] - Z, Z - ends[2][1]) * mm;
+  leaves.forEach(({ node, cuts }, me) => {
+    const [a0, b0, a1, b1] = node.box, m = (J.reach + 3) / mm, [y0, y1] = node.y, from = [lo[0] + a0 * h - m, lo[1] + (y0 - 2) * h, lo[2] + b0 * h - m], to = [lo[0] + a1 * h + m, lo[1] + (y1 + 2) * h + (cuts.some(([c, s]) => c.axis === 1 && s > 0) ? 8 / mm : 0), lo[2] + b1 * h + m], [nx, ny, nz] = to.map((v, a) => Math.ceil((v - from[a]) / H) + 1), f = new Float32Array(nx * ny * nz).fill(-H);
+    for (let z = 1; z < nz - 1; z++) for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+      const X = from[0] + x * H, Y = from[1] + y * H, Z = from[2] + z * H; let v = solid(X, Y, Z); if (v <= -H) continue;
+      let w = v; for (const [c, s] of cuts) { const [e, g] = side(c, X, Y, Z), q = (s * e - g) / mm; if (q < w) w = q; }
+      if (moved.size) { const c = Math.round((X - lo[0]) / h) + Math.round((Y - lo[1]) / h) * NX + Math.round((Z - lo[2]) / h) * NXY, t = moved.get(c); if (t === me) w = v; else if (t != null) w = Math.min(w, -0.25 * H); }
+      f[x + y * nx + z * nx * ny] = w;
     }
-    out.push({ f, nx, nz, o, cuts, node, x0, z0 });
-  };
-  walk(tree, []);
-  // a crumb a cut left on the wrong side (a corner of a frame, the tip of a leaf) goes to the piece it touches most
-  for (let i = 0; i < out.length; i++) {
-    const A = out[i], { f, nx, nz, x0, z0 } = A, seen = new Uint8Array(f.length), parts = [];
-    for (let c0 = 0; c0 < f.length; c0++) { if (seen[c0] || f[c0] <= 0) continue; seen[c0] = 1; const q = [c0]; for (let k = 0; k < q.length; k++) { const c = q[k], x = c % nx, y = ((c / nx) | 0) % NY, z = (c / (nx * NY)) | 0; for (const [ok, j] of [[x > 0, c - 1], [x < nx - 1, c + 1], [y > 0, c - nx], [y < NY - 1, c + nx], [z > 0, c - nx * NY], [z < nz - 1, c + nx * NY]]) if (ok && !seen[j] && f[j] > 0) { seen[j] = 1; q.push(j); } } parts.push(q); }
-    if (parts.length < 2 && parts[0]?.length * h ** 3 > least) continue;
-    for (const q of parts) {
-      if (q.length * h ** 3 > least) continue;
-      const near = new Set(); for (const c of q) { const x = c % nx + x0, y = ((c / nx) | 0) % NY, z = ((c / (nx * NY)) | 0) + z0; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) for (let d = -2; d <= 2; d++) { const X = x + a, Y = y + b, Z = z + d; if (X >= 0 && Y >= 0 && Z >= 0 && X < NX && Y < NY && Z < NZ) near.add(X + Y * NX + Z * NXY); } }
-      const span = (g, set) => { let lo = [1e9, 1e9, 1e9], hi = [-1, -1, -1]; for (const c of set) { const v = g(c); for (let a = 0; a < 3; a++) { if (v[a] < lo[a]) lo[a] = v[a]; if (v[a] > hi[a]) hi[a] = v[a]; } } return [lo, hi]; }, mine = span(c => [c % NX, ((c / NX) | 0) % NY, (c / NXY) | 0], near);
-      let to = null, most = 0; for (let j = 0; j < out.length; j++) { if (j === i) continue; const B = out[j]; let n = 0; for (const c of near) { const X = c % NX - B.x0, Y = ((c / NX) | 0) % NY, Z = ((c / NXY) | 0) - B.z0; if (X >= 0 && Z >= 0 && X < B.nx && Z < B.nz && B.f[X + Y * B.nx + Z * B.nx * NY] > 0) n++; } if (n <= most) continue;
-        if (bed) { B.span ??= (() => { const all = []; for (let c = 0; c < B.f.length; c++) if (B.f[c] > 0) all.push(c); return span(c => [c % B.nx + B.x0, ((c / B.nx) | 0) % NY, ((c / (B.nx * NY)) | 0) + B.z0], all); })(); const L = [0, 1, 2].map(a => (Math.max(B.span[1][a], mine[1][a]) - Math.min(B.span[0][a], mine[0][a]) + 1) * h); if (L[1] > bed[2] || Math.max(L[0], L[2]) > Math.max(bed[0], bed[1]) || Math.min(L[0], L[2]) > Math.min(bed[0], bed[1])) continue; }
-        most = n; to = B; }
-      if (to) for (const c of near) { const X = c % NX - to.x0, Y = ((c / NX) | 0) % NY, Z = ((c / NXY) | 0) - to.z0; if (X > 0 && Z > 0 && X < to.nx - 1 && Z < to.nz - 1) { const k = X + Y * to.nx + Z * to.nx * NY; to.f[k] = Math.max(to.f[k], field[c]); } }
-      if (!to) continue; to.span = undefined;
-      for (const c of q) f[c] = -0.25 * h; // gone from here
+    const S = new Uint8Array(f.length); for (let i = 0; i < f.length; i++) S[i] = f[i] > 0 ? 1 : 0; wellComposed(S, nx, ny, nz); for (let i = 0; i < f.length; i++) if (S[i] && f[i] <= 0) f[i] = 0.25 * H; // cells that meet only along an edge would pinch the surface (js/print.js)
+    const { P, T } = surfaceNets(f, nx, ny, nz, from, H, 0, () => [0, 0, 0]);
+    for (const mesh of apart({ positions: P, indices: T }, least / mm ** 3 / 8)) {
+      const p = mesh.positions, t = mesh.indices, close = (X, Y, Z) => cuts.some(([c]) => Math.abs(side(c, X, Y, Z)[0]) < J.gap + 1.2 * J.cell);
+      // smoothed where the scan shows, not at the joints: rounded, their edges would show as a groove, and not fit
+      if (smooth > 0) { const was = p.slice(), keep = new Uint8Array(p.length / 3); for (let i = 0; i < keep.length; i++) if (close(p[3 * i], p[3 * i + 1], p[3 * i + 2])) keep[i] = 1; taubin(mesh, smooth); for (let i = 0; i < keep.length; i++) if (keep[i]) for (let k = 0; k < 3; k++) p[3 * i + k] = was[3 * i + k]; }
+      mesh.cell = H; mesh.outward = windsOutward(mesh, f, nx, ny, nz, from, H); const cut = new Uint8Array(t.length / 3); for (let k = 0; k < cut.length; k++) { const c = [0, 1, 2].map(a => (p[3 * t[3 * k] + a] + p[3 * t[3 * k + 1] + a] + p[3 * t[3 * k + 2] + a]) / 3); if (joint(...c) > 0.3 && close(...c)) cut[k] = 1; }
+      all.push({ name: String(++n), mesh, box: node.box, mask: node.mask, y: node.y, cut });
     }
-  }
-  for (const { f, nx, nz } of out) { // cells that meet only along an edge would pinch the surface: the one between them filled (js/print.js)
-    const S = new Uint8Array(f.length); for (let i = 0; i < f.length; i++) S[i] = f[i] > 0 ? 1 : 0; wellComposed(S, nx, NY, nz); for (let i = 0; i < f.length; i++) if (S[i] && f[i] <= 0) f[i] = 0.25 * h;
-  }
-  let n = 0;
-  return out.flatMap(({ f, nx, nz, o, cuts, node }) => {
-    const { P, T } = surfaceNets(f, nx, NY, nz, o, h, 0, () => [0, 0, 0]);
-    return apart({ positions: P, indices: T }, (4 * h) ** 3).map(mesh => { // smoothed, but not at the joints: rounded, their edges would show as a groove along the seam
-    if (smooth > 0) { const p = mesh.positions, was = p.slice(), at = new Uint8Array(p.length / 3); for (let i = 0; i < at.length; i++) if (cuts.some(([q]) => Math.abs(side(q, p[3 * i], p[3 * i + 1], p[3 * i + 2])) < gap + 1.1 * h)) at[i] = 1; taubin(mesh, smooth); for (let i = 0; i < at.length; i++) if (at[i]) for (let k = 0; k < 3; k++) p[3 * i + k] = was[3 * i + k]; }
-    mesh.cell = h; mesh.outward = windsOutward(mesh, f, nx, NY, nz, o, h);
-    const p = mesh.positions, t = mesh.indices, cut = new Uint8Array(t.length / 3); for (let k = 0; k < cut.length; k++) { const c = [0, 1, 2].map(a => (p[3 * t[3 * k] + a] + p[3 * t[3 * k + 1] + a] + p[3 * t[3 * k + 2] + a]) / 3); if (depth(...c) > 0.2) for (const [q] of cuts) if (Math.abs(side(q, ...c)) < gap + 0.45 * h) { cut[k] = 1; break; } } // only well inside: the edge that shows keeps its picture
-    return { name: String(++n), mesh, box: node.box, mask: node.mask, y: node.y, cut }; });
+    onProgress((me + 1) / leaves.length);
   });
+  return all;
 }
 
 // A cut can leave two bits of wall with nothing between them: each is a piece of its own. Crumbs under `least` (a volume) go.

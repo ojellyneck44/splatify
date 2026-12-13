@@ -24,6 +24,21 @@ export function truth(T) {
 // from the splat's units to the true room's metres
 export const toRoom = A => p => { const v = sub(p, A.t).map(x => x / A.k); return [0, 1, 2].map(i => A.Q[i] * v[0] + A.Q[3 + i] * v[1] + A.Q[6 + i] * v[2]); };
 export const stats = d => { const s = Float64Array.from(d).sort(), q = f => +(1000 * s[Math.min(s.length - 1, Math.floor(f * s.length))]).toFixed(1), in_ = mm => +(100 * s.filter(v => v <= mm / 1000).length / s.length).toFixed(1); return { n: s.length, median: q(0.5), p90: q(0.9), p95: q(0.95), p99: q(0.99), in5: in_(5), in10: in_(10), in20: in_(20), in50: in_(50) }; };
+// The line-up settled on the splat's own measured points (view.json `shape`), which are good to half a millimetre where the cameras
+// it starts from are a few millimetres and a quarter of a degree out: small turns, a shift and a scale that bring them onto the true
+// surfaces, the half that fits best deciding.
+export function settle(A, shape, tr) {
+  const P = []; for (let i = 0; i < shape.points.length; i += 20) P.push(shape.points.slice(i, i + 3)); let B = { Q: [...A.Q], k: A.k, t: [...A.t] };
+  for (let it = 0; it < 25; it++) {
+    const R = toRoom(B), rows = P.map(p => { const q = R(p), d = tr.sdf(q), g = [0, 1, 2].map(a => { const u = [...q], v = [...q]; u[a] += 0.001; v[a] -= 0.001; return (tr.sdf(u) - tr.sdf(v)) / 0.002; }); return { q, d, g }; }), cut = rows.map(r => Math.abs(r.d)).sort((a, b) => a - b)[Math.floor(0.6 * rows.length)] + 1e-4;
+    const M = Array.from({ length: 7 }, () => new Float64Array(8)); for (const { q, d, g } of rows) { if (Math.abs(d) > cut || len(g) < 0.5) continue; const J = [g[0], g[1], g[2], g[2] * q[1] - g[1] * q[2], g[0] * q[2] - g[2] * q[0], g[1] * q[0] - g[0] * q[1], dot(g, q)]; for (let a = 0; a < 7; a++) { for (let b = 0; b < 7; b++) M[a][b] += J[a] * J[b]; M[a][7] -= J[a] * d; } }
+    for (let a = 0; a < 7; a++) { M[a][a] += 1e-6; let p = a; for (let r = a + 1; r < 7; r++) if (Math.abs(M[r][a]) > Math.abs(M[p][a])) p = r; [M[a], M[p]] = [M[p], M[a]]; for (let r = 0; r < 7; r++) if (r !== a) { const f = M[r][a] / M[a][a]; for (let c = a; c < 8; c++) M[r][c] -= f * M[a][c]; } }
+    const x = M.map((r, a) => r[7] / r[a]), [wx, wy, wz] = x.slice(3, 6), W = [1, -wz, wy, wz, 1, -wx, -wy, wx, 1], s = 1 + x[6]; // room' = s W room + shift
+    const Q = [0, 1, 2].flatMap(i => [0, 1, 2].map(j => B.Q[3 * i] * W[3 * j] + B.Q[3 * i + 1] * W[3 * j + 1] + B.Q[3 * i + 2] * W[3 * j + 2])), n = [0, 1, 2].map(i => Q.slice(3 * i, 3 * i + 3)), e0 = n[0].map(v => v / len(n[0])), p1 = n[1].map((v, i) => v - dot(n[1], e0) * e0[i]), e1 = p1.map(v => v / len(p1)), e2 = [e0[1] * e1[2] - e0[2] * e1[1], e0[2] * e1[0] - e0[0] * e1[2], e0[0] * e1[1] - e0[1] * e1[0]];
+    const Qn = [...e0, ...e1, ...(dot(e2, n[2]) < 0 ? e2.map(v => -v) : e2)], k = B.k / s; B = { Q: Qn, k, t: [0, 1, 2].map(i => B.t[i] - (Qn[3 * i] * x[0] + Qn[3 * i + 1] * x[1] + Qn[3 * i + 2] * x[2]) * k) }; if (Math.hypot(...x) < 1e-7) break;
+  }
+  return B;
+}
 // points the filming cameras could see on the true surface: rays from the true path marched to it
 export function seenPoints(T, tr, { poses = 120, w = 48 } = {}) {
   const out = [], f = 0.5 / Math.tan(T.FOV * Math.PI / 360), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = a => { const l = len(a); return a.map(v => v / l); }, h = Math.round(w * 16 / 9);
@@ -33,7 +48,8 @@ export function seenPoints(T, tr, { poses = 120, w = 48 } = {}) {
 }
 
 if (process.argv[1].endsWith('roommodel.mjs')) {
-  const [DIR, ID, CMD] = process.argv.slice(2), T = JSON.parse(readFileSync(join(DIR, 'truth.json'))), A = JSON.parse(readFileSync(join(DIR, `${ID}.align.json`))), tr = truth(T), R = toRoom(A);
+  const [DIR, ID, CMD] = process.argv.slice(2), T = JSON.parse(readFileSync(join(DIR, 'truth.json'))), A0 = JSON.parse(readFileSync(join(DIR, `${ID}.align.json`))), tr = truth(T), sh = JSON.parse(readFileSync(join(DIR, 'view.json'))).shape, A = sh ? settle(A0, sh, tr) : A0, R = toRoom(A);
+  if (sh) writeFileSync(join(DIR, `${ID}.settled.json`), JSON.stringify(A));
   const b = readFileSync(join(DIR, 'splat.ply')), s = readSplats(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), view = JSON.parse(readFileSync(join(DIR, 'view.json')));
   if (CMD === 'depth') { // how far the splat's own depth is out, by what it's of
     const ids = []; for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02) ids.push(i); const cov = covariances(s, ids);
@@ -44,6 +60,7 @@ if (process.argv[1].endsWith('roommodel.mjs')) {
   } else {
     // the splat's shape (view.json), or for one made before that: solve.json's points (roomsolve.mjs), moved to this splat
     let shape = view.shape;
+    if (shape && process.env.REPLAN) { const X = [], e = []; for (let i = 0; i < shape.points.length; i += 4) { X.push(shape.points.slice(i, i + 3)); e.push(shape.points[i + 3]); } shape = roomShape(roomPlanes(view.cams, X, e), X, e); } // REPLAN=1: the walls found again, with js/room.js as it is now
     if (!shape) { const S = JSON.parse(readFileSync(join(DIR, 'solve.json'))), A0 = JSON.parse(readFileSync(join(DIR, 'solve.align.json'))), R0 = toRoom(A0), fwd = p => [0, 1, 2].map(i => (A.Q[3 * i] * p[0] + A.Q[3 * i + 1] * p[1] + A.Q[3 * i + 2] * p[2]) * A.k + A.t[i]), X = S.points.map(p => fwd(R0(p.slice(0, 3)))), e = S.points.map(p => p[6] / A0.k * A.k); shape = roomShape(roomPlanes(view.cams, X, e), X, e); }
     const mf = join(DIR, `${ID}.views.bin`); let maps; if (existsSync(mf)) maps = v8.deserialize(readFileSync(mf)); else { maps = roomViews(s, view.cams); writeFileSync(mf, v8.serialize(maps)); }
     const t0 = Date.now(), opt = JSON.parse(process.env.OPT || '{}'), mesh = roomMesh(maps, shape, opt), secs = (Date.now() - t0) / 1000;

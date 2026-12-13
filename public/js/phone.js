@@ -363,8 +363,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
               const order = new Map(files.map((f, i) => [f.name, i])), whole = c.cams.filter(k => !/-head\.\w+$/.test(k.name)).sort((a, b) => order.get(a.name) - order.get(b.name)), box = isolationBox(whole, c.points.map(p => p.X)), lap = box && bestLap(whole, box);
               if (lap) { colmapInfo.lap = whole.slice(lap.from, lap.to + 1).map(k => k.name); keepLog(`moved: the subject learnt from frames ${lap.from}-${lap.to} of ${whole.length} (its best lap), the rest from all of them`); } else keepLog('moved: no whole lap to learn it from, so all of them');
             } catch (e) { keepLog(`moved: ${e.message}`); }
-            if (!isolate && (room ? localStorage.getItem('splatlet.walls') === '1' : localStorage.getItem('splatlet.ground') !== '0')) try { // bare ground planted (js/floor.js); splatlet.ground = 0 turns it off. A room's walls (js/room.js): off until judged on a second room, splatlet.walls = 1
-              if (room) { const { plantRoom } = await import('./room.js?v=2'), o = await plantRoom(files, c.cams, c.points, keepLog); c.points = c.points.concat(o.add); colmapInfo.shape = o.shape; }
+            if (!isolate && localStorage.getItem('splatlet.ground') !== '0') try { // bare ground planted (js/floor.js); splatlet.ground = 0 turns it off for tests
+              if (room) { const { plantRoom } = await import('./room.js?v=4'), o = await plantRoom(files, c.cams, c.points, keepLog); c.points = c.points.concat(o.add); colmapInfo.shape = o.shape; }
               else { const { plantGround } = await import('./floor.js?v=3'); c.points = c.points.concat(await plantGround(files, c.cams, c.points, keepLog)); }
             } catch (e) { keepLog(`ground not planted: ${e.message}`); }
             await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {});

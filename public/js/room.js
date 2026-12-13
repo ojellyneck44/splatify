@@ -45,7 +45,7 @@ export function roomPlanes(cams, points, err = null) {
     }
     const put = (on, cells) => { let W = 0, H = 0; for (const p of on) { const w = 1 / p.e ** 2; W += w; H += w * p.h; } planes.push({ axis: a, side, at: side * H / W, n: on.length, cells }); };
     // the outermost that's spread over the wall, isn't dwarfed by a sheet just further in (then it's that one's skirt, or strays), and ends the room
-    const win = found.find(c => { const next = found.filter(q => q.at <= c.at && q.at > c.at - 0.013 * size); return c.cells >= 7 && c.f >= Math.max(0.4, 0.08 * Math.max(...next.map(q => q.f))) && c.on.length >= 0.035 * Math.max(...next.map(q => q.on.length)) && ends(c.at); });
+    const win = found.find(c => { const next = found.filter(q => q.at <= c.at && q.at > c.at - 0.022 * size); return c.cells >= 7 && c.f >= Math.max(0.4, 0.08 * Math.max(...next.map(q => q.f))) && c.on.length >= 0.035 * Math.max(...next.map(q => q.on.length)) && ends(c.at); });
     if (win) { put(win.on, win.cells); continue; }
     // a bare ceiling has a dozen points, none of them good: the densest layer 4 mm in each metre thick, near where the room ends
     const thick = 0.005 * size; let best = null; for (const c of v) { if (c.h < top - 0.3 * size) break; const on = v.filter(p => Math.abs(p.h - c.h) < thick + p.e), cells = cellsOf(on), w = on.reduce((t, p) => t + 1 / (1 + p.e / thick), 0) * cells; if (on.length >= 8 && cells >= 4 && ends(c.h) && (!best || w > best.w)) best = { w, on, cells }; }

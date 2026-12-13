@@ -3,8 +3,8 @@
 // a solid block the size of the room, with every place the filming cameras saw through taken out of it. What no camera saw
 // (inside a cabinet, behind a sofa) stays solid, which is how a print wants it, and the result is always one closed piece.
 // The walls come from the camera solve (js/room.js), since a splat's own depth of a plain wall is up to half a metre out.
-import { covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=15';
-import { wallSpots } from './room.js?v=2';
+import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=17';
+import { wallSpots } from './room.js?v=4';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 const apart = (a, o, c) => Math.max(Math.abs(a[o] - c[0]), Math.abs(a[o + 1] - c[1]), Math.abs(a[o + 2] - c[2]));
@@ -17,7 +17,7 @@ export function roomViews(s, cams, { size = 640, onProgress = () => {} } = {}) {
 
 // shape: { ax, planes, size, points: [x, y, z, err, ...] } (view.json `shape`). res: cells along the longest side. wall: the
 // walls' and floor's thickness, as a share of the room's height. Returns { positions, colors, indices, cell, outward, room }.
-export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
+export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even = 1.3, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
   const { ax, planes, size } = shape, n = shape.points.length / 4, pts = Array.from({ length: n }, (_, i) => shape.points.slice(4 * i, 4 * i + 3)), err = Array.from({ length: n }, (_, i) => shape.points[4 * i + 3]);
   const guesses = [], { spots, ends, cell } = wallSpots(shape, pts, err, maps, { near: guesses }), at = (a, b) => planes.findIndex(p => p.axis === a && p.side === b);
   // the confirmed bare places, looked up by plane and cell
@@ -65,6 +65,10 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, post
   }
   // things stand on the floor: from the top down, a place no view saw is empty until something solid is met, and solid under it
   for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { let empty = true; for (let yi = NY - 1; yi >= 0; yi--) { const c = xi + yi * NX + zi * NXY; if (seen[c]) empty = field[c] <= 0 || lo[1] + yi * h > hi0[1]; else if (empty) field[c] = -Math.min(tau, room[c]); } }
+  // what stands in the room, evened out: the depth of plain things wavers by a centimetre or two, which a print of one colour shows
+  // as lumps. Not the walls and floor, which are exact; and what's only two or three cells thick (a table leg) keeps its core.
+  if (even > 0) { const soft = field.slice(); blur3(soft, NX, NY, NZ, even); for (let c = 0; c < field.length; c++) { const w = Math.min(1, Math.max(0, room[c] / h - 1.5)); if (w > 0) field[c] += w * (Math.max(soft[c], field[c] - 1.1 * h) - field[c]); } }
+  joinUp({ field, NX, NY, NZ, h }, 7.5e-5 * field.length, Math.round(0.027 * size / h), Math.round(0.09 * size / h));
   // 3. hollows no one can see into (haze inside a wall) are filled: only what opens to the top is empty
   const open = new Uint8Array(field.length), q = []; for (let i = 0; i < field.length; i++) if (((i / NX) | 0) % NY === NY - 1) { open[i] = 1; q.push(i); }
   while (q.length) { const i = q.pop(), x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0; for (const [ok, j] of [[x > 0, i - 1], [x < NX - 1, i + 1], [y > 0, i - NX], [y < NY - 1, i + NX], [z > 0, i - NXY], [z < NZ - 1, i + NXY]]) if (ok && !open[j] && field[j] <= 0) { open[j] = 1; q.push(j); } }
@@ -72,11 +76,26 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, post
   const report = post?.({ field, NX, NY, NZ, lo, h }); // js/print.js, along the room's own directions (up is [0, 1, 0])
   const { P, T: F } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]), piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(F) });
   if (smooth > 0) taubin(piece, smooth);
-  piece.cell = h; piece.outward = windsOutward(piece, field, NX, NY, NZ, lo, h); if (report) piece.print = report; if (keep) piece.grid = { field, NX, NY, NZ, lo, h }; const walls = spots.filter(s => planes[s.plane].axis !== 1), mid = a => a.sort((x, y) => x - y)[a.length >> 1]; piece.room = { ax, ends, wall: T, rgb: walls.length ? [0, 1, 2].map(k => mid(walls.map(s => s.rgb[k]))) : [0.8, 0.8, 0.8] };
+  piece.cell = h; piece.outward = windsOutward(piece, field, NX, NY, NZ, lo, h); if (report) piece.print = report; if (keep) piece.grid = { field, NX, NY, NZ, lo, h }; const walls = spots.filter(s => planes[s.plane].axis !== 1), mid = a => a.sort((x, y) => x - y)[a.length >> 1]; piece.room = { ax, ends, wall: T, top, rgb: walls.length ? [0, 1, 2].map(k => mid(walls.map(s => s.rgb[k]))) : [0.8, 0.8, 0.8] };
   // back to the splat's own directions
   const p = piece.positions; for (let i = 0; i < p.length; i += 3) { const a = p[i], b = p[i + 1], c = p[i + 2]; for (let k = 0; k < 3; k++) p[i + k] = a * ax[0][k] + b * ax[1][k] + c * ax[2][k]; }
   if (dot(ax[0], [ax[1][1] * ax[2][2] - ax[1][2] * ax[2][1], ax[1][2] * ax[2][0] - ax[1][0] * ax[2][2], ax[1][0] * ax[2][1] - ax[1][1] * ax[2][0]]) < 0) piece.outward = !piece.outward; // a mirrored frame turns the triangles round
   onProgress(1); return piece;
+}
+
+// Things the views left hanging just off the rest are joined to it, or the one piece a print has to be would leave them out: what
+// ends a little over the floor or whatever is under it (a table whose thin legs stop 4 cm short) is carried straight down to it,
+// and what still hangs free (a lamp on an arc with a gap in it) gets a rod across the shortest gap. Smaller than `least` cells is haze.
+export function joinUp({ field, NX, NY, NZ, h }, least, drop, gap) {
+  const NXY = NX * NY, parts = () => { const id = new Int32Array(field.length), list = []; for (let i = 0; i < field.length; i++) { if (id[i] || field[i] <= 0) continue; const n = list.length + 1, q = [i]; id[i] = n; for (let k = 0; k < q.length; k++) { const c = q[k], x = c % NX, y = ((c / NX) | 0) % NY, z = (c / NXY) | 0; for (const [ok, j] of [[x > 0, c - 1], [x < NX - 1, c + 1], [y > 0, c - NX], [y < NY - 1, c + NX], [z > 0, c - NXY], [z < NZ - 1, c + NXY]]) if (ok && !id[j] && field[j] > 0) { id[j] = n; q.push(j); } } list.push(q); } const main = list.reduce((b, q, i) => (q.length > list[b].length ? i : b), 0); return { id, list, main }; };
+  let P = parts(), joined = 0; if (P.list.length < 2) return 0;
+  P.list.forEach((q, n) => { if (n === P.main || q.length < least) return; for (const c of q) { if (P.id[c - NX] === n + 1) continue; let k = 1; while (k <= drop && ((c / NX) | 0) % NY - k > 0 && field[c - k * NX] <= 0) k++; if (k > drop || k < 2 || P.id[c - k * NX] === n + 1) continue; for (let j = 1; j < k; j++) field[c - j * NX] = 0.6 * h; joined++; } });
+  P = parts(); const order = P.list.map((q, i) => i).filter(i => i !== P.main && P.list[i].length >= least).sort((a, b) => P.list[b].length - P.list[a].length);
+  for (const n of order) { // the nearest place that belongs to the rest, looked for outward from its own surface
+    const from = new Int32Array(field.length).fill(-1); let q = [], hit = -1; for (const c of P.list[n]) { from[c] = c; q.push(c); } for (let r = 0; r < gap && hit < 0 && q.length; r++) { const next = []; for (const c of q) { const x = c % NX, y = ((c / NX) | 0) % NY, z = (c / NXY) | 0; for (const [ok, j] of [[x > 0, c - 1], [x < NX - 1, c + 1], [y > 0, c - NX], [y < NY - 1, c + NX], [z > 0, c - NXY], [z < NZ - 1, c + NXY]]) { if (!ok || from[j] >= 0) continue; from[j] = from[c]; if (field[j] > 0 && P.id[j] === P.main + 1) { hit = j; break; } next.push(j); } if (hit >= 0) break; } q = next; }
+    if (hit < 0) continue; const at = c => [c % NX, ((c / NX) | 0) % NY, (c / NXY) | 0], a = at(from[hit]), b = at(hit), L = Math.hypot(...a.map((v, i) => v - b[i])); for (let t = 0; t <= Math.ceil(2 * L); t++) { const p = a.map((v, i) => v + (b[i] - v) * t / Math.ceil(2 * L)); for (let z = -2; z <= 2; z++) for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) { const [X, Y, Z] = [Math.round(p[0]) + x, Math.round(p[1]) + y, Math.round(p[2]) + z]; if (X < 1 || Y < 1 || Z < 1 || X > NX - 2 || Y > NY - 2 || Z > NZ - 2) continue; const c = X + Y * NX + Z * NXY; field[c] = Math.max(field[c], (1.6 - Math.hypot(X - p[0], Y - p[1], Z - p[2])) * h); } } joined++; for (const c of P.list[n]) P.id[c] = P.main + 1;
+  }
+  return joined;
 }
 
 // The triangles of the block's outside and its rim, and the colour to paint them, for js/texture.js `plain`.

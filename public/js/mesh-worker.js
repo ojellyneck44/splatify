@@ -4,14 +4,14 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=15';
+import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=17';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=5';
 import { ringCams, textureMesh } from './texture.js?v=30';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=10';
-import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=3';
-import { roomSpans } from './room.js?v=2';
-import { cutRoomUp, piecesZip } from './room-print.js?v=3';
+import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=6';
+import { roomSpans } from './room.js?v=4';
+import { cutRoomUp, piecesZip, fitTest } from './room-print.js?v=8';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -30,6 +30,7 @@ let splat = null, made = new Map(), mapsCache = new Map(); // url -> { s, view }
 // 'rigged', or 'animated' with anim, the name of a clip in /anims) -> { blob }.
 onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', print = null, pose = null, out = 'glb', anim = null } }) => {
   try {
+    if (format === 'fittest') { postMessage({ blob: await fitTest(print, `${name} fit test`) }); return; } // two small parts with a room's joints (js/room-print.js)
     if (splat?.url !== url) {
       const [buf, view] = await Promise.all([
         fetch(url).then(r => { if (!r.ok) throw new Error(`The splat couldn't be fetched (${r.status})`); return r.arrayBuffer(); }),

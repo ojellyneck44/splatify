@@ -136,7 +136,7 @@ export function splatMesh(s, { res = 200, iso = 0.3, blur = 1.2, smooth = 8, nee
 }
 
 // A separable Gaussian blur of a grid, in place (sigma in cells).
-function blur3(a, NX, NY, NZ, sigma) {
+export function blur3(a, NX, NY, NZ, sigma) {
   const r = Math.ceil(2.5 * sigma), k = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-0.5 * ((i - r) / sigma) ** 2)), ks = k.reduce((x, y) => x + y, 0), w = k.map(v => v / ks);
   const tmp = new Float32Array(Math.max(NX, NY, NZ));
   const pass = (len, stride, count, start) => {
@@ -610,12 +610,12 @@ export function zip(files, type = 'application/zip', align = 0) {
   e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
   return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type });
 }
-// The same, its text files deflated (a room's 3MF: 260 MB of XML, a sixth of that like this).
+// The same, its files deflated (a room's 3MF: 260 MB of XML, a sixth of that like this).
 export async function zipSmall(files, type) {
   const enc = new TextEncoder(), out = [];
   for (const [name, text] of files) {
-    if (typeof text !== 'string' || text.length < 1e5) { out.push([name, text]); continue; }
-    const data = enc.encode(text), small = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); out.push([name, small, { size: data.length, crc: crc32(data) }]);
+    if (text.length < 1e5 || /\.(jpg|png|3mf)$/.test(name)) { out.push([name, text]); continue; } // small, or squeezed already
+    const data = typeof text === 'string' ? enc.encode(text) : text, small = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); out.push([name, small, { size: data.length, crc: crc32(data) }]);
   }
   return zip(out, type);
 }
