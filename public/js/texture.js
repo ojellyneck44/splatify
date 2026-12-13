@@ -195,7 +195,7 @@ function blur1(src, w, h, s) {
 // { uv (2 per triangle corner, 0..1 from the image's top left), atlas { w, h, rgba }, colors (per vertex, from the
 // texture) } for a mesh { positions, indices, colors } (the splat's own units). cams: where to draw it from (filming
 // cameras or ringCams). size: pixels on each picture's long side; atlasSize: the texture's side.
-export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
+export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
   // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
   // sharp in one photo is a blur or a pixel off in the next), so they get more room: at 0.12 the user's trouser lettering
@@ -451,6 +451,9 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   }
   onProgress(0.8);
 
+  // plain: { of (a triangle's number) => whether it's just painted, rgb }: the outside of a room's walls, which no one filmed
+  if (plain) for (let f = 0; f < nt; f++) if (plain.of(f)) label[f] = -1;
+
   // patches: triangles joined across shared edges when they use the same picture
   const parent = Int32Array.from({ length: nt }, (_, i) => i), find = a => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };
   for (let f = 0; f < nt; f++) if (label[f] >= 0) for (let j = 0; j < 3; j++) { const g = nb[3 * f + j]; if (g > f && label[g] === label[f]) parent[find(g)] = find(f); }
@@ -465,10 +468,10 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   }
   const list = [...charts.values()], PAD = 3;
   for (const ch of list) { ch.u0 = Math.floor(ch.u0) - PAD; ch.v0 = Math.floor(ch.v0) - PAD; ch.u1 = Math.ceil(ch.u1) + PAD; ch.v1 = Math.ceil(ch.v1) + PAD; }
-  const unseen = []; for (let f = 0; f < nt; f++) if (label[f] < 0) unseen.push(f);
+  const unseen = []; for (let f = 0; f < nt; f++) if (label[f] < 0 && !plain?.of(f)) unseen.push(f);
 
   // pack: shelves, tallest first, everything scaled down together until it fits (with room for the unseen cells)
-  const A = atlasSize, CELL = 4, cellRows = Math.ceil(unseen.length / Math.floor(A / CELL)) * CELL;
+  const A = atlasSize, CELL = 4, cellRows = Math.ceil((unseen.length + 1) / Math.floor(A / CELL)) * CELL;
   list.sort((a, b) => (b.v1 - b.v0) - (a.v1 - a.v0));
   const areaSum = list.reduce((s, c) => s + (c.u1 - c.u0) * (c.v1 - c.v0), 0);
   let sc = Math.min(1, Math.sqrt(0.8 * A * (A - cellRows) / Math.max(1, areaSum))), placed = false;
@@ -641,6 +644,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) { const o = 4 * ((cy + y) * A + cx + x); rgba[o] = 255 * col[0]; rgba[o + 1] = 255 * col[1]; rgba[o + 2] = 255 * col[2]; rgba[o + 3] = 255; }
     for (let j = 0; j < 3; j++) { uv[6 * f + 2 * j] = (cx + CELL / 2) / A; uv[6 * f + 2 * j + 1] = (cy + CELL / 2) / A; }
   });
+  if (plain) { const n = unseen.length, cx = (n % perRow) * CELL, cy = A - cellRows + Math.floor(n / perRow) * CELL; for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) { const o = 4 * ((cy + y) * A + cx + x); for (let c = 0; c < 3; c++) rgba[o + c] = 255 * plain.rgb[c]; rgba[o + 3] = 255; } for (let f = 0; f < nt; f++) if (plain.of(f)) for (let j = 0; j < 3; j++) { uv[6 * f + 2 * j] = (cx + CELL / 2) / A; uv[6 * f + 2 * j + 1] = (cy + CELL / 2) / A; } }
   // vertex colours from the texture too (for the formats without one: .3mf, .amf)
   const colors = new Float32Array(3 * nv), seen = new Uint8Array(nv);
   for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) {

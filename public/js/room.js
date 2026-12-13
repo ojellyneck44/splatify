@@ -1,0 +1,110 @@
+// A room's walls, floor and ceiling (2026-12-12). A splat of a plain wall looks right from where it was filmed, but its
+// shape is wrong: with nothing on the wall to pin it down, training spreads faint haze over half a metre in front of it (a
+// made-up room, scripts/dev/roommodel.mjs). The camera solve's points are exact (half of them within a millimetre there),
+// and even a bare wall gets a few, so the flat surfaces are found from those.
+import { center, sceneUp } from './walk.js?v=6';
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); }, pct = (a, q) => { const s = Float64Array.from(a).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.floor(q * s.length)))]; };
+const add = (a, b, k) => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
+
+// cams: [{ R, t }], points: [[x, y, z]], err: how far out each may be (colmap.js `s`). Returns { ax: [x, up, z] (unit, the room's own directions), planes: [{ axis, side, at,
+// n (points on it) }], size } or null: along ax[axis], the surface at `at`, the room on its inner side (side 1: the room ends there
+// going up the axis, -1: going down). A side with no clear flat surface has none.
+export function roomPlanes(cams, points, err = null) {
+  if (cams.length < 8 || points.length < 200) return null;
+  const C = cams.map(center), mid = [0, 1, 2].map(a => pct(C.map(c => c[a]), 0.5)), far = points.map(p => Math.hypot(...sub(p, mid))), lim = 3 * pct(far, 0.75), keep = points.map((_, i) => i).filter(i => far[i] < lim), pts = keep.map(i => points[i]), size = 2 * pct(far, 0.75);
+  let up = sceneUp(cams); const bin = 0.0015 * size, flat = u => { const a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = unit(cross(a, u)); return [x, cross(x, u)]; };
+  // how sharply the points pile up along a direction: things in a room stand square to its walls
+  const peaky = d => { const h = new Map(); let s = 0; for (const p of pts) { const k = Math.floor(dot(p, d) / bin); h.set(k, (h.get(k) || 0) + 1); } for (const n of h.values()) s += n * n; return s; };
+  const best = (f, from, to, step) => { let b = -1, at = from; for (let v = from; v <= to + 1e-9; v += step) { const s = f(v); if (s > b) { b = s; at = v; } } return at; };
+  // level: the up that piles the points sharpest (floor, shelves, table tops), from the cameras' own, within 6°
+  for (const [span, step] of [[0.1, 0.02], [0.02, 0.004], [0.004, 0.0008]]) for (const e of flat(up)) { const u0 = up; up = unit(add(u0, e, best(v => peaky(unit(add(u0, e, v))), -span, span, step))); }
+  const [e1, e2] = flat(up), dir = t => e1.map((v, i) => Math.cos(t) * v + Math.sin(t) * e2[i]), both = t => peaky(dir(t)) + peaky(dir(t + Math.PI / 2));
+  let yaw = best(both, 0, Math.PI / 2, 0.01); for (const s of [0.01, 0.002, 0.0004]) yaw = best(both, yaw - s, yaw + s, s / 5);
+  const x = dir(yaw), z = cross(x, up), ax = [x, up, z], Q = pts.map(p => ax.map(a => dot(p, a))), CQ = C.map(p => ax.map(a => dot(p, a))), planes = [];
+  // The outermost surface each way. A point stands for a thin or a thick slice of space, by how well it was measured (`err`:
+  // about a third of colmap.js's `s` is what it's really out by); where many slices overlap there's a sheet. From the outside
+  // in, the first sheet spread over the wall and as strong as its surroundings: a wall's pictures make a stronger one further in.
+  const sig = keep.map(i => Math.max(0.00015 * size, err ? err[i] / 3 : 0.002 * size));
+  for (let a = 0; a < 3; a++) for (const side of [-1, 1]) {
+    const edge = pct(CQ.map(c => side * c[a]), 0.98), v = Q.map((q, i) => ({ h: side * q[a], q, e: sig[i] })).filter(p => p.h > edge + 0.02 * size && p.e < 0.01 * size).sort((p, q) => q.h - p.h); if (v.length < 8) continue;
+    const o = [0, 1, 2].filter(i => i !== a), lo = o.map(i => pct(Q.map(q => q[i]), 0.03)), hi = o.map(i => pct(Q.map(q => q[i]), 0.97)), step = 0.0002 * size, n = Math.ceil((v[0].h - v.at(-1).h) / step) + 1, f = new Float64Array(n), top = v[0].h;
+    // counted by how much of the wall backs a sheet, not by points: a picture is hundreds of points in one place
+    const G = [16, 10], part = new Map(); for (const p of v) { const c = o.map((b, m) => Math.max(0, Math.min(G[m] - 1, Math.floor(G[m] * (p.q[b] - lo[m]) / (hi[m] - lo[m]))))).join(); if (!part.has(c)) part.set(c, []); part.get(c).push(p); }
+    for (const ps of part.values()) { // each patch's say goes to its most exact points
+      const W = ps.reduce((t, p) => t + 1 / p.e ** 2, 0.15 / (0.0005 * size) ** 2);
+      for (const p of ps) { const r = Math.ceil(3 * p.e / step), c = Math.round((top - p.h) / step), w = 0.0005 * size / p.e ** 3 / W; for (let k = Math.max(0, c - r); k <= Math.min(n - 1, c + r); k++) f[k] += w * Math.exp(-0.5 * ((k - c) * step / p.e) ** 2); }
+    }
+    const near = Math.round(0.0018 * size / step);
+    for (let k = 1; k < n - 1; k++) {
+      if (!(f[k] >= f[k - 1] && f[k] > f[k + 1])) continue;
+      let most = 0; for (let j = Math.max(0, k - near); j < k + near && j < n; j++) most = Math.max(most, f[j]); if (f[k] < most) continue; // the strongest for 2 mm in each metre around
+      const at = top - k * step, on = v.filter(p => Math.abs(p.h - at) < 2.5 * p.e), cells = new Set(on.map(p => o.map((b, m) => Math.max(0, Math.min(3, Math.floor(4 * (p.q[b] - lo[m]) / (hi[m] - lo[m]))))).join()));
+      let next = 0; for (let j = k; j < Math.min(n, k + Math.round(0.01 * size / step)); j++) next = Math.max(next, f[j]);
+      if (on.length < 8 || cells.size < 7 || f[k] < 0.4 || f[k] < 0.08 * next) continue; // strays, or the skirt of the real sheet just further in
+      let W = 0, H = 0; for (const p of on) { const w = 1 / p.e ** 2; W += w; H += w * p.h; } planes.push({ axis: a, side, at: side * H / W, n: on.length, cells: cells.size, f: +f[k].toFixed(1) }); break;
+    }
+  }
+  return { ax, planes, size };
+}
+
+// The places on those surfaces that the views agree are bare wall (or floor, or ceiling): [{ plane, X, rgb }], on a grid `cell` apart.
+// A spot counts when at least three views see it much the same colour, with no measured point in front of it in those views (a
+// plain sofa looks the same from everywhere too), and it joins up, without a jump in colour, with a measured point on the surface.
+// near: an array to also get the guesses at the gaps between them in. views: [{ R, t, fx, fy, cx, cy, w, h, rgb (0..1, w x h x 3) }], points and err as roomPlanes takes them.
+export function wallSpots(g, points, err, views, { cell = 0.014 * g.size, near = null } = {}) {
+  const { ax, planes, size } = g, P = points.map(p => ax.map(a => dot(p, a))), good = points.map((_, i) => i).filter(i => err[i] < 0.008 * size), q = [0, 1, 2].map(a => [pct(good.map(i => P[i][a]), 0.01), pct(good.map(i => P[i][a]), 0.99)]);
+  const ends = [0, 1, 2].map(a => [-1, 1].map((s, i) => planes.find(p => p.axis === a && p.side === s)?.at ?? q[a][i])); // how far each way the room goes
+  // each view's nearest measured thing, in blocks of 1/24 of its width
+  const blocks = views.map(v => { const b = v.w / 24, W = 24, H = Math.ceil(v.h / b), z = new Float32Array(W * H).fill(Infinity); for (const i of good) { const X = points[i], c = v.R[6] * X[0] + v.R[7] * X[1] + v.R[8] * X[2] + v.t[2]; if (c <= 0) continue; const x = Math.floor((v.fx * (v.R[0] * X[0] + v.R[1] * X[1] + v.R[2] * X[2] + v.t[0]) / c + v.cx) / b), y = Math.floor((v.fy * (v.R[3] * X[0] + v.R[4] * X[1] + v.R[5] * X[2] + v.t[1]) / c + v.cy) / b); if (x >= 0 && y >= 0 && x < W && y < H && c < z[y * W + x]) z[y * W + x] = c; } return { b, W, z }; });
+  const out = [], apart = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])), mid = a => a.sort((x, y) => x - y)[a.length >> 1];
+  planes.forEach((pl, k) => {
+    const [a, b] = [0, 1, 2].filter(i => i !== pl.axis), na = Math.floor((ends[a][1] - ends[a][0]) / cell), nb = Math.floor((ends[b][1] - ends[b][0]) / cell), grid = new Array(na * nb).fill(null);
+    for (let j = 0; j < nb; j++) for (let i = 0; i < na; i++) {
+      const c = [0, 0, 0]; c[pl.axis] = pl.at; c[a] = ends[a][0] + (i + 0.5) * cell; c[b] = ends[b][0] + (j + 0.5) * cell; const X = [0, 1, 2].map(d => c[0] * ax[0][d] + c[1] * ax[1][d] + c[2] * ax[2][d]), r = [], gr = [], bl = [];
+      views.forEach((v, n) => {
+        const z = v.R[6] * X[0] + v.R[7] * X[1] + v.R[8] * X[2] + v.t[2]; if (z < 0.02 * size) return;
+        const x = v.fx * (v.R[0] * X[0] + v.R[1] * X[1] + v.R[2] * X[2] + v.t[0]) / z + v.cx, y = v.fy * (v.R[3] * X[0] + v.R[4] * X[1] + v.R[5] * X[2] + v.t[1]) / z + v.cy; if (x < 1 || y < 1 || x >= v.w - 1 || y >= v.h - 1) return;
+        const B = blocks[n]; if (B.z[Math.floor(y / B.b) * B.W + Math.floor(x / B.b)] < z - 0.04 * size) return;
+        const o = 3 * ((y | 0) * v.w + (x | 0)); r.push(v.rgb[o]); gr.push(v.rgb[o + 1]); bl.push(v.rgb[o + 2]);
+      });
+      if (r.length < 3) continue;
+      const Y = r.map((v, i) => 0.3 * v + 0.6 * gr[i] + 0.1 * bl[i]).sort((x, y) => x - y); if (Y[Math.floor(0.8 * Y.length)] - Y[Math.floor(0.2 * Y.length)] > 0.13) continue;
+      grid[j * na + i] = { plane: k, i, j, X, rgb: [mid(r), mid(gr), mid(bl)] };
+    }
+    // joined up from the measured points on it (and on what hangs flat on it)
+    const seen = new Uint8Array(na * nb), queue = []; for (const i of good) if (Math.abs(P[i][pl.axis] - pl.at) < 0.01 * size) { const x = Math.floor((P[i][a] - ends[a][0]) / cell), y = Math.floor((P[i][b] - ends[b][0]) / cell); for (const [u, v] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + u, Y = y + v, o = Y * na + X; if (X >= 0 && Y >= 0 && X < na && Y < nb && grid[o] && !seen[o]) { seen[o] = 1; queue.push(o); } } }
+    const start = queue.splice(0), parts = []; seen.fill(0);
+    for (const o0 of start) { if (seen[o0]) continue; seen[o0] = 1; const q = [o0]; for (let h = 0; h < q.length; h++) { const s = grid[q[h]]; for (const [u, v] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = s.i + u, Y = s.j + v, o = Y * na + X, t = X >= 0 && Y >= 0 && X < na && Y < nb ? grid[o] : null; if (t && !seen[o] && apart(t.rgb, s.rgb) < 0.07) { seen[o] = 1; q.push(o); } } } parts.push(q); }
+    // The surface itself is the largest stretch; another counts if it's of the same colour. A plain sofa against the wall has
+    // measured points at its back edge and looks the same from everywhere, and it was taken for wall and cut out of the model.
+    parts.sort((x, y) => y.length - x.length); const main = parts[0] || [], some = main.filter((_, i) => i % Math.max(1, main.length >> 6) === 0).map(o => grid[o].rgb), on = new Array(na * nb);
+    for (const q of parts) { const c = [0, 1, 2].map(a => mid(q.map(o => grid[o].rgb[a]))); if (q === main || some.some(m => apart(m, c) < 0.07)) for (const o of q) { on[o] = grid[o]; out.push(grid[o]); } }
+    // gaps in it, up to 8 spots wide, guessed to be more of it: for the 3D model, which checks each against its own picture
+    if (near) for (let r = 0; r < 8; r++) { const add = []; for (let o = 0; o < na * nb; o++) { if (on[o]) continue; const i = o % na, j = (o / na) | 0, n = [i > 0 && on[o - 1], i < na - 1 && on[o + 1], j > 0 && on[o - na], j < nb - 1 && on[o + na]].find(Boolean); if (n) add.push([o, { plane: k, i, j, rgb: n.rgb, guess: true }]); } for (const [o, s] of add) { on[o] = s; near.push(s); } }
+  });
+  return { spots: out, ends, cell };
+}
+
+// What a 3D model needs of it later (view.json `shape`): the surfaces, the most exact points, and every point on a surface (a
+// bare wall has a few dozen, none of them among the best, and without them nothing says it's there).
+export function roomShape(g, points, err, most = 10000) {
+  const r = (v, d = 4) => +v.toFixed(d), on = i => g.planes.some(p => Math.abs(dot(g.ax[p.axis], points[i]) - p.at) < Math.min(0.01 * g.size, 2.5 * Math.max(0.0003 * g.size, err[i] / 3)));
+  const keep = err.map((e, i) => [e, i]).sort((a, b) => a[0] - b[0]).filter(([e, i], n) => e < 0.02 * g.size && (n < most || on(i)));
+  return { ax: g.ax.map(a => a.map(v => r(v, 6))), planes: g.planes.map(p => ({ ...p, at: r(p.at) })), size: r(g.size), points: keep.flatMap(([e, i]) => [...points[i].map(v => r(v)), r(e)]) };
+}
+
+// Before training: points planted over the bare walls, floor and ceiling. files: the frames the cameras are of. Returns
+// { add: [{ X, rgb }], shape } with shape what the 3D model needs later (view.json `shape`): the surfaces and the best points.
+export async function plantRoom(files, cams, points, log = () => {}) {
+  const X = points.map(p => p.X), err = points.map(p => p.s ?? 1e9), g = roomPlanes(cams, X, err); if (!g) { log('room: too few points to find its walls'); return { add: [], shape: null }; }
+  const by = new Map(files.map(f => [f.name, f])), every = Math.max(1, Math.ceil(cams.length / 90)), views = [];
+  for (let i = 0; i < cams.length; i += every) {
+    const k = cams[i], f = by.get(k.name); if (!f) continue; const bmp = await createImageBitmap(f), w = 320, h = Math.round(320 * bmp.height / bmp.width), s = w / bmp.width, c = new OffscreenCanvas(w, h), x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h); bmp.close();
+    const d = x.getImageData(0, 0, w, h).data, rgb = new Float32Array(3 * w * h); for (let p = 0; p < w * h; p++) for (let a = 0; a < 3; a++) rgb[3 * p + a] = d[4 * p + a] / 255; const F = k.f ?? k.fx;
+    views.push({ R: k.R, t: k.t, fx: F * s, fy: (k.fy ?? F) * s, cx: (k.cx ?? (w / s) / 2) * s, cy: (k.cy ?? (h / s) / 2) * s, w, h, rgb });
+  }
+  const { spots } = wallSpots(g, X, err, views), NAME = [['wall', 'wall'], ['floor', 'ceiling'], ['wall', 'wall']];
+  log(`room: found ${g.planes.map(p => `${NAME[p.axis][+(p.side > 0)]} (${p.n} points)`).join(', ') || 'no flat walls'}; planted ${spots.length} spots on them`);
+  return { add: spots.map(s => ({ X: s.X, rgb: s.rgb })), shape: roomShape(g, X, err) };
+}

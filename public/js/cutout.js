@@ -85,15 +85,32 @@ export async function cutout(model, rgb, tw, th) {
   return alpha;
 }
 
+// A head crop's cut-out with what its whole frame's cut-out has there too: seen from the side the model takes the head alone
+// for the subject and leaves out the shirt, which tore a gap round the collar (2026-12-12). im, k: the crop's frame and
+// camera; pim, pk, pa: its whole frame's, with its cut-out.
+export function withWhole(a, im, k, pim, pk, pa) {
+  const fy = k.fy ?? k.f, pfy = pk.fy ?? pk.f;
+  for (let y = 0; y < im.th; y++) {
+    const v = Math.floor((((y + 0.5) * im.fh / im.th - k.cy) / fy * pfy + pk.cy) * pim.th / pim.fh); if (v < 0 || v >= pim.th) continue;
+    for (let x = 0; x < im.tw; x++) {
+      const u = Math.floor((((x + 0.5) * im.fw / im.tw - k.cx) / k.f * pk.f + pk.cx) * pim.tw / pim.fw); if (u < 0 || u >= pim.tw) continue;
+      const i = y * im.tw + x, w = pa[v * pim.tw + u]; if (w > a[i]) a[i] = w;
+    }
+  }
+  return a;
+}
+
 // Cut-outs for every placed frame, each kept only inside the box's outline (alpha = min of the two).
 // Returns { cutouts: alpha per frame index, seconds }. onProgress(done, total).
 export async function cutoutFrames(frames, cams, boxAlpha, { url, onProgress, onDownload } = {}) {
-  const model = await loadCutout({ url, onProgress: onDownload }), t0 = performance.now(), cutouts = [];
+  const model = await loadCutout({ url, onProgress: onDownload }), t0 = performance.now(), cutouts = [], whole = new Map();
+  const CROP = /-head(?=\.\w+$)/, stem = n => (n || '').replace(CROP, '').replace(/\.\w+$/, ''), isCrop = c => CROP.test(frames[c.imgIdx]?.name || '');
   let done = 0;
-  for (const c of cams) {
+  for (const c of [...cams.filter(c => !isCrop(c)), ...cams.filter(isCrop)]) { // whole frames first: their crops use them
     const im = frames[c.imgIdx]; if (!im?.rgb) continue;
     const a = await cutout(model, im.rgb, im.tw, im.th), b = boxAlpha?.[c.imgIdx];
     if (b) for (let i = 0; i < a.length; i++) if (b[i] < a[i]) a[i] = b[i];
+    if (isCrop(c)) { const p = whole.get(stem(im.name)); if (p) withWhole(a, im, c, frames[p.imgIdx], p, cutouts[p.imgIdx]); } else whole.set(stem(im.name), c);
     cutouts[c.imgIdx] = a;
     onProgress?.(++done, cams.length);
   }

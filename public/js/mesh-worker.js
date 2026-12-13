@@ -4,11 +4,12 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf } from './mesh.js?v=13';
+import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=15';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=5';
-import { ringCams, textureMesh } from './texture.js?v=27';
+import { ringCams, textureMesh } from './texture.js?v=28';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
-import { isolationBox } from './isolate.js?v=8';
+import { isolationBox } from './isolate.js?v=10';
+import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=2';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -35,7 +36,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       splat = { url, s: readSplats(buf), view }; made = new Map(); mapsCache = new Map();
     }
     const { s, view } = splat, key = print ? `${url} print ${JSON.stringify(print)}` : `${url} ${scope}`;
-    if (print || format === 'pose' || format === 'posed') scope = 'subject';
+    const asRoom = !!(view.room && view.shape?.planes?.length >= 3 && (print || scope === 'scene')); // a room: js/room-mesh.js
+    if (!asRoom && (print || format === 'pose' || format === 'posed')) scope = 'subject';
     if (format === 'splatglb') { // the splat itself as glTF (js/splat-glb.js): upright, its subject at the origin
       postMessage({ blob: new Blob([toSplatGlb(s, { up: view.up || [0, -1, 0], centre: view.box?.c || [0, 0, 0], name })], { type: 'model/gltf-binary' }) });
       return;
@@ -54,7 +56,14 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         if (!box) throw new Error("The subject couldn't be found on its own: try the whole scene");
       }
       const mapKey = `${url} ${scope}`;
-      let mesh = tsdfMesh(s, cams, { box, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => mapsCache.set(mapKey, m), ...(print ? { res: 200, post: g => prepareForPrint(g, view.up || [0, -1, 0], print) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
+      let mesh;
+      if (asRoom) {
+        let maps = mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) }));
+        // the size chosen is the longest side; walls and floor 2.5 mm thick on the print
+        const y = view.shape.planes.filter(p => p.axis === 1), high = y.length === 2 ? Math.abs(y[0].at - y[1].at) : 0.5 * view.shape.size, long = Math.max(high, ...[0, 2].map(a => { const q = view.shape.planes.filter(p => p.axis === a); return q.length === 2 ? Math.abs(q[0].at - q[1].at) : view.shape.size; }));
+        mesh = roomMesh(maps, view.shape, { res: 240, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + 0.1 * p }) });
+        const ground = view.shape.planes.find(p => p.axis === 1 && p.side < 0); if (ground) box = { c: [0, 0, 0], up: view.shape.ax[1], floor: ground.at }; // for its real height
+      } else mesh = tsdfMesh(s, cams, { box, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => mapsCache.set(mapKey, m), ...(print ? { res: 200, post: g => prepareForPrint(g, view.up || [0, -1, 0], print) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
       // a person's face: the face model (public/models/face) fitted to the head and its detail drawn on (js/face.js)
       if (scope === 'subject') try {
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
@@ -70,25 +79,26 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       // head, and without one both poses painted every photo twice, a little apart (a shoe, 2026-12-06)
       let photos = null, tcams = cams, size = 1024;
       if (scope === 'subject' && view.bodies?.length >= 4) try { photos = await bodyPhotos(url, view.bodies); tcams = view.bodies.flatMap(b => (b.hR && mesh.face ? [{ ...b, name: b.file, part: 'body' }, { ...b, R: b.hR, t: b.ht, name: b.file, part: 'head' }] : [{ ...b, name: b.file }])); size = Math.min(2048, Math.max(...view.bodies.map(b => Math.max(b.w, b.h)))); } catch { photos = null; tcams = cams; size = 1024; }
-      const tex = textureMesh(s, mesh, tcams, { up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
+      const tex = textureMesh(s, mesh, tcams, { plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
       const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
       c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
       const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
       made.set(key, { mesh: { ...mesh, colors: tex.colors, outward: tex.outward }, tex, jpeg, box });
       postMessage({ progress: 0.96 });
     }
-    const { mesh, tex, jpeg, box } = made.get(key), up = view.up || [0, -1, 0];
+    const { mesh, tex, jpeg, box } = made.get(key), up = asRoom ? view.shape.ax[1] : view.up || [0, -1, 0], along = asRoom ? view.shape.ax[0] : null;
     let blob;
     if (print) { // ready to print: Z up, millimetres, at the chosen height; the check and the estimate with every reply
-      const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: true, heightMm: print.sizeMm }), check = { ...printCheck(placed), prep: mesh.print };
+      let heightMm = print.sizeMm; if (asRoom) { const at = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: true, heightMm: 1 }).positions, lo = [9, 9, 9], hi = [-9, -9, -9]; for (let i = 0; i < at.length; i++) { lo[i % 3] = Math.min(lo[i % 3], at[i]); hi[i % 3] = Math.max(hi[i % 3], at[i]); } heightMm /= Math.max(...hi.map((v, k) => v - lo[k])); } // a room's size is its longest side
+      const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: true, heightMm }), check = { ...printCheck(placed), prep: mesh.print };
       check.estimateUsd = +estimateUsd(check.volume).toFixed(2); check.longestMm = +Math.max(...check.size).toFixed(1);
       // print files carry the texture at 4096 at most: Otto refused the 8192 one ("exceeds a processing resource limit";
       // its cap is 67,108,864 pixels a texture, 8192 squared exactly), and 4096 is still 20 px a mm on a 200 mm print
       const printJpeg = format === '3mf' || format === 'glb' ? await jpegAtMost(tex, 4096, jpeg) : jpeg;
-      if (format === '3mf') blob = to3mfTextured(placed, tex.uv, printJpeg, name);
+      if (format === '3mf') blob = await to3mfTextured(placed, tex.uv, printJpeg, name, zipSmall);
       else if (format === 'stl') blob = toStl(placed, name);
-      else if (format === 'glb') blob = toGlb(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: print.sizeMm / 1000 }), tex.uv, printJpeg, name);
-      if (format === 'check') check.pose = poseCheck(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: 1000 }).positions);
+      else if (format === 'glb') blob = toGlb(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: false, heightMm: heightMm / 1000 }), tex.uv, printJpeg, name);
+      if (format === 'check' && !asRoom) check.pose = poseCheck(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: 1000 }).positions);
       postMessage({ blob, check });
       return;
     }
@@ -147,7 +157,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: realHeight(mesh, view, box) });
       blob = TEXTURED[format](placed, tex.uv, jpeg, name);
     } else { // printing formats: Z up, 100 mm tall, on the plate, a colour on each vertex (from the texture)
-      blob = PRINTED[format](placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: true, heightMm: 100 }), name);
+      blob = PRINTED[format](placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: true, heightMm: 100 }), name);
     }
     postMessage({ blob });
   } catch (e) {

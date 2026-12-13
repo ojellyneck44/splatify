@@ -11,17 +11,18 @@ const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false;
 
-export function renderModelPage(el, j, { toast, room }) {
+export function renderModelPage(el, j, { toast, room, whole = false }) {
   const saved = (() => { try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch { return {}; } })();
+  if (whole) Object.assign(saved, { hollow: false, stand: false }); // a room is solid and stands by itself
   const st = { sizeMm: SIZES.includes(saved.sizeMm) ? saved.sizeMm : 100, hollow: saved.hollow ?? true, thicken: saved.thicken ?? false, stand: saved.stand ?? false };
   el.innerHTML = `
     <div class="pass"><h1 class="mp-title">${esc(j.name)}</h1><p class="muted">3D model and printing</p></div>
     <section class="mp-card" aria-labelledby="mp-print-h">
       <h2 id="mp-print-h">Print it</h2>
-      <p class="muted">A solid model in full colour, checked and made ready for a 3D printing service.</p>
-      <fieldset class="mp-sizes"><legend>Height</legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v} mm</span></label>`).join('')}</fieldset>
+      <p class="muted">${whole ? 'Your room like a doll’s house: solid walls and floor, open at the top, in full colour. Made ready for a 3D printing service.' : 'A solid model in full colour, checked and made ready for a 3D printing service.'}</p>
+      <fieldset class="mp-sizes"><legend>${whole ? 'Longest side' : 'Height'}</legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v} mm</span></label>`).join('')}</fieldset>
       <div class="mp-opts">
-        ${[['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap'], ['stand', 'Stand', 'A round base underneath, 3 mm thick, so it stands up']].map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}
+        ${[['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap'], ['stand', 'Stand', 'A round base underneath, 3 mm thick, so it stands up']].filter(([k]) => !whole || k === 'thicken').map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}
       </div>
       <div class="mp-result" id="mp-result" aria-live="polite"><p class="muted">Making the model…</p></div>
       <div class="mp-files" id="mp-files" hidden>
@@ -38,7 +39,7 @@ export function renderModelPage(el, j, { toast, room }) {
       <a class="nav-row" id="mp-pose" href="#/s/${j.id}/pose" hidden><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4.5" r="2"/><path d="M12 7v7M12 9l-5 3M12 9l5-2M12 14l-3 7M12 14l4 6"/></svg></span><span class="nav-text"><b>Pose it</b><span>Move the arms, legs and head, then save it in that pose</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a>
     </section>`;
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
-  const fresh = () => new Worker(new URL('./mesh-worker.js?v=48', import.meta.url), { type: 'module' });
+  const fresh = () => new Worker(new URL('./mesh-worker.js?v=51', import.meta.url), { type: 'module' });
   worker ??= fresh();
   let last = null, pricing = 0, queue = Promise.resolve(), current = null;
   // one request at a time: the worker's reply is matched to the request in front of the queue
@@ -58,14 +59,14 @@ export function renderModelPage(el, j, { toast, room }) {
       <ul class="mp-check">
         ${line(ok, ok ? 'Ready to print: one closed piece, no holes in its surface' : `Needs repair: ${check.pieces} pieces, ${check.openEdges} open edges, ${check.pinchedEdges} pinched`)}
         ${line(true, `${mm[0]} × ${mm[1]} × ${mm[2]} mm, ${(check.volume / 1000).toFixed(1)} cm³ of resin`)}
-        ${p.hollow?.cells ? line(true, `Hollow, with ${p.hollow.pockets > 1 ? `${p.hollow.pockets} ${p.hollow.holeMm} mm drain holes` : `a ${p.hollow.holeMm} mm drain hole`} (${[...new Set(p.hollow.holes.map(w => (w === 'down' ? 'underneath' : `at the ${w}`)))].join(', ')})`) : st.hollow ? line(true, 'Too slender to hollow: solid throughout') : ''}
+        ${p.hollow?.cells ? line(true, `Hollow, with ${p.hollow.pockets > 1 ? `${p.hollow.pockets} ${p.hollow.holeMm} mm drain holes` : `a ${p.hollow.holeMm} mm drain hole`} (${[...new Set(p.hollow.holes.map(w => (w === 'down' ? 'underneath' : `at the ${w}`)))].join(', ')})`)   : st.hollow && !whole ? line(true, 'Too slender to hollow: solid throughout') : ''}
         ${st.thicken ? line(true, p.grownCells ? 'Thin parts thickened to 1.5 mm' : 'No part thinner than 1.5 mm') : line(!p.thinCells, 'Thin parts left as they are: they may break')}
         ${p.standMm ? line(true, `Stand ${p.standMm.diameter} mm across`) : ''}
         ${line(true, `${check.triangles.toLocaleString()} triangles`)}
       </ul>`;
   };
   async function prepare() {
-    localStorage.setItem(PREF, JSON.stringify(st));
+    if (!whole) localStorage.setItem(PREF, JSON.stringify(st));
     // a change while a model is being made: that one is stopped (the worker replaced), not waited for
     if (busy) { worker.terminate(); worker = fresh(); current?.rej(new Error('stopped')); current = null; queue = Promise.resolve(); pricing++; }
     const mine = opts(); files.hidden = true; last = null;

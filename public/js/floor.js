@@ -3,7 +3,7 @@
 // user's Splat 7). The ground is one plane near the subject, so it's fitted to the points there are, and where it's bare
 // it gets points of its own, each coloured by the frames that saw that spot. A spot the frames disagree about (a sofa or
 // a car stands on it, a table's edge) gets none: only ground that was really filmed is added.
-import { isolationBox } from './isolate.js?v=8';
+import { isolationBox } from './isolate.js?v=10';
 import { center } from './walk.js?v=6';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); }, add = (a, b, k) => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
@@ -44,7 +44,7 @@ export function bareSpots(g, { out = 1.7, step = 1 / 55 } = {}) {
 
 // Each spot's colour: what the frames saw there, the subject in the way left out. views: [{ R, t, f, cx, cy, w, h, data (RGBA) }]
 // with f, cx, cy in that picture's pixels. Returns [{ X, rgb }].
-export function colourSpots(g, spots, views) {
+export function colourSpots(g, spots, views, why = {}) {
   const { box } = g, out = [], body = { c: box.c, up: box.up, r: 1.15 * box.r, lo: box.plane, hi: box.top }, V = views.map(v => ({ ...v, C: center(v) }));
   const blocked = (C, X) => { // the line from the camera to the spot goes through the subject's upright cylinder
     const a = sub(C, body.c), dd = sub(X, C), ah = dot(a, body.up), dh = dot(dd, body.up), p = add(a, body.up, -ah), q = add(dd, body.up, -dh), A = dot(q, q), B = dot(p, q), D = B * B - A * (dot(p, p) - body.r ** 2);
@@ -59,8 +59,8 @@ export function colourSpots(g, spots, views) {
       const e = sub(v.C, X); if (dot(e, g.n) / Math.hypot(...e) < 0.1 || blocked(v.C, X)) continue; // under 6° to the ground: smeared
       const i = 4 * ((py | 0) * v.w + (px | 0)); r.push(v.data[i]); gr.push(v.data[i + 1]); b.push(v.data[i + 2]);
     }
-    if (r.length < 4) continue;
-    const Y = r.map((v, i) => 0.3 * v + 0.6 * gr[i] + 0.1 * b[i]), q = [...Y].sort((x, y) => x - y); if (q[Math.floor(0.8 * q.length)] - q[Math.floor(0.2 * q.length)] > 45) continue;
+    if (r.length < 2) { why.unseen = (why.unseen || 0) + 1; continue; } // was 4: under the filming path few frames look down, and those spots stayed dark
+    const Y = r.map((v, i) => 0.3 * v + 0.6 * gr[i] + 0.1 * b[i]), q = [...Y].sort((x, y) => x - y); if (q[Math.floor(0.8 * q.length)] - q[Math.floor(0.2 * q.length)] > 45) { why.mixed = (why.mixed || 0) + 1; continue; }
     out.push({ X, rgb: [middle(r) / 255, middle(gr) / 255, middle(b) / 255] });
   }
   return out;
@@ -75,7 +75,7 @@ export async function plantGround(files, cams, points, log = () => {}) {
     const bmp = await createImageBitmap(f), w = 320, h = Math.round(320 * bmp.height / bmp.width), q = w / bmp.width, c = new OffscreenCanvas(w, h), x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h);
     views.push({ R: k.R, t: k.t, f: (k.f ?? k.fx) * q, cx: (k.cx ?? bmp.width / 2) * q, cy: (k.cy ?? bmp.height / 2) * q, w, h, data: x.getImageData(0, 0, w, h).data }); bmp.close();
   }
-  const add = colourSpots(g, spots, views);
-  log(`ground: ${(Math.acos(Math.min(1, dot(g.n, g.up))) * 180 / Math.PI).toFixed(1)}° off level, ${g.inliers.length} points on it; planted ${add.length} of ${spots.length} bare spots`);
+  const why = {}, add = colourSpots(g, spots, views, why);
+  log(`ground: ${(Math.acos(Math.min(1, dot(g.n, g.up))) * 180 / Math.PI).toFixed(1)}° off level, ${g.inliers.length} points on it; planted ${add.length} of ${spots.length} bare spots (${why.unseen || 0} not filmed, ${why.mixed || 0} with something on them)`);
   return add;
 }

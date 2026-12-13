@@ -55,6 +55,23 @@ export function isolationBox(cams, points) {
   return { c, up, floor: floor == null ? null : floor + lift, plane, r, top, reach };
 }
 
+// The box to use when every frame has its own cut-out (js/cutout.js): the cut-out already says what's the object, so the box
+// only keeps the model off other things in the room. isolationBox is cut to the solid middle, above the grass: on its own it
+// took the shoes and the hands off a person whose cut-outs had both (2026-12-12). Here: down to just under the ground,
+// and out to arms held wide (half the height), inside 0.6 of the walk.
+export function looseBox(box) {
+  const base = box.plane ?? box.floor, H = box.top - (base ?? -box.r);
+  return { ...box, floor: base == null ? null : base - 0.04 * H, r: Math.max(1.1 * box.r, Math.min(0.6 * box.reach, 0.55 * H)) };
+}
+
+// Points the trainer's carving box must reach: the ends of a box (looseBox) and its sides. On its own that box is centred on
+// the tracked points, which sit on the chest and head, and it stopped at the shins: Thomas's and the user's feet were
+// deleted as they trained (2026-12-12).
+export function boxPoints({ c, up, floor, r, top }) {
+  const ax = Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], e1 = norm(sub(ax, up.map(u => u * dot(ax, up)))), e2 = [up[1] * e1[2] - up[2] * e1[1], up[2] * e1[0] - up[0] * e1[2], up[0] * e1[1] - up[1] * e1[0]], lo = floor ?? -r;
+  return [[lo, 0, 0], [top, 0, 0], ...[[r, 0], [-r, 0], [0, r], [0, -r]].map(p => [(lo + top) / 2, ...p])].map(([h, a, b]) => c.map((v, i) => v + h * up[i] + a * e1[i] + b * e2[i]));
+}
+
 // Whether to keep each of n splats, given their positions (xyz at offset `o` of every `stride` floats).
 export function insideBox(box, xyz, n, stride = 3, o = 0) {
   const keep = new Uint8Array(n), { c, up, floor, r, top } = box;

@@ -31,7 +31,9 @@ async function solveOnce(files, { kind = 'video', sift = {}, log = () => {}, onP
   log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off)` : ''}, ${rc.points.length} points, ` +
     `${Object.entries(timings).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)} s`).join(', ')}`);
   const cams = parseCameras({ cameras: placed.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: [...im.t], fx: focal, fy: focal, cx, cy, width, height })) });
-  return { cams, points: rc.points.map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255) })), placed, dropped: reg.length - placed.length, features, matches, rc };
+  // s: how far out a point may be, in the solve's units: a pixel's error over the widest angle it was seen from (js/room.js)
+  const spread = p => { const v = p.track.map(([i]) => rc.images[i]).filter(im => im?.registered).map(im => { const C = centre(im), d = p.xyz.map((x, a) => x - C[a]), l = Math.hypot(...d); return { l, d: d.map(x => x / l) }; }); let c = 1, l = 0; for (let i = 0; i < v.length; i++) { l += v[i].l / v.length; for (let j = 0; j < i; j++) c = Math.min(c, v[i].d[0] * v[j].d[0] + v[i].d[1] * v[j].d[1] + v[i].d[2] * v[j].d[2]); } return l / focal / Math.max(1e-4, Math.sqrt(1 - Math.max(0, c) ** 2)) / Math.sqrt(Math.max(1, v.length / 2)); };
+  return { cams, points: rc.points.map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255), s: spread(p) })), placed, dropped: reg.length - placed.length, features, matches, rc };
 }
 
 // The lens, measured by Splat.js's bundle adjustment over a solve's tracks: { f (pixels), k1 }.
@@ -226,7 +228,7 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
   // 5. Did the subject move between laps? (js/moved.js)
   let moved = null;
   if (!room && kind === 'video') try {
-    const { movement } = await import('./moved.js?v=1'), { isolationBox } = await import('./isolate.js?v=8'), { rc, features, matches, cams: all, placed } = c.solve, box = isolationBox(all, c.points.map(p => p.X));
+    const { movement } = await import('./moved.js?v=1'), { isolationBox } = await import('./isolate.js?v=10'), { rc, features, matches, cams: all, placed } = c.solve, box = isolationBox(all, c.points.map(p => p.X));
     if (box) {
       const at = new Map(placed.map((im, i) => [rc.images.indexOf(im), all[i]]));
       moved = movement({ matches, features, cams: rc.images.map((_, i) => at.get(i) || null), K: { f: rc.camera.focal, cx: rc.camera.cx, cy: rc.camera.cy }, box });

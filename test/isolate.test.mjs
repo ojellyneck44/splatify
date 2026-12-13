@@ -68,3 +68,20 @@ console.log('isolate ok');
   assert.deepEqual(Array.from(wispKeep(data, 4, 4, names)), [0, 0, 1, 1]);
   console.log('wisps ok');
 }
+
+// With cut-outs the box is loose: it reaches under the ground (shoes) and out to held-out hands, but not to the cameras.
+{
+  const { looseBox } = await import('../public/js/isolate.js'), { withWhole } = await import('../public/js/cutout.js');
+  const b = { c: [0, 0, 0], up: [0, 1, 0], plane: -1.4, floor: -1.33, r: 0.7, top: 1.8, reach: 4 }, l = looseBox(b);
+  assert.ok(l.floor < b.plane && l.floor > b.plane - 0.2, 'down to just under the ground');
+  assert.ok(l.r > 1.5 && l.r <= 0.6 * b.reach, `out to the hands (${l.r.toFixed(2)})`);
+  assert.equal(looseBox({ ...b, plane: null, floor: null }).floor, null, 'no floor found: none made up');
+  assert.ok(looseBox({ ...b, top: 0, r: 1 }).r < 1.2, 'a shoe keeps about its own footprint');
+  const { boxPoints } = await import('../public/js/isolate.js'), ys = boxPoints(l).map(p => p[1]);
+  assert.ok(Math.min(...ys) === l.floor && Math.max(...ys) === l.top, 'the carving box reaches the feet and the top');
+  // a head crop (20 x 20 of the frame from 40, 10, at twice the size) takes what its whole frame's cut-out has there
+  const pim = { tw: 100, th: 80, fw: 100, fh: 80 }, pk = { f: 90, cx: 50, cy: 40 }, pa = new Uint8Array(8000); for (let y = 20; y < 80; y++) for (let x = 0; x < 100; x++) pa[y * 100 + x] = 255;
+  const im = { tw: 40, th: 40, fw: 40, fh: 40 }, a = withWhole(new Uint8Array(1600), im, { f: 180, cx: 20, cy: 60 }, pim, pk, pa);
+  assert.equal(a[19 * 40 + 5], 0, 'above: still empty'); assert.equal(a[20 * 40 + 5], 255, 'the shirt below is back');
+  console.log('loose box and crops ok');
+}

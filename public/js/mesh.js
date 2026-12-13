@@ -152,7 +152,7 @@ function blur3(a, NX, NY, NZ, sigma) {
 }
 
 // Taubin smoothing (lambda then mu steps over each vertex's neighbours), in place.
-function taubin({ positions: p, indices: t }, iters, lambda = 0.5, mu = -0.53) {
+export function taubin({ positions: p, indices: t }, iters, lambda = 0.5, mu = -0.53) {
   const n = p.length / 3, nb = Array.from({ length: n }, () => new Set());
   for (let k = 0; k < t.length; k += 3) for (let j = 0; j < 3; j++) { const a = t[k + j], b = t[k + (j + 1) % 3]; nb[a].add(b); nb[b].add(a); }
   const adj = nb.map(s => Int32Array.from(s)), d = new Float32Array(p.length);
@@ -170,7 +170,7 @@ function taubin({ positions: p, indices: t }, iters, lambda = 0.5, mu = -0.53) {
 // Surface nets over a grid `field` (inside where field > iso): a vertex in every cell the surface crosses, at the average
 // of its edges' crossings, and a quad for every grid edge it crosses, joining the four cells around it, wound so it faces
 // outward. colorOf(cell index) gives each vertex's colour. Returns plain arrays { P, C, T }.
-function surfaceNets(field, NX, NY, NZ, lo, h, iso, colorOf) {
+export function surfaceNets(field, NX, NY, NZ, lo, h, iso, colorOf) {
   const NXY = NX * NY, vid = new Int32Array(NX * NY * NZ).fill(-1), P = [], C = [];
   const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
   const corner = c => [c & 1, (c >> 1) & 1, (c >> 2) & 1];
@@ -219,7 +219,7 @@ export function covariances(s, ids) {
 
 // One view: { w, h, depth (0 where the view never turns half opaque), rgb } at width W, front-to-back alpha blending.
 // opaque: the light left (transmittance) where depth is read; 0.5 is the median depth.
-export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5 } = {}) {
+export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5, maxRad = Math.max(32, W >> 4) } = {}) {
   const k = W / cam.w, w = W, h = Math.max(1, Math.round(cam.h * k)), fx = cam.f * k, fy = (cam.fy ?? cam.f) * k, cx = cam.cx * k, cy = cam.cy * k, R = cam.R, t = cam.t;
   const vis = [];
   for (let n = 0; n < ids.length; n++) {
@@ -235,7 +235,7 @@ export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5 } = {}) {
     const q = (A, B) => { let r = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) r += A[a] * S(a, b) * B[b]; return r; };
     const a = q(T0, T0) + 0.3, bb = q(T0, T1), c = q(T1, T1) + 0.3, det = a * c - bb * bb;
     if (!(det > 0)) continue;
-    const rad = Math.min(Math.max(32, w >> 4), Math.ceil(3 * Math.sqrt(Math.max(a, c)))); // big renders (textures) let near splats reach further
+    const rad = Math.min(maxRad, Math.ceil(3 * Math.sqrt(Math.max(a, c)))); // big renders (textures) let near splats reach further
     if (u + rad < 0 || v + rad < 0 || u - rad >= w || v - rad >= h) continue;
     // how the splat's depth changes across it, per pixel: the camera-space covariance's depth given the sideways offset
     // (E[z | x, y] for a Gaussian). The centre's depth everywhere made a tilted splat a step, and a model's surface came
@@ -447,7 +447,7 @@ export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 51
 
 // Whether the triangles' right-hand normals point out of the solid (field > 0 inside): a vote over up to 2,000
 // triangles, each comparing the field a cell along its normal with a cell against it.
-function windsOutward({ positions: p, indices: t }, field, NX, NY, NZ, lo, h) {
+export function windsOutward({ positions: p, indices: t }, field, NX, NY, NZ, lo, h) {
   const at = (x, y, z) => { const i = Math.round((x - lo[0]) / h), j = Math.round((y - lo[1]) / h), k = Math.round((z - lo[2]) / h); return i < 0 || j < 0 || k < 0 || i >= NX || j >= NY || k >= NZ ? 0 : field[i + j * NX + k * NX * NY]; };
   let vote = 0;
   for (let f = 0; f < t.length / 3; f += Math.max(1, Math.floor(t.length / 3 / 2000))) {
@@ -488,8 +488,8 @@ export function largestPiece({ positions, colors, indices }) {
 // ── Orientation and size ──
 // The scene's up (view.json, -y is up in COLMAP's world) becomes the format's up (+y for .obj, +z for the printing
 // formats), the mesh sits on z = 0 / y = 0, centred, and is scaled so its height is `heightMm` millimetres.
-export function placeMesh(mesh, { up = [0, -1, 0], zUp = false, heightMm = 100 } = {}) {
-  const u = norm(up), a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm(cross(a, u)), y = cross(u, x); // x, y across, u up
+export function placeMesh(mesh, { up = [0, -1, 0], zUp = false, heightMm = 100, along = null } = {}) { // along: what lies along the x side (a room's wall)
+  const u = norm(up), a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = along ? norm(along.map((v, i) => v - dot(along, u) * u[i])) : norm(cross(a, u)), y = cross(u, x); // x, y across, u up
   const p = mesh.positions, n = p.length / 3, out = new Float32Array(p.length);
   let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < n; i++) {
@@ -556,7 +556,7 @@ export function to3mf({ positions: p, colors: c, indices: t }, name = 'splatify'
 // .3mf with the model's texture (the 3MF materials extension's texture2d), for full-colour printers: colour on each vertex
 // alone keeps about 130,000 colours and blurred what the texture shows (the lettering on the user's track pants). uv: 6
 // per triangle (u, v of its corners, glTF's: v down from the top), jpeg: the texture. Z up, millimetres.
-export function to3mfTextured({ positions: p, indices: t }, uv, jpeg, name = 'splatify') {
+export function to3mfTextured({ positions: p, indices: t }, uv, jpeg, name = 'splatify', pack = zip) { // pack: zip, or zipSmall for a big model
   const nv = p.length / 3, nt = t.length / 3, parts = [];
   parts.push(`<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:m="http://schemas.microsoft.com/3dmanufacturing/material/2015/02">\n<metadata name="Title">${esc(name)}</metadata>\n<metadata name="Application">splatify</metadata>\n<resources>\n`);
   parts.push('<m:texture2d id="1" path="/3D/Textures/texture.jpg" contenttype="image/jpeg" tilestyleu="clamp" tilestylev="clamp"/>\n<m:texture2dgroup id="2" texid="1">\n');
@@ -566,7 +566,7 @@ export function to3mfTextured({ positions: p, indices: t }, uv, jpeg, name = 'sp
   parts.push('</vertices>\n<triangles>\n');
   for (let f = 0; f < nt; f++) parts.push(`<triangle v1="${t[3 * f]}" v2="${t[3 * f + 1]}" v3="${t[3 * f + 2]}" pid="2" p1="${3 * f}" p2="${3 * f + 1}" p3="${3 * f + 2}"/>\n`);
   parts.push('</triangles>\n</mesh>\n</object>\n</resources>\n<build>\n<item objectid="3"/>\n</build>\n</model>\n');
-  return zip([
+  return pack([
     ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/><Default Extension="jpg" ContentType="image/jpeg"/></Types>'],
     ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'],
     ['3D/_rels/3dmodel.model.rels', '<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/Textures/texture.jpg" Id="rel1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dtexture"/></Relationships>'],
@@ -592,21 +592,30 @@ const crc32 = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = 
 // align: each file's data starts at a multiple of this many bytes (.usdz needs 64), padded with an extra field.
 export function zip(files, type = 'application/zip', align = 0) {
   const enc = new TextEncoder(), out = [], dir = []; let off = 0;
-  for (const [name, text] of files) {
-    const nb = enc.encode(name), data = typeof text === 'string' ? enc.encode(text) : text, crc = crc32(data);
+  for (const [name, text, from] of files) { // from: { size, crc } of what `text` was before it was deflated (zipSmall)
+    const nb = enc.encode(name), data = typeof text === 'string' ? enc.encode(text) : text, crc = from ? from.crc : crc32(data), size = from ? from.size : data.length, how = from ? 8 : 0;
     let pad = align ? (align - ((off + 30 + nb.length) % align)) % align : 0;
     if (pad && pad < 4) pad += align;
     const h = new DataView(new ArrayBuffer(30 + pad));
-    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nb.length, true); h.setUint16(28, pad, true);
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(8, how, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, size, true); h.setUint16(26, nb.length, true); h.setUint16(28, pad, true);
     if (pad) { h.setUint16(30, 0x1986, true); h.setUint16(32, pad - 4, true); }
     const head = new Uint8Array(h.buffer), before = head.subarray(0, 30), extra = head.subarray(30);
     out.push(before, nb, extra, data);
     const d = new DataView(new ArrayBuffer(46));
-    d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); d.setUint16(6, 20, true); d.setUint32(16, crc, true); d.setUint32(20, data.length, true); d.setUint32(24, data.length, true); d.setUint16(28, nb.length, true); d.setUint32(42, off, true);
+    d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); d.setUint16(6, 20, true); d.setUint16(10, how, true); d.setUint32(16, crc, true); d.setUint32(20, data.length, true); d.setUint32(24, size, true); d.setUint16(28, nb.length, true); d.setUint32(42, off, true);
     dir.push(new Uint8Array(d.buffer), nb);
     off += 30 + nb.length + pad + data.length;
   }
   const size = dir.reduce((s, b) => s + b.length, 0), e = new DataView(new ArrayBuffer(22));
   e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
   return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type });
+}
+// The same, its text files deflated (a room's 3MF: 260 MB of XML, a sixth of that like this).
+export async function zipSmall(files, type) {
+  const enc = new TextEncoder(), out = [];
+  for (const [name, text] of files) {
+    if (typeof text !== 'string' || text.length < 1e5) { out.push([name, text]); continue; }
+    const data = enc.encode(text), small = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); out.push([name, small, { size: data.length, crc: crc32(data) }]);
+  }
+  return zip(out, type);
 }
