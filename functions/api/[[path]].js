@@ -6,9 +6,9 @@
 //   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
 //   mac.json            (the worker's last heartbeat)
 //   samples/<id>.json, samples/<id>.<ext>  (whole test videos sent from a phone in sample mode, for the developer)
-import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
+import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, mayDelete, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
 import { repackOldRotations } from '../../public/js/ply-rot.js';
-import { currentUser } from '../_lib/auth.js';
+import { authDb, currentUser, isOwner } from '../_lib/auth.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, message) => json({ error: message }, status);
@@ -95,10 +95,10 @@ export async function onRequest({ request, env, params }) {
         if (!u) return err(401, 'Sign in to use the render queue.');
         if ((await listAll(B, `rq/${u.id}/`)).length >= LIMITS.renderQueue) return err(429, `Your render queue is full (${LIMITS.renderQueue}). Make some of them first.`);
       }
-      const job = { id: newId(), ...(owner ? { owner } : {}), ...(body.queue ? { renderQueue: true } : {}), ...(vmeta ? { video: vmeta.id } : {}), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), isolate: body.isolate === true || undefined, room: body.room === true || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
+      const job = { id: newId(), deleteKey: newId(), ...(owner ? { owner } : {}), ...(body.queue ? { renderQueue: true } : {}), ...(vmeta ? { video: vmeta.id } : {}), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), isolate: body.isolate === true || undefined, room: body.room === true || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
       await putJob(B, job);
       if (vmeta) await B.put(videoMetaKey(u.id, vmeta.id), JSON.stringify({ ...vmeta, jobs: [...(vmeta.jobs || []), job.id] }));
-      return json(publicJob(job), 201);
+      return json({ ...publicJob(job), deleteKey: job.deleteKey }, 201); // told once, to the device making it
     }
 
     if (!/^[A-Za-z0-9_-]{22}$/.test(id || '')) return err(404, 'Not found');
@@ -111,7 +111,16 @@ export async function onRequest({ request, env, params }) {
       return json({ ...publicJob(job), ahead: pos < 0 ? 0 : pos, mac: await getMac(B) });
     }
 
+    const key = request.headers.get('x-delete-key');
+    if (sub === 'keeper' && m === 'PUT') { // a splat made before signing in: its key lets the account delete it from any device
+      const u = await currentUser(env, request); if (!u) return err(401, 'Sign in first.');
+      if (!mayDelete(job, { uid: u.id, key })) return err(403, 'Not your splat.');
+      await (await authDb(env)).prepare('INSERT OR IGNORE INTO keepers (job, user_id) VALUES (?, ?)').bind(id, u.id).run(); return json({ ok: true });
+    }
     if (!sub && m === 'DELETE') {
+      const u = await currentUser(env, request).catch(() => null), db = u && await authDb(env), keeper = !!(db && await db.prepare('SELECT 1 FROM keepers WHERE job = ? AND user_id = ?').bind(id, u.id).first());
+      if (!mayDelete(job, { uid: u?.id, key, keeper, owner: isOwner(env, u) })) return err(403, 'Only the device or the account that made this splat can delete it.');
+      if (env.DB) await (await authDb(env)).prepare('DELETE FROM keepers WHERE job = ?').bind(id).run().catch(() => {});
       await deletePrefix(B, `jobs/${id}/`); await B.delete(`live/${id}`);
       if (job.owner) await B.delete(`rq/${job.owner}/${id}`);
       if (job.owner && job.video) { // the saved video goes once no splat made from it is left
@@ -162,6 +171,7 @@ export async function onRequest({ request, env, params }) {
     if (sub === 'claim' && m === 'POST') {
       const { token } = await request.json().catch(() => ({}));
       if (!canClaim(job, Date.now(), token)) return err(409, job.prefer === 'mac' ? 'This one is waiting for the Mac.' : job.status === 'queued' && job.prefer === 'link' ? 'This one is waiting for the device with its link.' : job.worker === 'phone' ? 'Another device is making this one.' : 'The Mac is making this one.');
+      const trusted = !!token && (token === job.linkToken || token === job.phoneToken); // it came with the link's secret, not just the id: it may delete what it makes
       const tries = (job.worker === 'phone' ? job.phoneTries || 1 : 0) + 1;
       if (tries > PHONE_TRIES) {
         Object.assign(job, { status: 'failed', error: "The device making it stopped partway through a few times, probably running out of memory. Close other tabs and apps and try again, or try a shorter video." });
@@ -171,7 +181,7 @@ export async function onRequest({ request, env, params }) {
       if (job.queueKey) await B.delete(job.queueKey);
       Object.assign(job, { status: 'processing', stage: 'cameras', progress: 0, eta: undefined, detail: undefined, startedAt: Date.now(), queueKey: null, worker: 'phone', phoneToken: newId(), phoneTries: tries });
       await putJob(B, job);
-      return json({ ...publicJob(job), token: job.phoneToken });
+      return json({ ...publicJob(job), token: job.phoneToken, ...(trusted && job.deleteKey ? { deleteKey: job.deleteKey } : {}) });
     }
     // Frames, for a phone picking up a job it didn't film (kept only until the splat is made).
     if (sub === 'frames' && m === 'GET') {

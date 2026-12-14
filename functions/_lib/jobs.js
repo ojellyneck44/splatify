@@ -56,3 +56,8 @@ export function canClaim(job, now, token) {
   if (job.status !== 'processing' || job.worker !== 'phone') return false;
   return (!!token && token === job.phoneToken) || now - (job.updatedAt || 0) > PHONE_STALE_MS;
 }
+
+// Who may delete a splat (2026-12-14: anyone with its link could). Its id is in every link to it, so that proves nothing. It takes the
+// key given to the device that made it, the account it was made in, an account that showed the key or had it in its list before
+// there were keys (the keepers table), or the site's owner.
+export const mayDelete = (job, { uid = null, key = null, keeper = false, owner = false } = {}) => owner || keeper || !!(uid && job.owner === uid) || !!(key && job.deleteKey && key === job.deleteKey);

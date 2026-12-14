@@ -5,7 +5,7 @@
 //   POST /api/orders/<id>/checkout { agreed: true } → { url }, Stripe's page
 //   POST /api/orders/stripe            → Stripe's webhook: paid
 //   owner only (OWNER_EMAIL, signed in): GET /api/orders, GET /api/orders/<id>/model, POST /api/orders/<id>/status { status, tracking }
-import { currentUser, sameOrigin, rateOk } from '../../_lib/auth.js';
+import { currentUser, sameOrigin, rateOk, isOwner } from '../../_lib/auth.js';
 import { newId } from '../../_lib/jobs.js';
 import { SIZES, MODEL_BYTES, DRAFT_MS, ID, NEXT, isOpen, customerPrice, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm } from '../../_lib/orders.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -13,7 +13,6 @@ const err = (status, error) => json({ error }, status);
 
 const otto = (env, path, init = {}) => fetch(`${env.OTTO_API || 'https://api.ottomfg.com/api/v1'}${path}`, { ...init, headers: { authorization: `Bearer ${env.OTTO_API_KEY}`, 'content-type': 'application/json' } }).then(async r => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) }));
 const stripe = (env, path, form, key) => fetch(`${env.STRIPE_API || 'https://api.stripe.com/v1'}${path}`, { method: 'POST', body: form, headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, 'content-type': 'application/x-www-form-urlencoded', 'idempotency-key': key } }).then(async r => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) }));
-const isOwner = (env, user) => !!(env.OWNER_EMAIL && user?.email && user.email.toLowerCase() === env.OWNER_EMAIL.toLowerCase());
 const get = (db, id) => db.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first();
 const set = (db, id, v) => { const k = Object.keys(v); return db.prepare(`UPDATE orders SET ${k.map(x => `${x} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...k.map(x => v[x]), Date.now(), id).run(); };
 

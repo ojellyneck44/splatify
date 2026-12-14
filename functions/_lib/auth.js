@@ -28,6 +28,7 @@ export async function authDb(env) {
       db.prepare('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)'),
       db.prepare('CREATE TABLE IF NOT EXISTS login_codes (email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)'),
       db.prepare('CREATE TABLE IF NOT EXISTS user_data (user_id TEXT PRIMARY KEY, data TEXT NOT NULL, updated_at INTEGER NOT NULL)'),
+      db.prepare('CREATE TABLE IF NOT EXISTS keepers (job TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (job, user_id))'), // who else may delete a splat (functions/_lib/jobs.js mayDelete)
       db.prepare('CREATE TABLE IF NOT EXISTS rate (key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL)'),
     ]);
     ready = true;
@@ -117,6 +118,9 @@ async function findOrCreateUser(db, { email, name = '', googleSub = null, github
     .bind(email, name.slice(0, 80) || null, googleSub, githubId, u.id).run();
   return db.prepare('SELECT * FROM users WHERE id = ?').bind(u.id).first();
 }
+
+// The site's owner: OWNER_EMAIL, signed in. They see the orders and can take any splat down.
+export const isOwner = (env, user) => !!(env.OWNER_EMAIL && user?.email && user.email.toLowerCase() === env.OWNER_EMAIL.toLowerCase());
 
 /* ── Email code ── */
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -225,6 +229,7 @@ export async function deleteAccount(env, user) {
   await db.batch([
     db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(user.id),
     db.prepare('DELETE FROM user_data WHERE user_id = ?').bind(user.id),
+    db.prepare('DELETE FROM keepers WHERE user_id = ?').bind(user.id),
     db.prepare('DELETE FROM users WHERE id = ?').bind(user.id),
   ]);
 }

@@ -3,7 +3,7 @@
 import './move-first.js?v=1'; // first: the move from splattle.com (js/move.js)
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim } from './motion.js?v=3';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
-import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=6';
+import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=7';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=9';
 import { cameraSupported, openCamera } from './capture.js?v=6';
@@ -25,9 +25,12 @@ const ICON = {
 
 // ── API ──
 async function api(path, opts = {}) {
+  const gone = opts.method === 'DELETE' && path.match(/^jobs\/([\w-]{22})$/)?.[1]; // a splat's delete key, told to the device that made it, proves it's theirs
+  if (gone && localStorage.getItem(`splatlet.d.${gone}`)) opts = { ...opts, headers: { ...opts.headers, 'x-delete-key': localStorage.getItem(`splatlet.d.${gone}`) } };
   const r = await fetch(`/api/${path}`, opts);
   const body = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(body.error || `Something went wrong (${r.status}).`), { status: r.status });
+  if (body.deleteKey && body.id) localStorage.setItem(`splatlet.d.${body.id}`, body.deleteKey);
   return body;
 }
 
@@ -87,7 +90,7 @@ const saveMine = list => { localStorage.setItem(KEY, JSON.stringify(list)); push
 const remember = job => { const old = mine().find(j => j.id === job.id); saveMine([{ id: job.id, name: job.name, createdAt: job.createdAt, status: job.status, saved: job.saved ?? old?.saved, ...(job.renderQueue || old?.renderQueue ? { renderQueue: true, prefer: 'link' } : {}) }, ...mine().filter(j => j.id !== job.id)]); };
 const entry = id => mine().find(j => j.id === id);
 const isSaved = id => !!entry(id)?.saved;
-const forget = id => { saveMine(mine().filter(j => j.id !== id)); removedFromAccount(id); };
+const forget = id => { localStorage.removeItem(`splatlet.d.${id}`); localStorage.removeItem(`splatlet.dk.${id}`); saveMine(mine().filter(j => j.id !== id)); removedFromAccount(id); };
 const final = s => s === 'ready' || s === 'failed';
 
 // ── Words ──
@@ -889,7 +892,11 @@ $('confirm-yes').addEventListener('click', async () => {
     return toast(failed ? `Deleted ${j.length - failed}; ${failed} couldn't be deleted` : `Deleted ${j.length}`);
   }
   if (running?.id === j.id) running.stop();
-  try { await api(`jobs/${j.id}`, { method: 'DELETE' }); } catch (e) { if (e.status !== 404) return toast(e.message); }
+  try { await api(`jobs/${j.id}`, { method: 'DELETE' }); }
+  catch (e) {
+    if (e.status === 403) { remember({ ...j, saved: true }); swapOwn(j); return toast('Only the device or account that made this can delete it. You can still take it off your list.'); }
+    if (e.status !== 404) return toast(e.message);
+  }
   forget(j.id); toast('Deleted'); location.hash = '#/';
 });
 
