@@ -8,7 +8,7 @@ import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf, zi
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=5';
 import { ringCams, textureMesh } from './texture.js?v=30';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
-import { isolationBox } from './isolate.js?v=10';
+import { modelBox } from './isolate.js?v=11';
 import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=7';
 import { roomSpans } from './room.js?v=5';
 import { readCloud } from './stereo.js?v=1';
@@ -62,11 +62,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       if (!cams) throw new Error('This splat has no cameras to make a model from');
       let box = null;
       if (scope === 'subject') {
-        // The box saved with the splat comes from the camera solve's points; once its floor came out at Gabe's waist (a
-        // layer of points there) and the model lost his legs (2026-12-03). The splat's own box finds the real floor, so
-        // the lower of the two floors is kept.
-        const own = isolationBox(cams, solidPoints(s)), b = view.box;
-        box = b && own ? { ...b, floor: b.floor == null || own.floor == null ? null : Math.min(b.floor, own.floor + own.c.reduce((a, v, i) => a + (v - b.c[i]) * b.up[i], 0)), plane: own.plane == null ? null : own.plane + own.c.reduce((a, v, i) => a + (v - b.c[i]) * b.up[i], 0) } : b || own;
+        box = modelBox(view.box, cams, solidPoints(s));
         if (!box) throw new Error("The subject couldn't be found on its own: try the whole scene");
       }
       const mapKey = `${url} ${scope}`;
@@ -107,6 +103,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       let heightMm = print.sizeMm; if (asRoom) { const at = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: true, heightMm: 1 }).positions, lo = [9, 9, 9], hi = [-9, -9, -9]; for (let i = 0; i < at.length; i++) { lo[i % 3] = Math.min(lo[i % 3], at[i]); hi[i % 3] = Math.max(hi[i % 3], at[i]); } heightMm /= Math.max(...hi.map((v, k) => v - lo[k])); } // a room's size is its longest side
       const mmPer = asRoom ? print.mmPer : null; // a room's scale is exact: from a side measured in the real one
       const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: true, heightMm, mmPer }), check = { ...printCheck(placed), prep: mesh.print };
+      if (!asRoom) check.front = frontOf(mesh, view, box, up);
       check.estimateUsd = +estimateUsd(check.volume).toFixed(2); check.longestMm = +Math.max(...check.size).toFixed(1);
       // print files carry the texture at 4096 at most: Otto refused the 8192 one ("exceeds a processing resource limit";
       // its cap is 67,108,864 pixels a texture, 8192 squared exactly), and 4096 is still 20 px a mm on a 200 mm print
@@ -236,6 +233,13 @@ function legsWithHips(R) {
   R.fixed = [...new Set([...R.fixed, 'hip_L', 'knee_L', 'ankle_L', 'hip_R', 'knee_R', 'ankle_R'])];
 }
 
+// Which way the subject faces on the placed model (mesh.js placeMesh), in degrees round from its +z: the face's own direction
+// where one was found, else towards where the filming began.
+function frontOf(mesh, view, box, up) {
+  const k = view.cams?.[0], f = mesh.face?.forward || (k && box && [0, 1, 2].map(a => -(k.R[a] * k.t[0] + k.R[3 + a] * k.t[1] + k.R[6 + a] * k.t[2]) - box.c[a])); if (!f) return 0;
+  const u = norm(up), a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], cr = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]], x = norm(cr(a, u)), y = cr(u, x), d = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  return Math.round(Math.atan2(d(f, x), -d(f, y)) * 180 / Math.PI);
+}
 function solidPoints(s) {
   const pts = []; for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.3) pts.push([s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]]);
   return pts;

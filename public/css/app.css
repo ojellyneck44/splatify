@@ -22,7 +22,7 @@
   --ease-out: cubic-bezier(.23, 1, .32, 1); --dur-fast: 150ms; --dur: 200ms;
   --control: 44px; --hair: 1.5px; --dur-pulse: 1.4s;
   /* Sizes used by components */
-  --s0: 2px; --s1h: 6px; --s3h: 14px; --r-mark: 7px; --icon: 22px; --icon-sm: 18px; --step-h: 40px;
+  --s0: 2px; --s1h: 6px; --s2h: 10px; --s3h: 14px; --r-mark: 7px; --icon: 22px; --icon-sm: 18px; --step-h: 40px;
   --shutter: 76px; --coverage-ring: 84px; --toggle-w: 46px; --toggle-h: 28px; --toggle-knob: 22px; --shutter-dot: 58px; --shutter-stop: 28px; --thumb: 52px; --thumb-lg: 64px; --control-lg: 54px; --bar-h: 56px; --row-h: 72px; --film-min: 80px;
   --aura-blur: 60px; --toast-top: 76px; --dock-clear: 120px; --dock-w: 420px; --sheet-w: 520px; --page-w: 640px; --dash-w: 1180px; --rail-w: 380px; --tile-min: 210px;
 
@@ -554,3 +554,46 @@ dialog.cam::backdrop { background: var(--ink-0); }
   #splat[data-state="ready"] > .tools { grid-template-columns: 1fr; }
   #splat[data-state="ready"] > .tools-end { justify-content: flex-start; }
 }
+
+/* ── Figurines by mail (js/figurine.js) and the newcomer's tour (js/guide.js), 2026-12-14 ── */
+body:not(.figurines) .fig-only { display: none; }
+.how-open { justify-self: start; padding-inline: 0; color: var(--accent); }
+.how-open:hover { background: transparent; text-decoration: underline; }
+body[data-view="fig"] .dock { display: none; }
+.fg-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--s2) var(--s4); flex-wrap: wrap; font: 600 var(--t-sm)/1.2 var(--font-text); color: var(--paper-3); }
+.fg-steps li { display: flex; align-items: center; gap: var(--s1h); }
+.fg-steps span { width: var(--icon); height: var(--icon); display: grid; place-items: center; border-radius: 50%; border: var(--hair) solid var(--line-strong); font: 600 var(--t-xs)/1 var(--font-mono); }
+.fg-steps .now { color: var(--paper); }
+.fg-steps .now span { border-color: var(--accent); color: var(--accent); }
+.fg-steps .done { color: var(--paper-2); }
+.fg-steps .done span { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+#fg-panel h2:focus, .guide h2:focus { outline: none; } /* focused by script, to be read out */
+.fg-look { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s2); }
+.fg-look .btn { padding-inline: var(--s2); }
+#fg-panel .btn:disabled { opacity: .45; cursor: default; filter: none; }
+.callout.warn { background: var(--lamp-soft); color: var(--paper); }
+.fg-sum { margin: 0; display: grid; gap: var(--s2); }
+.fg-sum div { display: flex; justify-content: space-between; gap: var(--s4); padding-bottom: var(--s2); border-bottom: 1px solid var(--line); font-size: var(--t-sm); }
+.fg-sum dt { color: var(--paper-2); flex: none; max-width: 45%; overflow-wrap: anywhere; }
+.fg-sum dd { margin: 0; text-align: right; }
+.fg-sum .fg-total { border: 0; padding: 0; font-size: var(--t-lg); font-weight: 650; }
+.fg-sum .fg-total dt { color: var(--paper); }
+.fg-after, .guide-next { margin: 0; padding-left: var(--s5); display: grid; gap: var(--s1h); color: var(--paper-2); font-size: var(--t-sm); }
+.fg-after li::marker, .guide-next li::marker { color: var(--accent); font-family: var(--font-mono); }
+.fg-scans { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
+body.has-splats .fg-how { display: grid; }
+.guide .sheet-head { margin-bottom: 0; }
+.guide-n { font: 500 var(--t-sm)/1 var(--font-mono); color: var(--paper-3); }
+.guide-card { display: grid; gap: var(--s3); align-content: start; min-height: 21rem; }
+.guide-card h2 { font-size: var(--t-xl); }
+.guide-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s3); color: var(--paper-2); }
+.guide-list b { color: var(--paper); }
+.guide-next { font-size: var(--t-md); gap: var(--s2); }
+.guide-laps svg.laps { width: 100%; height: auto; max-width: 300px; margin: 0 auto var(--s3); } /* ds-allow-hardcode: as .tips svg.laps */
+@media (min-width: 1024px) { /* ds-allow-hardcode: media queries cannot read vars */
+  body[data-view="fig"] main { max-width: calc(var(--dash-w) + 2 * var(--s4)); padding-bottom: var(--s7); }
+  #fig-page { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+  #fig-page > .pass { grid-column: 1 / -1; }
+  #fig-page > .fg-stage { aspect-ratio: auto; height: calc(100dvh - var(--bar-h) - var(--s7) * 5); min-height: 30rem; }
+}
+@media (max-width: 1023px) { /* ds-allow-hardcode: media queries cannot read vars */ .fg-stage { aspect-ratio: auto; height: 52dvh; } }

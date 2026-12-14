@@ -55,6 +55,18 @@ export function isolationBox(cams, points) {
   return { c, up, floor: floor == null ? null : floor + lift, plane, r, top, reach };
 }
 
+// The box to make a 3D model in: the saved one (from the camera solve's points) with its floor checked against the splat's own points,
+// the lower of the two kept: the saved box once had Gabe's waist for a floor (2026-12-03). A splat isolated on its own has no
+// floor in it at all, so its densest layer was a T-shirt's hem, and every isolated scan's model lost what was below (the user's
+// legs, a sneaker's sole; 2026-12-14). With next to nothing round the subject, it ends where its own points do.
+export function modelBox(saved, cams, points) {
+  const own = isolationBox(cams, points), b = saved || own; if (!b) return null;
+  const at = points.map(p => { const v = sub(p, b.c), h = dot(v, b.up); return [h, Math.hypot(...sub(v, b.up.map(u => u * h)))]; }), by = at.filter(p => p[1] < 1.6 * b.r).map(p => p[0]);
+  if (by.length >= 50 && at.length - by.length < 0.03 * at.length) return { ...b, floor: pct(by, 0.001), plane: null };
+  if (!saved || !own) return b;
+  const put = h => (h == null ? null : h + dot(sub(own.c, b.c), b.up)); return { ...b, floor: b.floor == null || own.floor == null ? null : Math.min(b.floor, put(own.floor)), plane: put(own.plane) };
+}
+
 // The box to use when every frame has its own cut-out (js/cutout.js): the cut-out already says what's the object, so the box
 // only keeps the model off other things in the room. isolationBox is cut to the solid middle, above the grass: on its own it
 // took the shoes and the hands off a person whose cut-outs had both (2026-12-12). Here: down to just under the ground,

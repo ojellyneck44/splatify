@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { isolationBox, insideBox, maskFrames } from '../public/js/isolate.js';
+import { isolationBox, modelBox, insideBox, maskFrames } from '../public/js/isolate.js';
 
 // A made-up capture: 40 cameras walking a circle (radius 3, at height 0.6) round a small box on a floor, all looking
 // at its middle; a floor that runs under everything, and a wall all round at radius 6. World up is +y.
@@ -84,4 +84,15 @@ console.log('isolate ok');
   const im = { tw: 40, th: 40, fw: 40, fh: 40 }, a = withWhole(new Uint8Array(1600), im, { f: 180, cx: 20, cy: 60 }, pim, pk, pa);
   assert.equal(a[19 * 40 + 5], 0, 'above: still empty'); assert.equal(a[20 * 40 + 5], 255, 'the shirt below is back');
   console.log('loose box and crops ok');
+}
+
+// A 3D model's box (modelBox): a person isolated on their own has no floor in the splat, and a dense layer of them (a T-shirt's
+// hem) isn't one; with ground all round, the floor is the ground, as before.
+{
+  const rnd = (s => () => ((s = (s * 16807) % 2147483647) / 2147483647))(7), ring = (n, r, lo, hi) => Array.from({ length: n }, () => { const a = 2 * Math.PI * rnd(), q = r * Math.sqrt(rnd()); return [q * Math.cos(a), lo + (hi - lo) * rnd(), q * Math.sin(a)]; });
+  const person = [...ring(3000, 0.25, -0.9, 0.9), ...ring(2500, 0.27, -0.06, -0.03)], saved = { c: [0, 0.1, 0], up: [0, 1, 0], floor: -0.95, r: 0.35, top: 0.85 }, alone = modelBox(saved, cams, person);
+  assert.ok(alone.floor + 0.1 < -0.88 && alone.plane == null, `cut at ${alone.floor + 0.1}`);
+  const ground = Array.from({ length: 9000 }, () => [5 * rnd() - 2.5, -0.9 + 0.01 * rnd(), 5 * rnd() - 2.5]), on = modelBox(saved, cams, [...ring(3000, 0.25, -0.9, 0.9), ...ground]);
+  assert.ok(Math.abs(on.plane + 0.1 + 0.895) < 0.03, `ground at ${on.plane + 0.1}`);
+  console.log('model box ok');
 }

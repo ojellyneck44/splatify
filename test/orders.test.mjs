@@ -1,0 +1,47 @@
+// Figurine orders from model to parcel (functions/api/orders), on a real SQLite standing in for D1, with Otto and Stripe answered here.
+import { test } from 'node:test'; import assert from 'node:assert/strict'; import { DatabaseSync } from 'node:sqlite'; import { createHmac } from 'node:crypto';
+import { onRequest } from '../functions/api/orders/[[route]].js'; import { customerPrice, stripeSigned, isOpen } from '../functions/_lib/orders.js'; import { coverage } from '../public/js/coverage.js';
+const sq = new DatabaseSync(':memory:'), D1 = { prepare: sql => { const mk = (a = []) => ({ bind: (...b) => mk(b), first: async () => sq.prepare(sql).get(...a) ?? null, all: async () => ({ results: sq.prepare(sql).all(...a) }), run: async () => ({ meta: { changes: sq.prepare(sql).run(...a).changes } }) }); return mk(); }, batch: async l => { for (const s of l) await s.run(); } };
+const R2 = new Map(), BUCKET = { get: async k => (R2.has(k) ? { json: async () => JSON.parse(R2.get(k)), body: R2.get(k) } : null), put: async (k, v) => void R2.set(k, v), delete: async k => void R2.delete(k) };
+const job = 'j'.repeat(22), room = 'p'.repeat(22), env = { DB: D1, BUCKET, OTTO_API_KEY: 'o', STRIPE_SECRET_KEY: 's', STRIPE_WEBHOOK_SECRET: 'whsec', RESEND_API_KEY: 'r', ORDERS_OPEN: '1', OWNER_EMAIL: 'Owner@example.com' };
+R2.set(`jobs/${job}/job.json`, JSON.stringify({ id: job, name: 'Ada', status: 'ready' })); R2.set(`jobs/${room}/job.json`, JSON.stringify({ id: room, status: 'processing' }));
+const mails = [], gone = []; let modelStatus = 'processing', sessions = 0, lastForm = null;
+globalThis.fetch = async (u, init = {}) => { const R = b => new Response(JSON.stringify(b), { status: 200 }); u = String(u);
+  if (u.includes('resend')) { mails.push(JSON.parse(init.body)); return R({}); }
+  if (u.endsWith('/files')) return R({ id: 'f1', upload: { url: 'https://up.test/', fields: { a: 'b' } } }); if (u === 'https://up.test/') return R({}); if (u.endsWith('/models')) return R({ id: 'm1' });
+  if (init.method === 'DELETE') { gone.push(u); return R({}); }
+  if (u.includes('/models/m1')) return R({ status: modelStatus, status_reasons: [{ message: 'too thin' }] }); if (u.endsWith('/prices')) return R({ items: [{ unit_price: 3397 }] });
+  if (u.endsWith('/checkout/sessions')) { sessions++; lastForm = init.body; return R({ id: `cs_${sessions}`, url: `https://pay.test/${sessions}` }); } throw new Error(u); };
+const call = async (route, { method = 'GET', body, headers = {}, q = '', e = env } = {}) => { const r = await onRequest({ request: new Request(`https://splatify.test/api/orders${route ? `/${route}` : ''}${q}`, { method, body, headers: { ...(typeof body === 'string' ? { 'content-type': 'application/json' } : {}), ...headers } }), env: e, params: { route: route ? route.split('/') : undefined } }); return { s: r.status, b: await r.json().catch(() => null) }; };
+const glb = new Uint8Array(200); glb.set(new TextEncoder().encode('glTF')); const draft = (x = {}) => call('', { method: 'POST', body: glb, q: `?job=${x.job || job}&mm=${x.mm || 100}&longest=${x.longest || 112}`, headers: x.headers, e: x.e });
+const hook = async (o, { secret = 'whsec', t = Math.floor(Date.now() / 1000), status = 'paid' } = {}) => { const body = JSON.stringify({ type: 'checkout.session.completed', data: { object: { client_reference_id: o, payment_status: status, payment_intent: 'pi_1', amount_total: 7900, customer_details: { email: 'ada@example.com' } } } }); return call('stripe', { method: 'POST', body, headers: { 'stripe-signature': `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}` } }); };
+
+test('the price: $34 from the printer is $79, and never under $49', () => { assert.equal(customerPrice(3397), 7900); assert.equal(customerPrice(500), 4900); assert.ok(customerPrice(9000) > 9000 * 1.3); });
+test('closed unless everything is set', async () => { for (const k of ['OTTO_API_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'RESEND_API_KEY', 'ORDERS_OPEN']) { assert.equal(isOpen({ ...env, [k]: '' }), false); } assert.equal((await draft({ e: { ...env, ORDERS_OPEN: '' } })).s, 503); assert.deepEqual((await call('config')).b, { open: true, owner: false }); });
+test('only a finished scan, a size on offer, what the printer can make, and from here', async () => {
+  assert.equal((await draft({ job: room })).s, 404); assert.equal((await draft({ mm: 90 })).s, 400); assert.equal((await draft({ longest: 230 })).s, 400); assert.equal((await draft({ longest: 40 })).s, 400); assert.equal((await draft({ headers: { origin: 'https://evil.test' } })).s, 403);
+});
+test('from model to parcel', async () => {
+  const id = (await draft()).b.id; assert.equal((await call(id)).b.status, 'pricing'); assert.equal((await call(`${id}/checkout`, { method: 'POST', body: '{"agreed":true}' })).s, 409);
+  modelStatus = 'ready'; const o = (await call(id)).b; assert.equal(o.status, 'quoted'); assert.equal(o.price, 7900);
+  assert.equal((await call(`${id}/checkout`, { method: 'POST', body: '{}' })).s, 400);
+  const pay = await call(`${id}/checkout`, { method: 'POST', body: '{"agreed":true,"price":1}' }); assert.equal(pay.b.url, 'https://pay.test/1'); assert.equal(lastForm.get('line_items[0][price_data][unit_amount]'), '7900'); assert.equal(lastForm.get('shipping_address_collection[allowed_countries][0]'), 'US');
+  assert.equal((await call(`${id}/checkout`, { method: 'POST', body: '{"agreed":true}' })).b.url, 'https://pay.test/1'); assert.equal(sessions, 1);
+  // a forged, a stale and an unpaid word from "Stripe" change nothing
+  assert.equal((await hook(id, { secret: 'wrong' })).s, 400); assert.equal((await hook(id, { t: 1 })).s, 400); await hook(id, { status: 'unpaid' }); assert.equal((await call(id)).b.status, 'quoted');
+  await hook(id); await hook(id); assert.deepEqual(mails.map(m => m.to[0]), ['ada@example.com', 'Owner@example.com']); const paid = (await call(id)).b; assert.equal(paid.status, 'paid'); assert.ok(!JSON.stringify(paid).includes('ada@example.com') && !JSON.stringify(paid).includes('pi_1'));
+  assert.equal((await call(`${id}/checkout`, { method: 'POST', body: '{"agreed":true}' })).s, 409);
+  // nobody but the owner lists orders, has the model, or moves one on
+  assert.equal((await call('')).s, 404); assert.equal((await call(`${id}/model`)).s, 404); assert.equal((await call(`${id}/status`, { method: 'POST', body: '{"status":"printing"}' })).s, 404);
+  const { createHash } = await import('node:crypto'), as = { cookie: '__Host-splatify_session=tok' }; const now = Date.now(); sq.prepare('INSERT INTO users (id, email, created_at, seen_at) VALUES (?, ?, ?, ?)').run('u1', 'owner@example.com', now, now); sq.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(createHash('sha256').update('tok').digest('hex'), 'u1', now + 1e9);
+  const list = (await call('', { headers: as })).b.orders; assert.equal(list.length, 1); assert.deepEqual(list[0].next, ['printing', 'refunded']);
+  const to = b => call(`${id}/status`, { method: 'POST', body: JSON.stringify(b), headers: as }); assert.equal((await to({ status: 'shipped' })).s, 409); assert.equal((await to({ status: 'printing' })).s, 200); assert.equal((await to({ status: 'shipped', tracking: 'javascript:alert(1)' })).s, 400); assert.equal((await to({ status: 'shipped', tracking: 'https://track.test/1' })).b.tracking, 'https://track.test/1'); assert.match(mails.at(-1).text, /track\.test/);
+});
+test('a model the printer refuses says why; one never paid for is cleared away after two days', async () => {
+  modelStatus = 'failed'; const id = (await draft()).b.id, o = (await call(id)).b; assert.equal(o.status, 'failed'); assert.match(o.reason, /too thin/);
+  sq.prepare('UPDATE orders SET updated_at = 1 WHERE id = ?').run(id); await draft(); assert.equal((await call(id)).s, 404); assert.ok(!R2.has(`orders/${id}/model.glb`)); assert.equal(gone.length, 1);
+});
+test('how well it was filmed: three laps all round, and one half-way round at eye level', () => {
+  const cam = (deg, h) => { const a = deg * Math.PI / 180, C = [2.5 * Math.cos(a), h, 2.5 * Math.sin(a)]; return { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: C.map(v => -v) }; }, box = { c: [0, 0, 0], up: [0, 1, 0], floor: 0, top: 1.8 };
+  const all = coverage({ box, cams: [0, 2.8].flatMap(h => Array.from({ length: 36 }, (_, i) => cam(10 * i + 1, h))) }), half = coverage({ box, cams: Array.from({ length: 18 }, (_, i) => cam(10 * i + 1, 1.6)) }); assert.equal(all.sides, 12); assert.ok(all.top > 20); assert.ok(half.sides <= 7 && half.top < 5); assert.equal(coverage({}), null);
+});

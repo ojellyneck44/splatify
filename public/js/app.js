@@ -451,14 +451,15 @@ document.querySelectorAll('input[name=version]').forEach(r => r.addEventListener
 $('hero-new').addEventListener('click', () => $('new-btn').click()); // the dashboard's own New splat (wide screens hide the dock)
 // Wide screens: once the rail's New splat has scrolled away, the floating one comes back (css: .hero-off)
 new IntersectionObserver(([e]) => document.body.classList.toggle('hero-off', !e.isIntersecting)).observe($('hero-new'));
-$('new-btn').addEventListener('click', () => {
+$('new-btn').addEventListener('click', () => newScan()); $('how-open').addEventListener('click', () => showGuide());
+function openNew() {
   paintVersions();
   canTrainHere().then(v => { here = v; paintVersions(); }); // the WebGPU check may still be running if New splat is tapped right away
   $('pick').hidden = false; $('send').hidden = true; $('send-error').hidden = true;
   $('name').placeholder = `Splat ${nextNumber()}`;
-  $('tips-fold').open = mine().length < 3; // the tips first for a newcomer; folded once there are splats, so the buttons are in reach
+  $('tips-fold').open = mine().length < 3 && !localStorage.getItem('splatlet.guide'); // not again right after the tour; the tips first for a newcomer; folded once there are splats, so the buttons are in reach
   openSheet(sheet);
-});
+}
 sheet.addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === sheet) cancelOrClose(); });
 sheet.addEventListener('cancel', e => { e.preventDefault(); cancelOrClose(); });
 function cancelOrClose() {
@@ -497,7 +498,7 @@ document.addEventListener('click', async e => {
   try {
     const file = await fetchVideo(b.dataset.vid, `${j.name || 'video'}.mp4`, p => { b.textContent = `Getting the video… ${Math.round(100 * p)}%`; });
     remakeOf = b.dataset.vid;
-    $('new-btn').click(); $('name').value = `${j.name || 'Splat'} (remake)`;
+    openNew(); $('name').value = `${j.name || 'Splat'} (remake)`;
     start([file]);
   } catch (err) { toast(`The video couldn't be fetched: ${err.message}`); remakeOf = null; }
   finally { b.disabled = false; b.innerHTML = label; }
@@ -706,6 +707,7 @@ function renderSplat(page, j) {
         <button class="btn big primary" id="share">${ICON.share}Share link</button>
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
       </div>
+      ${ext(j) === 'ply' && !j.room && !roomIds().includes(j.id) ? `<a class="nav-row fig-only" href="#/s/${j.id}/figurine"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 10h6l-1 7h-4zM6 21h12"/></svg></span><span class="nav-text"><b>Get it as a figurine</b><span>See it first, then have it printed and mailed to you</span></span>${ICON.chev}</a>` : ''}
       ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or files for 3D apps and AR</span></span>${ICON.chev}</a>` : ''}
       <p class="fine" id="coverage-note" hidden></p>
       ${remakeButton(j)}
@@ -765,10 +767,10 @@ function renderSplat(page, j) {
   if ($('again')) keptVideo(j.id).then(f => { const b = $('again'); if (b) b.innerHTML = `${ICON.redo}${f ? 'Try again with the same video' : 'Pick the video again'}`; }); // say which it does
   $('again')?.addEventListener('click', async () => {
     const file = await keptVideo(j.id); // the same video again, same name and version, when this device kept it
-    if (!file) return $('new-btn').click();
+    if (!file) return openNew();
     $('name').value = j.name;
     const v = document.querySelector(`input[name=version][value=${j.method || ''}]`); if (v) v.checked = true;
-    $('new-btn').click(); // the sheet the send shows its progress in, with this device's last choices
+    openNew(); // the sheet the send shows its progress in, with this device's last choices
     $('name').value = j.name;
     const v2 = document.querySelector(`input[name=version][value=${j.method || ''}]`); if (v2) v2.checked = true;
     dropVideo(j.id); start([file]);
@@ -827,12 +829,8 @@ function swapOwn(j) { // replace the button in place, keeping its width class
 // nothing looked down on it, so from high up it's thin (hair looks balding) and a face can look doubled (the user's
 // Splat 4: 8°, Hank 15°, 2026-12-08). Said under the splat, with how to film it, for old splats too (view.json's cameras).
 async function coverageNote(j) {
-  const v = await fetch(`/api/jobs/${j.id}/view.json`).then(r => (r.ok ? r.json() : null)).catch(() => null), el = $('coverage-note');
-  if (!el || !v?.box || !(v.cams?.length >= 8)) return;
-  const b = v.box, u = b.up, fl = b.plane ?? b.floor; if (fl == null) return;
-  const H = b.top - fl, hd = [0, 1, 2].map(i => b.c[i] + u[i] * (b.top - 0.08 * H));
-  let hi = -90; for (const k of v.cams) { const C = [0, 1, 2].map(a => -(k.R[a] * k.t[0] + k.R[3 + a] * k.t[1] + k.R[6 + a] * k.t[2])), d = C.map((x, i) => x - hd[i]), h = d[0] * u[0] + d[1] * u[1] + d[2] * u[2], r = Math.sqrt(Math.max(1e-9, d[0] ** 2 + d[1] ** 2 + d[2] ** 2 - h * h)); hi = Math.max(hi, Math.atan2(h, r) * 180 / Math.PI); }
-  if (hi >= 20) return;
+  const v = await fetch(`/api/jobs/${j.id}/view.json`).then(r => (r.ok ? r.json() : null)).catch(() => null), { coverage } = await import('./coverage.js?v=1'), el = $('coverage-note'), hi = coverage(v)?.top ?? 90;
+  if (!el || hi >= 20) return;
   el.textContent = `Nothing filmed the top from above (the highest view was ${Math.max(0, Math.round(hi))}° over it), so seen from high up it looks thin, and a face can look doubled. Next time, on the second lap hold the phone above your head, tilted down at the top.`;
   el.hidden = false;
 }
@@ -924,12 +922,18 @@ function route() {
   const hand = location.hash.match(/^#\/make\/([\w-]{22})\/([\w-]+)$/);
   if (hand) { takeOver(hand[1], hand[2]); return; }
   const m = location.hash.match(/^#\/s\/([\w-]{22})$/), mp = location.hash.match(/^#\/s\/([\w-]{22})\/model$/), mpose = location.hash.match(/^#\/s\/([\w-]{22})\/pose$/);
-  const was = document.body.dataset.view;
+  const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
+  leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
-  if (mpose) { // the Pose page (js/pose-page.js)
+  if (fg) { // figurines by post (js/figurine.js)
+    viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
+    document.body.dataset.view = 'fig'; document.body.style.overflow = '';
+    $('home').hidden = true; $('splat').hidden = true; $('back').hidden = false;
+    scrollTo(0, 0); showFigPage(fg[1]);
+  } else if (mpose) { // the Pose page (js/pose-page.js)
     viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
     document.body.dataset.view = 'pose';
     $('home').hidden = true; $('splat').hidden = true; $('back').hidden = false;
@@ -955,19 +959,36 @@ function route() {
   }
   tapped = undefined;
 }
-$('back').addEventListener('click', () => { const mp = location.hash.match(/^#\/s\/([\w-]{22})\/(model|pose)$/); location.hash = mp ? (mp[2] === 'pose' ? `#/s/${mp[1]}/model` : `#/s/${mp[1]}`) : '#/'; });
+$('back').addEventListener('click', () => { const fig = location.hash.match(/^#\/s\/([\w-]{22})\/figurine$/); if (fig) { location.hash = `#/s/${fig[1]}`; return; } const mp = location.hash.match(/^#\/s\/([\w-]{22})\/(model|pose)$/); location.hash = mp ? (mp[2] === 'pose' ? `#/s/${mp[1]}/model` : `#/s/${mp[1]}`) : '#/'; });
+let leaveFig = null;
+async function showFigPage(path) {
+  const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
+  const f = await import('./figurine.js?v=1'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  if (path === 'orders') return f.renderOrders(page, { toast });
+  if (path === 'figurine') return f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showGuide() });
+  if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
+  const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
+  if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<div class="pass"><h1 class="mp-title">${j ? 'Not ready yet' : 'That scan is gone'}</h1><p class="muted">${j ? 'You can see the figurine once the scan is finished.' : 'It was deleted, or the link is wrong.'}</p><a class="btn big" href="${j ? `#/s/${id}` : '#/figurine'}">${j ? 'See how it’s doing' : 'Figurines'}</a></div>`; return; }
+  leaveFig = f.renderFigurine(page, j, { room: !!j.room || roomIds().includes(id) });
+}
+// The tour (js/guide.js): before a newcomer's first scan, and from How it works.
+const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=1'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
+const figShop = () => import('./figurine.js?v=1').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
+// Figurines are offered only once they can be ordered (the owner sees them before)
+async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
 async function showPosePage(id) {
   const page = $('pose-page'); page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null);
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderPosePage } = await import('./pose-page.js?v=6');
+  const { renderPosePage } = await import('./pose-page.js?v=7');
   renderPosePage(page, j, { toast });
 }
 async function showModelPage(id) {
   const page = $('model-page'); page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null);
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=26');
+  const { renderModelPage } = await import('./print-page.js?v=27');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   renderModelPage(page, j, { toast, room, whole });
@@ -988,7 +1009,7 @@ addEventListener('appinstalled', () => { installEvent = null; if (installDlg.ope
 $('install-btn').addEventListener('click', async () => { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice.catch(() => {}); installEvent = null; closeSheet(installDlg); });
 installDlg.addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === installDlg) closeSheet(installDlg); });
 function installPrompt() {
-  if (standalone || !(isIOS || isAndroid) || location.hash.startsWith('#/s/') || running) return;
+  if (standalone || !(isIOS || isAndroid) || document.body.dataset.view !== 'home' || document.querySelector('dialog[open]') || !mine().length || running) return; // only at home, and once there's a splat to keep: over an order or before the tour it was one thing too many
   const share = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
   $('install-steps').innerHTML = isIOS
     ? `<li><span>Tap ${share} <b>Share</b> in Safari's toolbar.</span></li>
@@ -1002,7 +1023,7 @@ function installPrompt() {
 }
 setTimeout(installPrompt, 1200); // after the home screen has settled in
 
-route();
+route(); offerFigurines();
 unfinishedSend();
 // inside an app's own browser (Instagram…): splats aren't made here (phone.js inAppBrowser), said up front
 if (inAppBrowser) showNotice(`You're in ${inAppBrowser}'s built-in browser, which can't make splats on this phone. Tap ⋯ or the share icon and choose Open in browser (Safari or Chrome). From here you can still send a video to a computer.`);

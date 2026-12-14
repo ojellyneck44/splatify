@@ -16,11 +16,11 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=20">
+<link rel="stylesheet" href="/css/app.css?v=21">
 <link rel="stylesheet" href="/vendor/animate-4.1.1.min.css" media="print" onload="this.media='all'">
 <script src="/vendor/gsap-3.15.1.min.js" defer></script>
 <script src="/vendor/gsap-flip-3.15.1.min.js" defer></script>
-<script src="/js/app.js?v=60" type="module"></script>
+<script src="/js/app.js?v=61" type="module"></script>
 </head>
 <body data-view="home">
 <div class="aura" aria-hidden="true"><img id="aura-img" alt=""></div>
@@ -48,6 +48,8 @@
       <button class="btn primary big hero-new" id="hero-new" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New splat
       </button>
+      <button class="btn ghost how-open" id="how-open" type="button">New here? Take the one-minute tour</button>
+      <a class="nav-row fig-only" href="#/figurine"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 10h6l-1 7h-4zM6 21h12"/></svg></span><span class="nav-text"><b>Figurines</b><span>Someone you film, printed in colour and mailed to you</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a>
     </div>
 
     <aside class="mac-note" id="mac-note" aria-live="polite" hidden><!-- removed from view 2026-12-06; js/app.js still fills it -->
@@ -105,6 +107,7 @@
   <section id="splat" class="page" hidden></section>
   <section id="model-page" class="page" hidden></section>
   <section id="pose-page" class="page" hidden></section>
+  <section id="fig-page" class="page" hidden></section>
 </main>
 
 <nav class="dock glass" id="dock">

@@ -46,7 +46,7 @@ export const providers = env => ({
 });
 
 // At most `max` tries per key in `windowMs`.
-async function rateOk(db, key, max, windowMs) {
+export async function rateOk(db, key, max, windowMs) {
   const now = Date.now();
   const row = await db.prepare('SELECT count, reset_at FROM rate WHERE key = ?').bind(key).first();
   if (!row || row.reset_at < now) { await db.prepare('INSERT OR REPLACE INTO rate (key, count, reset_at) VALUES (?, 1, ?)').bind(key, now + windowMs).run(); return true; }
