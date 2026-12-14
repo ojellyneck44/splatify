@@ -628,3 +628,10 @@ body[data-view="doc"] .bar .btn { min-height: var(--control); }
 .doc th { color: var(--paper); }
 .doc .btn { display: inline-flex; }
 @media (min-width: 1024px) { /* ds-allow-hardcode: media queries cannot read vars */ .foot { max-width: calc(var(--dash-w) + 2 * var(--s4)); } body[data-view="home"] .foot { padding-bottom: var(--s6); } body.hero-off[data-view="home"] .foot { padding-bottom: calc(var(--dock-clear) + var(--safe-b)); } }
+.doc mark { background: var(--lamp-soft); color: var(--lamp); padding: 0 var(--s1); border-radius: var(--s1); }
+.contact { display: grid; gap: var(--s4); }
+.contact .hp { position: absolute; left: -999rem; } /* ds-allow-hardcode: far off screen, for bots alone */
+.field textarea { width: 100%; padding: var(--s3) var(--s3h); border-radius: var(--r-field); border: 1px solid var(--line-strong); background: var(--ink-1); color: inherit; font: inherit; font-size: var(--t-md); resize: vertical; }
+.field textarea:focus-visible { outline: var(--s0) solid var(--accent); outline-offset: 1px; }
+.contact .field input, .contact .field select { width: 100%; }
+.contact .btn { justify-self: start; }

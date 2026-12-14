@@ -6,6 +6,12 @@ export const SITE = 'https://splatify.net', SHOP_OPEN = false; // SHOP_OPEN: tru
 const esc = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'), qa = list => list.map(([q, a]) => `<h3>${q}</h3><p>${a}</p>`).join('\n');
 const shop = SHOP_OPEN ? '' : '<p class="callout"><strong>Ordering isn’t open yet.</strong> You can make the scan now, for free, and see how the figurine would look.</p>';
 
+// Who the terms are with and whose law they go by: the owner's to fill in. Until then those places are marked, and the pages say they're drafts.
+export const LEGAL = { who: '', state: '', dated: 'December 14, 2026' };
+const gap = (v, what) => v || `<mark>[${what}]</mark>`, who = gap(LEGAL.who, 'your legal name or business name'), state = gap(LEGAL.state, 'your state');
+export const DRAFT = !LEGAL.who || !LEGAL.state;
+const dated = `${DRAFT ? '<p class="callout warn"><strong>Draft.</strong> Not in force yet. Highlighted places need filling in.</p>' : ''}<p class="fine">Last changed ${LEGAL.dated}</p>`;
+
 const PAGES = [
   { path: 'figurines', image: 'og-figurines.jpg', title: 'Custom 3D Figurines of Real People, From a Video | splatify', crumb: 'Figurines', desc: 'Film someone for a minute with your phone and turn them into a full-colour 3D printed figurine. A true 3D scan made on your own device, seen before you pay.',
     h1: 'A figurine of someone you love, from a minute of video', html: `
@@ -82,6 +88,75 @@ const PAGES = [
     <h2>Make one</h2>
     <p>It used to take a strong graphics card and a few command-line tools. Browsers can now do it: splatify <a href="/on-device">trains splats on your own phone or computer</a>.</p>
     <p><a class="btn big primary" href="/">Turn a video into a splat</a></p>`, faq: [] },
+  { path: 'privacy', legal: true, title: 'Privacy | splatify', crumb: 'Privacy', desc: 'What splatify keeps, who can see it, which companies handle it and how to delete it. Scans are trained on your own device, and there are no ads or trackers.',
+    h1: 'Privacy', html: `
+    ${dated}
+    <p class="lede">Your scan is trained on your own device. We keep what’s needed to show it, share it and make a model of it, and you can delete that at any time. No ads, no trackers, and we don’t sell anything about you.</p>
+    <p>splatify is run by ${who}. “We” means that.</p>
+    <h2>What we keep</h2>
+    <table><thead><tr><th>What</th><th>Why</th><th>Until</th></tr></thead><tbody>
+    <tr><td>Pictures chosen from your video</td><td>So a scan can carry on after a closed tab, or move to another device</td><td>The scan is made, or fails. One that’s never finished keeps them until you delete it.</td></tr>
+    <tr><td>The finished scan, its name and a small picture</td><td>To show it and share it</td><td>You delete it</td></tr>
+    <tr><td>A few photos from the video: for a person, up to 24 of the face and 16 of the body</td><td>The 3D model needs them for sharp faces and clothes</td><td>You delete the scan</td></tr>
+    <tr><td>A technical log of each scan, with your browser’s name and version</td><td>Working out what went wrong</td><td>You delete the scan</td></tr>
+    <tr><td>If you sign in: your email, your name if Google or GitHub gives it, and your list of scans</td><td>Your scans on all your devices</td><td>You delete your account</td></tr>
+    <tr><td>If you sign in and leave “Keep my videos for remakes” on: the whole video</td><td>Making the scan again later</td><td>You delete its scans or your account, or it’s the oldest when your 10 GB is full</td></tr>
+    <tr><td>If you order a figurine: the model, its size, what you paid, and your email</td><td>Making it, sending it, and our records</td><td>We no longer need them for the order, tax or legal reasons</td></tr>
+    <tr><td>Your internet address, for limits on sign-ins, orders and messages</td><td>Stopping abuse</td><td>It’s replaced the next time it’s counted. Ask, and we’ll clear it.</td></tr></tbody></table>
+    <p>Your browser also keeps your list of scans, your settings and, for a while, the last video, on your own device. If you sign in there’s one cookie, to keep you signed in. There are no advertising or tracking cookies.</p>
+    <h2>Who can see a scan</h2>
+    <p>Anyone with its link, including the photos kept with it. Links are long and random, we ask search engines not to list them, and we don’t publish scans without asking. Think before sharing a scan of a child.</p>
+    <h2>Scans of people</h2>
+    <p>Get someone’s permission before you scan them, and a parent’s for a child. To make a face on a 3D model, software on your device finds the face’s shape. It isn’t used to recognise anyone, and we don’t build a database of faces.</p>
+    <p><b>Scanned without your OK?</b> <a href="/contact">Tell us</a> with the link, and we’ll take it down.</p>
+    <h2>Companies that handle it for us</h2>
+    <ul><li><b>Cloudflare</b> hosts the site and stores everything above.</li>
+    <li><b>Otto</b> (ottomfg.com) prints figurines. Opening a scan’s “3D model and printing” page also sends the model there to get a price; we delete it there once priced. Models of orders are kept, so they can be printed.</li>
+    <li><b>Stripe</b> takes payments. Your card and address are typed on Stripe’s page. We never see the card. We see the address, to send the figurine, and pass it to Otto.</li>
+    <li><b>Resend</b> sends our emails.</li><li><b>Google and GitHub</b>, only if you sign in with them.</li><li><b>jsDelivr</b> delivers the 3D viewer’s code, so it sees your internet address.</li></ul>
+    <p>We may also have to hand something over if the law requires it.</p>
+    <h2>Deleting things</h2>
+    <ul><li><b>A scan:</b> open it and choose Delete. The scan, its photos, its log and its link all go.</li><li><b>Your account:</b> in the account window. That removes your email, your list and your kept videos. Your scans’ links keep working, so delete the scans first if you want those gone too.</li><li><b>Anything else,</b> or a copy of what we have: <a href="/contact">ask us</a>.</li></ul>
+    <h2>Children</h2><p>splatify isn’t meant for children under 13 to use on their own.</p>
+    <h2>Changes</h2><p>If this changes in a way that matters, we’ll say so on the site before it applies.</p>`, faq: [] },
+  { path: 'terms', legal: true, title: 'Terms and Refunds | splatify', crumb: 'Terms and refunds', desc: 'The rules for using splatify and for ordering figurines: what you can scan, when you can cancel, and when you get a reprint or your money back.',
+    h1: 'Terms and refunds', html: `
+    ${dated}
+    <p class="lede">By using splatify or ordering a figurine, you agree to this. It’s an agreement with ${who}.</p>
+    <h2>Your scans are yours</h2>
+    <p>You keep all the rights you have in your videos and scans. You let us store, process and show them only as far as it takes to run splatify for you: making them, showing them to whoever has the link, and printing what you order.</p>
+    <h2>What you can scan</h2>
+    <ul><li>Yourself, and people who’ve said yes. For a child, you must be their parent or guardian, or have that person’s OK.</li><li>Things and places you’re allowed to film.</li><li>Nothing illegal, nothing sexual, nothing made to harass or pretend to be someone, and nothing that copies someone else’s protected work for an order.</li></ul>
+    <p>We can remove a scan, refuse an order or block someone who breaks these.</p>
+    <h2>The free part</h2>
+    <p>Scanning is free and comes as it is. It can fail, look rough, change or stop, so keep your own copy of anything you care about: you can download every scan.</p>
+    <h2>Ordering a figurine</h2>
+    <ul><li>You must be 18 or over, with an address in the United States.</li><li>You see the model and the full price, shipping included, before you pay. Any sales tax is added where it’s shown.</li><li>A person checks every model before it’s printed. If yours won’t print well, we’ll tell you and refund you in full.</li><li>Delivery dates are estimates.</li></ul>
+    <h2>Cancelling, reprints and refunds</h2>
+    <ul><li><b>Changed your mind?</b> <a href="/contact">Tell us</a> before printing starts and you get a full refund. Your order’s page shows when it starts.</li>
+    <li><b>Arrived broken, faulty, or not the model you approved?</b> Tell us within 14 days of it arriving, with a photo. You choose a free reprint or a full refund.</li>
+    <li><b>Never arrived?</b> Tell us within 45 days of it shipping. We’ll look into it, then reprint or refund it.</li>
+    <li><b>After printing starts,</b> we can’t refund a change of mind: each figurine is made for one person.</li>
+    <li><b>Small differences are normal.</b> Printed colours are a little duller than a screen, and fine details such as hair and fingers are softened at this size.</li></ul>
+    <p>Refunds go back to the card you paid with. Nothing here takes away rights the law gives you.</p>
+    <h2>If something goes wrong</h2>
+    <p>As far as the law allows, splatify comes without guarantees beyond the ones on this page, and the most we’re responsible for is what you paid us in the last 12 months. We’re not responsible for losses we couldn’t reasonably have seen coming.</p>
+    <h2>The law, and changes</h2>
+    <p>The law of ${state} applies. Please <a href="/contact">talk to us</a> first; most things can be sorted out. If these terms change, the new ones are for orders made after that, not before.</p>`, faq: [] },
+  { path: 'contact', legal: true, title: 'Contact splatify', crumb: 'Contact', desc: 'Get help with a figurine order, ask for a scan of you to be taken down, ask about your data, or tell splatify that something is broken.',
+    h1: 'Contact', html: `
+    <p class="lede">Write to us about an order, a scan of you that you want gone, your data, or anything that isn’t working.</p>
+    <form id="contact" class="contact">
+      <label class="field"><span>Your email, for the reply</span><input type="email" name="email" required autocomplete="email" maxlength="200"></label>
+      <label class="field"><span>What’s it about?</span><select name="about"><option>An order</option><option>A scan of me I want removed</option><option>My data</option><option>Something broken</option><option selected>Something else</option></select></label>
+      <label class="field"><span>Link to the scan or order (if there is one)</span><input type="text" name="link" inputmode="url" maxlength="300" placeholder="https://splatify.net/…"></label>
+      <label class="field"><span>Message</span><textarea name="message" required minlength="5" maxlength="5000" rows="6"></textarea></label>
+      <div class="hp" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+      <p class="error" id="contact-say" role="alert"></p><button class="btn big primary" type="submit">Send</button>
+    </form>
+    <noscript><p class="callout">This form needs JavaScript turned on.</p></noscript>
+    <script type="module" src="/js/contact.js?v=1"></script>
+    <p class="fine">You can delete a scan yourself: open it and choose Delete. See <a href="/privacy">Privacy</a> and <a href="/terms">Terms and refunds</a>.</p>`, faq: [] },
 ];
 
 const ORG = { '@type': 'Organization', '@id': `${SITE}/#org`, name: 'splatify', url: `${SITE}/`, logo: `${SITE}/icon-512.png`, sameAs: ['https://github.com/ojellyneck44/splatify'] };
@@ -101,7 +176,7 @@ ${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta 
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=23">
+<link rel="stylesheet" href="/css/app.css?v=24">
 </head>
 <body data-view="doc">
 <header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>`;
@@ -113,7 +188,7 @@ export function files() {
     const url = `${SITE}/${p.path}`, graph = [ORG, { '@type': 'WebPage', '@id': url, url, name: p.h1, description: p.desc, isPartOf: { '@id': `${SITE}/#site` }, publisher: { '@id': `${SITE}/#org` } }, { '@type': 'BreadcrumbList', itemListElement: [['splatify', `${SITE}/`], [text(p.crumb), url]].map(([name, item], i) => ({ '@type': 'ListItem', position: i + 1, name, item })) }];
     if (p.faq.length) graph.push({ '@type': 'FAQPage', mainEntity: p.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: text(a) } })) });
     out[`${p.path}.html`] = `${head(p.title, `<meta name="description" content="${esc(p.desc)}">
-<link rel="canonical" href="${url}">
+${p.legal && DRAFT ? '<meta name="robots" content="noindex">\n' : ''}<link rel="canonical" href="${url}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="splatify">
 <meta property="og:title" content="${esc(p.h1)}">
@@ -138,8 +213,8 @@ ${foot}
 </body>
 </html>
 `;
-  out['sitemap.xml'] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['', ...PAGES.map(p => p.path)].map(p => `<url><loc>${SITE}/${p}</loc></url>`).join('\n')}\n</urlset>\n`;
-  out['llms.txt'] = `# splatify\n\n> splatify (${SITE}) is a free website that turns a phone video into a 3D Gaussian splat and a printable 3D model. The training runs locally, on the visitor's own iPhone or computer, in the browser through WebGPU. It does not use a cloud reconstruction service. There is no app to install.\n\nThe video's chosen frames pass through splatify's storage so a run can resume or move to another device, and are deleted once the splat is made, except for a few photos of the subject kept with the splat for its 3D model. Finished splats are stored so they can be shared by link. splatify is not related to Splatify-Anything or SplatCapture Studio.\n\n${SHOP_OPEN ? 'Full-colour printed figurines can be ordered from a scan, shipped in the United States.' : 'Full-colour printed figurines of scanned people are planned; ordering is not open yet.'}\n\n## Pages\n\n${PAGES.map(p => `- [${text(p.h1)}](${SITE}/${p.path}): ${p.desc}`).join('\n')}\n`;
+  out['sitemap.xml'] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['', ...PAGES.filter(p => !(p.legal && DRAFT)).map(p => p.path)].map(p => `<url><loc>${SITE}/${p}</loc></url>`).join('\n')}\n</urlset>\n`;
+  out['llms.txt'] = `# splatify\n\n> splatify (${SITE}) is a free website that turns a phone video into a 3D Gaussian splat and a printable 3D model. The training runs locally, on the visitor's own iPhone or computer, in the browser through WebGPU. It does not use a cloud reconstruction service. There is no app to install.\n\nThe video's chosen frames pass through splatify's storage so a run can resume or move to another device, and are deleted once the splat is made, except for a few photos of the subject kept with the splat for its 3D model. Finished splats are stored so they can be shared by link. splatify is not related to Splatify-Anything or SplatCapture Studio.\n\n${SHOP_OPEN ? 'Full-colour printed figurines can be ordered from a scan, shipped in the United States.' : 'Full-colour printed figurines of scanned people are planned; ordering is not open yet.'}\n\n## Pages\n\n${PAGES.filter(p => !(p.legal && DRAFT)).map(p => `- [${text(p.h1)}](${SITE}/${p.path}): ${p.desc}`).join('\n')}\n`;
   return out;
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) { const f = files(); for (const k in f) writeFileSync(new URL(`../public/${k}`, import.meta.url), f[k]); console.log(Object.keys(f).join(', ')); console.log(homeLd); console.log(foot); }

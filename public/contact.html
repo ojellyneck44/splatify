@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Contact splatify</title>
+<meta name="description" content="Get help with a figurine order, ask for a scan of you to be taken down, ask about your data, or tell splatify that something is broken.">
+<meta name="robots" content="noindex">
+<link rel="canonical" href="https://splatify.net/contact">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="splatify">
+<meta property="og:title" content="Contact">
+<meta property="og:description" content="Get help with a figurine order, ask for a scan of you to be taken down, ask about your data, or tell splatify that something is broken.">
+<meta property="og:url" content="https://splatify.net/contact">
+<meta property="og:image" content="https://splatify.net/media/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://splatify.net/#org","name":"splatify","url":"https://splatify.net/","logo":"https://splatify.net/icon-512.png","sameAs":["https://github.com/ojellyneck44/splatify"]},{"@type":"WebPage","@id":"https://splatify.net/contact","url":"https://splatify.net/contact","name":"Contact","description":"Get help with a figurine order, ask for a scan of you to be taken down, ask about your data, or tell splatify that something is broken.","isPartOf":{"@id":"https://splatify.net/#site"},"publisher":{"@id":"https://splatify.net/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"splatify","item":"https://splatify.net/"},{"@type":"ListItem","position":2,"name":"Contact","item":"https://splatify.net/contact"}]}]}</script>
+<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta tags can't read CSS tokens; this is Ink 0 -->
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/app.css?v=24">
+</head>
+<body data-view="doc">
+<header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>
+<main class="doc"><article>
+    <h1>Contact</h1>
+    <p class="lede">Write to us about an order, a scan of you that you want gone, your data, or anything that isn’t working.</p>
+    <form id="contact" class="contact">
+      <label class="field"><span>Your email, for the reply</span><input type="email" name="email" required autocomplete="email" maxlength="200"></label>
+      <label class="field"><span>What’s it about?</span><select name="about"><option>An order</option><option>A scan of me I want removed</option><option>My data</option><option>Something broken</option><option selected>Something else</option></select></label>
+      <label class="field"><span>Link to the scan or order (if there is one)</span><input type="text" name="link" inputmode="url" maxlength="300" placeholder="https://splatify.net/…"></label>
+      <label class="field"><span>Message</span><textarea name="message" required minlength="5" maxlength="5000" rows="6"></textarea></label>
+      <div class="hp" aria-hidden="true"><label>Website<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+      <p class="error" id="contact-say" role="alert"></p><button class="btn big primary" type="submit">Send</button>
+    </form>
+    <noscript><p class="callout">This form needs JavaScript turned on.</p></noscript>
+    <script type="module" src="/js/contact.js?v=1"></script>
+    <p class="fine">You can delete a scan yourself: open it and choose Delete. See <a href="/privacy">Privacy</a> and <a href="/terms">Terms and refunds</a>.</p>
+
+</article></main>
+<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/gaussian-splats">What’s a splat?</a><a href="/privacy">Privacy</a><a href="/terms">Terms and refunds</a><a href="/contact">Contact</a></nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>
+</body>
+</html>
