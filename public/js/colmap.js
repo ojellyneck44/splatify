@@ -11,6 +11,7 @@
 // (26.0); on the bent frames 25.5, and the adjusted cameras handed straight to the trainer 25.4.
 // Poses are OpenCV world-to-camera (x_cam = R·X + t, R row-major), as Splat.js and COLMAP both give them.
 const COLMAP = '/vendor/colmap-wasm-0.1.0-p1/dist/index.js';
+const WORKERS = 3; // finding features: each holds ~800 MB, so colmap-wasm's own 5 took the page to 4.7 GB. 3: 2.8 GB, the same features, 11-16 s more (2026-12-14)
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
 const BA = '/vendor/splatjs-a84620c/sfm/ba.js';
 
@@ -40,10 +41,10 @@ export function straightKeypoints(kp, { width, height }, { f, k1 }) { // x, y, t
 // dropped: it would pull the viewer's orbit point across the room and train a wrong view.
 // keep: a keeper() shared by a video's solves, so each frame's features are found once and each pair matched once.
 async function solveOnce(files, { kind = 'video', sift = {}, keep = null, log = () => {}, onProgress = () => {} } = {}) {
-  const { extractFeatures, reconstruct, SiftMatcher, sequentialPairs, exhaustivePairs } = await import(COLMAP), { parseCameras } = await import(SPLATJS);
+  const { defaultWorkers, extractFeatures, reconstruct, SiftMatcher, sequentialPairs, exhaustivePairs } = await import(COLMAP), { parseCameras } = await import(SPLATJS);
   const n = files.length, pairs = kind === 'video' ? sequentialPairs(n, { window: 15, jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
   const at = [performance.now()], K = keep || keeper(), fresh = files.filter(f => !K.features.has(f));
-  if (fresh.length) (await extractFeatures(fresh, { ...sift, onProgress: (done, total) => onProgress({ stage: 'features', done, total }) })).forEach((x, i) => { K.features.set(fresh[i], x); K.ids.set(fresh[i], K.n++); });
+  if (fresh.length) (await extractFeatures(fresh, { workers: Math.min(WORKERS, defaultWorkers()), ...sift, onProgress: (done, total) => onProgress({ stage: 'features', done, total }) })).forEach((x, i) => { K.features.set(fresh[i], x); K.ids.set(fresh[i], K.n++); });
   const features = files.map(f => K.features.get(f)); at.push(performance.now());
   const key = ([a, b]) => `${K.ids.get(files[a])}-${K.ids.get(files[b])}`, unmatched = pairs.filter(p => !K.matches.has(key(p)));
   if (unmatched.length) { const m = await SiftMatcher.create(); try { (await m.match(features.map(f => f.descriptors), unmatched, { onProgress: (done, total) => onProgress({ stage: 'matching', done, total }) })).forEach(x => K.matches.set(key([x.a, x.b]), { ia: x.ia, ib: x.ib })); } finally { m.destroy(); } }
