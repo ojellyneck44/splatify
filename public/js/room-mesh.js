@@ -4,7 +4,7 @@
 // (inside a cabinet, behind a sofa) stays solid, which is how a print wants it, and the result is always one closed piece.
 // The walls come from the camera solve (js/room.js), since a splat's own depth of a plain wall is up to half a metre out.
 import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=17';
-import { wallSpots } from './room.js?v=4';
+import { wallSpots, standing, grids } from './room.js?v=5';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 const apart = (a, o, c) => Math.max(Math.abs(a[o] - c[0]), Math.abs(a[o + 1] - c[1]), Math.abs(a[o + 2] - c[2]));
@@ -15,17 +15,53 @@ export function roomViews(s, cams, { size = 640, onProgress = () => {} } = {}) {
   return cams.map((c, n) => { const k = size / Math.max(c.w, c.h), w = Math.round(c.w * k), m = renderView(s, ids, cov, { R: c.R, t: c.t, f: c.f * k, fy: (c.fy ?? c.f) * k, cx: c.cx * k, cy: c.cy * k, w, h: c.h * k }, w, { opaque: 0.5, maxRad: size / 3 }); onProgress((n + 1) / cams.length); return m; });
 }
 
-// shape: { ax, planes, size, points: [x, y, z, err, ...] } (view.json `shape`). res: cells along the longest side. wall: the
+// A view's depth with the places measured by matching frames (js/stereo.js, x y z ...) put in: each covers the pixels about it, the nearest
+// wins, and the splat's own depth stays where there's none, or where the nearest is a different thing (a gap in what's in front).
+function measured(m, cloud, size) {
+  const { w, h, R, t } = m, z = new Float32Array(w * h).fill(Infinity), sum = new Float32Array(w * h), n = new Float32Array(w * h), out = m.depth.slice(), gap = cloud.cell * 0.75;
+  for (let pass = 0; pass < 2; pass++) for (let i = 0; i < cloud.pos.length; i += 3) { // the nearest first, then the average of what lies with it: the nearest alone stood 7 mm proud of a sofa
+    const X = cloud.pos[i], Y = cloud.pos[i + 1], Z = cloud.pos[i + 2], d = R[6] * X + R[7] * Y + R[8] * Z + t[2]; if (d < 0.01 * size) continue;
+    const u = m.fx * (R[0] * X + R[1] * Y + R[2] * Z + t[0]) / d + m.cx, v = m.fy * (R[3] * X + R[4] * Y + R[5] * Z + t[1]) / d + m.cy, r = Math.min(6, Math.max(0.5, m.fx * gap / d)); if (u < -r || v < -r || u > w + r || v > h + r) continue;
+    for (let y = Math.max(0, Math.floor(v - r)); y <= Math.min(h - 1, Math.floor(v + r)); y++) for (let x = Math.max(0, Math.floor(u - r)); x <= Math.min(w - 1, Math.floor(u + r)); x++) {
+      const p = y * w + x; if (!pass) { if (d < z[p]) z[p] = d; } else if (d < z[p] + 3 * cloud.cell) { const k = Math.exp(-2 * ((x + 0.5 - u) ** 2 + (y + 0.5 - v) ** 2) / (r * r)); sum[p] += k / d; n[p] += k; }
+    }
+  }
+  for (let p = 0; p < z.length; p++) { z[p] = n[p] ? n[p] / sum[p] : 0; if (z[p] && Math.abs(z[p] - out[p]) < 0.05 * size) out[p] = z[p]; else z[p] = 0; }
+  return spread(m, z, out);
+}
+
+// Between measured places the surface carries on, evenly, up to where the colour changes: 1 / depth of a flat thing is linear across a
+// picture, so evening that out spans a gap in a cabinet's side or a cushion as it should. What's far from any keeps near to the splat's own depth.
+export function spread({ w, h, rgb }, known, guess, { tie = 0.0005, edge = 0.05, rounds = 40 } = {}) {
+  const L = [{ w, h, c: rgb, k: known.map(z => (z > 0 ? 1 / z : 0)), g: guess.map(z => (z > 0 ? 1 / z : 0)) }];
+  while (Math.min(L.at(-1).w, L.at(-1).h) > 24) { const a = L.at(-1), W = a.w >> 1, H = a.h >> 1, b = { w: W, h: H, c: new Float32Array(3 * W * H), k: new Float32Array(W * H), g: new Float32Array(W * H) }; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const o = y * W + x; let n = 0, K = 0, m = 0, G = 0; for (const q of [2 * y * a.w + 2 * x, 2 * y * a.w + 2 * x + 1, (2 * y + 1) * a.w + 2 * x, (2 * y + 1) * a.w + 2 * x + 1]) { for (let i = 0; i < 3; i++) b.c[3 * o + i] += a.c[3 * q + i] / 4; if (a.k[q]) { n++; K += a.k[q]; } if (a.g[q]) { m++; G += a.g[q]; } } if (n) b.k[o] = K / n; if (m) b.g[o] = G / m; } L.push(b); }
+  let up = null;
+  for (let l = L.length - 1; l >= 0; l--) {
+    const { w: W, h: H, c, k, g } = L[l], v = new Float32Array(W * H), t = tie * 4 ** l, across = new Float32Array(W * H), down = new Float32Array(W * H), near = (p, q) => Math.exp(-Math.max(Math.abs(c[3 * p] - c[3 * q]), Math.abs(c[3 * p + 1] - c[3 * q + 1]), Math.abs(c[3 * p + 2] - c[3 * q + 2])) / edge) + 1e-5;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = y * W + x; v[p] = k[p] || (up ? up.v[Math.min(up.h - 1, y >> 1) * up.w + Math.min(up.w - 1, x >> 1)] : g[p]); if (x < W - 1) across[p] = near(p, p + 1); if (y < H - 1) down[p] = near(p, p + W); }
+    for (let r = 0; r < rounds; r++) for (let odd = 0; odd < 2; odd++) for (let y = 0; y < H; y++) for (let x = (y + odd) & 1; x < W; x += 2) { const p = y * W + x; if (k[p]) continue; let s = g[p] ? t : 0, a = s * g[p]; if (x > 0) { s += across[p - 1]; a += across[p - 1] * v[p - 1]; } if (x < W - 1) { s += across[p]; a += across[p] * v[p + 1]; } if (y > 0) { s += down[p - W]; a += down[p - W] * v[p - W]; } if (y < H - 1) { s += down[p]; a += down[p] * v[p + W]; } if (s > 0) v[p] += 1.5 * (a / s - v[p]); }
+    up = { w: W, h: H, v };
+  }
+  return up.v.map((x, p) => (x > 0 ? 1 / x : guess[p]));
+}
+
+// shape: { ax, planes, size, points: [x, y, z, err, ...], cloud? } (view.json `shape`; cloud: { pos, cell }, js/stereo.js, points.bin). res: cells along the longest side. wall: the
 // walls' and floor's thickness, as a share of the room's height. Returns { positions, colors, indices, cell, outward, room }.
 export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even = 1.3, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
-  const { ax, planes, size } = shape, n = shape.points.length / 4, pts = Array.from({ length: n }, (_, i) => shape.points.slice(4 * i, 4 * i + 3)), err = Array.from({ length: n }, (_, i) => shape.points[4 * i + 3]);
+  let { cloud } = shape; const { ax, planes, size } = shape, n = shape.points.length / 4, pts = Array.from({ length: n }, (_, i) => shape.points.slice(4 * i, 4 * i + 3)), err = Array.from({ length: n }, (_, i) => shape.points[4 * i + 3]);
   const guesses = [], { spots, ends, cell } = wallSpots(shape, pts, err, maps, { near: guesses }), at = (a, b) => planes.findIndex(p => p.axis === a && p.side === b);
   // the confirmed bare places, looked up by plane and cell
-  const G = planes.map(p => { const [a, b] = [0, 1, 2].filter(i => i !== p.axis), na = Math.floor((ends[a][1] - ends[a][0]) / cell), nb = Math.floor((ends[b][1] - ends[b][0]) / cell); return { a, b, na, nb, on: new Array(na * nb) }; });
+  const G = grids(planes, ends, cell);
   for (const s of guesses.concat(spots)) G[s.plane].on[s.j * G[s.plane].na + s.i] = s;
+  if (cloud) { // a rug is no bare floor: spots standing in front of it, six or more together
+    standing(planes, G, ends, cell, ax, cloud, size).forEach((on, k) => { const up = new Set([...on].filter(([, d]) => d > 0.0022 * size).map(v => v[0])), na = G[k].na; for (const o of up) { const q = [o]; up.delete(o); for (let i = 0; i < q.length; i++) for (const j of [q[i] - 1, q[i] + 1, q[i] - na, q[i] + na]) if (up.delete(j)) q.push(j); if (q.length >= 6) for (const j of q) G[k].on[j] = undefined; } });
+    const pos = cloud.pos.slice(); // and what was measured on a bare place a little out (a plain wall is hard to match) is put on it
+    for (let i = 0; i < pos.length; i += 3) { const q = ax.map(a => a[0] * pos[i] + a[1] * pos[i + 1] + a[2] * pos[i + 2]); planes.forEach((p, k) => { const d = p.side * (p.at - q[p.axis]), g = G[k]; if (Math.abs(d) > 0.01 * size) return; const x = Math.floor((q[g.a] - ends[g.a][0]) / cell), y = Math.floor((q[g.b] - ends[g.b][0]) / cell), s = x >= 0 && y >= 0 && x < g.na && y < g.nb && g.on[y * g.na + x]; if (s && !s.guess) for (let c = 0; c < 3; c++) pos[i + c] += p.side * d * ax[p.axis][c]; }); }
+    cloud = { ...cloud, pos };
+  }
   // 1. each view's depth, with the wall's own where the view shows bare wall
   const views = maps.map(m => {
-    const C = [0, 1, 2].map(a => -(m.R[a] * m.t[0] + m.R[3 + a] * m.t[1] + m.R[6 + a] * m.t[2])), c = ax.map(a => dot(a, C)), M = ax.map(a => [dot(m.R.slice(0, 3), a), dot(m.R.slice(3, 6), a), dot(m.R.slice(6, 9), a)]), depth = m.depth.slice(), sure = new Uint8Array(depth.length); // M: camera direction -> room's
+    const C = [0, 1, 2].map(a => -(m.R[a] * m.t[0] + m.R[3 + a] * m.t[1] + m.R[6 + a] * m.t[2])), c = ax.map(a => dot(a, C)), M = ax.map(a => [dot(m.R.slice(0, 3), a), dot(m.R.slice(3, 6), a), dot(m.R.slice(6, 9), a)]), depth = cloud ? measured(m, cloud, size) : m.depth.slice(), sure = new Uint8Array(depth.length); // M: camera direction -> room's
     const b = m.w / 24, near = new Float32Array(24 * Math.ceil(m.h / b)).fill(Infinity); for (let i = 0; i < n; i++) { if (err[i] > 0.008 * size) continue; const X = pts[i], z = m.R[6] * X[0] + m.R[7] * X[1] + m.R[8] * X[2] + m.t[2]; if (z <= 0) continue; const u = Math.floor((m.fx * (m.R[0] * X[0] + m.R[1] * X[1] + m.R[2] * X[2] + m.t[0]) / z + m.cx) / b), v = Math.floor((m.fy * (m.R[3] * X[0] + m.R[4] * X[1] + m.R[5] * X[2] + m.t[1]) / z + m.cy) / b); if (u >= 0 && u < 24 && v >= 0 && 24 * v + u < near.length) near[24 * v + u] = Math.min(near[24 * v + u], z); }
     for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
       const d = [(x + 0.5 - m.cx) / m.fx, (y + 0.5 - m.cy) / m.fy, 1], r = M.map(q => q[0] * d[0] + q[1] * d[1] + q[2]); let z = Infinity, k = -1;
@@ -52,7 +88,7 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
           const o = (q | 0) * v.w + (u | 0), d = v.depth[o]; if (!d) continue; const e = d - z; if (e < -deep) continue; // well behind what this view sees: it can't tell
           vote[w++] = Math.max(-tau, Math.min(e, tau));
         }
-        if (w) { // the middle vote: an average let three views that took a table for the floor behind it outweigh thirty that saw it
+        if (w >= 3) { // three at least, or lumps are left where one or two looked past something; the middle vote: an average let three views that took a table for the floor behind it outweigh thirty that saw it
           const V = vote.subarray(0, w).sort(); f = -(V[(w - 1) >> 1] + V[w >> 1]) / 2; known = 1; }
         // by a bare wall, the wall itself: a cell that the fused depths put in the open or at the wall takes its distance to it
         if (Math.abs(into) < 2.5 * h && f < 1.5 * h) planes.forEach((pl, k) => { const dd = pl.side * (pl.at - R3[pl.axis]); if (Math.abs(dd) > 2.5 * h) return; const g = G[k], s = g.on[Math.floor((R3[g.b] - ends[g.b][0]) / cell) * g.na + Math.floor((R3[g.a] - ends[g.a][0]) / cell)]; if (s && R3[g.a] >= ends[g.a][0] && R3[g.a] < ends[g.a][1]) { f = -dd; known = 1; } });

@@ -92,6 +92,28 @@ export function wallSpots(g, points, err, views, { cell = 0.014 * g.size, near =
   return { spots: out, ends, cell };
 }
 
+// How far the measured surface stands in front of each surface of the room, spot by spot (the middle of the points within 5% of the
+// room's size of it), where there are enough to tell. Not along the edges, where the next wall's points are.
+export function standing(planes, G, ends, cell, ax, cloud, size) {
+  const far = planes.map(() => new Map());
+  for (let i = 0; i < cloud.pos.length; i += 3) { const X = [cloud.pos[i], cloud.pos[i + 1], cloud.pos[i + 2]], q = ax.map(a => dot(a, X)); planes.forEach((p, k) => { const d = p.side * (p.at - q[p.axis]); if (d < -0.02 * size || d > 0.05 * size) return; const g = G[k], x = Math.floor((q[g.a] - ends[g.a][0]) / cell), y = Math.floor((q[g.b] - ends[g.b][0]) / cell); if (x < 1 || y < 1 || x >= g.na - 1 || y >= g.nb - 1) return; const o = y * g.na + x; if (!far[k].has(o)) far[k].set(o, []); far[k].get(o).push(d); }); }
+  return far.map(m => { const out = new Map(); for (const [o, v] of m) if (v.length >= 5) out.set(o, v.sort((a, b) => a - b)[v.length >> 1]); return out; });
+}
+export const grids = (planes, ends, cell) => planes.map(p => { const [a, b] = [0, 1, 2].filter(i => i !== p.axis), na = Math.floor((ends[a][1] - ends[a][0]) / cell), nb = Math.floor((ends[b][1] - ends[b][0]) / cell); return { a, b, na, nb, on: new Array(na * nb) }; });
+// The walls moved to where the measured points on their bare places lie: the camera solve has a handful of points on a plain wall,
+// and put one 3 cm out, or at the front of its pictures.
+export function onWalls(g, pts, err, maps, cloud, turn = true) {
+  const { ax, planes, size } = g, { spots, ends, cell } = wallSpots(g, pts, err, maps), far = standing(planes, grids(planes, ends, cell), ends, cell, ax, cloud, size);
+  const mid = v => v.sort((a, b) => a - b)[v.length >> 1], G = grids(planes, ends, cell), bare = planes.map((p, k) => spots.filter(s => s.plane === k).map(s => ({ s, d: far[k].get(s.j * G[k].na + s.i) })).filter(v => v.d !== undefined));
+  if (turn) { // the room's own direction too: how much further one end of each wall lies than the other, all walls together
+    const all = []; planes.forEach((p, k) => { if (p.axis === 1 || bare[k].length < 40) return; const along = p.axis === 0 ? 'j' : 'i', v = bare[k].map(({ s, d }) => [(s[along] + 0.5) * cell, d]), w = []; for (let i = 0; i < v.length; i += 2) { const q = v[(i + (v.length >> 1)) % v.length], l = q[0] - v[i][0]; if (Math.abs(l) > 0.1 * size) w.push((q[1] - v[i][1]) / l); } if (w.length > 15) all.push({ n: w.length, t: mid(w) * p.side * (p.axis === 0 ? 1 : -1) }); });
+    const N = all.reduce((t, a) => t + a.n, 0), t = N ? all.reduce((s, a) => s + a.n * a.t, 0) / N : 0;
+    if (Math.abs(t) > 1e-4 && Math.abs(t) < 0.02) { const X = ax[0].map((v, i) => v + t * ax[2][i]), l = Math.hypot(...X), x = X.map(v => v / l), z = ax[2].map((v, i) => (v - t * ax[0][i]) / l), c = [0, 1, 2].map(a => (ends[a][0] + ends[a][1]) / 2), M = [0, 1, 2].map(i => c[0] * ax[0][i] + c[1] * ax[1][i] + c[2] * ax[2][i]), to = [x, ax[1], z];
+      return onWalls({ ...g, ax: to, planes: planes.map(p => ({ ...p, at: p.at + dot(to[p.axis], M) - c[p.axis] })) }, pts, err, maps, cloud, false); } // turned about the room's middle
+  }
+  return { ...g, planes: planes.map((p, k) => (bare[k].length >= 12 ? { ...p, at: p.at - p.side * mid(bare[k].map(v => v.d)) } : p)) };
+}
+
 // What a 3D model needs of it later (view.json `shape`): the surfaces, the most exact points, and every point on a surface (a
 // bare wall has a few dozen, none of them among the best, and without them nothing says it's there).
 export function roomShape(g, points, err, most = 10000) {
@@ -100,19 +122,45 @@ export function roomShape(g, points, err, most = 10000) {
   return { ax: g.ax.map(a => a.map(v => r(v, 6))), planes: g.planes.map(p => ({ ...p, at: r(p.at) })), size: r(g.size), points: keep.flatMap(([e, i]) => [...points[i].map(v => r(v)), r(e)]) };
 }
 
+// Which places the room's bare surfaces rule out. near(x, y, z): on one, within `by` of it, or just behind it. behind(x, y, z): the other side
+// of one from most of the cameras, so nothing there can be seen: training leaves clouds there, and from outside they hide the room.
+// What's seen through a window or a doorway isn't: there the wall has no bare spots.
+export function walled(g, { spots, ends, cell }, cams, by = 0.02 * g.size) {
+  const { ax, planes } = g, G = grids(planes, ends, cell), at = p => ax.map(a => dot(a, p)), C = cams.filter((_, i) => i % Math.max(1, Math.floor(cams.length / 16)) === 0).map(c => at(center(c))); for (const s of spots) { const { on, na } = G[s.plane]; on[s.j * na + s.i] = 1; }
+  const bare = (k, q) => { const { a, b, na, nb, on } = G[k], x = Math.floor((q[a] - ends[a][0]) / cell), y = Math.floor((q[b] - ends[b][0]) / cell); return x >= 0 && y >= 0 && x < na && y < nb && on[y * na + x] === 1; };
+  return {
+    near: (x, y, z) => { const q = at([x, y, z]); return planes.some((p, k) => { const d = p.side * (p.at - q[p.axis]); return d < by && d > -3 * by && bare(k, q); }); },
+    behind: (x, y, z) => { const q = at([x, y, z]); if (!planes.some(p => p.side * (p.at - q[p.axis]) < -by)) return false; let n = 0; for (const c of C) { let t = 1, w = -1; planes.forEach((p, k) => { const d = q[p.axis] - c[p.axis]; if (p.side * d <= 0) return; const s = (p.at - c[p.axis]) / d; if (s > 0 && s < t) { t = s; w = k; } }); if (w >= 0 && bare(w, c.map((v, i) => v + t * (q[i] - v)))) n++; } return n > 0.75 * C.length; },
+  };
+}
+
+// The room's surfaces measured by matching the frames (js/stereo.js), on a thread of its own: about a minute on a computer. Null when it
+// can't be done here; the room is then made as before. onProgress(0-1).
+export function measureRoom(files, cams, points, log = () => {}, onProgress = () => {}) {
+  const C = cams.map(center), mid = [0, 1, 2].map(a => pct(C.map(c => c[a]), 0.5)), X = points.map(p => p.X), size = 2 * pct(X.map(p => Math.hypot(...sub(p, mid))), 0.75), worker = new Worker(new URL('./stereo-worker.js?v=1', import.meta.url), { type: 'module' });
+  return new Promise(done => {
+    const end = (cloud, why) => { worker.terminate(); if (why) log(`measured surfaces: none (${why})`); done(cloud); };
+    worker.onerror = e => end(null, e.message || 'the worker failed');
+    worker.onmessage = ({ data: m }) => { if (m.progress != null) return onProgress(m.progress); if (m.error) return end(null, m.error); log(`measured surfaces: ${m.cloud.pos.length / 3} points from ${m.frames} frames in ${m.secs.toFixed(0)} s`); end(m.cloud.pos.length > 30000 ? m.cloud : null); };
+    worker.postMessage({ files, size, points: X, cams: cams.map(c => ({ name: c.name, R: [...c.R], t: [...c.t], f: c.f ?? c.fx, fy: c.fy ?? c.f ?? c.fx, cx: c.cx, cy: c.cy, w: c.width ?? c.w, h: c.height ?? c.h })) });
+  });
+}
+
 // Before training: points planted over the bare walls, floor and ceiling. files: the frames the cameras are of. Returns
-// { add: [{ X, rgb }], shape } with shape what the 3D model needs later (view.json `shape`): the surfaces and the best points.
-export async function plantRoom(files, cams, points, log = () => {}) {
-  const X = points.map(p => p.X), err = points.map(p => p.s ?? 1e9), g = roomPlanes(cams, X, err); if (!g) { log('room: too few points to find its walls'); return { add: [], shape: null }; }
+// cloud: the points measured by matching frames (js/stereo.js), if there are any, which put the walls where they are.
+// { add: [{ X, rgb }], shape, walls } with walls for walled(...walls, cams), and shape what the 3D model needs later (view.json `shape`): the surfaces and the best points.
+export async function plantRoom(files, cams, points, log = () => {}, cloud = null) {
+  const X = points.map(p => p.X), err = points.map(p => p.s ?? 1e9); let g = roomPlanes(cams, X, err); if (!g) { log('room: too few points to find its walls'); return { add: [], shape: null, walls: null }; }
   const by = new Map(files.map(f => [f.name, f])), every = Math.max(1, Math.ceil(cams.length / 90)), views = [];
   for (let i = 0; i < cams.length; i += every) {
     const k = cams[i], f = by.get(k.name); if (!f) continue; const bmp = await createImageBitmap(f), w = 320, h = Math.round(320 * bmp.height / bmp.width), s = w / bmp.width, c = new OffscreenCanvas(w, h), x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h); bmp.close();
     const d = x.getImageData(0, 0, w, h).data, rgb = new Float32Array(3 * w * h); for (let p = 0; p < w * h; p++) for (let a = 0; a < 3; a++) rgb[3 * p + a] = d[4 * p + a] / 255; const F = k.f ?? k.fx;
     views.push({ R: k.R, t: k.t, fx: F * s, fy: (k.fy ?? F) * s, cx: (k.cx ?? (w / s) / 2) * s, cy: (k.cy ?? (h / s) / 2) * s, w, h, rgb });
   }
-  const { spots } = wallSpots(g, X, err, views), NAME = [['wall', 'wall'], ['floor', 'ceiling'], ['wall', 'wall']];
+  if (cloud) g = onWalls(g, X, err, views, cloud);
+  const W = wallSpots(g, X, err, views), { spots } = W, NAME = [['wall', 'wall'], ['floor', 'ceiling'], ['wall', 'wall']];
   log(`room: found ${g.planes.map(p => `${NAME[p.axis][+(p.side > 0)]} (${p.n} points)`).join(', ') || 'no flat walls'}; planted ${spots.length} spots on them`);
-  return { add: spots.map(s => ({ X: s.X, rgb: s.rgb })), shape: roomShape(g, X, err) };
+  return { add: spots.map(s => ({ X: s.X, rgb: s.rgb })), shape: roomShape(g, X, err), walls: [{ ax: g.ax, planes: g.planes, size: g.size }, { spots: spots.map(({ plane, i, j }) => ({ plane, i, j })), ends: W.ends, cell: W.cell }] };
 }
 
 // How far the room reaches along its own directions, [side, height, other side], in the splat's units: from wall to wall, or

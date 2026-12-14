@@ -9,9 +9,10 @@ import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=5';
 import { ringCams, textureMesh } from './texture.js?v=30';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { isolationBox } from './isolate.js?v=10';
-import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=6';
-import { roomSpans } from './room.js?v=4';
-import { cutRoomUp, piecesZip, fitTest } from './room-print.js?v=8';
+import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=7';
+import { roomSpans } from './room.js?v=5';
+import { readCloud } from './stereo.js?v=1';
+import { cutRoomUp, piecesZip, fitTest } from './room-print.js?v=9';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -36,6 +37,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         fetch(url).then(r => { if (!r.ok) throw new Error(`The splat couldn't be fetched (${r.status})`); return r.arrayBuffer(); }),
         fetch(viewUrl).then(r => (r.ok ? r.json() : {})).catch(() => ({})),
       ]);
+      if (view.cloud && view.shape) try { const r = await fetch(new URL(view.cloud, new URL(viewUrl, location.href))); if (r.ok) view.shape.cloud = readCloud(await r.arrayBuffer()); } catch { /* made from the splat alone */ }
       splat = { url, s: readSplats(buf), view }; made = new Map(); mapsCache = new Map();
     }
     const { s, view } = splat, key = print ? `${url} print ${JSON.stringify(print)}` : `${url} ${scope}`;

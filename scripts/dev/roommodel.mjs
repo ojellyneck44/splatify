@@ -5,7 +5,7 @@
 // right), "missed" from the true surface the cameras saw to the model's (what's missing). DIR/JOBID-model.png: both, side by side.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { join } from 'node:path';
 import v8 from 'node:v8'; import { readSplats, covariances, renderView } from '../../public/js/mesh.js';
-import { organic } from './organic.mjs'; import { roomPlanes, roomShape } from '../../public/js/room.js'; import { roomViews, roomMesh } from '../../public/js/room-mesh.js'; import { printCheck } from '../../public/js/print.js';
+import { organic } from './organic.mjs'; import { roomPlanes, roomShape, onWalls } from '../../public/js/room.js'; import { readCloud } from '../../public/js/stereo.js'; import { roomViews, roomMesh } from '../../public/js/room-mesh.js'; import { printCheck } from '../../public/js/print.js';
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len = a => Math.hypot(...a);
 
 // the true room: each solid's size, turn (about y) and middle, and the distance to it (under 0 inside)
@@ -28,7 +28,8 @@ export const stats = d => { const s = Float64Array.from(d).sort(), q = f => +(10
 // it starts from are a few millimetres and a quarter of a degree out: small turns, a shift and a scale that bring them onto the true
 // surfaces, the half that fits best deciding.
 export function settle(A, shape, tr) {
-  const P = []; for (let i = 0; i < shape.points.length; i += 20) P.push(shape.points.slice(i, i + 3)); let B = { Q: [...A.Q], k: A.k, t: [...A.t] };
+  let P = []; const R0 = toRoom(A), of = new Map(); for (let i = 0; i < shape.points.length; i += 4) { const p = shape.points.slice(i, i + 3), w = tr.which(R0(p)); if (!of.has(w)) of.set(w, []); of.get(w).push(p); } // the most exact come first; no thing has a bigger say than 120 points: a round rug had half of them, and fits at any turn
+  for (const v of of.values()) P = P.concat(v.slice(0, 120)); let B = { Q: [...A.Q], k: A.k, t: [...A.t] };
   for (let it = 0; it < 25; it++) {
     const R = toRoom(B), rows = P.map(p => { const q = R(p), d = tr.sdf(q), g = [0, 1, 2].map(a => { const u = [...q], v = [...q]; u[a] += 0.001; v[a] -= 0.001; return (tr.sdf(u) - tr.sdf(v)) / 0.002; }); return { q, d, g }; }), cut = rows.map(r => Math.abs(r.d)).sort((a, b) => a - b)[Math.floor(0.6 * rows.length)] + 1e-4;
     const M = Array.from({ length: 7 }, () => new Float64Array(8)); for (const { q, d, g } of rows) { if (Math.abs(d) > cut || len(g) < 0.5) continue; const J = [g[0], g[1], g[2], g[2] * q[1] - g[1] * q[2], g[0] * q[2] - g[2] * q[0], g[1] * q[0] - g[0] * q[1], dot(g, q)]; for (let a = 0; a < 7; a++) { for (let b = 0; b < 7; b++) M[a][b] += J[a] * J[b]; M[a][7] -= J[a] * d; } }
@@ -63,7 +64,7 @@ if (process.argv[1].endsWith('roommodel.mjs')) {
     if (shape && process.env.REPLAN) { const X = [], e = []; for (let i = 0; i < shape.points.length; i += 4) { X.push(shape.points.slice(i, i + 3)); e.push(shape.points[i + 3]); } shape = roomShape(roomPlanes(view.cams, X, e), X, e); } // REPLAN=1: the walls found again, with js/room.js as it is now
     if (!shape) { const S = JSON.parse(readFileSync(join(DIR, 'solve.json'))), A0 = JSON.parse(readFileSync(join(DIR, 'solve.align.json'))), R0 = toRoom(A0), fwd = p => [0, 1, 2].map(i => (A.Q[3 * i] * p[0] + A.Q[3 * i + 1] * p[1] + A.Q[3 * i + 2] * p[2]) * A.k + A.t[i]), X = S.points.map(p => fwd(R0(p.slice(0, 3)))), e = S.points.map(p => p[6] / A0.k * A.k); shape = roomShape(roomPlanes(view.cams, X, e), X, e); }
     const mf = join(DIR, `${ID}.views.bin`); let maps; if (existsSync(mf)) maps = v8.deserialize(readFileSync(mf)); else { maps = roomViews(s, view.cams); writeFileSync(mf, v8.serialize(maps)); }
-    const t0 = Date.now(), opt = JSON.parse(process.env.OPT || '{}'), mesh = roomMesh(maps, shape, opt), secs = (Date.now() - t0) / 1000;
+    const t0 = Date.now(), opt = JSON.parse(process.env.OPT || '{}'); if (process.env.CLOUD) { const c = v8.deserialize(readFileSync(join(DIR, process.env.CLOUD))); const X = [], e = []; for (let i = 0; i < shape.points.length; i += 4) { X.push(shape.points.slice(i, i + 3)); e.push(shape.points[i + 3]); } shape = { ...shape, ...onWalls(shape, X, e, maps, c), cloud: { pos: c.pos, cell: c.cell } }; } else if (view.cloud) shape.cloud = readCloud(new Uint8Array(readFileSync(join(DIR, view.cloud))).buffer); /* CLOUD=file.bin: points for a splat made without them */ const mesh = roomMesh(maps, shape, opt), secs = (Date.now() - t0) / 1000;
     await measure(mesh, { secs, name: process.env.NAME || 'model' });
   }
 
@@ -80,6 +81,8 @@ if (process.argv[1].endsWith('roommodel.mjs')) {
     const off = some.map(q => ({ e: Math.abs(tr.sdf(q)), q, seen: G2.has(q.map(v => Math.floor(v / 0.1)).join()) })), by = {}; S2.forEach((q, i) => (by[kind(q)] ??= []).push(miss[i]));
     const ck = printCheck(mesh); console.log(`${name}: ${secs?.toFixed(0)} s, ${ck.triangles} triangles, ${ck.pieces} piece(s), open edges ${ck.openEdges}, pinched ${ck.pinchedEdges}, cell ${(1000 * mesh.cell / A.k).toFixed(1)} mm`);
     console.log('missed (true surface the cameras saw -> model)', JSON.stringify(stats(miss))); for (const k in by) console.log('   ', k.padEnd(10), JSON.stringify(stats(by[k])));
-    console.log('off (model -> true surface), all', JSON.stringify(stats(off.map(o => o.e)))); writeFileSync(join(DIR, `${name}.bin`), v8.serialize({ P, t, cut }));
+    const vis = off.filter(o => o.seen), things = {}; for (const o of vis) { const k = tr.which(o.q); if (k >= 6) (things[k] ??= []).push(tr.sdf(o.q)); }
+    console.log('off (model -> true surface), all', JSON.stringify(stats(off.map(o => o.e)))); console.log('off, where a camera could see', JSON.stringify(stats(vis.map(o => o.e))));
+    for (const k in things) if (things[k].length > 150) { const e = things[k].sort((a, b) => a - b), at = f => (1000 * e[Math.floor(f * e.length)]).toFixed(0), s = tr.S[k]; console.log('   ', `${s.type} ${s.half.map(h => (2 * h).toFixed(2)).join('x')}`.padEnd(28), String(e.length).padStart(5), 'signed (+ is too big) p5/25/50/75/95:', at(0.05), at(0.25), at(0.5), at(0.75), at(0.95)); } writeFileSync(join(DIR, `${name}.bin`), v8.serialize({ P, t, cut }));
   }
 }

@@ -364,7 +364,16 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
               if (lap) { colmapInfo.lap = whole.slice(lap.from, lap.to + 1).map(k => k.name); keepLog(`moved: the subject learnt from frames ${lap.from}-${lap.to} of ${whole.length} (its best lap), the rest from all of them`); } else keepLog('moved: no whole lap to learn it from, so all of them');
             } catch (e) { keepLog(`moved: ${e.message}`); }
             if (!isolate && localStorage.getItem('splatlet.ground') !== '0') try { // bare ground planted (js/floor.js); splatlet.ground = 0 turns it off for tests
-              if (room) { const { plantRoom } = await import('./room.js?v=4'), o = await plantRoom(files, c.cams, c.points, keepLog); c.points = c.points.concat(o.add); colmapInfo.shape = o.shape; }
+              if (room) {
+                const { plantRoom, measureRoom, walled } = await import('./room.js?v=5'), how = localStorage.getItem('splatlet.stereo'); // 0: not measured, model: for the 3D model alone; for tests
+                const cloud = PHONE || how === '0' ? null : await measureRoom(files, c.cams, c.points, keepLog, p => set({ stage: 'cameras', progress: 0.24 + 0.01 * p, detail: `Measuring the room ${Math.round(100 * p)}%` })); check();
+                const o = await plantRoom(files, c.cams, c.points, keepLog, cloud); c.points = c.points.concat(o.add); colmapInfo.shape = o.shape; colmapInfo.walls = o.walls;
+                if (cloud && o.shape) { const { writeCloud } = await import('./stereo.js?v=1'); colmapInfo.cloud = writeCloud(cloud); }
+                if (cloud && how !== 'model') { // the splat starts from them too, but for the bare walls: those are planted above, and what's measured on them is rough and left smudges
+                  const W = o.walls && walled(...o.walls, c.cams), at = i => cloud.pos.subarray(3 * i, 3 * i + 3), on = []; for (let i = 0; i < cloud.pos.length / 3; i++) if (!W || !(W.near(...at(i)) || W.behind(...at(i)))) on.push(i);
+                  const every = Math.max(1, Math.ceil(on.length / 150000)); for (let k = 0; k < on.length; k += every) c.points.push({ X: [...at(on[k])], rgb: [...cloud.rgb.subarray(3 * on[k], 3 * on[k] + 3)].map(v => v / 255) });
+                }
+              }
               else { const { plantGround } = await import('./floor.js?v=3'); c.points = c.points.concat(await plantGround(files, c.cams, c.points, keepLog)); }
             } catch (e) { keepLog(`ground not planted: ${e.message}`); }
             await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {});
@@ -463,6 +472,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
           const { emptyAir } = await import('./air.js?v=2'); air = emptyAir(frameCams(), solved, { outlines }); if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
         } catch (e) { keepLog(`air: ${e.message}`); }
+        // nor behind a room's bare walls, where no camera sees: clouds there hid the room from outside (js/room.js)
+        if (room && colmapInfo?.walls && session.trainer) try { const { walled } = await import('./room.js?v=5'); air = walled(...colmapInfo.walls, frameCams()).behind; session.trainer.hullKill = air; } catch (e) { keepLog(`walls: ${e.message}`); }
       };
       await plant(); check();
       // Balance training steps evenly around the 360° orbit so sparse back-walk angles get as much background detail
@@ -545,7 +556,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       set({ stage: 'packing', progress: 0.9, eta: 15, detail: 'Packing it to view on a phone' }, true);
       const fc0 = frameCams();
       const view = cameraView(fc0.length >= 4 ? fc0 : metas);
-      if (room) { view.room = true; if (colmapInfo?.shape) view.shape = colmapInfo.shape; } // its walls and best points, for its 3D model (js/room.js)
+      if (room) { view.room = true; if (colmapInfo?.shape) view.shape = colmapInfo.shape; if (colmapInfo?.cloud) view.cloud = 'points.bin'; } // its walls and best points, for its 3D model (js/room.js)
       // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
       try {
         const { isolationBox } = await import('./isolate.js?v=10'), box = isoBox || isolationBox(fc0, recon.points.map(p => p.X));
@@ -647,7 +658,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       } catch (e) { keepLog(`strays not dropped: ${e.message}`); }
       if (air) try { // what drifted over the subject after the last clear-out
         const { filterPly } = await import('./isolate.js?v=10'), o = await filterPly(raw, (d, n, st, x) => { const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = air(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; return keep; });
-        if (o.kept < o.of) { raw = o.blob; keepLog(`air: ${o.of - o.kept} splats over the subject dropped`); }
+        if (o.kept < o.of) { raw = o.blob; keepLog(`air: ${o.of - o.kept} splats ${room ? 'behind the walls' : 'over the subject'} dropped`); }
       } catch (e) { keepLog(`air: ${e.message}`); }
       const ply = await compressPlyBlob(raw);
       set({ progress: 0.94, detail: `Uploading ${(ply.size / 1048576).toFixed(1)} MB` }, true);
@@ -661,6 +672,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         }
       };
       for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
+      if (view.cloud) await put(view.cloud, colmapInfo.cloud, 'application/octet-stream').catch(e => { delete view.cloud; keepLog(`measured surfaces not kept: ${e.message}`); });
       await put('view.json', JSON.stringify(view), 'application/json');
       await put('log.txt', logLines.join('\n').slice(-60000), 'text/plain').catch(() => {}); // kept with good runs too, for working out a rough one (Splat 5's remake, 2026-12-10)
       if (PHONE && lastIps && !localStorage.getItem('splatlet.iters')) learn(`splatlet.speed.${DIM}`, lastIps); // this phone's training speed at this size
