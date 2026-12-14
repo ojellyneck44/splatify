@@ -1,6 +1,6 @@
 # splatify
 
-Live at **[splatify.net](https://splatify.net)** (also [splatlet.pages.dev](https://splatlet.pages.dev)).
+Live at **[splatify.net](https://splatify.net)**.
 
 splatify was called splattle until 2026-12-05. splattle.com sends visitors here, carrying their saved splats across
 (js/move.js); its API still answers, for phones mid-run.

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gaussian Splatting vs Photogrammetry: Which Should You Use?</title>
+<meta name="description" content="Both turn photos into 3D. Gaussian splats look more real; photogrammetry gives a solid surface. How they differ for hair, glass, printing, measuring and games.">
+<link rel="canonical" href="https://splatify.net/gaussian-splatting-vs-photogrammetry">
+<meta property="og:type" content="website">
+<link rel="canonical" href="https://splatify.net/gaussian-splatting-vs-photogrammetry">
+<meta name="author" content="Stevie McLane">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="splatify">
+<meta property="og:title" content="Gaussian splatting or photogrammetry?">
+<meta property="og:description" content="Both turn photos into 3D. Gaussian splats look more real; photogrammetry gives a solid surface. How they differ for hair, glass, printing, measuring and games.">
+<meta property="og:url" content="https://splatify.net/gaussian-splatting-vs-photogrammetry">
+<meta property="og:image" content="https://splatify.net/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://splatify.net/#org","name":"splatify","url":"https://splatify.net/","logo":"https://splatify.net/icon-512.png","founder":{"@id":"https://splatify.net/about#stevie"},"sameAs":["https://github.com/ojellyneck44/splatify"]},{"@type":"Person","@id":"https://splatify.net/about#stevie","name":"Stevie McLane","url":"https://splatify.net/about"},{"@type":"WebPage","@id":"https://splatify.net/gaussian-splatting-vs-photogrammetry","url":"https://splatify.net/gaussian-splatting-vs-photogrammetry","name":"Gaussian splatting or photogrammetry?","description":"Both turn photos into 3D. Gaussian splats look more real; photogrammetry gives a solid surface. How they differ for hair, glass, printing, measuring and games.","dateModified":"2026-12-14","isPartOf":{"@id":"https://splatify.net/#site"},"publisher":{"@id":"https://splatify.net/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"splatify","item":"https://splatify.net/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://splatify.net/guides"},{"@type":"ListItem","position":3,"name":"Splats or photogrammetry","item":"https://splatify.net/gaussian-splatting-vs-photogrammetry"}]},{"@type":"Article","headline":"Gaussian splatting or photogrammetry?","description":"Both turn photos into 3D. Gaussian splats look more real; photogrammetry gives a solid surface. How they differ for hair, glass, printing, measuring and games.","image":"https://splatify.net/media/og.jpg","datePublished":"2026-12-14","dateModified":"2026-12-14","author":{"@id":"https://splatify.net/about#stevie"},"publisher":{"@id":"https://splatify.net/#org"},"mainEntityOfPage":{"@id":"https://splatify.net/gaussian-splatting-vs-photogrammetry"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is Gaussian splatting more accurate?","acceptedAnswer":{"@type":"Answer","text":"It looks more accurate. As a shape, a splat can be centimetres out on plain surfaces and still look right, because it only has to match the pictures."}},{"@type":"Question","name":"Which is faster?","acceptedAnswer":{"@type":"Answer","text":"It depends on the settings and the machine. For a short video, either is usually minutes to an hour on a good computer."}},{"@type":"Question","name":"What about NeRF?","acceptedAnswer":{"@type":"Answer","text":"NeRF came first and works in a similar spirit, but is slow to draw. Splats took over for most uses because they can be turned round smoothly, even on a phone."}}]}]}</script>
+<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta tags can't read CSS tokens; this is Ink 0 -->
+<link rel="icon" href="/favicon.ico" sizes="64x64">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/app.css?v=24">
+<script type="module" src="/js/visit.js?v=1"></script>
+</head>
+<body data-view="doc">
+<header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>
+<main class="doc"><nav class="crumbs" aria-label="Where you are"><ol><li><a href="/">splatify</a></li><li><a href="/guides">Guides</a></li><li><span aria-current="page">Splats or photogrammetry</span></li></ol></nav>
+<article>
+    <h1>Gaussian splatting or photogrammetry?</h1>
+    <p class="lede">If you want to look at it, use a splat. If you want to print it, measure it or edit it, you need a surface, which is what photogrammetry makes. You can also start with a splat and make the surface from that.</p>
+    <h2>The same start, then a fork</h2>
+    <p>Both begin with overlapping photos and work out where each was taken. <b>Photogrammetry</b> then measures points on the surface, joins them into triangles, and paints the photos on. <b>Gaussian splatting</b> fills the space with soft coloured blobs and adjusts them, thousands of times over, until they look like the photos from every side.</p>
+    <h2>Side by side</h2>
+    <table><thead><tr><th></th><th>Gaussian splat</th><th>Photogrammetry</th></tr></thead><tbody><tr><td>Hair, fur, leaves</td><td>Good</td><td>Clumps or holes</td></tr><tr><td>Shiny things</td><td>Often look right from where you filmed</td><td>Lumps and holes</td></tr><tr><td>Plain walls</td><td>Look fine, but may be hazy up close</td><td>Often missing</td></tr><tr><td>3D printing</td><td>Needs turning into a surface first</td><td>Yes, after repairs</td></tr><tr><td>Measuring</td><td>Not by itself</td><td>Yes, with a known length</td></tr><tr><td>Editing in 3D software</td><td>Limited</td><td>Full</td></tr><tr><td>Moving the light</td><td>No, the light is baked in</td><td>Partly</td></tr></tbody></table>
+    <h2>Which to choose</h2>
+    <ul><li><b>A memory of a person or place:</b> a splat.</li><li><b>A spare part that has to fit:</b> photogrammetry with a ruler in the shot, or better, callipers.</li><li><b>A figurine:</b> a surface with good colour. splatify gets there through a splat, plus a few of the original photos for the face.</li><li><b>A building survey:</b> photogrammetry or LiDAR, with software meant for it.</li></ul>
+    <h2>How splatify does it</h2>
+    <p>It trains the splat first, <a href="/on-device">on your own device</a>. If you ask for a 3D model, it works out the surface from the splat and colours it from that and your photos. So you keep both: the lifelike one to look at, and the solid one to print.</p>
+    <p><a class="btn big primary" href="/">Try it on a video</a></p>
+    <h2>Questions</h2>
+<h3>Is Gaussian splatting more accurate?</h3><p>It looks more accurate. As a shape, a splat can be centimetres out on plain surfaces and still look right, because it only has to match the pictures.</p>
+<h3>Which is faster?</h3><p>It depends on the settings and the machine. For a short video, either is usually minutes to an hour on a good computer.</p>
+<h3>What about NeRF?</h3><p>NeRF came first and works in a similar spirit, but is slow to draw. Splats took over for most uses because they can be turned round smoothly, even on a phone.</p>
+<p class="fine byline">By <a href="/about">Stevie McLane</a>. Last changed <time datetime="2026-12-14">14 December 2026</time>.</p>
+</article>
+<section class="more" aria-labelledby="more"><h2 id="more">Read next</h2><ul class="cards"><li><a href="/gaussian-splats"><b>What is a Gaussian splat?</b></a><p>A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.</p></li><li><a href="/photos-to-3d-model"><b>How to turn photos into a 3D model</b></a><p>Make a 3D model from 20 to 160 ordinary photos. How to take them, how much they should overlap, and why one photo is never enough for a true scan.</p></li><li><a href="/best-gaussian-splatting-apps"><b>Gaussian splatting apps compared</b></a><p>splatify, Scaniverse, Polycam and KIRI Engine compared: what’s free, where the work is done, what you can export, and which suits you. Checked December 2026.</p></li></ul></section></main>
+<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/guides">Guides</a><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms and refunds</a><a href="/contact">Contact</a></nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>
+</body>
+</html>

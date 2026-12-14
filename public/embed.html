@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>splatify</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="/css/app.css?v=24">
+</head>
+<body data-view="embed"><!-- a splat in someone else's page: functions/embed/[id].js fills it in -->
+<main class="em stage" id="em" role="group">
+  <img id="em-thumb" alt="">
+  <button class="em-play" id="em-play" type="button"><span class="em-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5l11 7-11 7z"/></svg></span><span>See <b id="em-name"></b> in 3D</span></button>
+  <p class="loading" id="em-say" role="status" hidden></p>
+</main>
+<a class="em-by" href="https://splatify.net/?ref=embed" target="_blank" rel="noopener">splatify</a>
+<script type="module" src="/js/embed.js?v=1"></script>
+</body>
+</html>
