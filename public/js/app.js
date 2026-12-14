@@ -1,6 +1,7 @@
 // Local imports carry ?v=2, which the deploy script (scripts/deploy-lab.mjs) swaps for the commit: splatify.net's Cloudflare
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
-import './move-first.js?v=1'; // first: the move from splattle.com (js/move.js)
+import './move-first.js?v=2'; // first: the move from splattle.com (js/move.js)
+import { visit, count } from './visit.js?v=1';
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim } from './motion.js?v=3';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
 import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=7';
@@ -173,7 +174,7 @@ function makeHere(job, token, frames = null) {
   paintMac();
   claimNow.delete(job.id);
   const r = running;
-  return r.promise.then(() => toast(`${job.name} is ready`))
+  return r.promise.then(() => { count('made'); toast(`${job.name} is ready`); })
     .catch(e => {
       tried.add(job.id);
       if (e.name !== 'AbortError') { console.warn('making the splat failed', e); toast(r.state.error ? `${job.name} didn't work` : `${job.name} stopped. It'll try again next time.`); }
@@ -613,6 +614,7 @@ async function start(files) {
     opened?.close();
     const done = await api(`jobs/${job.id}/submit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: local }), signal: ctrl.signal });
     remember({ ...job, status: done.status, prefer: done.prefer });
+    count('start');
     if (video) await keepVideo(job.id, video);
     // the video itself to your account, in the background (not for a remake: that one is kept already)
     if (video && !remakeOf && accountUser() && keepVideos()) { queueUpload(job.id, name); setTimeout(uploads, 500); }
@@ -710,6 +712,7 @@ function renderSplat(page, j) {
         <button class="btn big primary" id="share">${ICON.share}Share link</button>
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
       </div>
+      ${!entry(j.id) || isSaved(j.id) ? '' : '<button class="btn ghost wide" id="embed" type="button">Put it on your website</button>'}
       ${ext(j) === 'ply' && !j.room && !roomIds().includes(j.id) ? `<a class="nav-row fig-only" href="#/s/${j.id}/figurine"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 10h6l-1 7h-4zM6 21h12"/></svg></span><span class="nav-text"><b>Get it as a figurine</b><span>See it first, then have it printed and mailed to you</span></span>${ICON.chev}</a>` : ''}
       ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or files for 3D apps and AR</span></span>${ICON.chev}</a>` : ''}
       <p class="fine" id="coverage-note" hidden></p>
@@ -848,6 +851,10 @@ async function wireReady(j) {
     const url = `${location.origin}/s/${j.id}`; // functions/s/[id].js: a link preview, then the app at #/s/<id>
     try { if (navigator.share) await navigator.share({ title: j.name, text: `${j.name}: a 3D splat`, url }); else { await navigator.clipboard.writeText(url); toast('Link copied'); } } catch {}
   });
+  $('embed')?.addEventListener('click', async () => { // the frame: functions/embed/[id].js
+    const code = `<iframe src="https://splatify.net/embed/${j.id}" title="${esc(j.name)}, a 3D scan" width="100%" height="480" style="border:0;border-radius:12px" loading="lazy"></iframe>\n<p><a href="https://splatify.net/?ref=embed">Made with splatify</a></p>`;
+    try { await navigator.clipboard.writeText(code); toast('Code copied. Paste it into your page’s HTML.'); } catch { toast('Couldn’t copy the code here. Try another browser.'); }
+  });
   $('fs').addEventListener('click', () => {
     const full = !stage.classList.contains('full');
     flip(stage, () => { stage.classList.toggle('full', full); document.body.style.overflow = full ? 'hidden' : ''; }, { absolute: false, duration: 0.45 });
@@ -855,7 +862,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   });
   try {
-    const { mountViewer } = await import('./viewer.js?v=8');
+    const { mountViewer } = await import('./viewer.js?v=9');
     viewer = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}`, filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
@@ -1030,7 +1037,7 @@ function installPrompt() {
 }
 setTimeout(installPrompt, 1200); // after the home screen has settled in
 
-route(); offerFigurines();
+visit(location.hash.startsWith('#/s/') ? 'scan' : 'home'); route(); offerFigurines();
 unfinishedSend();
 // inside an app's own browser (Instagram…): splats aren't made here (phone.js inAppBrowser), said up front
 if (inAppBrowser) showNotice(`You're in ${inAppBrowser}'s built-in browser, which can't make splats on this phone. Tap ⋯ or the share icon and choose Open in browser (Safari or Chrome). From here you can still send a video to a computer.`);

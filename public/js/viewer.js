@@ -2,7 +2,7 @@
 // auto-orbit, clear view) are in viewer-controls.js, shared with the scans page.
 const PC = 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/build/playcanvas.mjs';
 
-export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name, viewUrl, onReady, onError, say }) {
+export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name, viewUrl, onReady, onError, say, video: withVideo = true }) {
   const pc = await import(PC);
   const canvas = document.createElement('canvas');
   stage.prepend(canvas);
@@ -30,6 +30,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     e.addComponent('gsplat', { asset });
     app.root.addChild(e);
     onReady?.();
+    if (!withVideo) return; // no film-making in a frame on someone else's page
     const { orbitVideo, orbitButton } = await import('./orbit-video.js?v=2'), u = new pc.Vec3(...view.up).normalize(), T = controls.state.T;
     const pivot = () => (view.room ? [T.x, T.y, T.z] : view.box?.c || view.target); // round the subject; a room has none, so round what you're looking at
     video = orbitButton({ bar: controls.bar, before: controls.bar.querySelector('.sv-reset'), name, say, make: o => orbitVideo({ pc, app, controls, canvas, stage, pivot: pivot(), up: [u.x, u.y, u.z], ...o }) });

@@ -1,13 +1,18 @@
 // The pages people find us by: plain HTML, readable without running any script. `npm run pages` writes them to public/, with
 // the site map; test/pages.test.mjs checks they're up to date. The app itself is one page (public/index.html), and its #/ links are invisible to
 // search engines, so whatever should be found has to be here. Only say what's true today.
-import { writeFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url';
+import { writeFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; import { GUIDES } from './guides.mjs';
 export const SITE = 'https://splatify.net', SHOP_OPEN = false; // SHOP_OPEN: true once figurines can be ordered (docs/figurines.md)
 const esc = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'), qa = list => list.map(([q, a]) => `<h3>${q}</h3><p>${a}</p>`).join('\n');
 const shop = SHOP_OPEN ? '' : '<p class="callout"><strong>Ordering isn’t open yet.</strong> You can make the scan now, for free, and see how the figurine would look.</p>';
 
+// The live example on /embed-3d-scan: a scan of the boot kept for it, in nobody's list, so tidying an account can't take it away
+export const DEMO = 'GglgM2BC2d3Hz8gcYX1Pgw', demo = `<iframe src="/embed/${DEMO}" title="A pink furry boot, a 3D scan" width="100%" height="480" loading="lazy"></iframe>`;
+// What everything here goes by: who writes it, and when a page was first put up and last really changed (the site map and search results show it).
+const WHO = 'Stevie McLane', MADE = '2026-12-14', day = d => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+
 const PAGES = [
-  { path: 'figurines', image: 'og-figurines.jpg', title: 'Custom 3D Figurines of Real People, From a Video | splatify', crumb: 'Figurines', desc: 'Film someone for a minute with your phone and turn them into a full-colour 3D printed figurine. A true 3D scan made on your own device, seen before you pay.',
+  { path: 'figurines', image: 'og-figurines.jpg', title: 'Custom 3D Figurines of Real People, From a Video | splatify', crumb: 'Figurines', more: ['figurine-from-a-photo', 'figurine-gift', '3d-print-yourself'], desc: 'Film someone for a minute with your phone and turn them into a full-colour 3D printed figurine. A true 3D scan made on your own device, seen before you pay.',
     h1: 'A figurine of someone you love, from a minute of video', html: `
     <p class="lede">Walk round them with your phone. splatify turns the video into a true 3D scan, and the scan into a full-colour figurine you can look at from every side before you pay.</p>
     <figure><img src="/media/figurines.jpg" width="1600" height="974" alt="Three full-colour figurines of real people on round stands: a man in glasses and a blue hoodie, one in a camouflage hoodie with his hands in his pockets, and one in a grey hoodie with his arms out" fetchpriority="high"><figcaption>Figurine models of three real people, each made from a phone video. These are the models that get printed, not photos of finished prints.</figcaption></figure>
@@ -28,14 +33,14 @@ const PAGES = [
       ['How good is the face?', 'It’s the hardest part, and the size matters: the bigger the figurine, the more of the face survives. Make the scan on a computer for the sharpest face, and look closely on screen before ordering.'],
       ['Can I print it myself?', 'Yes. Every scan can be downloaded as a 3MF, STL or GLB file, ready for a colour printer or any printing service.'],
       ['Do pets work?', 'Only if they hold still for the whole minute. A sleeping dog, maybe. An awake one, rarely.']] },
-  { path: 'on-device', title: '3D Gaussian Splats Trained on Your Own Device | splatify', crumb: 'How it works', desc: 'splatify trains 3D Gaussian splats locally, in the browser on your iPhone or computer, from a phone video. No cloud GPU, no app to install, and it’s free.',
+  { path: 'on-device', title: '3D Gaussian Splats Trained on Your Own Device | splatify', crumb: 'How it works', more: ['gaussian-splats', 'best-gaussian-splatting-apps', '3d-scan-in-browser'], desc: 'splatify trains 3D Gaussian splats locally, in the browser on your iPhone or computer, from a phone video. No cloud GPU, no app to install, and it’s free.',
     h1: 'Your device makes the 3D scan, not a cloud', html: `
     <p class="lede">splatify trains Gaussian splats locally. Your own iPhone or computer works out where each picture was taken and trains the splat itself, inside the browser. There is no cloud reconstruction service, no app to install and nothing to pay.</p>
     <p><a class="btn big primary" href="/">Make a scan</a></p>
     <h2>What happens when you send a video</h2>
     <ol><li><b>It picks the sharpest frames</b> from your video, on your device.</li><li><b>It places the cameras:</b> structure from motion works out where the phone was for each one. On a computer that’s COLMAP, running in the browser.</li><li><b>It trains the splat</b> on your device’s own graphics chip, through WebGPU. You can watch it sharpen.</li><li><b>You spin it, share it,</b> or turn it into a 3D model to print.</li></ol>
     <h2>What leaves your device, and what doesn’t</h2>
-    <ul><li><b>The training stays with you.</b> None of it runs on our servers.</li><li><b>The chosen frames pass through our storage,</b> so a run can carry on after a closed tab or move from your phone to your computer. They’re deleted once the splat is made, except for a few.</li><li><b>The finished splat is stored, with a few photos from your video</b> (up to 24 of the face and 16 of the whole body, for a person). Its 3D model needs them for a sharp face. Anyone with the link can get to both. Delete the splat and they all go.</li><li><b>Your whole video is only kept if you sign in</b> and leave “Keep my videos for remakes” on. Signing in is optional.</li></ul>
+    <ul><li><b>The training stays with you.</b> None of it runs on our servers.</li><li><b>The chosen frames pass through our storage,</b> so a run can carry on after a closed tab or move from your phone to your computer. They’re deleted once the splat is made, except for a few.</li><li><b>The finished splat is stored, with a few photos from your video</b> (up to 24 of the face and 16 of the whole body, for a person). Its 3D model needs them for a sharp face. Anyone with the link can get to both. Delete the splat and they all go.</li><li><b>We count visits, not visitors.</b> Daily totals of pages opened and scans made, and which site people came from. No cookies, and nothing that says who you are.</li><li><b>Your whole video is only kept if you sign in</b> and leave “Keep my videos for remakes” on. Signing in is optional.</li></ul>
     <h2>What you need</h2>
     <table><thead><tr><th>Device</th><th>Browser</th><th>Best for</th></tr></thead><tbody><tr><td>Computer</td><td>Chrome or Edge</td><td>People and rooms: sharper faces, more detail</td></tr><tr><td>Recent iPhone</td><td>Safari</td><td>Objects, and trying it out</td></tr><tr><td>Anything else with a camera</td><td>Any</td><td>Filming: send the video, then open the link on a computer</td></tr></tbody></table>
     <h2>Questions</h2>`, faq: [
@@ -43,7 +48,7 @@ const PAGES = [
       ['Is splatify free?', 'Yes. Making, sharing and downloading scans is free, because your device does the work.'],
       ['Is splatify the same as Splatify-Anything?', 'No. They’re separate projects with similar names. splatify is the website at splatify.net; it needs no app and also runs on computers.'],
       ['What files can I download?', 'The splat itself as a PLY file, and 3D models as GLB, USDZ, OBJ, STL and 3MF.']] },
-  { path: 'how-to-film', title: 'How to Film a Person or Object for a 3D Scan | splatify', crumb: 'How to film', desc: 'Three slow laps, steady light and a busy background: how to film a person or an object with your phone so the 3D scan comes out sharp.',
+  { path: 'how-to-film', title: 'How to Film a Person or Object for a 3D Scan | splatify', crumb: 'How to film', group: 'Making a scan', more: ['3d-scan-a-person', 'video-to-3d-model', 'rooms'], desc: 'Three slow laps, steady light and a busy background: how to film a person or an object with your phone so the 3D scan comes out sharp.',
     h1: 'How to film someone for a 3D scan', html: `
     <p class="lede">A good 3D scan is decided in the minute you film it. Walk three slow laps, keep them in the middle, and have them hold still.</p>
     <h2>Before you start</h2>
@@ -56,7 +61,7 @@ const PAGES = [
     <h2>Objects</h2>
     <p>The same three laps. Matt, textured things come out best. Glass, mirrors and shiny metal change as you move round them, so they come out blurry.</p>
     <p><a class="btn big primary" href="/">Start a scan</a></p>`, faq: [] },
-  { path: 'rooms', title: 'Scan a Room With Your Phone and 3D Print It | splatify', crumb: 'Rooms', desc: 'Film a room with your phone and get a 3D scan to look around in, plus a doll’s-house model to 3D print at any scale, in pieces that lock together without glue.',
+  { path: 'rooms', title: 'Scan a Room With Your Phone and 3D Print It | splatify', crumb: 'Rooms', more: ['how-to-film', 'best-file-for-3d-printing', 'gaussian-splats'], desc: 'Film a room with your phone and get a 3D scan to look around in, plus a doll’s-house model to 3D print at any scale, in pieces that lock together without glue.',
     h1: 'Scan a room, then print it like a doll’s house', html: `
     <p class="lede">Walk the edge of the room with your phone. splatify makes a 3D scan to look around in, and a model with solid walls and an open top that’s ready to print.</p>
     <figure><img src="/media/room-model.jpg" width="1200" height="840" alt="A 3D model of a living room seen from above, with a blue sofa, a striped rug, a coffee table and a plant, its walls open at the top" fetchpriority="high"><figcaption>The printable model of one of our computer-made test rooms, cut into pieces: look for the thin lines in the walls.</figcaption></figure>
@@ -70,7 +75,7 @@ const PAGES = [
     <ol><li>Walk slowly along the walls with the phone pointing across the room.</li><li>Go round three times: level, tilted up at the ceiling, tilted down at the floor.</li><li>Don’t stand in the middle and spin. The phone has to move to see depth.</li></ol>
     <p>Make room scans on a computer, in Chrome or Edge: phones skip the step that measures the surfaces.</p>
     <p><a class="btn big primary" href="/">Scan a room</a></p>`, faq: [] },
-  { path: 'gaussian-splats', title: 'What Is a Gaussian Splat? A Plain Explanation | splatify', crumb: 'What’s a splat?', desc: 'A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.',
+  { path: 'gaussian-splats', title: 'What Is a Gaussian Splat? A Plain Explanation | splatify', crumb: 'What’s a splat?', group: 'Understanding splats', more: ['gaussian-splatting-vs-photogrammetry', 'open-gaussian-splat-ply', 'on-device'], desc: 'A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.',
     h1: 'What is a Gaussian splat?', html: `
     <p class="lede">A Gaussian splat is a 3D picture made of hundreds of thousands of soft, coloured blobs. Looked at together they add up to something close to a photograph, except you can move round it.</p>
     <figure><img src="/media/boot-scan.jpg" width="1200" height="933" alt="A 3D scan of a pink furry boot with cream laces and a zip" fetchpriority="high"><figcaption>A splat made with splatify from a phone video of a furry boot. The wisps of fur are the sort of thing splats do well.</figcaption></figure>
@@ -82,12 +87,38 @@ const PAGES = [
     <h2>Make one</h2>
     <p>It used to take a strong graphics card and a few command-line tools. Browsers can now do it: splatify <a href="/on-device">trains splats on your own phone or computer</a>.</p>
     <p><a class="btn big primary" href="/">Turn a video into a splat</a></p>`, faq: [] },
+  ...GUIDES.map(g => ({ ...g, html: g.html.replace('__SHOP__', shop).replace('__DEMO__', demo) })),
 ];
+const GROUPS = [...new Set(PAGES.map(p => p.group).filter(Boolean))];
+const card = p => `<li><a href="/${p.path}"><b>${p.h1}</b></a><p>${p.desc}</p></li>`;
+PAGES.push(
+  { path: 'guides', type: 'CollectionPage', title: '3D Scanning Guides: Filming, Printing and Splats | splatify', crumb: 'Guides', desc: 'Plain guides to 3D scanning with a phone: how to film people and objects, turn video into a 3D model, choose a file for printing, and open Gaussian splats.',
+    h1: '3D scanning guides', html: `
+    <p class="lede">How to film it, what to do with the scan, and what the words mean. Written by the person who makes splatify, and corrected as the app changes.</p>
+    ${GROUPS.map(g => `<h2>${g}</h2>\n    <ul class="cards">${PAGES.filter(p => p.group === g).map(card).join('')}</ul>`).join('\n    ')}
+    <h2>About splatify itself</h2>
+    <ul class="cards">${['on-device', 'figurines', 'rooms'].map(x => card(PAGES.find(p => p.path === x))).join('')}</ul>`, faq: [] },
+  { path: 'about', type: 'AboutPage', title: 'About splatify and Who Makes It', crumb: 'About', desc: 'splatify is made by Stevie McLane. Why it trains 3D scans on your own device instead of in the cloud, how the results are tested, and how to get in touch.',
+    h1: 'About splatify', html: `
+    <p class="lede">splatify turns a phone video into a 3D scan you can spin, share and print. It’s a website, it’s free, and your own device does the work.</p>
+    <h2>Who makes it</h2>
+    <p>splatify is built and run by ${WHO}, who also writes the <a href="/guides">guides</a> here and makes <a href="https://anydaynow.net/" rel="noopener">Any Day Now</a>, a package tracker that explains itself in plain words.</p>
+    <h2>Why it works the way it does</h2>
+    <p>3D scanning has mostly meant a special scanner, a monthly plan, or sending your video to someone else’s computers. Browsers can now use the graphics chip in an ordinary laptop or phone, so none of that is needed any more. Training on <a href="/on-device">your own device</a> is also why there’s no charge: there are no rented machines to pay for.</p>
+    <h2>How it’s tested</h2>
+    <p>On real videos of people and objects, filmed with a phone, and looked at from every side, above and below included. Numbers alone miss things an eye catches at once, such as a smeared face. Rooms are checked another way too: against computer-made rooms whose true shape is known to the millimetre. <a href="/rooms">Those results are here</a>.</p>
+    <h2>What it isn’t good at yet</h2>
+    <p>People who move. Glass and shiny metal. Faces made on a phone, which come out softer than on a computer. The guides say so where it matters, because finding out after half an hour’s wait is worse.</p>
+    <h2>The code, and getting in touch</h2>
+    <p>The code is public <a href="https://github.com/ojellyneck44/splatify" rel="noopener">on GitHub</a>. If something is broken or a guide is wrong, <a href="https://github.com/ojellyneck44/splatify/issues" rel="noopener">open an issue there</a>.</p>
+    <p><a class="btn big primary" href="/">Make a scan</a></p>`, faq: [] });
+export const PATHS = PAGES.map(p => p.path), FOOT = ['figurines', 'on-device', 'how-to-film', 'rooms', 'guides', 'about'];
 
-const ORG = { '@type': 'Organization', '@id': `${SITE}/#org`, name: 'splatify', url: `${SITE}/`, logo: `${SITE}/icon-512.png`, sameAs: ['https://github.com/ojellyneck44/splatify'] };
+const PERSON = { '@type': 'Person', '@id': `${SITE}/about#stevie`, name: WHO, url: `${SITE}/about` };
+const ORG = { '@type': 'Organization', '@id': `${SITE}/#org`, name: 'splatify', url: `${SITE}/`, logo: `${SITE}/icon-512.png`, founder: { '@id': `${SITE}/about#stevie` }, sameAs: ['https://github.com/ojellyneck44/splatify'] };
 const ld = g => `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': g }).replace(/</g, '\\u003c')}</script>`, text = h => h.replace(/<[^>]+>/g, '');
 // the home page's, put into public/index.html by hand (test/pages.test.mjs compares)
-export const homeLd = ld([ORG, { '@type': 'WebSite', '@id': `${SITE}/#site`, url: `${SITE}/`, name: 'splatify', publisher: { '@id': `${SITE}/#org` } },
+export const homeLd = ld([ORG, PERSON, { '@type': 'WebSite', '@id': `${SITE}/#site`, url: `${SITE}/`, name: 'splatify', publisher: { '@id': `${SITE}/#org` } },
   { '@type': 'WebApplication', name: 'splatify', url: `${SITE}/`, applicationCategory: 'MultimediaApplication', operatingSystem: 'Any, in a browser with WebGPU', browserRequirements: 'Chrome or Edge on a computer, or Safari on a recent iPhone', description: 'Turns a phone video into a 3D Gaussian splat and a printable 3D model. The training runs locally on the visitor’s own iPhone or computer, in the browser, not in the cloud.',
     featureList: ['On-device Gaussian splat training with WebGPU', '3D models for printing (3MF, STL, GLB, USDZ, OBJ)', 'Scans of people, objects and rooms'], offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, publisher: { '@id': `${SITE}/#org` } }]);
 
@@ -98,35 +129,45 @@ const head = (title, extra) => `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>${esc(title)}</title>
 ${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta tags can't read CSS tokens; this is Ink 0 -->
+<link rel="icon" href="/favicon.ico" sizes="64x64">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=23">
+<link rel="stylesheet" href="/css/app.css?v=24">
+<script type="module" src="/js/visit.js?v=1"></script>
 </head>
 <body data-view="doc">
 <header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>`;
-export const foot = `<footer class="foot"><nav aria-label="More about splatify">${PAGES.map(p => `<a href="/${p.path}">${p.crumb}</a>`).join('')}</nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>`;
+export const foot = `<footer class="foot"><nav aria-label="More about splatify">${FOOT.map(x => `<a href="/${x}">${PAGES.find(p => p.path === x).crumb}</a>`).join('')}</nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>`;
 
+export const pagesJs = `// Written by npm run pages: the pages visits are counted for (functions/api/visit.js)\nexport default ${JSON.stringify(PATHS)};\n`;
 export function files() {
   const out = {};
   for (const p of PAGES) {
-    const url = `${SITE}/${p.path}`, graph = [ORG, { '@type': 'WebPage', '@id': url, url, name: p.h1, description: p.desc, isPartOf: { '@id': `${SITE}/#site` }, publisher: { '@id': `${SITE}/#org` } }, { '@type': 'BreadcrumbList', itemListElement: [['splatify', `${SITE}/`], [text(p.crumb), url]].map(([name, item], i) => ({ '@type': 'ListItem', position: i + 1, name, item })) }];
+    const url = `${SITE}/${p.path}`, changed = p.changed || MADE, image = `${SITE}/media/${p.image || 'og.jpg'}`, trail = [['splatify', '/'], ...(p.group ? [['Guides', '/guides']] : []), [text(p.crumb), `/${p.path}`]];
+    const graph = [ORG, PERSON, { '@type': p.type || 'WebPage', '@id': url, url, name: p.h1, description: p.desc, dateModified: changed, isPartOf: { '@id': `${SITE}/#site` }, publisher: { '@id': `${SITE}/#org` } }, { '@type': 'BreadcrumbList', itemListElement: trail.map(([n, l]) => [n, SITE + l]).map(([name, item], i) => ({ '@type': 'ListItem', position: i + 1, name, item })) }];
+    if (!p.type) graph.push({ '@type': 'Article', headline: p.h1, description: p.desc, image, datePublished: MADE, dateModified: changed, author: { '@id': PERSON['@id'] }, publisher: { '@id': `${SITE}/#org` }, mainEntityOfPage: { '@id': url } });
     if (p.faq.length) graph.push({ '@type': 'FAQPage', mainEntity: p.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: text(a) } })) });
     out[`${p.path}.html`] = `${head(p.title, `<meta name="description" content="${esc(p.desc)}">
 <link rel="canonical" href="${url}">
-<meta property="og:type" content="website">
+<meta name="author" content="${WHO}">
+<meta property="og:type" content="${p.type ? 'website' : 'article'}">
 <meta property="og:site_name" content="splatify">
 <meta property="og:title" content="${esc(p.h1)}">
 <meta property="og:description" content="${esc(p.desc)}">
 <meta property="og:url" content="${url}">
-<meta property="og:image" content="${SITE}/media/${p.image || 'og.jpg'}">
+<meta property="og:image" content="${image}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 ${ld(graph)}
 `)}
-<main class="doc"><article>
+<main class="doc"><nav class="crumbs" aria-label="Where you are"><ol>${trail.map(([n, l], i) => `<li>${i === trail.length - 1 ? `<span aria-current="page">${n}</span>` : `<a href="${l}">${n}</a>`}</li>`).join('')}</ol></nav>
+<article>
     <h1>${p.h1}</h1>${p.html}
 ${qa(p.faq)}
-</article></main>
+${p.type ? '' : `<p class="fine byline">By <a href="/about">${WHO}</a>. Last changed <time datetime="${changed}">${day(changed)}</time>.</p>`}
+</article>${p.more ? `\n<section class="more" aria-labelledby="more"><h2 id="more">Read next</h2><ul class="cards">${p.more.map(x => card(PAGES.find(q => q.path === x))).join('')}</ul></section>` : ''}</main>
 ${foot}
 </body>
 </html>
@@ -138,8 +179,10 @@ ${foot}
 </body>
 </html>
 `;
-  out['sitemap.xml'] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['', ...PAGES.map(p => p.path)].map(p => `<url><loc>${SITE}/${p}</loc></url>`).join('\n')}\n</urlset>\n`;
+  out['sitemap.xml'] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[{ path: '' }, ...PAGES].map(p => `<url><loc>${SITE}/${p.path}</loc><lastmod>${p.changed || MADE}</lastmod></url>`).join('\n')}\n</urlset>\n`;
   out['llms.txt'] = `# splatify\n\n> splatify (${SITE}) is a free website that turns a phone video into a 3D Gaussian splat and a printable 3D model. The training runs locally, on the visitor's own iPhone or computer, in the browser through WebGPU. It does not use a cloud reconstruction service. There is no app to install.\n\nThe video's chosen frames pass through splatify's storage so a run can resume or move to another device, and are deleted once the splat is made, except for a few photos of the subject kept with the splat for its 3D model. Finished splats are stored so they can be shared by link. splatify is not related to Splatify-Anything or SplatCapture Studio.\n\n${SHOP_OPEN ? 'Full-colour printed figurines can be ordered from a scan, shipped in the United States.' : 'Full-colour printed figurines of scanned people are planned; ordering is not open yet.'}\n\n## Pages\n\n${PAGES.map(p => `- [${text(p.h1)}](${SITE}/${p.path}): ${p.desc}`).join('\n')}\n`;
+  // the addresses that run code on the server (functions/): the API, share links, frames, and these pages, so that their copies on other hosts can be sent here (functions/_middleware.js)
+  out['_routes.json'] = `${JSON.stringify({ version: 1, include: ['/api/*', '/s/*', '/embed/*', ...PATHS.map(p => `/${p}`)], exclude: [] }, null, 1)}\n`;
   return out;
 }
-if (process.argv[1] === fileURLToPath(import.meta.url)) { const f = files(); for (const k in f) writeFileSync(new URL(`../public/${k}`, import.meta.url), f[k]); console.log(Object.keys(f).join(', ')); console.log(homeLd); console.log(foot); }
+if (process.argv[1] === fileURLToPath(import.meta.url)) { const f = files(); for (const k in f) writeFileSync(new URL(`../public/${k}`, import.meta.url), f[k]); writeFileSync(new URL('../functions/_lib/pages.js', import.meta.url), pagesJs); console.log(Object.keys(f).join(', ')); console.log(homeLd); console.log(foot); }

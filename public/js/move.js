@@ -2,7 +2,8 @@
 // domain hands its saved data (the splats this device made and their keys, settings) to the new one in the address's
 // fragment, which never reaches a server, and the new one takes it in once. A run still in progress on the old domain
 // (its checkpoints in IndexedDB, too big to carry) finishes there first: the next visit after it moves.
-const OLD = /(^|\.)splattle\.com$/;
+// www and pages.dev too (2026-12-14): the same app at other addresses, each with its own saved data. Not the previews, <name>.splatlet.pages.dev.
+export const OLD = /(^|\.)splattle\.com$|^www\.splatify\.net$|^splatlet\.pages\.dev$/;
 export const NEW_ORIGIN = 'https://splatify.net';
 
 const b64 = s => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

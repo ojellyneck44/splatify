@@ -1,9 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-<url><loc>https://splatify.net/</loc></url>
-<url><loc>https://splatify.net/figurines</loc></url>
-<url><loc>https://splatify.net/on-device</loc></url>
-<url><loc>https://splatify.net/how-to-film</loc></url>
-<url><loc>https://splatify.net/rooms</loc></url>
-<url><loc>https://splatify.net/gaussian-splats</loc></url>
+<url><loc>https://splatify.net/</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/figurines</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/on-device</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/how-to-film</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/rooms</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/gaussian-splats</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/video-to-3d-model</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/photos-to-3d-model</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/3d-scan-a-person</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/3d-scan-in-browser</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/3d-print-yourself</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/figurine-from-a-photo</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/figurine-gift</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/best-file-for-3d-printing</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/open-gaussian-splat-ply</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/gaussian-splatting-vs-photogrammetry</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/best-gaussian-splatting-apps</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/embed-3d-scan</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/guides</loc><lastmod>2026-12-14</lastmod></url>
+<url><loc>https://splatify.net/about</loc><lastmod>2026-12-14</lastmod></url>
 </urlset>

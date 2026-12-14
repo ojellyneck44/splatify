@@ -6,23 +6,29 @@
 <title>What Is a Gaussian Splat? A Plain Explanation | splatify</title>
 <meta name="description" content="A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.">
 <link rel="canonical" href="https://splatify.net/gaussian-splats">
-<meta property="og:type" content="website">
+<meta name="author" content="Stevie McLane">
+<meta property="og:type" content="article">
 <meta property="og:site_name" content="splatify">
 <meta property="og:title" content="What is a Gaussian splat?">
 <meta property="og:description" content="A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.">
 <meta property="og:url" content="https://splatify.net/gaussian-splats">
 <meta property="og:image" content="https://splatify.net/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://splatify.net/#org","name":"splatify","url":"https://splatify.net/","logo":"https://splatify.net/icon-512.png","sameAs":["https://github.com/ojellyneck44/splatify"]},{"@type":"WebPage","@id":"https://splatify.net/gaussian-splats","url":"https://splatify.net/gaussian-splats","name":"What is a Gaussian splat?","description":"A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.","isPartOf":{"@id":"https://splatify.net/#site"},"publisher":{"@id":"https://splatify.net/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"splatify","item":"https://splatify.net/"},{"@type":"ListItem","position":2,"name":"What’s a splat?","item":"https://splatify.net/gaussian-splats"}]}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://splatify.net/#org","name":"splatify","url":"https://splatify.net/","logo":"https://splatify.net/icon-512.png","founder":{"@id":"https://splatify.net/about#stevie"},"sameAs":["https://github.com/ojellyneck44/splatify"]},{"@type":"Person","@id":"https://splatify.net/about#stevie","name":"Stevie McLane","url":"https://splatify.net/about"},{"@type":"WebPage","@id":"https://splatify.net/gaussian-splats","url":"https://splatify.net/gaussian-splats","name":"What is a Gaussian splat?","description":"A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.","dateModified":"2026-12-14","isPartOf":{"@id":"https://splatify.net/#site"},"publisher":{"@id":"https://splatify.net/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"splatify","item":"https://splatify.net/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://splatify.net/guides"},{"@type":"ListItem","position":3,"name":"What’s a splat?","item":"https://splatify.net/gaussian-splats"}]},{"@type":"Article","headline":"What is a Gaussian splat?","description":"A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.","image":"https://splatify.net/media/og.jpg","datePublished":"2026-12-14","dateModified":"2026-12-14","author":{"@id":"https://splatify.net/about#stevie"},"publisher":{"@id":"https://splatify.net/#org"},"mainEntityOfPage":{"@id":"https://splatify.net/gaussian-splats"}}]}</script>
 <meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta tags can't read CSS tokens; this is Ink 0 -->
+<link rel="icon" href="/favicon.ico" sizes="64x64">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=23">
+<link rel="stylesheet" href="/css/app.css?v=24">
+<script type="module" src="/js/visit.js?v=1"></script>
 </head>
 <body data-view="doc">
 <header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>
-<main class="doc"><article>
+<main class="doc"><nav class="crumbs" aria-label="Where you are"><ol><li><a href="/">splatify</a></li><li><a href="/guides">Guides</a></li><li><span aria-current="page">What’s a splat?</span></li></ol></nav>
+<article>
     <h1>What is a Gaussian splat?</h1>
     <p class="lede">A Gaussian splat is a 3D picture made of hundreds of thousands of soft, coloured blobs. Looked at together they add up to something close to a photograph, except you can move round it.</p>
     <figure><img src="/media/boot-scan.jpg" width="1200" height="933" alt="A 3D scan of a pink furry boot with cream laces and a zip" fetchpriority="high"><figcaption>A splat made with splatify from a phone video of a furry boot. The wisps of fur are the sort of thing splats do well.</figcaption></figure>
@@ -35,7 +41,9 @@
     <p>It used to take a strong graphics card and a few command-line tools. Browsers can now do it: splatify <a href="/on-device">trains splats on your own phone or computer</a>.</p>
     <p><a class="btn big primary" href="/">Turn a video into a splat</a></p>
 
-</article></main>
-<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/gaussian-splats">What’s a splat?</a></nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>
+<p class="fine byline">By <a href="/about">Stevie McLane</a>. Last changed <time datetime="2026-12-14">14 December 2026</time>.</p>
+</article>
+<section class="more" aria-labelledby="more"><h2 id="more">Read next</h2><ul class="cards"><li><a href="/gaussian-splatting-vs-photogrammetry"><b>Gaussian splatting or photogrammetry?</b></a><p>Both turn photos into 3D. Gaussian splats look more real; photogrammetry gives a solid surface. How they differ for hair, glass, printing, measuring and games.</p></li><li><a href="/open-gaussian-splat-ply"><b>How to open a Gaussian splat .ply file</b></a><p>Why a Gaussian splat .ply looks like scattered dots in Blender or MeshLab, which free viewers show it properly, and how to share or print one.</p></li><li><a href="/on-device"><b>Your device makes the 3D scan, not a cloud</b></a><p>splatify trains 3D Gaussian splats locally, in the browser on your iPhone or computer, from a phone video. No cloud GPU, no app to install, and it’s free.</p></li></ul></section></main>
+<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/guides">Guides</a><a href="/about">About</a></nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>
 </body>
 </html>

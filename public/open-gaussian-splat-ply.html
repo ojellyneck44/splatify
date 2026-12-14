@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>How to Open a Gaussian Splat PLY File (Free Viewers)</title>
+<meta name="description" content="Why a Gaussian splat .ply looks like scattered dots in Blender or MeshLab, which free viewers show it properly, and how to share or print one.">
+<link rel="canonical" href="https://splatify.net/open-gaussian-splat-ply">
+<meta name="author" content="Stevie McLane">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="splatify">
+<meta property="og:title" content="How to open a Gaussian splat .ply file">
+<meta property="og:description" content="Why a Gaussian splat .ply looks like scattered dots in Blender or MeshLab, which free viewers show it properly, and how to share or print one.">
+<meta property="og:url" content="https://splatify.net/open-gaussian-splat-ply">
+<meta property="og:image" content="https://splatify.net/media/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://splatify.net/#org","name":"splatify","url":"https://splatify.net/","logo":"https://splatify.net/icon-512.png","founder":{"@id":"https://splatify.net/about#stevie"},"sameAs":["https://github.com/ojellyneck44/splatify"]},{"@type":"Person","@id":"https://splatify.net/about#stevie","name":"Stevie McLane","url":"https://splatify.net/about"},{"@type":"WebPage","@id":"https://splatify.net/open-gaussian-splat-ply","url":"https://splatify.net/open-gaussian-splat-ply","name":"How to open a Gaussian splat .ply file","description":"Why a Gaussian splat .ply looks like scattered dots in Blender or MeshLab, which free viewers show it properly, and how to share or print one.","dateModified":"2026-12-14","isPartOf":{"@id":"https://splatify.net/#site"},"publisher":{"@id":"https://splatify.net/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"splatify","item":"https://splatify.net/"},{"@type":"ListItem","position":2,"name":"Guides","item":"https://splatify.net/guides"},{"@type":"ListItem","position":3,"name":"Open a splat PLY","item":"https://splatify.net/open-gaussian-splat-ply"}]},{"@type":"Article","headline":"How to open a Gaussian splat .ply file","description":"Why a Gaussian splat .ply looks like scattered dots in Blender or MeshLab, which free viewers show it properly, and how to share or print one.","image":"https://splatify.net/media/og.jpg","datePublished":"2026-12-14","dateModified":"2026-12-14","author":{"@id":"https://splatify.net/about#stevie"},"publisher":{"@id":"https://splatify.net/#org"},"mainEntityOfPage":{"@id":"https://splatify.net/open-gaussian-splat-ply"}},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Can Blender open a Gaussian splat?","acceptedAnswer":{"@type":"Answer","text":"Not as a splat by itself: it shows the points. There are add-ons that draw splats in Blender. To work with a scan as an ordinary object, use a GLB model of it."}},{"@type":"Question","name":"How do I send a splat to someone who has no viewer?","acceptedAnswer":{"@type":"Answer","text":"Send a link instead of the file. Every scan made in splatify has one that opens in a normal browser."}}]}]}</script>
+<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta tags can't read CSS tokens; this is Ink 0 -->
+<link rel="icon" href="/favicon.ico" sizes="64x64">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/app.css?v=24">
+<script type="module" src="/js/visit.js?v=1"></script>
+</head>
+<body data-view="doc">
+<header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>
+<main class="doc"><nav class="crumbs" aria-label="Where you are"><ol><li><a href="/">splatify</a></li><li><a href="/guides">Guides</a></li><li><span aria-current="page">Open a splat PLY</span></li></ol></nav>
+<article>
+    <h1>How to open a Gaussian splat .ply file</h1>
+    <p class="lede">Open it in a viewer made for splats, such as SuperSplat, which is free and runs in the browser. In ordinary 3D software a splat file shows up as a cloud of grey dots, and nothing is wrong with it.</p>
+    <h2>Why it looks broken</h2>
+    <p>“PLY” is a container, like a zip. It can hold a solid model, a set of points, or a splat. A splat stores hundreds of thousands of blobs, each with a place, a size, a direction, a colour and how see-through it is. A program that doesn’t know about splats reads the places and ignores the rest, so you get dots.</p>
+    <h2>Open it in three steps</h2>
+    <ol><li>Go to <a href="https://superspl.at/editor" rel="noopener">superspl.at/editor</a> in Chrome or Edge on a computer.</li><li>Drag the .ply file onto the page.</li><li>Drag to turn it. If it’s upside down, rotate it there and export it again.</li></ol>
+    <p>SuperSplat is made by PlayCanvas, not by us. It can also trim stray blobs and save smaller files.</p>
+    <h2>Normal and compressed PLY</h2>
+    <p>A normal splat PLY is big: often hundreds of megabytes. There’s a compressed kind that’s several times smaller and looks nearly the same. splatify’s downloads are the compressed kind. SuperSplat reads both. If some other program refuses yours, open it in SuperSplat and export a normal PLY.</p>
+    <h2>Other splat files you’ll meet</h2>
+    <table><thead><tr><th>File</th><th>What it is</th></tr></thead><tbody><tr><td>.ply</td><td>The original, and the most widely read</td></tr><tr><td>.splat</td><td>A simple, smaller format from early web viewers</td></tr><tr><td>.spz</td><td>A much smaller, open format from Niantic, the makers of Scaniverse</td></tr><tr><td>.sog</td><td>A very small format for the web, from PlayCanvas</td></tr></tbody></table>
+    <h2>If you need a solid model</h2>
+    <p>A splat can’t be printed or used as a normal game object, because it has no surface. A scan made in splatify can be turned into one on its “3D model and printing” page. splatify doesn’t open splats made elsewhere.</p>
+    <p><a class="btn big primary" href="/">Make your own splat</a></p>
+    <h2>Questions</h2>
+<h3>Can Blender open a Gaussian splat?</h3><p>Not as a splat by itself: it shows the points. There are add-ons that draw splats in Blender. To work with a scan as an ordinary object, use a GLB model of it.</p>
+<h3>How do I send a splat to someone who has no viewer?</h3><p>Send a link instead of the file. Every scan made in splatify has one that opens in a normal browser.</p>
+<p class="fine byline">By <a href="/about">Stevie McLane</a>. Last changed <time datetime="2026-12-14">14 December 2026</time>.</p>
+</article>
+<section class="more" aria-labelledby="more"><h2 id="more">Read next</h2><ul class="cards"><li><a href="/gaussian-splats"><b>What is a Gaussian splat?</b></a><p>A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.</p></li><li><a href="/best-file-for-3d-printing"><b>3MF, STL, OBJ or GLB: which file do you need?</b></a><p>Which 3D file to use for printing in colour, printing in one colour, Blender, games, or AR on an iPhone. What each one keeps, and what it throws away.</p></li><li><a href="/embed-3d-scan"><b>Put a 3D scan on your website</b></a><p>Add a 3D scan visitors can turn round to any website, shop or portfolio. Copy one piece of code from your scan. Free, and it loads only when someone presses play.</p></li></ul></section></main>
+<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/guides">Guides</a><a href="/about">About</a></nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>
+</body>
+</html>

@@ -1,0 +1,2 @@
+// Written by npm run pages: the pages visits are counted for (functions/api/visit.js)
+export default ["figurines","on-device","how-to-film","rooms","gaussian-splats","video-to-3d-model","photos-to-3d-model","3d-scan-a-person","3d-scan-in-browser","3d-print-yourself","figurine-from-a-photo","figurine-gift","best-file-for-3d-printing","open-gaussian-splat-ply","gaussian-splatting-vs-photogrammetry","best-gaussian-splatting-apps","embed-3d-scan","guides","about"];
