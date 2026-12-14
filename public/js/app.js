@@ -1,7 +1,7 @@
 // Local imports carry ?v=2, which the deploy script (scripts/deploy-lab.mjs) swaps for the commit: splatify.net's Cloudflare
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=2'; // first: the move from splattle.com (js/move.js)
-import { visit, count } from './visit.js?v=1';
+import { visit, count as tally } from './visit.js?v=1'; // not `count`: start() has its own, and calling that ended every scan as it was sent (2026-12-14)
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim } from './motion.js?v=3';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
 import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=7';
@@ -174,7 +174,7 @@ function makeHere(job, token, frames = null) {
   paintMac();
   claimNow.delete(job.id);
   const r = running;
-  return r.promise.then(() => { count('made'); toast(`${job.name} is ready`); })
+  return r.promise.then(() => { tally('made'); toast(`${job.name} is ready`); })
     .catch(e => {
       tried.add(job.id);
       if (e.name !== 'AbortError') { console.warn('making the splat failed', e); toast(r.state.error ? `${job.name} didn't work` : `${job.name} stopped. It'll try again next time.`); }
@@ -614,7 +614,7 @@ async function start(files) {
     opened?.close();
     const done = await api(`jobs/${job.id}/submit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: local }), signal: ctrl.signal });
     remember({ ...job, status: done.status, prefer: done.prefer });
-    count('start');
+    tally('start');
     if (video) await keepVideo(job.id, video);
     // the video itself to your account, in the background (not for a remake: that one is kept already)
     if (video && !remakeOf && accountUser() && keepVideos()) { queueUpload(job.id, name); setTimeout(uploads, 500); }
