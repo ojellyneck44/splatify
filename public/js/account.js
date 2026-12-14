@@ -39,6 +39,8 @@ async function pull() {
   localStorage.setItem(LIST, JSON.stringify(m.splats)); localStorage.setItem(ROOMS, JSON.stringify(m.rooms)); localStorage.setItem(GONE, JSON.stringify(m.gone));
   if (JSON.stringify(m) !== before) onChange();
   await push(true);
+  // splats made here before signing in: their keys let the account delete them from any device
+  for (const k of Object.keys(localStorage).filter(k => /^splatlet\.d\.[\w-]{22}$/.test(k))) { const id = k.slice(11), done = `splatlet.dk.${id}`; if (localStorage.getItem(done) === user.email) continue; const r = await fetch(`/api/jobs/${id}/keeper`, { method: 'PUT', headers: { 'x-delete-key': localStorage.getItem(k) } }).catch(() => null); if (r?.ok) localStorage.setItem(done, user.email || ''); else if (r?.status === 404) localStorage.removeItem(k); }
 }
 // After any change to the list here (app.js calls it), the account gets the new list a moment later.
 export function push(now = false) {

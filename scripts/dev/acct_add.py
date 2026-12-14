@@ -22,7 +22,8 @@ if bad: print(json.dumps({'id': jid, 'error': 'upload', 'failed': bad})); sys.ex
 entry = json.dumps({'id': jid, 'name': job.get('name') or 'Untitled', 'createdAt': job.get('createdAt'), 'status': 'ready'}).replace("'", "''")
 sql = (f"UPDATE user_data SET data = json_insert(data, '$.splats[#]', json('{entry}')), updated_at = strftime('%s','now') * 1000 "
        f"WHERE user_id = (SELECT id FROM users WHERE email = '{EMAIL}') "
-       f"AND NOT EXISTS (SELECT 1 FROM json_each(user_data.data, '$.splats') WHERE json_extract(value, '$.id') = '{jid}');")
+       f"AND NOT EXISTS (SELECT 1 FROM json_each(user_data.data, '$.splats') WHERE json_extract(value, '$.id') = '{jid}'); "
+       f"INSERT OR IGNORE INTO keepers (job, user_id) SELECT '{jid}', id FROM users WHERE email = '{EMAIL}';")  # so the account can delete it
 out = subprocess.run(['npx', 'wrangler', 'd1', 'execute', 'splatify', '--remote', '--json', '--command', sql], cwd=ROOT, capture_output=True, text=True)
 if out.returncode: print(json.dumps({'id': jid, 'error': 'account', 'detail': out.stderr[-300:]})); sys.exit(1)
 changes = json.loads(out.stdout)[0]['meta']['changes']
