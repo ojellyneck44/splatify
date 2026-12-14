@@ -10,7 +10,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   app.setCanvasFillMode(pc.FILLMODE_NONE);
   app.setCanvasResolution(pc.RESOLUTION_AUTO);
   app.graphicsDevice.maxPixelRatio = Math.min(devicePixelRatio, 2);
-  const fit = () => app.resizeCanvas(stage.clientWidth, stage.clientHeight);
+  const fit = () => { app.resizeCanvas(stage.clientWidth, stage.clientHeight); app.renderNextFrame = true; }; // resizing clears the canvas, so it's drawn even when nothing else is
   const ro = new ResizeObserver(fit); ro.observe(stage); fit();
   app.start();
 
@@ -22,21 +22,37 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   const { mountControls } = await import('./viewer-controls.js?v=8');
   const controls = mountControls(pc, app, cam, stage, view);
 
+  // Drawn only while something changes, and never behind an open sheet: a still splat was drawn over and over, which kept a phone
+  // too busy to answer a tap (and warm). Its splats are sorted for a new view a little after it's drawn, so a few more draws follow.
+  let last = [], since = 0, frames = 0, seen = 0, dead = false;
+  const wake = () => { since = performance.now(); frames = 0; };
+  const idle = () => {
+    const covered = !!document.querySelector('dialog[open]'), now = [...cam.getWorldTransform().data, cam.camera.nearClip, controls.state.clear], d = controls.state.dist;
+    const t = performance.now(); if (t - seen > 1000) wake(); seen = t; // back from another tab or app, which can lose what was drawn
+    app.timeScale = covered ? 0 : 1;
+    if (covered) { app.autoRender = false; wake(); return; }
+    if (now.some((v, i) => !(Math.abs(v - last[i]) < (i > 11 ? 1e-4 * d : 1e-4))) || controls.bar.classList.contains('busy')) { last = now; wake(); }
+    app.autoRender = performance.now() - since < 1500 || ++frames < 8;
+  };
+  app.on('update', idle);
+
   const asset = new pc.Asset('splat', 'gsplat', { url: sogUrl, filename });
   asset.on('error', err => onError?.(err));
   let video = null;
   asset.ready(async () => {
+    if (dead) return;
     const e = new pc.Entity('splat');
     e.addComponent('gsplat', { asset });
-    app.root.addChild(e);
+    app.root.addChild(e); wake();
     onReady?.();
     if (!withVideo) return; // no film-making in a frame on someone else's page
     const { orbitVideo, orbitButton } = await import('./orbit-video.js?v=2'), u = new pc.Vec3(...view.up).normalize(), T = controls.state.T;
     const pivot = () => (view.room ? [T.x, T.y, T.z] : view.box?.c || view.target); // round the subject; a room has none, so round what you're looking at
+    if (dead) return;
     video = orbitButton({ bar: controls.bar, before: controls.bar.querySelector('.sv-reset'), name, say, make: o => orbitVideo({ pc, app, controls, canvas, stage, pivot: pivot(), up: [u.x, u.y, u.z], ...o }) });
   });
   app.assets.add(asset);
   app.assets.load(asset);
 
-  return { destroy: () => { video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
+  return { destroy: () => { dead = true; video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
 }

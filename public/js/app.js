@@ -2,9 +2,9 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=2'; // first: the move from splattle.com (js/move.js)
 import { visit, count as tally } from './visit.js?v=1'; // not `count`: start() has its own, and calling that ended every scan as it was sent (2026-12-14)
-import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim } from './motion.js?v=3';
+import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim } from './motion.js?v=4';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
-import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=7';
+import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=8';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=9';
 import { cameraSupported, openCamera } from './capture.js?v=6';
@@ -682,6 +682,7 @@ async function showSplat(id, fromRect) {
     page.innerHTML = `<div class="pass"><h1>Splat not found</h1><p class="muted">${esc(e.message)}</p><a class="btn big" href="#/">Back to your splats</a></div>`;
     return;
   }
+  if (shownId !== id) return; // left meanwhile
   if (running?.id === id && job.status === 'processing') Object.assign(job, running.state, { status: 'processing' }); // this tab is ahead of the server
   if (mine().some(j => j.id === id)) remember({ ...job });
   paintMac();
@@ -840,6 +841,9 @@ async function coverageNote(j) {
   el.textContent = `Nothing filmed the top from above (the highest view was ${Math.max(0, Math.round(hi))}° over it), so seen from high up it looks thin, and a face can look doubled. Next time, on the second lap hold the phone above your head, tilted down at the top.`;
   el.hidden = false;
 }
+// A second tap on the way out of full screen lands on the account button, right under it: not meant for it
+let leftFull = -Infinity;
+addEventListener('click', e => { if (e.timeStamp - leftFull < 600 && !$('stage')?.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } }, true);
 async function wireReady(j) {
   coverageNote(j);
   const stage = $('stage');
@@ -857,17 +861,20 @@ async function wireReady(j) {
   });
   $('fs').addEventListener('click', () => {
     const full = !stage.classList.contains('full');
-    flip(stage, () => { stage.classList.toggle('full', full); document.body.style.overflow = full ? 'hidden' : ''; }, { absolute: false, duration: 0.45 });
+    // At once, not grown: growing it made the 3D canvas anew on every frame, seconds on a phone, and the taps meanwhile went to whatever lay under the button
+    stage.classList.toggle('full', full); document.body.style.overflow = full ? 'hidden' : '';
+    if (!full) { leftFull = Infinity; requestAnimationFrame(() => requestAnimationFrame(() => { leftFull = performance.now(); })); } // counted from when the change is on screen
     $('fs').innerHTML = full ? ICON.shrink : ICON.expand;
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   });
   try {
-    const { mountViewer } = await import('./viewer.js?v=9');
-    viewer = await mountViewer(stage, {
-      sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}`, filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
+    const { mountViewer } = await import('./viewer.js?v=10');
+    const v = await mountViewer(stage, {
+      sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
       onError: () => { const l = $('stage-loading'); if (l) l.textContent = "This splat couldn't be shown here. Download it and open it in SuperSplat instead."; },
     });
+    if (stage.isConnected && shownId === j.id) viewer = v; else v.destroy(); // left while it loaded: it went on drawing behind the next page
   } catch {
     const l = $('stage-loading'); if (l) l.textContent = "3D view isn't available in this browser. Download the splat to open it elsewhere.";
   }
@@ -936,15 +943,17 @@ function route() {
   const hand = location.hash.match(/^#\/make\/([\w-]{22})\/([\w-]+)$/);
   if (hand) { takeOver(hand[1], hand[2]); return; }
   const m = location.hash.match(/^#\/s\/([\w-]{22})$/), mp = location.hash.match(/^#\/s\/([\w-]{22})\/model$/), mpose = location.hash.match(/^#\/s\/([\w-]{22})\/pose$/);
+  if (!m) document.body.style.overflow = ''; // left from full screen
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=31').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
   if (fg) { // figurines by post (js/figurine.js)
     viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
-    document.body.dataset.view = 'fig'; document.body.style.overflow = '';
+    document.body.dataset.view = 'fig';
     $('home').hidden = true; $('splat').hidden = true; $('back').hidden = false;
     scrollTo(0, 0); showFigPage(fg[1]);
   } else if (mpose) { // the Pose page (js/pose-page.js)
@@ -967,7 +976,6 @@ function route() {
     document.body.dataset.view = 'home';
     $('aura-img').classList.remove('on'); $('aura-img').dataset.id = '';
     $('home').hidden = false; $('splat').hidden = true; $('back').hidden = true;
-    document.body.style.overflow = '';
     renderHome(was !== 'home' || !was);
     refreshRows();
   }
@@ -977,7 +985,7 @@ $('back').addEventListener('click', () => { const fig = location.hash.match(/^#\
 let leaveFig = null;
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=3'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=4'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') return f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showGuide() });
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -986,26 +994,26 @@ async function showFigPage(path) {
   leaveFig = f.renderFigurine(page, j, { room: !!j.room || roomIds().includes(id) });
 }
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
-const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=1'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
-const figShop = () => import('./figurine.js?v=3').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=2'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
+const figShop = () => import('./figurine.js?v=4').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
 async function showPosePage(id) {
-  const page = $('pose-page'); page.innerHTML = '<p class="muted">Loading…</p>';
-  const j = await api(`jobs/${id}`).catch(() => null);
+  const page = $('pose-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
+  const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return; // left meanwhile
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderPosePage } = await import('./pose-page.js?v=8');
-  renderPosePage(page, j, { toast });
+  const { renderPosePage } = await import('./pose-page.js?v=9');
+  if (location.hash === hash) renderPosePage(page, j, { toast });
 }
 async function showModelPage(id) {
-  const page = $('model-page'); page.innerHTML = '<p class="muted">Loading…</p>';
-  const j = await api(`jobs/${id}`).catch(() => null);
+  const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
+  const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=28');
+  const { renderModelPage } = await import('./print-page.js?v=31');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
-  renderModelPage(page, j, { toast, room, whole });
+  if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });
 }
 addEventListener('hashchange', route);
 

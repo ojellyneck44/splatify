@@ -12,6 +12,7 @@ import { authDb, currentUser, isOwner } from '../_lib/auth.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, message) => json({ error: message }, status);
+const cacheFor = file => (['view.json', 'log.txt', 'splat.ply'].includes(file) ? 'no-cache' : 'public, max-age=86400'); // no-cache: kept, but asked about each time
 
 const getJob = async (B, id) => { const o = await B.get(`jobs/${id}/job.json`); const j = o ? await o.json() : null; if (j?.method) j.method = versionOf(j.method); return j; };
 // live/<id>: a small index of the jobs waiting or being made, for the live count (/api/status `live`). It changes only
@@ -234,11 +235,15 @@ export async function onRequest({ request, env, params }) {
     }
 
     if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json' || sub === 'points.bin' || sub === 'log.txt' || PHOTO.test(sub || ''))) {
+      // Its tag, so a browser that has the file only asks whether it changed: without one a splat, 20-50 MB, came down whole every time it was opened.
+      // The -2 is how the bytes are served (repackOldRotations): raise it when that changes. A proxy may hand the tag back as W/"…".
+      const tagOf = o => `"${o.etag}-2"`, have = request.headers.get('if-none-match');
+      if (have) { const now = await B.head(`jobs/${id}/${sub}`); if (now && have.split(',').some(t => t.trim().replace(/^W\//, '') === tagOf(now))) return new Response(null, { status: 304, headers: { etag: tagOf(now), 'cache-control': cacheFor(sub) } }); }
       const o = await B.get(`jobs/${id}/${sub}`);
       if (!o) return err(404, 'Not ready yet.');
-      const h = new Headers(); o.writeHttpMetadata(h);
+      const h = new Headers(); o.writeHttpMetadata(h); h.set('etag', tagOf(o));
       // splat.ply revalidates: its bytes can change as served (old rotations put right, below)
-      h.set('cache-control', sub === 'view.json' || sub === 'log.txt' || sub === 'splat.ply' ? 'no-cache' : 'public, max-age=86400');
+      h.set('cache-control', cacheFor(sub));
       if (sub.startsWith('splat.')) h.set('content-disposition', `inline; filename="${(job.name || 'splat').replace(/[^\w .-]/g, '')}.${sub.slice(6)}"`);
       if (sub === 'splat.ply') { // splats saved before 2026-12-03 carry their rotations in the wrong order: put right as they're served
         const bytes = new Uint8Array(await o.arrayBuffer());

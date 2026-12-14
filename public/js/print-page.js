@@ -3,13 +3,17 @@
 // estimate), and the files for 3D apps that the splat page used to list. The model is made in a worker
 // (js/mesh-worker.js), once per size and settings.
 import { hold } from './wake.js?v=3';
-import { anim } from './motion.js?v=3';
+import { anim } from './motion.js?v=4';
 
 const SIZES = [50, 75, 100, 150, 200]; // mm tall; Otto prints 30-200 mm online
 const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D apps, web'], ['zip', 'OBJ', '3D apps'], ['splatglb', 'Splat GLB', 'the splat itself, glTF’s splat standard']];
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-let worker = null, busy = false;
+let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
+const fresh = () => new Worker(new URL('./mesh-worker.js?v=62', import.meta.url), { type: 'module' });
+const stop = (why = 'stopped') => { worker?.terminate(); worker = null; busy = false; turn++; const c = current; current = null; c?.rej(new Error(why)); };
+// Left the page: a model only being looked at is dropped (it went on, and was then sent to Otto for a price); a file asked for is finished.
+export const leaveModelPage = () => { if (current?.look) stop(); };
 
 export function renderModelPage(el, j, { toast, room, whole = null }) {
   const saved = (() => { try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch { return {}; } })();
@@ -39,12 +43,13 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
       <a class="nav-row" id="mp-pose" href="#/s/${j.id}/pose" hidden><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="4.5" r="2"/><path d="M12 7v7M12 9l-5 3M12 9l5-2M12 14l-3 7M12 14l4 6"/></svg></span><span class="nav-text"><b>Pose it</b><span>Move the arms, legs and head, then save it in that pose</span></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></a>
     </section>`;
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
-  const fresh = () => new Worker(new URL('./mesh-worker.js?v=62', import.meta.url), { type: 'module' });
-  worker ??= fresh();
-  let last = null, pricing = 0, queue = Promise.resolve(), current = null;
+  if (busy) stop(); // another page's model: its reply would be taken for this one's
+  let last = null, pricing = 0, queue = Promise.resolve();
   // one request at a time: the worker's reply is matched to the request in front of the queue
-  const run = (msg, onProgress) => { const p = queue.then(() => new Promise((res, rej) => {
-    const unhold = hold(); busy = true; current = { rej: e => { busy = false; unhold(); rej(e); } };
+  const run = (msg, onProgress) => { const asked = turn, p = queue.then(() => new Promise((res, rej) => {
+    if (asked !== turn) return rej(new Error('stopped')); // what it waited behind was stopped, and it with it
+    const unhold = hold(); busy = true; current = { look: msg.format === 'check', rej: e => { unhold(); rej(e); } };
+    worker ??= fresh(); worker.onerror = e => stop(e.message || 'this device ran out of room for it'); // it died: without this the page waited for ever
     worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress); return; } busy = false; unhold(); current = null; data.error ? rej(new Error(data.error)) : res(data); };
     worker.postMessage({ url, viewUrl, name: j.name, ...msg });
   })); queue = p.catch(() => {}); return p; };
@@ -68,7 +73,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
   async function prepare() { if (whole) return;
     if (!whole) localStorage.setItem(PREF, JSON.stringify(st));
     // a change while a model is being made: that one is stopped (the worker replaced), not waited for
-    if (busy) { worker.terminate(); worker = fresh(); current?.rej(new Error('stopped')); current = null; queue = Promise.resolve(); pricing++; }
+    if (busy) { stop(); queue = Promise.resolve(); pricing++; }
     const mine = opts(); files.hidden = true; last = null;
     result.innerHTML = `<p class="muted" id="mp-progress">Making the model at ${st.sizeMm} mm… 0%</p><div class="meter" role="progressbar" aria-labelledby="mp-progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="mp-meter"><i></i></div><div class="mp-skel" aria-hidden="true"><span class="skeleton skel-price"></span><span class="skeleton skel-line"></span><span class="skeleton skel-line short"></span></div>`;
     try {
@@ -88,15 +93,15 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
   // Otto's own price: the 3MF sent once (per splat and settings) to splatify's server, which asks Otto; checked again
   // every 6 s while Otto reads it. No Otto key on the server: the estimate stays.
   async function price(mine) {
-    const n = ++pricing, longest = last.longestMm, q = `job=${j.id}&opts=${mine}&mm=${Math.min(200, Math.max(30, Math.round(longest)))}`;
+    const n = ++pricing, gone = () => el.hidden || !result.isConnected, longest = last.longestMm, q = `job=${j.id}&opts=${mine}&mm=${Math.min(200, Math.max(30, Math.round(longest)))}`;
     let r = await fetch(`/api/print/price?${q}`).then(x => x.json().then(b => ({ s: x.status, b }))).catch(() => null);
-    if (!r || r.b.status === 'no_key') return;
+    if (!r || r.b.status === 'no_key' || gone()) return;
     if (r.b.status === 'not_sent') {
       // GLB for Otto: Y up, as its previews read it (a Z-up 3MF showed the figure lying down)
-      const m = await run({ format: 'glb', print: { ...st } }).catch(() => null); if (!m || n !== pricing) return;
+      const m = await run({ format: 'glb', print: { ...st } }).catch(() => null); if (!m || n !== pricing || gone()) return;
       r = await fetch(`/api/print/price?${q}`, { method: 'POST', body: m.blob }).then(x => x.json().then(b => ({ s: x.status, b }))).catch(() => null);
     }
-    for (let k = 0; k < 40 && r && n === pricing; k++) {
+    for (let k = 0; k < 40 && r && n === pricing && !gone(); k++) {
       if (r.b.status === 'ready') { show(last, r.b.prices[0]); return; }
       if (r.b.status !== 'processing') return;
       show(last, { status: 'processing' });
@@ -107,9 +112,9 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
   el.querySelectorAll('input[name=mp-size]').forEach(i => i.addEventListener('change', () => { st.sizeMm = +i.value; prepare(); }));
   el.querySelectorAll('[data-opt]').forEach(i => i.addEventListener('change', () => { st[i.dataset.opt] = i.checked; prepare(); }));
   el.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', async () => {
-    if (busy) return; const label = b.textContent; b.disabled = true; b.textContent = 'Writing…';
+    const label = b.textContent; b.disabled = true; b.textContent = 'Writing…';
     try { const r = await run({ format: b.dataset.print, print: { ...st } }); save(r.blob, `${j.name} ${st.sizeMm} mm.${b.dataset.print}`); }
-    catch (e) { toast(`The file couldn’t be made: ${e.message}`); } finally { b.disabled = false; b.textContent = label; }
+    catch (e) { if (e.message !== 'stopped') toast(`The file couldn’t be made: ${e.message}`); } finally { b.disabled = false; b.textContent = label; }
   }));
   el.querySelectorAll('[data-model]').forEach(b => b.addEventListener('click', async () => {
     if (busy) return toast('One model at a time: the print model is still being made');
@@ -118,7 +123,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     try {
       const r = await run({ format, scope }, p => { b.querySelector('span').textContent = `${Math.round(100 * p)}%`; });
       save(r.blob, format === 'figure' ? `${j.name} figure.glb` : format === 'splatglb' ? `${j.name} splat.glb` : `${j.name}${scope === 'scene' ? ' scene' : ''}.${format}`);
-    } catch (e) { toast(format === 'figure' && /^This doesn't look like a person/.test(e.message) ? e.message : `The 3D model couldn't be made: ${e.message}`); }
+    } catch (e) { if (e.message !== 'stopped') toast(format === 'figure' && /^This doesn't look like a person/.test(e.message) ? e.message : `The 3D model couldn't be made: ${e.message}`); }
     finally { b.innerHTML = html; el.querySelectorAll('[data-model]').forEach(x => { x.disabled = false; }); }
   }));
   if (whole) import('./room-page.js?v=7').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces

@@ -55,15 +55,16 @@ export function renderPosePage(el, j, { toast }) {
   const stage = el.querySelector('#pose-stage'), $$ = s => el.querySelectorAll(s);
   worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=62', import.meta.url), { type: 'module' });
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
-  let queue = Promise.resolve();
+  let queue = Promise.resolve(), release = null;
   const run = (msg, onProgress) => { const p = queue.then(() => new Promise((res, rej) => {
-    const unhold = hold();
+    const unhold = hold(), make = () => new Worker(new URL('./mesh-worker.js?v=62', import.meta.url), { type: 'module' }); release = unhold;
+    worker ??= make(); worker.onerror = e => { unhold(); worker?.terminate(); worker = null; rej(new Error(e.message || 'this device ran out of room for it')); }; // it died: without this the page waited for ever
     worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress); return; } unhold(); data.error ? rej(new Error(data.error)) : res(data); };
     worker.postMessage({ url, viewUrl, name: j.name, ...msg });
   })); queue = p.catch(() => {}); return p; };
   const save = (blob, file) => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
   let view = null, alive = true, joints = null;
-  el.addEventListener('pose-leave', () => { alive = false; view?.destroy(); worker?.terminate(); worker = null; }, { once: true });
+  el.addEventListener('pose-leave', () => { alive = false; release?.(); view?.destroy(); worker?.terminate(); worker = null; }, { once: true });
 
   run({ format: 'pose' }, p => {
     const pc = Math.round(100 * p), e = el.querySelector('#pose-progress'), m = el.querySelector('#pose-meter');

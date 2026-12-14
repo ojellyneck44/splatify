@@ -3,7 +3,10 @@
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const G = () => (reduced() ? null : globalThis.gsap);
 const F = () => (reduced() ? null : globalThis.Flip);
-addEventListener('DOMContentLoaded', () => globalThis.gsap && globalThis.Flip && gsap.registerPlugin(Flip));
+addEventListener('DOMContentLoaded', () => {
+  if (globalThis.gsap && globalThis.Flip) gsap.registerPlugin(Flip);
+  globalThis.gsap?.ticker.lagSmoothing(0); // by the clock: GSAP counts a frame over 500 ms as 33 ms, so behind a slow splat closing a sheet took 8 s (2026-12-14)
+});
 
 // Where the last tap landed: sheets grow out of the control that opened them and fold back into it.
 let lastTap = null;
@@ -12,6 +15,7 @@ const tapRect = () => (lastTap && performance.now() - lastTap.t < 900 && lastTap
 const over = (a, b) => ({ x: a.left - b.left, y: a.top - b.top, scaleX: a.width / b.width, scaleY: a.height / b.height, transformOrigin: '0 0' });
 
 export function openSheet(dlg) {
+  dlg._closing?.progress(1); // still folding away: finish that first
   const origin = tapRect(), opener = lastTap?.el;
   dlg._opener = opener;
   dlg.showModal();
@@ -31,13 +35,14 @@ export function openSheet(dlg) {
 export function closeSheet(dlg) {
   const g = G(), opener = dlg._opener, r = dlg.getBoundingClientRect();
   const origin = opener?.isConnected && opener.offsetParent ? opener.getBoundingClientRect() : null;
+  if (dlg._closing) return; // a second tap on Close started the fold over
   if (!g || !dlg.open) return dlg.close();
-  const done = () => { dlg.close(); g.set([dlg, ...dlg.children], { clearProps: 'all' }); };
+  const done = () => { dlg._closing = null; dlg.close(); g.set([dlg, ...dlg.children], { clearProps: 'all' }); };
   if (origin && origin.width) {
-    g.timeline({ onComplete: done })
-      .to([...dlg.children], { opacity: 0, duration: 0.12 }, 0)
-      .to(dlg, { ...over(origin, r), borderRadius: origin.height / 2, duration: 0.36, ease: 'power3.in' }, 0.04);
-  } else g.to(dlg, { y: r.height, duration: 0.3, ease: 'power2.in', onComplete: done });
+    dlg._closing = g.timeline({ onComplete: done })
+      .to([...dlg.children], { opacity: 0, duration: 0.1 }, 0)
+      .to(dlg, { ...over(origin, r), borderRadius: origin.height / 2, duration: 0.24, ease: 'power2.in' }, 0);
+  } else dlg._closing = g.to(dlg, { y: r.height, duration: 0.22, ease: 'power2.in', onComplete: done });
 }
 
 // A row or control gives a little under the finger, wider than tall like something soft, and springs back.
