@@ -110,7 +110,6 @@ export class Friendly extends Error {}
 
 // A run in progress, kept on the phone (IndexedDB) so closing splatify costs minutes, not the run: the solved cameras
 // (no second solve) and the trained splats every CHECKPOINT_STEPS. Before 2026-11-30 a closed app meant a whole new run. Keyed by job id; `tag` throws away a run made with other settings.
-// shortcut: a run for a splat deleted before it finished stays until the browser clears it; prune by job list if it matters.
 const CHECKPOINT_STEPS = 1500;
 const idb = (mode, f) => new Promise((res, rej) => {
   const o = indexedDB.open('splattle', 1); // the app's old name (before splatify), kept: the old domain reads it to see if a run is unfinished (index.html)
@@ -126,6 +125,8 @@ export const runs = {
   get: id => idb('readonly', s => s.get(id)).catch(() => null),
   put: (id, v) => idb('readwrite', s => s.put(v, id)).catch(e => console.warn('could not keep the run', e)),
   delete: id => idb('readwrite', s => s.delete(id)).catch(() => {}),
+  // the ones nobody will carry on: each can be hundreds of MB. statusOf(id): the splat's status, 'gone', or null when it can't be told
+  prune: async statusOf => { for (const id of await idb('readonly', s => s.getAllKeys()).catch(() => [])) if (/^(gone|ready|failed)$/.test(await statusOf(id).catch(() => null))) await runs.delete(id); },
 };
 
 // Where an iPhone video's camera solve starts. A video has no focal length in it, and Splat.js's search picked 1.20x the
@@ -138,7 +139,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=14'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=15'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -154,12 +155,13 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   const estimate = phoneMinutes(version) * 60;
   let tSolve = 0, lastIps = 0, from = null; // from: first step and time this session trained, for the phone's real speed
   const ctrl = { id, state: { stage: 'cameras', progress: 0, detail: 'Starting' }, live: null, stopped: false };
-  let session = null, wake = null, lastSent = 0, sending = null;
+  let session = null, wake = null, lastSent = 0, sending = null, quiet = false; // quiet: tell this page, not the server
   ctrl.debugSession = () => session; // for testing GPU loss from the console
   let onEnd = () => {}, onLost = () => {}, onIter = () => {};
   // Splat.js's own log (which frames failed to line up, and why), kept to upload with a failure.
   const logLines = [`device: ${navigator.userAgent}`, `job: ${count} frames${frames ? ' (just sent)' : ' (fetched back)'}`];
-  const keepLog = m => { logLines.push(String(m).slice(0, 400)); if (logLines.length > 600) logLines.splice(2, logLines.length - 600); };
+  const t0 = Date.now(), keepLog = m => { const s = Math.round((Date.now() - t0) / 1000); logLines.push(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} ${String(m).slice(0, 400)}`); // when, to see where the minutes go
+    if (logLines.length > 600) logLines.splice(2, logLines.length - 600); };
   ctrl.log = logLines; // readable while it runs (tests, the console)
   // The splat was deleted, or the server gave it to someone else. With the GPU gone, finish() would wait on a readback
   // that never comes, so the run is just ended.
@@ -173,7 +175,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
     Object.assign(ctrl.state, s);
     onState(ctrl.state, ctrl);
     const now = Date.now();
-    if ((force || now - lastSent > 8000) && !sending) {
+    if (!quiet && (force || now - lastSent > 8000) && !sending) {
       lastSent = now;
       const { stage, progress, eta, detail } = ctrl.state;
       sending = api('progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stage, progress, eta, detail }) })
@@ -212,9 +214,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           set({ detail: `Getting the frames back 0 of ${indices.length}` }, true);
           await Promise.all(Array.from({ length: 4 }, async () => {
             while (next < indices.length) {
-              const k = next++, r = await fetch(`/api/jobs/${id}/frames/${indices[k]}`);
-              if (!r.ok) throw new Friendly('The frames for this splat are gone. Delete it and send the video again.');
-              blobs[k] = await r.blob();
+              const k = next++;
+              for (let a = 1; ; a++) { // only a 404 means they're gone: one failed answer out of 200 used to end the splat for good
+                const r = await fetch(`/api/jobs/${id}/frames/${indices[k]}`).catch(() => null), b = r?.ok ? await r.blob().catch(() => null) : null;
+                if (b) { blobs[k] = b; break; }
+                if (r?.status === 404) throw new Friendly('The frames for this splat are gone. Delete it and send the video again.');
+                if (a >= 5) throw new Error('The connection dropped while getting the frames back.'); // tried again next time
+                await new Promise(res => setTimeout(res, 800 * a)); check();
+              }
               set({ progress: 0.03 * ++got / indices.length, detail: `Getting the frames back ${got} of ${indices.length}` });
             }
           }));
@@ -343,7 +350,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=14');
+          const { appCameras } = await import('./colmap.js?v=15');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
@@ -641,7 +648,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           keepLog(`kept ${bodies.length} body photos`);
         }
       } catch (e) { keepLog(`body photos not kept: ${e.message}`); }
-      const { compressPlyBlob } = await import('./ply-compress.js?v=3');
+      const { compressPlyBlob } = await import('./ply-compress.js?v=4');
       let raw = await session.exportPlyBlob();
       if (isolate) { // only the filmed object: no floor, walls or things around it (js/isolate.js)
         const { isolationBox, looseBox, isolatePly } = await import('./isolate.js?v=10'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
@@ -661,22 +668,20 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (o.kept < o.of) { raw = o.blob; keepLog(`air: ${o.of - o.kept} splats ${room ? 'behind the walls' : 'over the subject'} dropped`); }
       } catch (e) { keepLog(`air: ${e.message}`); }
       const ply = await compressPlyBlob(raw);
-      set({ progress: 0.94, detail: `Uploading ${(ply.size / 1048576).toFixed(1)} MB` }, true);
-      const put = async (path, body, type) => {
-        for (let a = 0; ; a++) {
-          const r = await api(path, { method: 'PUT', body, headers: { 'content-type': type } }).catch(() => null);
-          if (r?.ok) return;
-          if (r && r.status < 500) throw new Error((await r.json().catch(() => ({}))).error || 'The splat was refused.');
-          if (a >= 3) throw new Error('The connection dropped while uploading the splat.'); // not Friendly: the run is kept, and the next visit carries on from its last checkpoint
-          await new Promise(res => setTimeout(res, 1500 * (a + 1)));
-        }
-      };
+      // Training can run away to numbers that aren't numbers, and the packing leaves those splats out: an empty scan was once saved as finished
+      if (ply.n < 500 || ply.n < 0.5 * ply.of) { keepLog(`only ${ply.n} of ${ply.of} splats have sound numbers`); throw new Friendly('This one came out empty: the cameras were placed wrong, so there was nothing to build on. Try the same video again, or film it again, slower and all the way round.'); }
+      const MB = n => (n / 1048576).toFixed(1); set({ progress: 0.94, detail: `Uploading ${MB(ply.size)} MB` }, true);
+      const { sendSure } = await import('./send.js?v=1'), put = (path, body, type, onProgress) => sendSure(`/api/jobs/${id}/${path}`, body, { type, headers: { 'x-phone-token': token }, onProgress },
+        { done: async () => path === 'splat.ply' && (await fetch(`/api/jobs/${id}`).then(r => r.json())).status === 'ready' });
+      // How far the splat itself has got: it keeps the watchdog from taking a slow upload for a stuck one, and the server from taking this
+      // device for gone. The server isn't told near the end: a late word could land after the file and undo its "ready".
+      const up0 = performance.now(), sent = (n, of) => { const left = (performance.now() - up0) / 1000 * (of - n) / Math.max(1, n); quiet = left < 15; set({ progress: 0.94 + 0.05 * n / of, eta: Math.ceil(left), detail: `Uploading ${MB(n)} of ${MB(of)} MB` }); };
       for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
       if (view.cloud) await put(view.cloud, colmapInfo.cloud, 'application/octet-stream').catch(e => { delete view.cloud; keepLog(`measured surfaces not kept: ${e.message}`); });
       await put('view.json', JSON.stringify(view), 'application/json');
       await put('log.txt', logLines.join('\n').slice(-60000), 'text/plain').catch(() => {}); // kept with good runs too, for working out a rough one (Splat 5's remake, 2026-12-10)
       if (PHONE && lastIps && !localStorage.getItem('splatlet.iters')) learn(`splatlet.speed.${DIM}`, lastIps); // this phone's training speed at this size
-      await put('splat.ply', ply, 'application/octet-stream');
+      await sending; quiet = true; await put('splat.ply', ply, 'application/octet-stream', sent);
       set({ stage: 'ready', progress: 1, eta: 0, detail: 'Ready' });
       runs.delete(id);
     } catch (e) {
@@ -710,9 +715,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // computer took 5 minutes there on the user's friend Hank (2026-12-08), and a phone takes longer, so 3x the limit
       if ((stillFor += past) < STALL * (/a few minutes/.test(ctrl.state.detail || '') ? 3 : 1)) return;
       clearInterval(tick); clearInterval(pulse);
-      const at = ctrl.state.detail || ctrl.state.stage;
-      keepLog(`watchdog: no progress for ${Math.round(STALL / 6e3) / 10} minutes on screen, at "${at}"`);
-      const e = new Friendly(`This ${PHONE ? 'phone' : 'computer'} stopped making progress (stuck at “${at}” for ${Math.round(STALL / 6e3) / 10} minutes), probably out of memory${inAppBrowser ? ` in ${inAppBrowser}'s built-in browser` : ''}. Try again${PHONE ? ' in Safari or Chrome, or make it on a computer instead (Another device or Render queue)' : ''}.`);
+      const at = ctrl.state.detail || ctrl.state.stage, mins = Math.round(stillFor / 6e3) / 10;
+      keepLog(`watchdog: no progress for ${mins} minutes on screen, at "${at}"`);
+      const e = new Friendly(`This ${PHONE ? 'phone' : 'computer'} stopped making progress (stuck at “${at}” for ${Math.round(mins)} minutes), probably out of memory${inAppBrowser ? ` in ${inAppBrowser}'s built-in browser` : ''}. Try again${PHONE ? ' in Safari or Chrome, or make it on a computer instead (Another device or Render queue)' : ''}.`);
       ctrl.stopped = true; ctrl.state.error = e.message; runs.delete(id);
       await api('progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'failed', error: e.message, log: logLines.join('\n') }) }).catch(() => {});
       document.removeEventListener('visibilitychange', onVis); removeEventListener('beforeunload', onLeave);

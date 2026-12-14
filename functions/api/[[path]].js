@@ -223,6 +223,7 @@ export async function onRequest({ request, env, params }) {
       if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
       const len = Number(request.headers.get('content-length') || 0);
       if (!len || len > SPLAT_BYTES) return err(413, 'That splat is too big to keep.');
+      if (sub === 'splat.ply' && len < 4096) return err(422, 'That splat is empty.'); // its frames would go with it
       await B.put(`jobs/${id}/${sub}`, request.body, { httpMetadata: { contentType: sub === 'view.json' ? 'application/json' : 'application/octet-stream' } });
       if (sub === 'splat.ply') {
         Object.assign(job, { status: 'ready', stage: 'ready', progress: 1, eta: 0, finishedAt: Date.now(), size: len, format: 'ply', phoneToken: null });

@@ -8,7 +8,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=9';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=42';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=43';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -648,8 +648,8 @@ async function putFrame(id, i, blob, signal) {
     try {
       const r = await fetch(`/api/jobs/${id}/frames/${i}`, { method: 'PUT', body: blob, headers: { 'content-type': 'image/jpeg' }, signal });
       if (r.ok) return;
-      if (r.status < 500 && r.status !== 429) throw new Error((await r.json().catch(() => ({}))).error || 'A frame was refused.');
-    } catch (e) { if (e.name === 'AbortError' || attempt >= 3) throw e.name === 'AbortError' ? e : new Error('The connection dropped while sending. Check your signal and try again.'); }
+      if (r.status < 500 && r.status !== 429) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || 'A frame was refused.'), { refused: true });
+    } catch (e) { if (e.refused) throw e; /* trying again won't help, and its reason was lost */ if (e.name === 'AbortError' || attempt >= 3) throw e.name === 'AbortError' ? e : new Error('The connection dropped while sending. Check your signal and try again.'); }
     await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
   }
 }
@@ -1035,6 +1035,8 @@ function installPrompt() {
   $('install-btn').hidden = !installEvent;
   openSheet(installDlg);
 }
+// what's kept to carry a run on goes once its splat is finished or gone (js/phone.js)
+setTimeout(() => runs.prune(async id => { const r = await fetch(`/api/jobs/${id}`); return r.status === 404 ? 'gone' : r.ok ? (await r.json()).status : null; }), 8000);
 setTimeout(installPrompt, 1200); // after the home screen has settled in
 
 visit(location.hash.startsWith('#/s/') ? 'scan' : 'home'); route(); offerFigurines();

@@ -14,6 +14,16 @@ const COLMAP = '/vendor/colmap-wasm-0.1.0-p1/dist/index.js';
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
 const BA = '/vendor/splatjs-a84620c/sfm/ba.js';
 
+// A solve can come back in two pieces of wildly different size. The cameras far off are dropped, but the other piece's points stayed
+// and what was left kept its own size: 70 cameras 0.006 apart in a scene 4.9 wide, where a whole solve's are about 3.6 (3.4-4.2 on 70 videos).
+// The trainer's steps are for that size: every splat went to NaN and an empty scan was saved as finished (the VHS video, 2026-12-11).
+// C: the kept cameras' places; points { X, seen: how many of them see it }. { k: size it by this, keep } or null when all is well.
+export function oneScale(C, points, dropped) {
+  const med = a => [...a].sort((x, y) => x - y)[a.length >> 1]; if (C.length < 8) return null;
+  const mid = [0, 1, 2].map(a => med(C.map(c => c[a]))), spread = med(C.map(c => Math.hypot(...c.map((v, a) => v - mid[a])))), k = spread > 0 && (spread < 2.5 || spread > 6) ? 3.6 / spread : 1;
+  return !dropped && k === 1 ? null : { k, keep: points.map(p => p.seen >= 2) };
+}
+
 // One solve: { cams (the form Session.useKnownCameras takes), points ({ X, rgb }), placed, features, rc }.
 // kind 'video': each frame is matched with its next 15 and with frames 16, 32, 64 and 128 on (the Mac's sequential
 // matcher, overlap 15); 'photos': every pair. A camera the mapper threw far off (40x the others' distance once) is
@@ -30,10 +40,12 @@ async function solveOnce(files, { kind = 'video', sift = {}, log = () => {}, onP
   const placed = reg.filter((_, i) => dist[i] <= cut);
   log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off)` : ''}, ${rc.points.length} points, ` +
     `${Object.entries(timings).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)} s`).join(', ')}`);
-  const cams = parseCameras({ cameras: placed.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: [...im.t], fx: focal, fy: focal, cx, cy, width, height })) });
+  const names = new Set(placed.map(im => im.name)), one = oneScale(placed.map(centre), rc.points.map(p => ({ X: p.xyz, seen: new Set(p.track.map(([i]) => i).filter(i => names.has(rc.images[i]?.name))).size })), placed.length < reg.length), k = one?.k ?? 1;
+  if (one) log(`colmap: one piece kept: ${one.keep.filter(Boolean).length} of ${rc.points.length} points${k === 1 ? '' : `, sized by ${k.toPrecision(3)}`}`);
+  const cams = parseCameras({ cameras: placed.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: [...im.t].map(v => v * k), fx: focal, fy: focal, cx, cy, width, height })) });
   // s: how far out a point may be, in the solve's units: a pixel's error over the widest angle it was seen from (js/room.js)
   const spread = p => { const v = p.track.map(([i]) => rc.images[i]).filter(im => im?.registered).map(im => { const C = centre(im), d = p.xyz.map((x, a) => x - C[a]), l = Math.hypot(...d); return { l, d: d.map(x => x / l) }; }); let c = 1, l = 0; for (let i = 0; i < v.length; i++) { l += v[i].l / v.length; for (let j = 0; j < i; j++) c = Math.min(c, v[i].d[0] * v[j].d[0] + v[i].d[1] * v[j].d[1] + v[i].d[2] * v[j].d[2]); } return l / focal / Math.max(1e-4, Math.sqrt(1 - Math.max(0, c) ** 2)) / Math.sqrt(Math.max(1, v.length / 2)); };
-  return { cams, points: rc.points.map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255), s: spread(p) })), placed, dropped: reg.length - placed.length, features, matches, rc };
+  return { cams, points: rc.points.filter((_, i) => !one || one.keep[i]).map(p => ({ X: k === 1 ? p.xyz : [...p.xyz].map(v => v * k), rgb: p.color.map(c => c / 255), s: spread(p) * k })), placed, dropped: reg.length - placed.length, features, matches, rc };
 }
 
 // The lens, measured by Splat.js's bundle adjustment over a solve's tracks: { f (pixels), k1 }.
