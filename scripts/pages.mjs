@@ -7,9 +7,10 @@ const esc = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, 
 const shop = SHOP_OPEN ? '' : '<p class="callout"><strong>Ordering isn’t open yet.</strong> You can make the scan now, for free, and see how the figurine would look.</p>';
 
 const PAGES = [
-  { path: 'figurines', title: 'Custom 3D Figurines of Real People, From a Video | splatify', crumb: 'Figurines', desc: 'Film someone for a minute with your phone and turn them into a full-colour 3D printed figurine. A true 3D scan made on your own device, seen before you pay.',
+  { path: 'figurines', image: 'og-figurines.jpg', title: 'Custom 3D Figurines of Real People, From a Video | splatify', crumb: 'Figurines', desc: 'Film someone for a minute with your phone and turn them into a full-colour 3D printed figurine. A true 3D scan made on your own device, seen before you pay.',
     h1: 'A figurine of someone you love, from a minute of video', html: `
     <p class="lede">Walk round them with your phone. splatify turns the video into a true 3D scan, and the scan into a full-colour figurine you can look at from every side before you pay.</p>
+    <figure><img src="/media/figurines.jpg" width="1600" height="974" alt="Three full-colour figurines of real people on round stands: a man in glasses and a blue hoodie, one in a camouflage hoodie with his hands in his pockets, and one in a grey hoodie with his arms out" fetchpriority="high"><figcaption>Figurine models of three real people, each made from a phone video. These are the models that get printed, not photos of finished prints.</figcaption></figure>
     ${shop}
     <p><a class="btn big primary" href="/#/figurine">See how it works on your scan</a></p>
     <h2>How you get from a video to a figurine</h2>
@@ -19,6 +20,7 @@ const PAGES = [
     <li><b>Order.</b> Pick 7.5, 10 or 15 cm. A person checks every model by eye before it’s printed in full colour and mailed to you, in the United States for now.</li></ol>
     <h2>A scan, not a likeness made up from a photo</h2>
     <p>One photo shows one side, so a service that works from a photo has to invent the rest. A video filmed all the way round has the back of the jacket, the way they stand and the laces on their shoes, because the camera saw them. That’s also the catch: what wasn’t filmed can’t be printed well, so the three laps matter.</p>
+    <figure><img src="/media/figurine-sides.jpg" width="1400" height="980" alt="The same figurine from the front, the side and the back, with a shark’s face on the back of its hood and straps hanging from its jeans" loading="lazy"><figcaption>One figurine from three sides. The shark on the hood and the straps on the jeans are there because the camera went round the back.</figcaption></figure>
     <h2>Good ones to make</h2>
     <p>A child at the age they are now. A couple in their wedding clothes. A graduate, a player in their kit, a grandparent. Things that sit still work well too: shoes, sculptures, a favourite toy.</p>
     <h2>Questions</h2>`, faq: [
@@ -99,7 +101,7 @@ ${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta 
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=22">
+<link rel="stylesheet" href="/css/app.css?v=23">
 </head>
 <body data-view="doc">
 <header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>`;
@@ -117,7 +119,7 @@ export function files() {
 <meta property="og:title" content="${esc(p.h1)}">
 <meta property="og:description" content="${esc(p.desc)}">
 <meta property="og:url" content="${url}">
-<meta property="og:image" content="${SITE}/media/og.jpg">
+<meta property="og:image" content="${SITE}/media/${p.image || 'og.jpg'}">
 <meta name="twitter:card" content="summary_large_image">
 ${ld(graph)}
 `)}

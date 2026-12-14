@@ -580,6 +580,7 @@ body[data-view="fig"] .dock { display: none; }
 .fg-sum .fg-total dt { color: var(--paper); }
 .fg-after, .guide-next { margin: 0; padding-left: var(--s5); display: grid; gap: var(--s1h); color: var(--paper-2); font-size: var(--t-sm); }
 .fg-after li::marker, .guide-next li::marker { color: var(--accent); font-family: var(--font-mono); }
+.fg-hero { width: 100%; height: auto; border-radius: var(--r-row); }
 .fg-scans { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s2); }
 body.has-splats .fg-how { display: grid; }
 .guide .sheet-head { margin-bottom: 0; }
