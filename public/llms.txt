@@ -2,7 +2,7 @@
 
 > splatify (https://splatify.net) is a free website that turns a phone video into a 3D Gaussian splat and a printable 3D model. The training runs locally, on the visitor's own iPhone or computer, in the browser through WebGPU. It does not use a cloud reconstruction service. There is no app to install.
 
-The video's chosen frames pass through splatify's storage so a run can resume or move to another device, and are deleted once the splat is made. Finished splats are stored so they can be shared by link. splatify is not related to Splatify-Anything or SplatCapture Studio.
+The video's chosen frames pass through splatify's storage so a run can resume or move to another device, and are deleted once the splat is made, except for a few photos of the subject kept with the splat for its 3D model. Finished splats are stored so they can be shared by link. splatify is not related to Splatify-Anything or SplatCapture Studio.
 
 Full-colour printed figurines of scanned people are planned; ordering is not open yet.
 
