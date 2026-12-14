@@ -5,7 +5,9 @@ Live at **[splatify.net](https://splatify.net)** (also [splatlet.pages.dev](http
 splatify was called splattle until 2026-12-05. splattle.com sends visitors here, carrying their saved splats across
 (js/move.js); its API still answers, for phones mid-run.
 
-Turn a short phone video into a 3D Gaussian splat you can spin around, from the browser on an iPhone.
+Turn a short phone video into a 3D Gaussian splat you can spin around, and a 3D model you can print. The training runs
+**on your own device**, in the browser (WebGPU): an iPhone or a computer, not a cloud service. Free, no app. How it works,
+in plain words: [splatify.net/on-device](https://splatify.net/on-device).
 
 **On the phone first.** A phone (or computer) whose browser has WebGPU makes the splat itself: [Splat.js](https://github.com/arrival-space/splat.js) (MIT, vendored in `public/vendor/splatjs-a84620c/`) picks the sharpest frames, solves where each was taken, and trains the splat in the tab (`public/js/phone.js`). The result is packed into a compressed `.ply` (`public/js/ply-compress.js`, about 4 MB) and uploaded, so share links and the viewer work the same. Keep the page open with the screen on: about 10 minutes on an iPhone. If the tab is closed partway, the job is picked up again the next time splatify is open on that phone (up to 3 tries). Splats waiting in line are picked up the same way.
 

@@ -14,7 +14,8 @@ Each secret is set with `npx wrangler pages secret put NAME --project-name splat
 3. **Emails**: `RESEND_API_KEY` (docs/accounts.md). The page promises an email when it ships, so the shop stays shut without it.
 4. `OWNER_EMAIL`: the email you sign in to splatify with. It opens https://splatify.net/#/orders for you alone.
 5. `OTTO_API_KEY` is already set.
-6. Try it whole with Stripe's test keys first. Then, with the live ones, `ORDERS_OPEN` = `1`, and `npm run deploy`.
+6. Try it whole with Stripe's test keys first. Then, with the live ones, `ORDERS_OPEN` = `1`, set `SHOP_OPEN = true` in
+   `scripts/pages.mjs`, run `npm run pages`, commit, and `npm run deploy`.
 
 ## Each order
 

@@ -1,0 +1,15 @@
+# Everyone is welcome, AI assistants too. Not the API, nor the lab's test pages. Shared scans (/s/) say noindex themselves,
+# so crawlers have to be able to read them.
+User-agent: *
+Disallow: /api/
+Disallow: /lab/
+
+# Link previews in messages need a shared scan's picture
+User-agent: facebookexternalhit
+User-agent: Twitterbot
+User-agent: Slackbot
+User-agent: Discordbot
+User-agent: WhatsApp
+Disallow: /lab/
+
+Sitemap: https://splatify.net/sitemap.xml

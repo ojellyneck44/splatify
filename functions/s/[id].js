@@ -12,6 +12,7 @@ export async function onRequestGet({ request, params, env }) {
   const title = job ? `${job.name || 'A splat'} · splatify` : 'splatify';
   const text = job ? `${job.name || 'A splat'}: a 3D scene to spin round, made with splatify.` : 'Turn a short video into a 3D scene you can spin.';
   const tags = [
+    '<meta name="robots" content="noindex">', // a scan shared by link is for whoever has the link, not for search results
     `<meta property="og:type" content="website">`, `<meta property="og:site_name" content="splatify">`,
     `<meta property="og:title" content="${esc(title)}">`, `<meta property="og:description" content="${esc(text)}">`,
     `<meta property="og:url" content="${esc(`${url.origin}/s/${id}`)}">`,
@@ -20,6 +21,7 @@ export async function onRequestGet({ request, params, env }) {
     `<script>history.replaceState(null, '', '/#/s/${id}'); document.title = 'splatify'</script>`, // the title's for previews only: the app keeps one title
   ].join('');
   const res = new HTMLRewriter()
+    .on('meta[name="twitter:card"], meta[name="description"], link[rel="canonical"], script[type="application/ld+json"]', { element: e => { e.remove(); } }) // the home page's too
     .on('meta[property^="og:"]', { element: e => { e.remove(); } }) // the home page's own, replaced by this splat's
     .on('title', { element: e => { e.setInnerContent(title); } })
     .on('head', { element: e => { e.append(tags, { html: true }); } })

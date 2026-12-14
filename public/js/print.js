@@ -37,7 +37,7 @@ export function distance2(set, NX, NY, NZ) {
 
 // grid: { field (inside positive), NX, NY, NZ, lo, h } (changed in place). up: the splat's up. sizeMm: the print's height.
 // Returns a report.
-export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm = 8, holeMm = 4, standMm = 3, thicken = true, hollow = true, stand = true } = {}) {
+export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm = 8, holeMm = 4, standMm = 3, thicken = true, keepTop = 0, hollow = true, stand = true } = {}) { // keepTop: this share of the height, from the top, isn't thickened: a person's head is solid, and growing its nose and brow cracked the face (2026-12-14)
   const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, n = NX * NY * NZ, report = {};
   const ul = Math.hypot(...up), U = up.map(v => v / ul);
   const height = i => { const x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0; return (lo[0] + x * h) * U[0] + (lo[1] + y * h) * U[1] + (lo[2] + z * h) * U[2]; };
@@ -52,8 +52,8 @@ export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shell
     // the opening (the solid shrunk by r and grown back) keeps what's at least 2r thick; the rest is thin, grown by r
     const r = cells(minWallMm / 2), r2 = r * r, out = new Uint8Array(n); for (let i = 0; i < n; i++) out[i] = S[i] ? 0 : 1;
     const dOut = distance2(out, NX, NY, NZ), core = new Uint8Array(n); for (let i = 0; i < n; i++) core[i] = dOut[i] > r2 ? 1 : 0;
-    const dCore = distance2(core, NX, NY, NZ), thin = new Uint8Array(n); let nThin = 0;
-    for (let i = 0; i < n; i++) if (S[i] && dCore[i] > r2 * 1.0001) { thin[i] = 1; nThin++; }
+    const dCore = distance2(core, NX, NY, NZ), thin = new Uint8Array(n); let nThin = 0; const under = hMax - keepTop * (hMax - hMin);
+    for (let i = 0; i < n; i++) if (S[i] && dCore[i] > r2 * 1.0001 && (!keepTop || height(i) < under)) { thin[i] = 1; nThin++; }
     let grown = 0;
     // grown by pushing the smooth surface itself outward, by r where a part is thin and fading to nothing over a few cells
     // round it: whole cells (and then balls round each thin cell) made a lumpy crust over hair and the hood's edge

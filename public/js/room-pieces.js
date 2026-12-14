@@ -3,7 +3,7 @@
 // foot of a cabinet cheap), and each cut takes the cheapest winding way across what it splits. Whatever still doesn't fit is
 // split again by a way of its own, so cuts don't line up. What holds the pieces together is hidden in the floor and walls (js/room-joints.js).
 // All on the model's voxel grid (js/room-mesh.js `grid`), so every piece is a closed solid of its own.
-import { wellComposed } from './print.js?v=5';
+import { wellComposed } from './print.js?v=6';
 import { makeJoints } from './room-joints.js?v=1';
 import { surfaceNets, taubin, windsOutward } from './mesh.js?v=17';
 

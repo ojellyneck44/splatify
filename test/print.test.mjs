@@ -64,3 +64,8 @@ test('wellComposed: cells meeting only at an edge or a corner get a shared face'
   assert.ok(wellComposed(S, NX, NY, NZ) >= 1);
   assert.ok(S[at(2, 1, 1)] || S[at(1, 2, 1)], 'joined through a face');
 });
+
+test('a head is left as it is when thin parts are thickened: what is thin at the top does not grow, the same lower down does', () => {
+  const grow = keepTop => { const g = scene(); for (let z = 36; z < 56; z++) g.field[g.at(20, 20, z)] = g.field[g.at(21, 20, z)] = 1; prepareForPrint(g, [0, 0, 1], { sizeMm: 55, minWallMm: 6, thicken: true, keepTop, hollow: false, stand: false }); return [50, 38].map(z => { let n = 0; for (let y = 10; y < 30; y++) for (let x = 10; x < 30; x++) n += g.field[g.at(x, y, z)] > 0; return n; }); };
+  const all = grow(0), kept = grow(0.35); assert.ok(all[0] > 6 && all[1] > 6, `${all}`); assert.ok(kept[0] <= 2 && kept[1] >= all[1] - 1, `${kept} of ${all}`);
+});

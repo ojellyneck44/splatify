@@ -5,7 +5,7 @@
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
 import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=17';
-import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=5';
+import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=6';
 import { ringCams, textureMesh } from './texture.js?v=30';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { modelBox } from './isolate.js?v=11';
@@ -73,7 +73,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         const spans = roomSpans(view.shape), high = spans[1], long = Math.max(...spans);
         mesh = roomMesh(maps, view.shape, { res: 240, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + 0.1 * p }) });
         const ground = view.shape.planes.find(p => p.axis === 1 && p.side < 0); if (ground) box = { c: [0, 0, 0], up: view.shape.ax[1], floor: ground.at }; // for its real height
-      } else mesh = tsdfMesh(s, cams, { box, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => mapsCache.set(mapKey, m), ...(print ? { res: 200, post: g => prepareForPrint(g, view.up || [0, -1, 0], print) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
+      } else mesh = tsdfMesh(s, cams, { box, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => mapsCache.set(mapKey, m), ...(print ? { res: 200, post: g => prepareForPrint(g, view.up || [0, -1, 0], { ...print, keepTop: view.faces?.length ? 0.18 : 0 }) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
       // a person's face: the face model (public/models/face) fitted to the head and its detail drawn on (js/face.js)
       if (scope === 'subject') try {
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
@@ -94,16 +94,16 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
       c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
       const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
-      made.set(key, { mesh: { ...mesh, colors: tex.colors, outward: tex.outward }, tex, jpeg, box });
+      made.set(key, { mesh: { ...mesh, colors: tex.colors, outward: tex.outward }, tex, jpeg, box, photo: mesh.face && view.faces?.length ? !!face : null });
       postMessage({ progress: 0.96 });
     }
-    const { mesh, tex, jpeg, box } = made.get(key), up = asRoom ? view.shape.ax[1] : view.up || [0, -1, 0], along = asRoom ? view.shape.ax[0] : null;
+    const { mesh, tex, jpeg, box, photo } = made.get(key), up = asRoom ? view.shape.ax[1] : view.up || [0, -1, 0], along = asRoom ? view.shape.ax[0] : null;
     let blob;
     if (print) { // ready to print: Z up, millimetres, at the chosen height; the check and the estimate with every reply
       let heightMm = print.sizeMm; if (asRoom) { const at = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: true, heightMm: 1 }).positions, lo = [9, 9, 9], hi = [-9, -9, -9]; for (let i = 0; i < at.length; i++) { lo[i % 3] = Math.min(lo[i % 3], at[i]); hi[i % 3] = Math.max(hi[i % 3], at[i]); } heightMm /= Math.max(...hi.map((v, k) => v - lo[k])); } // a room's size is its longest side
       const mmPer = asRoom ? print.mmPer : null; // a room's scale is exact: from a side measured in the real one
       const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: true, heightMm, mmPer }), check = { ...printCheck(placed), prep: mesh.print };
-      if (!asRoom) check.front = frontOf(mesh, view, box, up);
+      if (!asRoom) { check.front = frontOf(mesh, view, box, up); check.facePhoto = photo; } // facePhoto: false when its photo is kept but didn't load: the face is then the splat's own, softer
       check.estimateUsd = +estimateUsd(check.volume).toFixed(2); check.longestMm = +Math.max(...check.size).toFixed(1);
       // print files carry the texture at 4096 at most: Otto refused the 8192 one ("exceeds a processing resource limit";
       // its cap is 67,108,864 pixels a texture, 8192 squared exactly), and 4096 is still 20 px a mm on a 200 mm print

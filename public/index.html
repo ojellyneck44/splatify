@@ -3,11 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>splatify</title>
-<meta name="description" content="Walk around something, film it, and get a 3D Gaussian splat you can spin around.">
-<meta property="og:title" content="splatify">
-<meta property="og:description" content="Turn a short video into a 3D scene you can spin.">
-<meta property="og:image" content="https://splatify.net/apple-touch-icon.png">
+<title>splatify: turn a phone video into a 3D scan, on your own device</title>
+<meta name="description" content="Film a person, object or room and get a 3D Gaussian splat to spin, share and 3D print. Trained on your own iPhone or computer, not in the cloud. Free, no app.">
+<link rel="canonical" href="https://splatify.net/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="splatify">
+<meta property="og:title" content="Turn a phone video into a 3D scan, on your own device">
+<meta property="og:description" content="Film a person, object or room and get a 3D scan to spin, share and print. Trained on your own phone or computer, not in the cloud.">
+<meta property="og:url" content="https://splatify.net/">
+<meta property="og:image" content="https://splatify.net/media/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://splatify.net/#org","name":"splatify","url":"https://splatify.net/","logo":"https://splatify.net/icon-512.png","sameAs":["https://github.com/ojellyneck44/splatify"]},{"@type":"WebSite","@id":"https://splatify.net/#site","url":"https://splatify.net/","name":"splatify","publisher":{"@id":"https://splatify.net/#org"}},{"@type":"WebApplication","name":"splatify","url":"https://splatify.net/","applicationCategory":"MultimediaApplication","operatingSystem":"Any, in a browser with WebGPU","browserRequirements":"Chrome or Edge on a computer, or Safari on a recent iPhone","description":"Turns a phone video into a 3D Gaussian splat and a printable 3D model. The training runs locally on the visitor’s own iPhone or computer, in the browser, not in the cloud.","featureList":["On-device Gaussian splat training with WebGPU","3D models for printing (3MF, STL, GLB, USDZ, OBJ)","Scans of people, objects and rooms"],"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"publisher":{"@id":"https://splatify.net/#org"}}]}</script>
 <meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta tags can't read CSS tokens; this is Ink 0 -->
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,11 +22,11 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=21">
+<link rel="stylesheet" href="/css/app.css?v=22">
 <link rel="stylesheet" href="/vendor/animate-4.1.1.min.css" media="print" onload="this.media='all'">
 <script src="/vendor/gsap-3.15.1.min.js" defer></script>
 <script src="/vendor/gsap-flip-3.15.1.min.js" defer></script>
-<script src="/js/app.js?v=61" type="module"></script>
+<script src="/js/app.js?v=62" type="module"></script>
 </head>
 <body data-view="home">
 <div class="aura" aria-hidden="true"><img id="aura-img" alt=""></div>
@@ -44,7 +50,7 @@
   <section id="home" class="page">
     <div class="hero">
       <h1>Turn a short video into a 3D scene you can spin.</h1>
-      <p class="lede" id="lede">Walk slowly around something, send the video, and get a Gaussian splat back in about fifteen minutes.</p>
+      <p class="lede" id="lede">Walk slowly around someone or something with your phone. Your own phone or computer trains the 3D scan, a Gaussian splat, right in the browser: not in the cloud.</p>
       <button class="btn primary big hero-new" id="hero-new" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New splat
       </button>
@@ -99,7 +105,7 @@
 
     <ol class="how" id="how" aria-label="How it works">
       <li><span class="n">1</span><div><strong>Film</strong><p>Walk three slow laps around one thing: eye level, high, then low. About a minute.</p></div></li>
-      <li><span class="n">2</span><div><strong>Send</strong><p>Your phone pulls out about 100 frames and sends just those, not the whole video.</p></div></li>
+      <li><span class="n">2</span><div><strong>Make</strong><p>Your own phone or computer builds it, right in the browser. No cloud service, no app.</p></div></li>
       <li><span class="n">3</span><div><strong>Spin</strong><p>Drag to turn it, pinch to zoom, share the link.</p></div></li>
     </ol>
   </section>
@@ -109,6 +115,7 @@
   <section id="pose-page" class="page" hidden></section>
   <section id="fig-page" class="page" hidden></section>
 </main>
+<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/gaussian-splats">What’s a splat?</a></nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>
 
 <nav class="dock glass" id="dock">
   <button class="btn primary big" id="new-btn">

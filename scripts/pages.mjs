@@ -1,0 +1,143 @@
+// The pages people find us by: plain HTML, readable without running any script. `npm run pages` writes them to public/, with
+// the site map; test/pages.test.mjs checks they're up to date. The app itself is one page (public/index.html), and its #/ links are invisible to
+// search engines, so whatever should be found has to be here. Only say what's true today.
+import { writeFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url';
+export const SITE = 'https://splatify.net', SHOP_OPEN = false; // SHOP_OPEN: true once figurines can be ordered (docs/figurines.md)
+const esc = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'), qa = list => list.map(([q, a]) => `<h3>${q}</h3><p>${a}</p>`).join('\n');
+const shop = SHOP_OPEN ? '' : '<p class="callout"><strong>Ordering isn’t open yet.</strong> You can make the scan now, for free, and see how the figurine would look.</p>';
+
+const PAGES = [
+  { path: 'figurines', title: 'Custom 3D Figurines of Real People, From a Video | splatify', crumb: 'Figurines', desc: 'Film someone for a minute with your phone and turn them into a full-colour 3D printed figurine. A true 3D scan made on your own device, seen before you pay.',
+    h1: 'A figurine of someone you love, from a minute of video', html: `
+    <p class="lede">Walk round them with your phone. splatify turns the video into a true 3D scan, and the scan into a full-colour figurine you can look at from every side before you pay.</p>
+    ${shop}
+    <p><a class="btn big primary" href="/#/figurine">See how it works on your scan</a></p>
+    <h2>How you get from a video to a figurine</h2>
+    <ol><li><b>Film.</b> They stand still; you walk three slow laps round them. About a minute. <a href="/how-to-film">How to film it well</a>.</li>
+    <li><b>Wait.</b> Your own phone or computer makes the scan, often in 15 to 30 minutes. There’s no scanning booth to visit and no app to install.</li>
+    <li><b>Look.</b> Turn the figurine round on screen. What you see is the model that gets printed. Not right? Film again, free.</li>
+    <li><b>Order.</b> Pick 7.5, 10 or 15 cm. A person checks every model by eye before it’s printed in full colour and mailed to you, in the United States for now.</li></ol>
+    <h2>A scan, not a likeness made up from a photo</h2>
+    <p>One photo shows one side, so a service that works from a photo has to invent the rest. A video filmed all the way round has the back of the jacket, the way they stand and the laces on their shoes, because the camera saw them. That’s also the catch: what wasn’t filmed can’t be printed well, so the three laps matter.</p>
+    <h2>Good ones to make</h2>
+    <p>A child at the age they are now. A couple in their wedding clothes. A graduate, a player in their kit, a grandparent. Things that sit still work well too: shoes, sculptures, a favourite toy.</p>
+    <h2>Questions</h2>`, faq: [
+      ['Can I make a figurine of someone else?', 'Yes, with their permission. For a child, you need to be their parent or guardian, or have that person’s OK.'],
+      ['How good is the face?', 'It’s the hardest part, and the size matters: the bigger the figurine, the more of the face survives. Make the scan on a computer for the sharpest face, and look closely on screen before ordering.'],
+      ['Can I print it myself?', 'Yes. Every scan can be downloaded as a 3MF, STL or GLB file, ready for a colour printer or any printing service.'],
+      ['Do pets work?', 'Only if they hold still for the whole minute. A sleeping dog, maybe. An awake one, rarely.']] },
+  { path: 'on-device', title: '3D Gaussian Splats Trained on Your Own Device | splatify', crumb: 'How it works', desc: 'splatify trains 3D Gaussian splats locally, in the browser on your iPhone or computer, from a phone video. No cloud GPU, no app to install, and it’s free.',
+    h1: 'Your device makes the 3D scan, not a cloud', html: `
+    <p class="lede">splatify trains Gaussian splats locally. Your own iPhone or computer works out where each picture was taken and trains the splat itself, inside the browser. There is no cloud reconstruction service, no app to install and nothing to pay.</p>
+    <p><a class="btn big primary" href="/">Make a scan</a></p>
+    <h2>What happens when you send a video</h2>
+    <ol><li><b>It picks the sharpest frames</b> from your video, on your device.</li><li><b>It places the cameras:</b> structure from motion works out where the phone was for each one. On a computer that’s COLMAP, running in the browser.</li><li><b>It trains the splat</b> on your device’s own graphics chip, through WebGPU. You can watch it sharpen.</li><li><b>You spin it, share it,</b> or turn it into a 3D model to print.</li></ol>
+    <h2>What leaves your device, and what doesn’t</h2>
+    <ul><li><b>The training stays with you.</b> None of it runs on our servers.</li><li><b>The chosen frames pass through our storage,</b> so a run can carry on after a closed tab or move from your phone to your computer. They’re deleted once the splat is made.</li><li><b>The finished splat is stored,</b> so its link works. Anyone you give the link to can see it. Delete it and it’s gone.</li><li><b>Your whole video is only kept if you sign in</b> and leave “Keep my videos for remakes” on. Signing in is optional.</li></ul>
+    <h2>What you need</h2>
+    <table><thead><tr><th>Device</th><th>Browser</th><th>Best for</th></tr></thead><tbody><tr><td>Computer</td><td>Chrome or Edge</td><td>People and rooms: sharper faces, more detail</td></tr><tr><td>Recent iPhone</td><td>Safari</td><td>Objects, and trying it out</td></tr><tr><td>Anything else with a camera</td><td>Any</td><td>Filming: send the video, then open the link on a computer</td></tr></tbody></table>
+    <h2>Questions</h2>`, faq: [
+      ['Does splatify train on the device or in the cloud?', 'On the device. The browser on your own iPhone or computer does all of the training with WebGPU.'],
+      ['Is splatify free?', 'Yes. Making, sharing and downloading scans is free, because your device does the work.'],
+      ['Is splatify the same as Splatify-Anything?', 'No. They’re separate projects with similar names. splatify is the website at splatify.net; it needs no app and also runs on computers.'],
+      ['What files can I download?', 'The splat itself as a PLY file, and 3D models as GLB, USDZ, OBJ, STL and 3MF.']] },
+  { path: 'how-to-film', title: 'How to Film a Person or Object for a 3D Scan | splatify', crumb: 'How to film', desc: 'Three slow laps, steady light and a busy background: how to film a person or an object with your phone so the 3D scan comes out sharp.',
+    h1: 'How to film someone for a 3D scan', html: `
+    <p class="lede">A good 3D scan is decided in the minute you film it. Walk three slow laps, keep them in the middle, and have them hold still.</p>
+    <h2>Before you start</h2>
+    <ul><li><b>They stand still, you walk.</b> Feet planted, eyes straight ahead. If they turn to follow you, the face blurs.</li><li><b>Arms a hand’s width from the body,</b> so they don’t melt into it.</li><li><b>Even light.</b> Outdoors in shade, or a bright room. Hard sun bakes its shadows into the scan.</li><li><b>Something behind them.</b> Trees, shelves, furniture. A blank wall gives the software nothing to line up.</li></ul>
+    <h2>The three laps</h2>
+    <ol><li><b>Eye level.</b> All the way round, about two big steps away.</li><li><b>High.</b> Arm up, the phone above their head and tilted down. It’s the only lap that sees the top of the head.</li><li><b>Low.</b> Near your waist, tilted up, for under the chin and arms.</li></ol>
+    <p>Go about half as fast as feels natural. Going too fast is what blurs a scan. Keep them in the picture head to toe, and don’t zoom or switch lenses.</p>
+    <h2>If it comes out rough</h2>
+    <table><thead><tr><th>What you see</th><th>Usually because</th><th>Next time</th></tr></thead><tbody><tr><td>A blurred or doubled face</td><td>They moved their head</td><td>Pick a spot for them to stare at</td></tr><tr><td>A thin or missing top of the head</td><td>No high lap</td><td>Arm right up, phone tilted down</td></tr><tr><td>Haze round them</td><td>A plain background</td><td>Somewhere with more behind them</td></tr><tr><td>Blur all over</td><td>Walking too fast</td><td>Half the speed, more light</td></tr></tbody></table>
+    <h2>Objects</h2>
+    <p>The same three laps. Matt, textured things come out best. Glass, mirrors and shiny metal change as you move round them, so they come out blurry.</p>
+    <p><a class="btn big primary" href="/">Start a scan</a></p>`, faq: [] },
+  { path: 'rooms', title: 'Scan a Room With Your Phone and 3D Print It | splatify', crumb: 'Rooms', desc: 'Film a room with your phone and get a 3D scan to look around in, plus a doll’s-house model to 3D print at any scale, in pieces that lock together without glue.',
+    h1: 'Scan a room, then print it like a doll’s house', html: `
+    <p class="lede">Walk the edge of the room with your phone. splatify makes a 3D scan to look around in, and a model with solid walls and an open top that’s ready to print.</p>
+    <figure><img src="/media/room-model.jpg" width="1200" height="840" alt="A 3D model of a living room seen from above, with a blue sofa, a striped rug, a coffee table and a plant, its walls open at the top" fetchpriority="high"><figcaption>The printable model of one of our computer-made test rooms, cut into pieces: look for the thin lines in the walls.</figcaption></figure>
+    <h2>Print it to scale</h2>
+    <p>Measure one real side, such as the ceiling height, and type it in. The whole room follows, at 1:24, 1:12 or whatever scale you like.</p>
+    <h2>Bigger than your printer</h2>
+    <p>Large rooms are cut into pieces that fit your printer. The cuts follow walls, rugs and floorboards where they can, and the pieces are shaped to lock together without glue. There’s a small fit test to print first, since printers differ. This part is new, so do print the test.</p>
+    <h2>How accurate is it?</h2>
+    <p>In three computer-made test rooms, where the true shape is known exactly, the model’s surfaces were typically about 3 mm from the truth, and 9 in 10 places the camera saw were within 11 mm. A real room will vary with the light and the filming.</p>
+    <h2>How to film a room</h2>
+    <ol><li>Walk slowly along the walls with the phone pointing across the room.</li><li>Go round three times: level, tilted up at the ceiling, tilted down at the floor.</li><li>Don’t stand in the middle and spin. The phone has to move to see depth.</li></ol>
+    <p>Make room scans on a computer, in Chrome or Edge: phones skip the step that measures the surfaces.</p>
+    <p><a class="btn big primary" href="/">Scan a room</a></p>`, faq: [] },
+  { path: 'gaussian-splats', title: 'What Is a Gaussian Splat? A Plain Explanation | splatify', crumb: 'What’s a splat?', desc: 'A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.',
+    h1: 'What is a Gaussian splat?', html: `
+    <p class="lede">A Gaussian splat is a 3D picture made of hundreds of thousands of soft, coloured blobs. Looked at together they add up to something close to a photograph, except you can move round it.</p>
+    <figure><img src="/media/boot-scan.jpg" width="1200" height="933" alt="A 3D scan of a pink furry boot with cream laces and a zip" fetchpriority="high"><figcaption>A splat made with splatify from a phone video of a furry boot. The wisps of fur are the sort of thing splats do well.</figcaption></figure>
+    <h2>How one is made</h2>
+    <ol><li>You take photos or a video from many sides.</li><li>Software works out where the camera was for each picture.</li><li>It scatters blobs in space, compares them with the pictures, and nudges each one’s place, size, colour and see-throughness, thousands of times over, until they match.</li></ol>
+    <h2>Splat or 3D model?</h2>
+    <table><thead><tr><th></th><th>Gaussian splat</th><th>3D model (mesh)</th></tr></thead><tbody><tr><td>Made of</td><td>Soft blobs</td><td>A surface of triangles</td></tr><tr><td>Best at</td><td>Looking real: hair, fur, leaves, soft light</td><td>Printing, games, editing</td></tr><tr><td>Can be 3D printed</td><td>No, it has no solid surface</td><td>Yes</td></tr></tbody></table>
+    <p>splatify makes the splat first, then can turn it into a printable model. That’s how a video becomes a <a href="/figurines">figurine</a>.</p>
+    <h2>Make one</h2>
+    <p>It used to take a strong graphics card and a few command-line tools. Browsers can now do it: splatify <a href="/on-device">trains splats on your own phone or computer</a>.</p>
+    <p><a class="btn big primary" href="/">Turn a video into a splat</a></p>`, faq: [] },
+];
+
+const ORG = { '@type': 'Organization', '@id': `${SITE}/#org`, name: 'splatify', url: `${SITE}/`, logo: `${SITE}/icon-512.png`, sameAs: ['https://github.com/ojellyneck44/splatify'] };
+const ld = g => `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@graph': g }).replace(/</g, '\\u003c')}</script>`, text = h => h.replace(/<[^>]+>/g, '');
+// the home page's, put into public/index.html by hand (test/pages.test.mjs compares)
+export const homeLd = ld([ORG, { '@type': 'WebSite', '@id': `${SITE}/#site`, url: `${SITE}/`, name: 'splatify', publisher: { '@id': `${SITE}/#org` } },
+  { '@type': 'WebApplication', name: 'splatify', url: `${SITE}/`, applicationCategory: 'MultimediaApplication', operatingSystem: 'Any, in a browser with WebGPU', browserRequirements: 'Chrome or Edge on a computer, or Safari on a recent iPhone', description: 'Turns a phone video into a 3D Gaussian splat and a printable 3D model. The training runs locally on the visitor’s own iPhone or computer, in the browser, not in the cloud.',
+    featureList: ['On-device Gaussian splat training with WebGPU', '3D models for printing (3MF, STL, GLB, USDZ, OBJ)', 'Scans of people, objects and rooms'], offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, publisher: { '@id': `${SITE}/#org` } }]);
+
+const head = (title, extra) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>${esc(title)}</title>
+${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta tags can't read CSS tokens; this is Ink 0 -->
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/app.css?v=22">
+</head>
+<body data-view="doc">
+<header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>`;
+export const foot = `<footer class="foot"><nav aria-label="More about splatify">${PAGES.map(p => `<a href="/${p.path}">${p.crumb}</a>`).join('')}</nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>`;
+
+export function files() {
+  const out = {};
+  for (const p of PAGES) {
+    const url = `${SITE}/${p.path}`, graph = [ORG, { '@type': 'WebPage', '@id': url, url, name: p.h1, description: p.desc, isPartOf: { '@id': `${SITE}/#site` }, publisher: { '@id': `${SITE}/#org` } }, { '@type': 'BreadcrumbList', itemListElement: [['splatify', `${SITE}/`], [text(p.crumb), url]].map(([name, item], i) => ({ '@type': 'ListItem', position: i + 1, name, item })) }];
+    if (p.faq.length) graph.push({ '@type': 'FAQPage', mainEntity: p.faq.map(([q, a]) => ({ '@type': 'Question', name: q, acceptedAnswer: { '@type': 'Answer', text: text(a) } })) });
+    out[`${p.path}.html`] = `${head(p.title, `<meta name="description" content="${esc(p.desc)}">
+<link rel="canonical" href="${url}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="splatify">
+<meta property="og:title" content="${esc(p.h1)}">
+<meta property="og:description" content="${esc(p.desc)}">
+<meta property="og:url" content="${url}">
+<meta property="og:image" content="${SITE}/media/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+${ld(graph)}
+`)}
+<main class="doc"><article>
+    <h1>${p.h1}</h1>${p.html}
+${qa(p.faq)}
+</article></main>
+${foot}
+</body>
+</html>
+`;
+  }
+  out['404.html'] = `${head('Page not found | splatify', '<meta name="robots" content="noindex">\n')}
+<main class="doc"><article><h1>There’s nothing here</h1><p class="lede">The link may be old or mistyped.</p><p><a class="btn big primary" href="/">Go to splatify</a></p></article></main>
+${foot}
+</body>
+</html>
+`;
+  out['sitemap.xml'] = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${['', ...PAGES.map(p => p.path)].map(p => `<url><loc>${SITE}/${p}</loc></url>`).join('\n')}\n</urlset>\n`;
+  out['llms.txt'] = `# splatify\n\n> splatify (${SITE}) is a free website that turns a phone video into a 3D Gaussian splat and a printable 3D model. The training runs locally, on the visitor's own iPhone or computer, in the browser through WebGPU. It does not use a cloud reconstruction service. There is no app to install.\n\nThe video's chosen frames pass through splatify's storage so a run can resume or move to another device, and are deleted once the splat is made. Finished splats are stored so they can be shared by link. splatify is not related to Splatify-Anything or SplatCapture Studio.\n\n${SHOP_OPEN ? 'Full-colour printed figurines can be ordered from a scan, shipped in the United States.' : 'Full-colour printed figurines of scanned people are planned; ordering is not open yet.'}\n\n## Pages\n\n${PAGES.map(p => `- [${text(p.h1)}](${SITE}/${p.path}): ${p.desc}`).join('\n')}\n`;
+  return out;
+}
+if (process.argv[1] === fileURLToPath(import.meta.url)) { const f = files(); for (const k in f) writeFileSync(new URL(`../public/${k}`, import.meta.url), f[k]); console.log(Object.keys(f).join(', ')); console.log(homeLd); console.log(foot); }

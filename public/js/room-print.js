@@ -5,7 +5,7 @@ import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from '.
 import { roomSpans } from './room.js?v=5';
 import { FITS } from './room-joints.js?v=1';
 import { placeMesh, toStl, to3mfTextured, zipSmall } from './mesh.js?v=17';
-import { prepareForPrint, printCheck } from './print.js?v=5';
+import { prepareForPrint, printCheck } from './print.js?v=6';
 import { textureMesh } from './texture.js?v=30';
 
 // looser or tighter than usual: what the fit test piece is for (clearance on each face of a joint, mm)

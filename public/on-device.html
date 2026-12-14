@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3D Gaussian Splats Trained on Your Own Device | splatify</title>
+<meta name="description" content="splatify trains 3D Gaussian splats locally, in the browser on your iPhone or computer, from a phone video. No cloud GPU, no app to install, and it’s free.">
+<link rel="canonical" href="https://splatify.net/on-device">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="splatify">
+<meta property="og:title" content="Your device makes the 3D scan, not a cloud">
+<meta property="og:description" content="splatify trains 3D Gaussian splats locally, in the browser on your iPhone or computer, from a phone video. No cloud GPU, no app to install, and it’s free.">
+<meta property="og:url" content="https://splatify.net/on-device">
+<meta property="og:image" content="https://splatify.net/media/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://splatify.net/#org","name":"splatify","url":"https://splatify.net/","logo":"https://splatify.net/icon-512.png","sameAs":["https://github.com/ojellyneck44/splatify"]},{"@type":"WebPage","@id":"https://splatify.net/on-device","url":"https://splatify.net/on-device","name":"Your device makes the 3D scan, not a cloud","description":"splatify trains 3D Gaussian splats locally, in the browser on your iPhone or computer, from a phone video. No cloud GPU, no app to install, and it’s free.","isPartOf":{"@id":"https://splatify.net/#site"},"publisher":{"@id":"https://splatify.net/#org"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"splatify","item":"https://splatify.net/"},{"@type":"ListItem","position":2,"name":"How it works","item":"https://splatify.net/on-device"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Does splatify train on the device or in the cloud?","acceptedAnswer":{"@type":"Answer","text":"On the device. The browser on your own iPhone or computer does all of the training with WebGPU."}},{"@type":"Question","name":"Is splatify free?","acceptedAnswer":{"@type":"Answer","text":"Yes. Making, sharing and downloading scans is free, because your device does the work."}},{"@type":"Question","name":"Is splatify the same as Splatify-Anything?","acceptedAnswer":{"@type":"Answer","text":"No. They’re separate projects with similar names. splatify is the website at splatify.net; it needs no app and also runs on computers."}},{"@type":"Question","name":"What files can I download?","acceptedAnswer":{"@type":"Answer","text":"The splat itself as a PLY file, and 3D models as GLB, USDZ, OBJ, STL and 3MF."}}]}]}</script>
+<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta tags can't read CSS tokens; this is Ink 0 -->
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/css/app.css?v=22">
+</head>
+<body data-view="doc">
+<header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>
+<main class="doc"><article>
+    <h1>Your device makes the 3D scan, not a cloud</h1>
+    <p class="lede">splatify trains Gaussian splats locally. Your own iPhone or computer works out where each picture was taken and trains the splat itself, inside the browser. There is no cloud reconstruction service, no app to install and nothing to pay.</p>
+    <p><a class="btn big primary" href="/">Make a scan</a></p>
+    <h2>What happens when you send a video</h2>
+    <ol><li><b>It picks the sharpest frames</b> from your video, on your device.</li><li><b>It places the cameras:</b> structure from motion works out where the phone was for each one. On a computer that’s COLMAP, running in the browser.</li><li><b>It trains the splat</b> on your device’s own graphics chip, through WebGPU. You can watch it sharpen.</li><li><b>You spin it, share it,</b> or turn it into a 3D model to print.</li></ol>
+    <h2>What leaves your device, and what doesn’t</h2>
+    <ul><li><b>The training stays with you.</b> None of it runs on our servers.</li><li><b>The chosen frames pass through our storage,</b> so a run can carry on after a closed tab or move from your phone to your computer. They’re deleted once the splat is made.</li><li><b>The finished splat is stored,</b> so its link works. Anyone you give the link to can see it. Delete it and it’s gone.</li><li><b>Your whole video is only kept if you sign in</b> and leave “Keep my videos for remakes” on. Signing in is optional.</li></ul>
+    <h2>What you need</h2>
+    <table><thead><tr><th>Device</th><th>Browser</th><th>Best for</th></tr></thead><tbody><tr><td>Computer</td><td>Chrome or Edge</td><td>People and rooms: sharper faces, more detail</td></tr><tr><td>Recent iPhone</td><td>Safari</td><td>Objects, and trying it out</td></tr><tr><td>Anything else with a camera</td><td>Any</td><td>Filming: send the video, then open the link on a computer</td></tr></tbody></table>
+    <h2>Questions</h2>
+<h3>Does splatify train on the device or in the cloud?</h3><p>On the device. The browser on your own iPhone or computer does all of the training with WebGPU.</p>
+<h3>Is splatify free?</h3><p>Yes. Making, sharing and downloading scans is free, because your device does the work.</p>
+<h3>Is splatify the same as Splatify-Anything?</h3><p>No. They’re separate projects with similar names. splatify is the website at splatify.net; it needs no app and also runs on computers.</p>
+<h3>What files can I download?</h3><p>The splat itself as a PLY file, and 3D models as GLB, USDZ, OBJ, STL and 3MF.</p>
+</article></main>
+<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/gaussian-splats">What’s a splat?</a></nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>
+</body>
+</html>

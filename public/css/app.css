@@ -597,3 +597,33 @@ body.has-splats .fg-how { display: grid; }
   #fig-page > .fg-stage { aspect-ratio: auto; height: calc(100dvh - var(--bar-h) - var(--s7) * 5); min-height: 30rem; }
 }
 @media (max-width: 1023px) { /* ds-allow-hardcode: media queries cannot read vars */ .fg-stage { aspect-ratio: auto; height: 52dvh; } }
+
+/* ── Pages found by search (scripts/pages.mjs) and the footer that links them, 2026-12-14 ── */
+.foot { max-width: var(--page-w); margin: 0 auto; padding: var(--s5) var(--s4) calc(var(--s7) + var(--safe-b)); display: grid; gap: var(--s3); border-top: 1px solid var(--line); }
+.foot nav { display: flex; flex-wrap: wrap; gap: 0 var(--s5); }
+.foot a { display: inline-flex; align-items: center; min-height: var(--control); color: var(--paper-2); text-decoration: none; font-size: var(--t-sm); }
+.foot a:hover { color: var(--paper); text-decoration: underline; }
+body:not([data-view="home"]):not([data-view="doc"]) .foot { display: none; }
+body[data-view="home"] main { padding-bottom: var(--s6); }
+body[data-view="home"] .foot { padding-bottom: calc(var(--dock-clear) + var(--safe-b)); }
+body[data-view="doc"] main { max-width: 46rem; padding-bottom: var(--s7); } /* ds-allow-hardcode: a line's comfortable length */
+body[data-view="doc"] .foot { max-width: 46rem; } /* ds-allow-hardcode: as above */
+body[data-view="doc"] .bar .btn { min-height: var(--control); }
+.doc article { display: grid; gap: var(--s4); }
+.doc h1 { font-size: var(--t-2xl); margin-top: var(--s4); }
+.doc h2 { font-size: var(--t-xl); margin-top: var(--s5); }
+.doc h3 { font-size: var(--t-md); line-height: 1.35; letter-spacing: 0; margin-top: var(--s2); }
+.doc h3 + p { margin-top: calc(var(--s2) * -1); }
+.doc .lede { font-size: var(--t-lg); line-height: 1.45; }
+.doc p, .doc li { color: var(--paper-2); }
+.doc b, .doc .lede { color: var(--paper); }
+.doc ol, .doc ul { margin: 0; padding-left: var(--s5); display: grid; gap: var(--s2h); }
+.doc li::marker { color: var(--accent); }
+.doc figure { margin: 0; display: grid; gap: var(--s2); }
+.doc figure img { width: 100%; height: auto; border-radius: var(--r-card); }
+.doc figcaption { color: var(--paper-3); font-size: var(--t-sm); }
+.doc table { width: 100%; border-collapse: collapse; font-size: var(--t-sm); }
+.doc th, .doc td { text-align: left; vertical-align: top; padding: var(--s2h) var(--s3) var(--s2h) 0; border-bottom: 1px solid var(--line); color: var(--paper-2); }
+.doc th { color: var(--paper); }
+.doc .btn { display: inline-flex; }
+@media (min-width: 1024px) { /* ds-allow-hardcode: media queries cannot read vars */ .foot { max-width: calc(var(--dash-w) + 2 * var(--s4)); } body[data-view="home"] .foot { padding-bottom: var(--s6); } body.hero-off[data-view="home"] .foot { padding-bottom: calc(var(--dock-clear) + var(--safe-b)); } }
