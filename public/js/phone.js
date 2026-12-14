@@ -357,7 +357,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? ROOM_COLMAP_MAX : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, log, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? ROOM_COLMAP_MAX : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };
