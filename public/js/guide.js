@@ -1,6 +1,6 @@
 // The short tour for someone new (2026-12-14): five cards before their first scan, opened again any time from "How it works".
 // The long list of tips stays in the New splat sheet; this is the order things happen in, one thing at a time.
-import { openSheet, closeSheet, anim } from './motion.js?v=6';
+import { openSheet, closeSheet, anim } from './motion.js?v=8';
 const KEY = 'splatlet.guide';
 export const guideSeen = () => !!localStorage.getItem(KEY);
 
@@ -19,7 +19,7 @@ const CARDS = [
     <li><b>On a computer: best for people.</b> Faces come out sharper. Film on your phone, choose <b>Another device</b>, and open the link on a computer with Chrome or Edge.</li>
     <li><b>On this phone: easiest.</b> Good for things. Keep splatify open with the screen on until it’s done.</li></ul>
     <p class="muted">Not sure? Leave the choices as they are.</p>`],
-  ['Then let it work', `<ol class="guide-next"><li>It sends pictures from your video: a minute or two.</li><li>It makes the splat: often 15 to 30 minutes. You can watch.</li><li>Spin it round and check the face, the back and the top.</li><li data-fig hidden>If you love it, order it as a figurine.</li></ol>
+  ['Then let it work', `<ol class="guide-next"><li>It sends pictures from your video: a minute or two.</li><li>It makes the splat: usually 10 to 30 minutes, depending on the device. You can watch.</li><li>Spin it round and check the face, the back and the top.</li><li data-fig hidden>If you love it, order it as a figurine.</li></ol>
     <p class="muted">Came out rough? Film again, slower: walking too fast is what blurs it.</p>`],
 ];
 

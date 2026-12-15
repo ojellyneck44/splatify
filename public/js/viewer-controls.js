@@ -37,9 +37,11 @@ const STYLE = `
 .sv-panel .sv-go { all: unset; box-sizing: border-box; text-align: center; padding: 11px; border-radius: 999px; background: #c6f24e; color: #1e2a00; font-weight: 650; cursor: pointer; }
 .sv-panel .sv-go:focus-visible { outline: 2px solid #f3ece2; outline-offset: 2px; }
 .sv-unfilmed { position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(11, 10, 9, .72); color: rgba(243, 236, 226, .9); font: 500 12px/1.3 system-ui, sans-serif; pointer-events: none; white-space: nowrap; transition: opacity .3s; }
-.sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 10px; border-radius: 999px; background: rgba(11, 10, 9, .6);
+.sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 8px 14px; border-radius: 14px; /* it wraps to 2-3 lines: a full pill's round ends ran into them */ background: rgba(11, 10, 9, .6);
   color: rgba(243, 236, 226, .8); font: 400 12px/1.35 system-ui, sans-serif; pointer-events: none; transition: opacity .6s; text-align: center; max-width: calc(100% - 128px); }
 @media (max-width: 420px) { .sv-bar input[type=range] { width: 54px; } .sv-bar .sv-word { display: none; } }
+/* fingers: 44 px to hit, the same 32 px to see (they were the only controls under 44) */
+@media (pointer: coarse) { .sv-bar button { position: relative; } .sv-bar button::after { content: ""; position: absolute; inset: -6px; } .sv-bar input[type=range] { height: 44px; margin: -8px 0; } }
 `; // ds-allow-hardcode: this module also runs on the scans page, which doesn't share the app's design tokens
 const ICONS = {
   play: '<svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></svg>',

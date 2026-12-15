@@ -81,11 +81,11 @@ svg { width: var(--icon); height: var(--icon); fill: none; stroke: currentColor;
 body[data-view="splat"] .brand span { display: none; }
 .icon-btn { width: var(--control); height: var(--control); display: grid; place-items: center; border: 0; border-radius: var(--r-full); background: transparent; color: var(--paper); cursor: pointer; }
 .icon-btn:active { background: var(--line); }
-.account-btn { display: flex; align-items: center; gap: var(--s2); min-height: var(--control); padding: 0 var(--s3h); border: 1px solid var(--line-strong); border-radius: var(--r-full); background: transparent; color: var(--paper); font: 700 var(--t-sm)/1 var(--font-text); cursor: pointer; white-space: nowrap; transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.account-btn { display: flex; align-items: center; gap: var(--s2); min-height: var(--control); padding: 0 calc(var(--s4) + var(--s0)); /* 18 px: at 14 its text sat closer to the rounded ends than any other pill's */ border: 1px solid var(--line-strong); border-radius: var(--r-full); background: transparent; color: var(--paper); font: 700 var(--t-sm)/1 var(--font-text); cursor: pointer; white-space: nowrap; transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 .account-btn svg { width: var(--icon-sm); height: var(--icon-sm); flex: none; }
 .account-btn.on { border-color: var(--accent); background: var(--accent-soft); color: var(--paper); }
 .account-btn.on svg { color: var(--accent); }
-@media (max-width: 479px) { /* ds-allow-hardcode: media queries cannot read vars */ .account-btn { padding: 0 var(--s3); font-size: var(--t-xs); } }
+@media (max-width: 479px) { /* ds-allow-hardcode: media queries cannot read vars */ .account-btn { padding: 0 var(--s4); font-size: var(--t-xs); } } /* 16 px on phones: 12 left its text at the rounded ends */
 .sync-card { margin-bottom: var(--s3); border-color: var(--accent-soft); }
 .rq-card { margin-bottom: var(--s3); border-color: var(--accent-soft); }
 .notice { display: grid; gap: var(--s2); margin-bottom: var(--s3); }
@@ -185,14 +185,15 @@ body.has-splats .how { display: none; }
 body.selecting .list-head { position: sticky; top: calc(var(--safe-t) + var(--bar-h) + var(--s4)); z-index: 19; padding: var(--s2) 0; background: var(--ink-0); }
 body.selecting .find { display: none; }
 @media (max-width: 479px) { /* ds-allow-hardcode: media queries cannot read vars */ body.selecting .section-title { display: none; } .select-bar { flex: 1; } .select-bar span { margin-right: auto; } }
-body.selecting .dock { display: none; }
+body.selecting .dock { opacity: 0; visibility: hidden; pointer-events: none; } /* faded, not gone in one frame */
+.dock { transition: opacity var(--dur) var(--ease-out), visibility var(--dur); }
 .pick { display: none; flex: none; width: var(--icon); height: var(--icon); margin: 0; accent-color: var(--accent); pointer-events: none; }
 body.selecting .pick { display: block; }
 body.selecting .rows .row-link[aria-pressed="true"] { background: var(--ink-2); outline: var(--hair) solid var(--accent); outline-offset: -1px; }
 body.selecting .rows { padding-bottom: var(--s7); }
 .day-count { font: 500 var(--t-xs)/1 var(--font-mono); color: var(--paper-3); }
 .day summary .chev { margin-left: auto; width: var(--icon); height: var(--icon); color: var(--paper); transform: rotate(90deg); transition: transform var(--dur) var(--ease-out); }
-.day details:not([open]) summary .chev { transform: none; }
+.day details:not([open]) summary .chev, .day details.closing summary .chev { transform: none; }
 .day-rows { list-style: none; margin: 0 0 var(--s2); padding: 0; display: grid; gap: var(--s0); border-radius: var(--r-card); overflow: hidden; }
 .row-link { display: flex; align-items: center; gap: var(--s3); padding: var(--s3); min-height: var(--row-h); background: var(--ink-1); color: var(--paper); text-decoration: none; }
 .row-link:active { background: var(--ink-2); }
@@ -269,6 +270,10 @@ dialog.sheet.small { display: grid; gap: var(--s3); align-content: start; grid-a
 dialog.sheet:not([open]) { display: none; }
 @media (min-width: 768px) { /* ds-allow-hardcode: media queries cannot read vars */ dialog.sheet { inset: 0; margin: auto; border-radius: var(--r-sheet); } }
 dialog::backdrop { background: var(--scrim); -webkit-backdrop-filter: blur(var(--s1h)); backdrop-filter: blur(var(--s1h)); }
+/* The dimmed page fades in and out with the sheet (motion.js adds .closing while it goes); browsers without these just snap. */
+dialog.sheet::backdrop { transition: opacity var(--dur) var(--ease-out); }
+@starting-style { dialog.sheet[open]::backdrop { opacity: 0; } }
+dialog.sheet.closing::backdrop { opacity: 0; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin: calc(var(--s2) * -1) calc(var(--s2) * -1) var(--s3) 0; }
 .sheet-head h2 { font-size: var(--t-xl); }
 .sheet-body { display: grid; gap: var(--s5); }
@@ -276,6 +281,7 @@ dialog::backdrop { background: var(--scrim); -webkit-backdrop-filter: blur(var(-
 .tips-fold > summary::-webkit-details-marker { display: none; }
 .tips-fold > summary::after { content: "+"; margin-left: auto; font: 500 var(--t-lg)/1 var(--font-mono); color: var(--accent); }
 .tips-fold[open] > summary::after { content: "−"; }
+.tips-fold.closing > summary::after { content: "+"; }
 .tips-fold[open] > summary { margin-bottom: var(--s3); }
 .tips { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s4); }
 .tips li { display: flex; gap: var(--s3); }
@@ -309,6 +315,7 @@ dialog::backdrop { background: var(--scrim); -webkit-backdrop-filter: blur(var(-
 .m-eta { font: 500 var(--t-sm)/1.1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--paper); white-space: nowrap; }
 .method-opt:has(input:checked) .m-eta { color: var(--accent); }
 .m-note { grid-column: 1 / -1; font-size: var(--t-xs); color: var(--paper-3); line-height: 1.4; }
+.method-opt:has(input:checked) .m-note { color: var(--paper-2); } /* on the chosen option's green the --paper-3 grey was 3.72:1 (WCAG 1.4.3 asks 4.5) */
 .legend-note { font-weight: 400; color: var(--paper-3); margin-left: var(--s1); }
 .film { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s1); min-height: var(--film-min); }
 .film img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-art); background: var(--ink-3); }
@@ -442,9 +449,14 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .mp-card { display: grid; gap: var(--s3); padding: var(--s4); border-radius: var(--r-card); background: var(--ink-1); border: 1px solid var(--line); }
 .mp-card h2 { font-size: var(--t-lg); }
 .mp-sizes { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--s1h); }
+.mp-sizes .method-opt { display: flex; align-items: center; justify-content: center; padding: 0 var(--s1); font-size: var(--t-sm); white-space: nowrap; } /* its label sat 4 px high (a grid with an empty second row) and 7 px from the sides */
+.mp-sizes .m-title, .models-scope .m-title { font-weight: 500; }
+.mp-sizes .m-title { font-size: var(--t-sm); } /* choices, not headings: half the page's text was bold */
+.where-signin { display: block; margin: calc(var(--s1) * -1) 0 var(--s2) var(--s3); font-size: var(--t-xs); min-height: var(--control); }
 .mp-sizes legend { font: 600 var(--t-sm)/1 var(--font-text); color: var(--paper-2); margin-bottom: var(--s2); }
 .mp-sizes .method-opt, .models-scope .method-opt { grid-template-columns: 1fr; column-gap: 0; justify-items: center; text-align: center; padding: var(--s2) var(--s1); }
 .mp-sizes .m-title { white-space: nowrap; }
+.mm-head { display: none; }
 .mp-opts { display: grid; gap: var(--s2); }
 .mp-opt { display: flex; gap: var(--s3); align-items: flex-start; cursor: pointer; padding: var(--s2h) var(--s3); border-radius: var(--r-row); background: var(--ink-2); border: var(--hair) solid var(--line); transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 .mp-opt:has(input:checked) { border-color: var(--accent-soft); background: color-mix(in srgb, var(--accent-soft) 45%, var(--ink-2)); }
@@ -455,6 +467,8 @@ dialog.cam::backdrop { background: var(--ink-0); }
   .mp-card { padding: var(--s3h); gap: var(--s2h); }
   .mp-sizes { gap: var(--s1); }
   .mp-sizes .m-title { font-size: var(--t-xs); }
+  .mp-sizes .mm { display: none; } /* five to a row: "mm" once, in the label, so the numbers aren't squeezed to the edges */
+  .mm-head { display: inline; }
   .mp-apps { grid-template-columns: 1fr 1fr; }
 }
 /* ── Skeleton loaders ── */

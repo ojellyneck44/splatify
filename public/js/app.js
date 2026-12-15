@@ -2,9 +2,9 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=2'; // first: the move from splattle.com (js/move.js)
 import { visit, count as tally } from './visit.js?v=1'; // not `count`: start() has its own, and calling that ended every scan as it was sent (2026-12-14)
-import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullScreen } from './motion.js?v=6';
+import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullScreen, fold } from './motion.js?v=8';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
-import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=10';
+import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=12';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=9';
 import { cameraSupported, openCamera } from './capture.js?v=6';
@@ -331,12 +331,10 @@ $('rows').addEventListener('toggle', e => {
   if (d.dataset.was === String(d.open)) return; // just drawn this way (a new <details open> fires toggle too), not opened by hand
   d.dataset.was = String(d.open);
   localStorage.setItem(FOLDS, JSON.stringify({ ...folds(), [d.dataset.day]: d.open }));
-  if (d.open) anim(d.querySelectorAll('.day-rows > li'), { opacity: 0, y: -10, scale: 0.98 }, { opacity: 1, y: 0, scale: 1, duration: 0.3, stagger: 0.025 });
 }, true);
-$('tips-fold')?.addEventListener('toggle', e => {
-  const d = e.currentTarget;
-  if (d.open) anim(d.querySelectorAll('.tips-body > *'), { opacity: 0, y: -8 }, { opacity: 1, y: 0, duration: 0.28, stagger: 0.03 });
-});
+// both grow and shrink instead of jumping (motion.js fold)
+$('rows').addEventListener('click', e => { const s = e.target.closest('details[data-day] > summary'); if (s) fold(s.parentElement, e); });
+$('tips-fold')?.querySelector(':scope > summary').addEventListener('click', e => fold(e.currentTarget.parentElement, e));
 // Search by name, and Select for deleting several at once (the audit, 2026-12-06: 221 splats and no way through them).
 const query = () => $('find').value.trim().toLowerCase();
 const picked = new Set();
@@ -351,6 +349,7 @@ function drawRows(rows, html, list) {
   drawn = { ids, rows: now };
 }
 function renderHome(animate) {
+  mainHeading();
   const all = mine(), q = query(), list = q ? all.filter(j => (j.name || '').toLowerCase().includes(q)) : all;
   document.body.classList.toggle('has-splats', all.length > 0);
   $('list-head').hidden = !all.length;
@@ -369,11 +368,12 @@ function renderHome(animate) {
 $('find').addEventListener('input', () => renderHome());
 function paintPicked() {
   const n = picked.size;
-  $('select-count').textContent = n ? `${n} selected` : 'Tap splats to select them';
+  $('select-count').textContent = n ? `${n} selected` : 'Select splats';
   $('select-del').disabled = !n; $('select-del').textContent = n ? `Delete ${n}` : 'Delete';
 }
 function selecting(on) {
-  document.body.classList.toggle('selecting', on); $('select-bar').hidden = !on; $('select-btn').hidden = on || mine().length < 6;
+  // the list glides to where it goes (the search field leaves): it jumped 36 px in one frame (audit, 2026-12-15)
+  flip($('rows'), () => { document.body.classList.toggle('selecting', on); $('select-bar').hidden = !on; $('select-btn').hidden = on || mine().length < 6; }, { absolute: false, duration: 0.28, ease: 'power2.out' });
   if (on) {
     anim(document.querySelectorAll('#rows .pick'), { x: -20, opacity: 0, scale: 0.6 }, { x: 0, opacity: 1, scale: 1, duration: 0.3, stagger: 0.02, ease: 'back.out(1.6)' });
     anim($('select-bar'), { x: 16, opacity: 0 }, { x: 0, opacity: 1, duration: 0.32 });
@@ -430,9 +430,12 @@ function paintVersions() {
   $('phone-catch').hidden = !(onPhone && here && !isRoom()); // the phone's downsides, next to the buttons (the user, 2026-12-06)
   // the render queue is for accounts (the user, 2026-12-07: a reason to sign in)
   const qIn = document.querySelector('input[name=where][value=queue]'); qIn.disabled = !accountUser();
-  $('where-queue-note').innerHTML = accountUser() ? 'Send it now and make it later on a computer signed in to your account. Queue up several, then start them all there.'
-    : 'For accounts: queue up videos here, then make them all on a computer. <button type="button" class="linkish" id="where-queue-signin">Sign in</button>';
-  $('where-queue-signin')?.addEventListener('click', e => { e.preventDefault(); $('account-btn').click(); });
+  $('where-queue-note').textContent = accountUser() ? 'Send it now and make it later on a computer signed in to your account. Queue up several, then start them all there.'
+    : 'For accounts: queue up videos here, then make them all on a computer.';
+  // its Sign in sits under the option, not inside its label: there it made the whole option one long control, and a tap near it chose the option (audit, 2026-12-15)
+  let si = $('where-queue-signin'); const opt = $('where-queue-note').closest('label');
+  if (!si && opt) { si = Object.assign(document.createElement('button'), { type: 'button', className: 'linkish where-signin', id: 'where-queue-signin', textContent: 'Sign in to use the render queue' }); si.addEventListener('click', () => $('account-btn').click()); opt.after(si); }
+  if (si) si.hidden = !!accountUser();
   $('versions-where').textContent = onPhone ? 'times on this phone' : PHONE ? 'times on a recent computer' : 'times on a recent computer like this one';
   for (const el of document.querySelectorAll('[data-eta]')) el.textContent = `About ${minutes(el.dataset.eta)} min`;
   for (const el of document.querySelectorAll('[data-note]')) el.textContent = NOTES[onPhone ? 'phone' : 'computer'][el.dataset.note];
@@ -455,6 +458,8 @@ document.querySelectorAll('input[name=version]').forEach(r => r.addEventListener
 $('hero-new').addEventListener('click', () => $('new-btn').click()); // the dashboard's own New splat (wide screens hide the dock)
 // Wide screens: once the rail's New splat has scrolled away, the floating one comes back (css: .hero-off)
 new IntersectionObserver(([e]) => document.body.classList.toggle('hero-off', !e.isIntersecting)).observe($('hero-new'));
+// with splats the hero (and its h1) is hidden: then "Your splats" is the page's main heading
+const mainHeading = () => { const h = !!mine().length; $('list-title').setAttribute('aria-level', h ? '1' : '2'); };
 $('new-btn').addEventListener('click', () => newScan()); $('how-open').addEventListener('click', () => showGuide());
 function openNew() {
   paintVersions();
@@ -668,6 +673,11 @@ async function showSplat(id, fromRect) {
   const page = $('splat');
   if (shownId !== id) { viewer?.destroy(); viewer = null; page.innerHTML = ''; page.dataset.state = ''; } // a new splat draws from scratch (left 'ready', going from one ready splat to another showed a blank page)
   shownId = id;
+  // a finished splat this device has seen is drawn at once from what it knows, and checked with the server after: the page waited
+  // for the server with nothing on screen, then went black (audit, 2026-12-15)
+  const known = mine().find(j => j.id === id);
+  let early = false;
+  if (known?.status === 'ready' && known.frames != null && known.format && !page.dataset.state) /* its file's kind too, or the viewer asks for the wrong one */ { renderSplat(page, known); if (fromRect !== undefined) openFrom(page, fromRect); early = true; }
   let job;
   try { job = await api(`jobs/${id}`); }
   catch (e) {
@@ -679,6 +689,7 @@ async function showSplat(id, fromRect) {
       return;
     }
     if (e.status === 404) forget(id);
+    viewer?.destroy(); viewer = null; page.dataset.state = '';
     page.innerHTML = `<div class="pass"><h1>Splat not found</h1><p class="muted">${esc(e.message)}</p><a class="btn big" href="#/">Back to your splats</a></div>`;
     return;
   }
@@ -687,7 +698,7 @@ async function showSplat(id, fromRect) {
   if (mine().some(j => j.id === id)) remember({ ...job });
   paintMac();
   renderSplat(page, job);
-  if (fromRect !== undefined) openFrom(page, fromRect);
+  if (fromRect !== undefined && !early) openFrom(page, fromRect);
   clearTimeout(poll);
   if (!final(job.status) && job.status !== 'uploading') poll = setTimeout(() => location.hash === `#/s/${id}` && showSplat(id), job.status === 'processing' ? 4000 : 10000);
 }
@@ -877,14 +888,20 @@ async function wireReady(j) {
     // Laid out at its new size at once and its edges cut into place (motion.js): growing it made the 3D canvas anew on every frame,
     // seconds on a phone, and the taps meanwhile went to whatever lay under the button.
     if (!full) leftFull = Infinity;
-    fullScreen(stage, full, () => { const on = !stage.classList.contains('full'); stage.classList.toggle('full', on); document.body.style.overflow = on ? 'hidden' : ''; }, () => {
+    fullScreen(stage, full, () => {
+      const on = !stage.classList.contains('full');
+      // its place in the page is held while it's full screen: the page under it moved up and back (layout shift 0.33 in, 0.56 out)
+      if (on && !stage._hold) { const r = stage.getBoundingClientRect(), cs = getComputedStyle(stage); stage._hold = Object.assign(document.createElement('div'), { className: 'stage-hold' }); Object.assign(stage._hold.style, { height: `${r.height}px`, gridColumn: cs.gridColumn, gridRow: cs.gridRow }); stage.before(stage._hold); }
+      if (!on) { stage._hold?.remove(); stage._hold = null; }
+      stage.classList.toggle('full', on); document.body.style.overflow = on ? 'hidden' : '';
+    }, () => {
       moving = false; if (!full) requestAnimationFrame(() => requestAnimationFrame(() => { leftFull = performance.now(); })); // counted from when it's back on screen
     });
     $('fs').innerHTML = full ? ICON.shrink : ICON.expand;
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   }
   try {
-    const { mountViewer } = await import('./viewer.js?v=13');
+    const { mountViewer } = await import('./viewer.js?v=14');
     const v = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
@@ -963,7 +980,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=33').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=36').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -1001,7 +1018,7 @@ $('back').addEventListener('click', () => { const fig = location.hash.match(/^#\
 let leaveFig = null;
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=6'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=8'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') return f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showGuide() });
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1010,8 +1027,8 @@ async function showFigPage(path) {
   leaveFig = f.renderFigurine(page, j, { room: !!j.room || roomIds().includes(id) });
 }
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
-const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=4'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
-const figShop = () => import('./figurine.js?v=6').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=6'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
+const figShop = () => import('./figurine.js?v=8').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1026,7 +1043,7 @@ async function showModelPage(id) {
   const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=33');
+  const { renderModelPage } = await import('./print-page.js?v=36');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });
@@ -1040,13 +1057,14 @@ addEventListener('hashchange', route);
 const isAndroid = /android/i.test(navigator.userAgent);
 const isIOS = !isAndroid && (/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)); // iPads say MacIntel
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-const installDlg = $('install-sheet');
+const installDlg = $('install-sheet'), ASKED = 'splatlet.installAsked';
 let installEvent = null;
 addEventListener('beforeinstallprompt', e => { if (!isAndroid) return; e.preventDefault(); installEvent = e; $('install-btn').hidden = false; });
 addEventListener('appinstalled', () => { installEvent = null; if (installDlg.open) closeSheet(installDlg); });
 $('install-btn').addEventListener('click', async () => { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice.catch(() => {}); installEvent = null; closeSheet(installDlg); });
 installDlg.addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === installDlg) closeSheet(installDlg); });
 function installPrompt() {
+  if (Date.now() - (+localStorage.getItem(ASKED) || 0) < 7 * 864e5) return; // once a week at most: every visit was too often (audit, 2026-12-15)
   if (standalone || !(isIOS || isAndroid) || document.body.dataset.view !== 'home' || document.querySelector('dialog[open]') || !mine().length || running) return; // only at home, and once there's a splat to keep: over an order or before the tour it was one thing too many
   const share = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
   $('install-steps').innerHTML = isIOS
@@ -1057,6 +1075,7 @@ function installPrompt() {
        <li><span>Choose <b>Add to Home screen</b> or <b>Install app</b>.</span></li>
        <li><span>Open splatify from your home screen.</span></li>`;
   $('install-btn').hidden = !installEvent;
+  localStorage.setItem(ASKED, String(Date.now()));
   openSheet(installDlg);
 }
 // what's kept to carry a run on goes once its splat is finished or gone (js/phone.js)
