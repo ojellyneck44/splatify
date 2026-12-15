@@ -31,7 +31,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     const t = performance.now(); if (t - seen > 1000) wake(); seen = t; // back from another tab or app, which can lose what was drawn
     app.timeScale = covered ? 0 : 1;
     if (covered) { app.autoRender = false; wake(); return; }
-    if (now.some((v, i) => !(Math.abs(v - last[i]) < (i > 11 ? 1e-4 * d : 1e-4))) || controls.bar.classList.contains('busy')) { last = now; wake(); }
+    if (now.some((v, i) => !(Math.abs(v - last[i]) < (i > 11 ? 1e-4 * d : 1e-4))) || controls.bar.classList.contains('busy') || stage.style.clipPath) { last = now; wake(); } // clipPath: going in or out of full screen, which iPhone Safari doesn't show over a canvas that isn't being drawn (it froze, then jumped)
     app.autoRender = performance.now() - since < 1500 || ++frames < 8;
   };
   app.on('update', idle);

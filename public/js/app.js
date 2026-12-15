@@ -2,9 +2,9 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=2'; // first: the move from splattle.com (js/move.js)
 import { visit, count as tally } from './visit.js?v=1'; // not `count`: start() has its own, and calling that ended every scan as it was sent (2026-12-14)
-import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullScreen } from './motion.js?v=5';
+import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullScreen } from './motion.js?v=6';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
-import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=9';
+import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=10';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=9';
 import { cameraSupported, openCamera } from './capture.js?v=6';
@@ -880,7 +880,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   }
   try {
-    const { mountViewer } = await import('./viewer.js?v=12');
+    const { mountViewer } = await import('./viewer.js?v=13');
     const v = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
@@ -959,7 +959,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=32').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=33').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -997,7 +997,7 @@ $('back').addEventListener('click', () => { const fig = location.hash.match(/^#\
 let leaveFig = null;
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=5'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=6'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') return f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showGuide() });
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1006,8 +1006,8 @@ async function showFigPage(path) {
   leaveFig = f.renderFigurine(page, j, { room: !!j.room || roomIds().includes(id) });
 }
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
-const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=3'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
-const figShop = () => import('./figurine.js?v=5').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=4'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
+const figShop = () => import('./figurine.js?v=6').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1022,7 +1022,7 @@ async function showModelPage(id) {
   const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=32');
+  const { renderModelPage } = await import('./print-page.js?v=33');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });

@@ -3,7 +3,7 @@
 // estimate), and the files for 3D apps that the splat page used to list. The model is made in a worker
 // (js/mesh-worker.js), once per size and settings.
 import { hold } from './wake.js?v=3';
-import { anim } from './motion.js?v=5';
+import { anim } from './motion.js?v=6';
 
 const SIZES = [50, 75, 100, 150, 200]; // mm tall; Otto prints 30-200 mm online
 const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D apps, web'], ['zip', 'OBJ', '3D apps'], ['splatglb', 'Splat GLB', 'the splat itself, glTF’s splat standard']];

@@ -87,13 +87,16 @@ export function anim(els, from, to = {}) {
 export function fullScreen(el, into, change, done = () => {}) {
   const g = G(), edges = r => ({ t: r.top, r: innerWidth - r.right, b: innerHeight - r.bottom, l: r.left });
   if (!g) { change(); return done(); }
-  const small = el.getBoundingClientRect(); // in the page: before going in, or (measured with the switch undone) where it goes back to
-  let back = null; if (!into) { change(); back = el.getBoundingClientRect(); change(); }
+  // Where it goes back to: where it was when it went in (the page can't scroll meanwhile). Measured by undoing the switch for a moment
+  // instead, the owner's iPhone got it wrong: nothing moved for 0.8 s, then it jumped back (screen recording, 2026-12-14).
+  const small = el.getBoundingClientRect(); if (into) el._card = { r: small, w: innerWidth, h: innerHeight };
+  let back = !into && el._card?.w === innerWidth && el._card?.h === innerHeight ? el._card.r : null;
+  if (!into && !back) { change(); back = el.getBoundingClientRect(); change(); } // turned round meanwhile
   const c = into ? { ...edges(small), rad: 22 } : { t: 0, r: 0, b: 0, l: 0, rad: 0 }, to = into ? { t: 0, r: 0, b: 0, l: 0, rad: 0 } : { ...edges(back), rad: 22 };
   const set = () => { el.style.clipPath = `inset(${c.t}px ${c.r}px ${c.b}px ${c.l}px round ${c.rad}px)`; };
   if (into) change();
   set();
-  g.to(c, { ...to, duration: into ? 0.4 : 0.3, ease: into ? 'expo.out' : 'power2.inOut', onUpdate: set, onComplete: () => { if (!into) change(); el.style.clipPath = ''; done(); } });
+  g.to(c, { ...to, duration: into ? 0.4 : 0.3, ease: 'expo.out', /* moving from the first frame: a slow start looked like nothing happening */ onUpdate: set, onComplete: () => { if (!into) change(); el.style.clipPath = ''; done(); } });
 }
 
 // Lists reflow with Flip.
