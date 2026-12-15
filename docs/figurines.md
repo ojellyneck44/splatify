@@ -23,6 +23,16 @@ You get an email. At `#/orders`: download the model and look at it all round, ta
 is already in its dashboard, named `splatify order ...`), press "I've ordered the print", and "It has shipped" with the tracking link.
 If it won't print well, refund it in Stripe, then press "I've refunded it".
 
+## Refunds (decided 2026-12-15)
+
+Made to order, so no refunds or returns for a change of mind once printing starts; a full refund before then. Broken in transit
+(in pieces, cracked through, a large part off): free reprint, a refund only if it can't be reprinted. A small part off (finger, hand,
+chip): up to 25% back or a reprint at half price. Report within 7 days with photos from three sides, the box and the label; edited
+or generated photos end the claim, and you may ask for a video or the figurine back. Lost: reprint if tracking stops 10 days or
+nothing in 30; delivered per tracking is not replaced. The full text is the terms page (branch `legal`). Buyers tick "I've looked at
+it all round" (figurine.js), Stripe's page shows the short version above Pay, and each payment carries `policy` in its metadata
+(orders.js `POLICY`: change its date when the terms change), which is what a disputed charge gets answered with.
+
 ## Yours to decide before opening
 
 - The price: Otto's + 60% + $25, rounded up to $...9, at least $49 ($34 from Otto is $79). `functions/_lib/orders.js` `customerPrice`, and `about` in `public/js/figurine.js`.
