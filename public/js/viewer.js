@@ -66,5 +66,5 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   app.assets.add(asset);
   app.assets.load(asset);
 
-  return { destroy: () => { dead = true; video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
+  return { app, destroy: () => { dead = true; video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
 }

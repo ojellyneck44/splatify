@@ -843,6 +843,7 @@ async function coverageNote(j) {
 }
 // A second tap on the way out of full screen lands on the account button, right under it: not meant for it
 let leftFull = -Infinity;
+if (/[?&]diag\b/.test(location.search)) import('./diag.js?v=1').then(d => d.startDiag(() => viewer?.app)); // ?diag: tap and frame timings on screen
 addEventListener('click', e => { if (e.timeStamp - leftFull < 600 && !$('stage')?.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } }, true);
 async function wireReady(j) {
   coverageNote(j);
@@ -873,7 +874,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   });
   try {
-    const { mountViewer } = await import('./viewer.js?v=11');
+    const { mountViewer } = await import('./viewer.js?v=12');
     const v = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
