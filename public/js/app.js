@@ -843,7 +843,7 @@ async function coverageNote(j) {
 }
 // A second tap on the way out of full screen lands on the account button, right under it: not meant for it
 let leftFull = -Infinity;
-if (/[?&]diag\b/.test(location.search)) import('./diag.js?v=1').then(d => d.startDiag(() => viewer?.app)); // ?diag: tap and frame timings on screen
+if (/[?&]diag\b/.test(location.search)) import('./diag.js?v=2').then(d => d.startDiag(() => viewer?.app)); // ?diag: tap and frame timings on screen
 addEventListener('click', e => { if (e.timeStamp - leftFull < 600 && !$('stage')?.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } }, true);
 async function wireReady(j) {
   coverageNote(j);
@@ -860,8 +860,14 @@ async function wireReady(j) {
     const code = `<iframe src="https://splatify.net/embed/${j.id}" title="${esc(j.name)}, a 3D scan" width="100%" height="480" style="border:0;border-radius:12px" loading="lazy"></iframe>\n<p><a href="https://splatify.net/?ref=embed">Made with splatify</a></p>`;
     try { await navigator.clipboard.writeText(code); toast('Code copied. Paste it into your page’s HTML.'); } catch { toast('Couldn’t copy the code here. Try another browser.'); }
   });
-  let moving = false;
-  $('fs').addEventListener('click', () => {
+  let moving = false, byFinger = -Infinity, downOn = false;
+  // Acted on as the finger lifts, not on the click after it: on the owner's iPhone taps on this button often never became a click
+  // (?diag, 2026-12-14). The click still works for a mouse and the keyboard, but not twice for one tap.
+  $('fs').addEventListener('pointerdown', e => { downOn = e.pointerType !== 'mouse'; });
+  $('fs').addEventListener('pointerup', e => { if (!downOn || e.pointerType === 'mouse') return; downOn = false; byFinger = performance.now(); toggleFull(); });
+  $('fs').addEventListener('pointercancel', () => { downOn = false; });
+  $('fs').addEventListener('click', () => { if (performance.now() - byFinger > 800) toggleFull(); });
+  function toggleFull() {
     if (moving) return; moving = true;
     const full = !stage.classList.contains('full');
     // Laid out at its new size at once and its edges cut into place (motion.js): growing it made the 3D canvas anew on every frame,
@@ -872,7 +878,7 @@ async function wireReady(j) {
     });
     $('fs').innerHTML = full ? ICON.shrink : ICON.expand;
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
-  });
+  }
   try {
     const { mountViewer } = await import('./viewer.js?v=12');
     const v = await mountViewer(stage, {
