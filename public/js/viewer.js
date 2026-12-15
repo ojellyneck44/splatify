@@ -9,7 +9,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   const app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: false, alpha: false } });
   app.setCanvasFillMode(pc.FILLMODE_NONE);
   app.setCanvasResolution(pc.RESOLUTION_AUTO);
-  app.graphicsDevice.maxPixelRatio = Math.min(devicePixelRatio, 2);
+  const dev = app.graphicsDevice, sharp = Math.min(devicePixelRatio, 2); dev.maxPixelRatio = sharp;
   const fit = () => { app.resizeCanvas(stage.clientWidth, stage.clientHeight); app.renderNextFrame = true; }; // resizing clears the canvas, so it's drawn even when nothing else is
   const ro = new ResizeObserver(fit); ro.observe(stage); fit();
   app.start();
@@ -35,6 +35,18 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     app.autoRender = performance.now() - since < 1500 || ++frames < 8;
   };
   app.on('update', idle);
+  // A phone that can't keep up draws at fewer pixels while the view moves, and sharp again once it stops. Full screen on a phone is
+  // about twice the pixels of the card: frames there took so long that a tap on the way out waited seconds (the user, 2026-12-14).
+  let moving = sharp, slow = 0, fast = 0, still = false;
+  const ratio = r => { if (dev.maxPixelRatio !== r) { dev.maxPixelRatio = r; fit(); } };
+  app.on('frameupdate', ms => {
+    if (controls.bar?.classList.contains('busy')) return; // the 360° video sets its own size
+    if (!app.autoRender) { if (!still) { still = true; ratio(sharp); } return; }
+    if (still) { still = false; ratio(moving); slow = fast = 0; return; }
+    if (ms > 1000) return; // back from elsewhere, not slow
+    if (ms > 45) { fast = 0; if (++slow >= 5 && moving > 1) { moving = Math.max(1, moving * 0.75); slow = 0; ratio(moving); } }
+    else if (ms < 22) { slow = 0; if (++fast >= 120 && moving < sharp) { moving = Math.min(sharp, moving / 0.75); fast = 0; ratio(moving); } }
+  });
 
   const asset = new pc.Asset('splat', 'gsplat', { url: sogUrl, filename });
   asset.on('error', err => onError?.(err));

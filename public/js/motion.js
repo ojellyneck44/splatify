@@ -82,7 +82,21 @@ export function anim(els, from, to = {}) {
   return g.fromTo(list, from, { duration: 0.32, ease: 'expo.out', clearProps: 'transform,opacity', ...to });
 }
 
-// Lists and the full-screen viewer reflow with Flip.
+// The viewer into full screen and back: laid out at its new size at once (one new canvas, not one a frame), and its edges
+// cut from where it was to where it goes. change(): the switch itself. Calls done() when it's over.
+export function fullScreen(el, into, change, done = () => {}) {
+  const g = G(), edges = r => ({ t: r.top, r: innerWidth - r.right, b: innerHeight - r.bottom, l: r.left });
+  if (!g) { change(); return done(); }
+  const small = el.getBoundingClientRect(); // in the page: before going in, or (measured with the switch undone) where it goes back to
+  let back = null; if (!into) { change(); back = el.getBoundingClientRect(); change(); }
+  const c = into ? { ...edges(small), rad: 22 } : { t: 0, r: 0, b: 0, l: 0, rad: 0 }, to = into ? { t: 0, r: 0, b: 0, l: 0, rad: 0 } : { ...edges(back), rad: 22 };
+  const set = () => { el.style.clipPath = `inset(${c.t}px ${c.r}px ${c.b}px ${c.l}px round ${c.rad}px)`; };
+  if (into) change();
+  set();
+  g.to(c, { ...to, duration: into ? 0.4 : 0.3, ease: into ? 'expo.out' : 'power2.inOut', onUpdate: set, onComplete: () => { if (!into) change(); el.style.clipPath = ''; done(); } });
+}
+
+// Lists reflow with Flip.
 export function flip(targets, change, opts = {}) {
   const f = F();
   if (!f) return change();
