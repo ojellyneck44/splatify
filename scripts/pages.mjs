@@ -124,7 +124,7 @@ const PAGES = [
     <ul><li><b>A scan:</b> open it on the device that made it, or signed in to the account it’s in, and choose Delete. The scan, its photos, its log and its link all go. Nobody else can delete it.</li><li><b>Your account:</b> in the account window. That removes your email, your list and your kept videos. Your scans’ links keep working, so delete the scans first if you want those gone too.</li><li><b>Anything else,</b> or a copy of what we have: <a href="/contact">ask us</a>.</li></ul>
     <h2>Children</h2><p>splatify isn’t meant for children under 13 to use on their own.</p>
     <h2>Changes</h2><p>If this changes in a way that matters, we’ll say so on the site before it applies.</p>`, faq: [] },
-  { path: 'terms', legal: true, type: 'WebPage', title: 'Terms and Refunds | splatify', crumb: 'Terms and refunds', desc: 'The rules for using splatify and for ordering figurines: what you can scan, when you can cancel, and when you get a reprint or your money back.',
+  { path: 'terms', legal: true, type: 'WebPage', title: 'Terms and Refunds | splatify', crumb: 'Terms and refunds', desc: 'The rules for using splatify and for ordering figurines: what you can scan, when you can cancel, and when a damaged figurine is reprinted or refunded.',
     h1: 'Terms and refunds', html: `
     ${dated}
     <p class="lede">By using splatify or ordering a figurine, you agree to this. It’s an agreement with ${who}.</p>
@@ -138,11 +138,17 @@ const PAGES = [
     <h2>Ordering a figurine</h2>
     <ul><li>You must be 18 or over, with an address in the United States.</li><li>You see the model and the full price, shipping included, before you pay. Any sales tax is added where it’s shown.</li><li>A person checks every model before it’s printed. If yours won’t print well, we’ll tell you and refund you in full.</li><li>Delivery dates are estimates.</li></ul>
     <h2>Cancelling, reprints and refunds</h2>
-    <ul><li><b>Changed your mind?</b> <a href="/contact">Tell us</a> before printing starts and you get a full refund. Your order’s page shows when it starts.</li>
-    <li><b>Arrived broken, faulty, or not the model you approved?</b> Tell us within 14 days of it arriving, with a photo. You choose a free reprint or a full refund.</li>
-    <li><b>Never arrived?</b> Tell us within 45 days of it shipping. We’ll look into it, then reprint or refund it.</li>
-    <li><b>After printing starts,</b> we can’t refund a change of mind: each figurine is made for one person.</li>
-    <li><b>Small differences are normal.</b> Printed colours are a little duller than a screen, and fine details such as hair and fingers are softened at this size.</li></ul>
+    <p>Every figurine is made for one person from their own scan, and you see it all round, at its real size and price, before you pay. So:</p>
+    <ul><li><b>Changed your mind?</b> <a href="/contact">Tell us</a> before printing starts and you get a full refund. Your order’s page shows when it starts. After that, there are no refunds or returns for a change of mind, for how it looks, or for anything you could see before you paid.</li>
+    <li><b>Arrived broken in transit</b> (in pieces, cracked through, crushed, or with a large part such as an arm, leg or the head broken off)? Tell us within 7 days of delivery and we reprint it for free. If we can’t reprint it, we refund it.</li>
+    <li><b>A small part broken off</b> (a finger, a hand, an ear, a chip)? These can usually be glued, and they don’t qualify for a reprint or a full refund. Tell us within 7 days and we’ll offer a partial refund of up to 25%, or a reprint at half price.</li>
+    <li><b>Printed wrong</b> (not the model you approved, or a clear printing fault such as layers coming apart)? Tell us within 7 days for a free reprint.</li>
+    <li><b>Lost in the mail?</b> If tracking stops for 10 days, or it never arrived within 30 days of shipping, we reprint it. If tracking shows it was delivered, we can’t replace it: please check with the carrier and your neighbours.</li></ul>
+    <h3>How to report damage</h3>
+    <ul><li>Send photos of the figurine from at least three sides, the box it came in, and the shipping label, within 7 days of delivery.</li>
+    <li>Photos must be your own, taken for the report and not edited. We check every photo, and a claim with edited, generated or reused images is refused. We may ask for a short video, or for the figurine to be posted back to us at our cost, before we decide.</li>
+    <li>One claim per order. Not covered: damage after delivery (drops, handling, heat), wear, and small differences: printed colours are a little duller than a screen, and fine details such as hair and fingers are softened at this size.</li></ul>
+    <p>Please <a href="/contact">talk to us</a> before disputing a charge with your bank. If a charge is disputed for an order delivered as you approved it, we send the bank the preview you approved, the delivery tracking and this policy.</p>
     <p>Refunds go back to the card you paid with. Nothing here takes away rights the law gives you.</p>
     <h2>If something goes wrong</h2>
     <p>As far as the law allows, splatify comes without guarantees beyond the ones on this page, and the most we’re responsible for is what you paid us in the last 12 months. We’re not responsible for losses we couldn’t reasonably have seen coming.</p>
