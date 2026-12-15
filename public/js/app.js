@@ -694,7 +694,11 @@ async function showSplat(id, fromRect) {
 
 function renderSplat(page, j) {
   const aura = $('aura-img');
-  if (aura.dataset.id !== j.id) { aura.classList.remove('on'); aura.onload = () => aura.classList.add('on'); aura.src = `/api/jobs/${j.id}/thumb.jpg`; aura.dataset.id = j.id; }
+  if (aura.dataset.id !== j.id) { // blurred once here, by drawing it tiny and letting it be stretched: Safari blurring it live (60 px) cost an iPhone most of a second each time it came back into view
+    aura.classList.remove('on'); aura.dataset.id = j.id; const id = j.id, im = new Image();
+    im.onload = () => { if (aura.dataset.id !== id) return; const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = 24; c.height = Math.max(1, Math.round(24 * im.height / im.width)); x.filter = 'saturate(1.4)'; x.drawImage(im, 0, 0, c.width, c.height); aura.onload = () => aura.classList.add('on'); aura.src = c.toDataURL(); };
+    im.src = `/api/jobs/${j.id}/thumb.jpg`;
+  }
   const date = new Date(j.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const head = `<div class="pass-head"><img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" onerror="this.removeAttribute('src')">
     <div><h1>${esc(j.name)}</h1><p class="meta">${date} · ${j.frames} frames${j.method ? ` · ${j.method}` : ''}${j.keepFrames ? ' · frames kept for testing' : ''}${j.size ? ` · ${(j.size / 1048576).toFixed(1)} MB` : ''}</p></div></div>`;

@@ -58,7 +58,7 @@ svg { width: var(--icon); height: var(--icon); fill: none; stroke: currentColor;
 /* The room light: the current splat's first frame, blurred behind the glass (Taglet's album-art aura). */
 .aura { position: fixed; inset: 0 0 auto; height: 70vh; z-index: -1; pointer-events: none; overflow: hidden; }
 .aura::after { content: ""; position: absolute; inset: 0; background: radial-gradient(70% 90% at 50% -10%, var(--accent-soft), transparent 70%), linear-gradient(transparent 40%, var(--ink-0)); }
-.aura img { width: 100%; height: 100%; object-fit: cover; filter: blur(var(--aura-blur)) saturate(1.4); opacity: 0; transform: scale(1.3); transition: opacity .6s var(--ease-out); }
+.aura img { width: 100%; height: 100%; object-fit: cover; filter: blur(var(--s3)); /* already blurred and saturated (app.js renderSplat): only a touch more, to smooth the stretched pixels */ opacity: 0; transform: scale(1.3); transition: opacity .6s var(--ease-out); }
 .aura img.on { opacity: .45; }
 
 /* ── Glass control layer ── */
@@ -67,6 +67,11 @@ svg { width: var(--icon); height: var(--icon); fill: none; stroke: currentColor;
 .making .aura { display: none; }
 .making .glass { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--ink-1); }
 .making dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* Over a 3D view on a phone, the same: Safari re-blurs the view under the glass, and leaving full screen took an iPhone 0.7-1.8 s (?diag, 2026-12-15). */
+@media (pointer: coarse) {
+  body[data-view="splat"] .glass, body[data-view="splat"] .sv-bar { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--ink-1); }
+  body[data-view="splat"] dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
 .bar {
   position: sticky; top: calc(var(--safe-t) + var(--s2)); z-index: 20; margin: var(--s2) var(--s3) 0; margin-top: calc(var(--safe-t) + var(--s2));
   display: flex; align-items: center; gap: var(--s2); padding: var(--s1h) var(--s1h) var(--s1h) var(--s3h); border-radius: var(--r-full); min-height: var(--bar-h);
