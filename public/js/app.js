@@ -843,7 +843,7 @@ async function coverageNote(j) {
 }
 // A second tap on the way out of full screen lands on the account button, right under it: not meant for it
 let leftFull = -Infinity;
-if (/[?&]diag\b/.test(location.search)) import('./diag.js?v=3').then(d => d.startDiag(() => viewer?.app)); // ?diag: tap and frame timings on screen
+if (/[?&]diag\b/.test(location.search)) import('./diag.js?v=5').then(d => d.startDiag(() => viewer?.app)); // ?diag: tap and frame timings on screen
 addEventListener('click', e => { if (e.timeStamp - leftFull < 600 && !$('stage')?.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } }, true);
 async function wireReady(j) {
   coverageNote(j);
