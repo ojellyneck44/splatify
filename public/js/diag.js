@@ -30,6 +30,7 @@ export function startDiag(getApp) {
   setInterval(() => {
     const app = getApp?.(), d = app?.graphicsDevice, c = d?.canvas, full = document.getElementById('stage')?.classList.contains('full');
     box.textContent = [
+      `version ${(document.querySelector('script[src*="app.js"]')?.src.match(/v=([\w-]+)/) || [])[1] || '?'}`,
       `screen ${innerWidth}x${innerHeight} @${devicePixelRatio}  ${matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'home screen app' : 'browser'}  ${full ? 'FULL' : 'card'}`,
       `page frames: avg ${avg(gaps)} ms, worst ${max(gaps)} ms`,
       app ? `3D: ${app.autoRender ? 'drawing' : 'still'}, frames avg ${avg(pc)} ms, worst ${max(pc)} ms, ${c?.width}x${c?.height} px (ratio ${d?.maxPixelRatio?.toFixed(2)})` : '3D: none',
