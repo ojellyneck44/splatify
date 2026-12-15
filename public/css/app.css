@@ -457,6 +457,8 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .mp-sizes .method-opt, .models-scope .method-opt { grid-template-columns: 1fr; column-gap: 0; justify-items: center; text-align: center; padding: var(--s2) var(--s1); }
 .mp-sizes .m-title { white-space: nowrap; }
 .mm-head { display: none; }
+.fg-opts { border: 0; padding: 0; margin: var(--s3) 0; display: grid; gap: var(--s2); min-width: 0; }
+.fg-opts legend { padding: 0; margin-bottom: var(--s2); font: 600 var(--t-sm)/1 var(--font-text); color: var(--paper-2); }
 .mp-opts { display: grid; gap: var(--s2); }
 .mp-opt { display: flex; gap: var(--s3); align-items: flex-start; cursor: pointer; padding: var(--s2h) var(--s3); border-radius: var(--r-row); background: var(--ink-2); border: var(--hair) solid var(--line); transition: border-color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 .mp-opt:has(input:checked) { border-color: var(--accent-soft); background: color-mix(in srgb, var(--accent-soft) 45%, var(--ink-2)); }

@@ -9,7 +9,11 @@ const SIZES = [[75, 'Small', 'a little shorter than a credit card'], [100, 'Medi
 const about = est => Math.max(4900, Math.ceil((est * 160 + 2500) / 1000) * 1000 - 100); // functions/_lib/orders.js customerPrice, from the estimate in dollars
 // Otto's estimate (print.js estimateUsd) ran low for figurines: "about $89" became $99 at checkout (2026-12-15). With the margin the
 // exact price comes in at or under the guess. Sizes not made yet are scaled from one that was: a hollow shell grows about as its area.
-const GUESS = 1.15, guess = (made, v) => { const [mmM, m] = [...made].find(([k]) => k === v) || [...made][0] || []; if (!m) return null; return about(GUESS * (15 + 0.97 * m.check.volume * (v / mmM) ** 2.3 / 1000)); };
+const GUESS = 1.15, guess = (made, v, o) => { const same = [...made].filter(([k]) => k.endsWith(`-${o}`)), [k, m] = same.find(([x]) => x === `${v}-${o}`) || same[0] || []; if (!m) return null; return about(GUESS * (15 + 0.97 * m.check.volume * (v / parseInt(k)) ** 2.3 / 1000)); };
+// The same choices as the 3D model page: hollow on, thicken and stand off, so it's just them (a stand under every figurine looked like
+// a statue's plinth: the owner, 2026-12-15). Kept for next time.
+const OPTS = 'splatlet.figOpts', OPT = [['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Anything thinner than 1.5 mm (fingers, hair, straps) grown so it prints and doesn’t snap'], ['stand', 'Stand', 'A round base underneath, 3 mm thick. Without one, a figure on small feet may not stand up by itself']];
+const savedOpts = () => { try { return { hollow: true, thicken: false, stand: false, ...JSON.parse(localStorage.getItem(OPTS) || '{}') }; } catch { return { hollow: true, thicken: false, stand: false }; } };
 const LEAD = 'Printing takes about two weeks, then it’s shipped.'; // Otto's own is 10 business days at the holidays (2026-12-14)
 export const myOrders = () => { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; } };
 const keepOrder = o => { try { localStorage.setItem(KEY, JSON.stringify([{ id: o.id, job: o.job, name: o.name, status: o.status }, ...myOrders().filter(x => x.id !== o.id)].slice(0, 50))); } catch {} };
@@ -37,10 +41,10 @@ export async function renderIntro(el, { scans, start, guide }) {
 // One scan made into a figurine, a step at a time. Returns a function that tidies up on leaving.
 export function renderFigurine(el, j, { room }) {
   if (room) { el.innerHTML = `<div class="pass"><h1 class="mp-title">${esc(j.name)}</h1><p class="muted">This is a scan of a room. Figurines are for people, pets and things.</p><a class="btn big" href="#/s/${j.id}/model">Print the room instead</a></div>`; return () => {}; }
-  let alive = true, view = null, step = 0, mm = 100, order = null, agreed = false, agreed2 = false, worker = null, stopJob = null, cover = null, note = ''; const made = new Map(), q = s => el.querySelector(s); // made: mm -> { check, blob }
+  let alive = true, view = null, step = 0, mm = 100, order = null, agreed = false, agreed2 = false, worker = null, stopJob = null, cover = null, note = ''; const made = new Map(), q = s => el.querySelector(s), opts = savedOpts(), tag = () => `${+opts.hollow}${+opts.thicken}${+opts.stand}`, key = (v = mm) => `${v}-${tag()}`; let shownKey = ''; // made: mm -> { check, blob }
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
   const ask = (msg, onP) => new Promise((ok, no) => { const un = hold(); stopJob = () => { un(); worker?.terminate(); worker = null; no(new Error('stopped')); }; worker ??= new Worker(new URL('./mesh-worker.js?v=62', import.meta.url), { type: 'module' }); worker.onerror = e => { stopJob = null; un(); worker?.terminate(); worker = null; no(new Error(e.message || 'this device ran out of room for it')); }; worker.onmessage = ({ data: d }) => { if (d.progress != null) return onP?.(d.progress); stopJob = null; un(); d.error ? no(new Error(d.error)) : ok(d); }; worker.postMessage({ url, viewUrl, name: j.name, ...msg }); });
-  const make = async onP => { if (made.has(mm)) return made.get(mm); stopJob?.(); const size = mm, r = await ask({ format: 'glb', print: { sizeMm: size, hollow: true, thicken: true, stand: true } }, onP), m = { check: r.check, blob: r.blob }; made.set(size, m); return m; }; // always on a stand, nothing thinner than it can print
+  const make = async onP => { if (made.has(key())) return made.get(key()); stopJob?.(); const size = mm, k = key(), r = await ask({ format: 'glb', print: { sizeMm: size, ...opts } }, onP), m = { check: r.check, blob: r.blob }; made.set(k, m); return m; }; // kept by size and options together
   const good = c => c.pieces === 1 && !c.openEdges && !c.pinchedEdges && c.facePhoto !== false;
   el.innerHTML = `<div class="pass"><h1 class="mp-title">${esc(j.name)} as a figurine</h1><div id="fg-bar"></div></div><div class="stage fg-stage" id="fg-stage" role="group" aria-label="Your figurine in 3D. Drag to turn it, pinch or scroll to zoom, or use the buttons."><div class="loading" id="fg-load"></div></div><section class="mp-card" id="fg-panel" aria-live="polite"></section>`;
   const waiting = (p = 0) => `<div class="pose-wait"><p class="muted" id="fg-p">Making your figurine… ${Math.round(100 * p)}%</p><div class="meter" role="progressbar" aria-labelledby="fg-p" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(100 * p)}"><i style="width:${Math.round(100 * p)}%"></i></div><p class="fine">Two or three minutes. Nothing is ordered yet.</p></div>`;
@@ -49,7 +53,9 @@ export function renderFigurine(el, j, { room }) {
     const size = mm; let load = q('#fg-load'); if (!load) { load = document.createElement('div'); load.className = 'loading'; load.id = 'fg-load'; q('#fg-stage').append(load); }
     load.innerHTML = waiting();
     try {
-      const m = await make(p => { if (q('#fg-load')) q('#fg-load').innerHTML = waiting(p); }); if (!alive || size !== mm) return;
+      const want = key(), m = await make(p => { if (q('#fg-load')) q('#fg-load').innerHTML = waiting(p); }); if (!alive || size !== mm || want !== key()) return;
+      if (view && shownKey !== want) { view.destroy(); view = null; } // other options: another model, not just another size
+      shownKey = want;
       if (!view) { const { mountModel } = await import('./model-view.js?v=1'); const v = await mountModel(q('#fg-stage'), m.blob, m.check.front); if (!alive) return v.destroy(); view = v; }
       q('#fg-load')?.remove(); paint();
     } catch (e) { if (e.message === 'stopped' || !alive) return; q('#fg-load').innerHTML = `<div class="pose-wait"><p class="error">The figurine couldn’t be made: ${esc(e.message)}</p><button class="btn" type="button" id="fg-retry">Try again</button></div>`; q('#fg-retry').addEventListener('click', show); }
@@ -58,24 +64,26 @@ export function renderFigurine(el, j, { room }) {
   const warnings = c => [...(cover && cover.sides < 10 ? [`Only ${cover.sides} of 12 sides were filmed, so part of it is guessed. Turn it all the way round and check.`] : []), ...(cover && cover.top < 20 ? ['Nobody filmed the head from above, so the top can look thin. Check it with the Top button.'] : []), ...(c?.facePhoto === false ? ['The sharp photo of the face didn’t load, so this face is softer than it should be. Reload the page to try again.'] : c && !good(c) ? ['This one has a gap in its surface that the printer can’t take. Filming again, slower, usually fixes it.'] : [])];
 
   function paint() {
-    const m = made.get(mm), c = m?.check, p = q('#fg-panel'); q('#fg-bar').innerHTML = bar(step);
+    const m = made.get(key()), c = m?.check, p = q('#fg-panel'); q('#fg-bar').innerHTML = bar(step);
     if (step === 0 && !m) p.innerHTML = `<h2 tabindex="-1">First, we make the figurine</h2><p class="muted">In two or three minutes you can turn it round and look at the face, the back and the top. You only pay if you like it.</p>`;
     else if (step === 0) {
       const w = warnings(c);
-      p.innerHTML = `<h2 tabindex="-1">Is this how you want it?</h2><p class="muted">What you see here is what gets printed, stand included.</p>
+      p.innerHTML = `<h2 tabindex="-1">Is this how you want it?</h2><p class="muted">What you see here is what gets printed.</p>
+        <fieldset class="mp-opts fg-opts"><legend>How it’s made</legend>${OPT.map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${opts[k] ? ' checked' : ''}${m ? '' : ' disabled'}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}</fieldset>
+        ${c && !opts.thicken && c.prep?.thinCells ? '<p class="callout warn">Some parts are thinner than the printer can make strong, so they may break. “Thicken thin parts” fixes that.</p>' : ''}
         <div class="fg-look" role="group" aria-label="Look at">${[['front', 'Front'], ['face', 'Face'], ['back', 'Back'], ['top', 'Top']].map(([k, t]) => `<button class="btn" type="button" data-look="${k}"${m ? '' : ' disabled'}>${t}</button>`).join('')}</div>
         ${w.map(t => `<p class="callout warn">${t}</p>`).join('')}
         <div class="actions"><button class="btn big primary" type="button" id="fg-next"${m && good(c) ? '' : ' disabled'}>It looks right</button><a class="btn big ghost" href="#/figurine">Not right? Film it again</a></div>`;
-      p.querySelectorAll('[data-look]').forEach(b => b.addEventListener('click', () => view?.look(b.dataset.look))); q('#fg-next').addEventListener('click', () => go(1));
+      p.querySelectorAll('[data-look]').forEach(b => b.addEventListener('click', () => view?.look(b.dataset.look))); p.querySelectorAll('[data-opt]').forEach(i => i.addEventListener('change', () => { opts[i.dataset.opt] = i.checked; order = null; try { localStorage.setItem(OPTS, JSON.stringify(opts)); } catch {} if (made.has(key())) { show(); } else { paint(); show(); } })); q('#fg-next').addEventListener('click', () => go(1));
     } else if (step === 1) {
-      p.innerHTML = `<h2 tabindex="-1">How big?</h2><fieldset class="method"><legend>Height, stand included</legend>${SIZES.map(([v, t, d]) => `<label class="method-opt"><input type="radio" name="fg-size" value="${v}"${v === mm ? ' checked' : ''}><span class="m-title">${t}, ${v / 10} cm</span><span class="m-eta">${made.size ? `about ${usd(guess(made, v))}` : ''}</span><span class="m-note">${d[0].toUpperCase() + d.slice(1)}</span></label>`).join('')}</fieldset>
+      p.innerHTML = `<h2 tabindex="-1">How big?</h2><fieldset class="method"><legend>Height${opts.stand ? ', stand included' : ''}</legend>${SIZES.map(([v, t, d]) => `<label class="method-opt"><input type="radio" name="fg-size" value="${v}"${v === mm ? ' checked' : ''}><span class="m-title">${t}, ${v / 10} cm</span><span class="m-eta">${made.size ? `about ${usd(guess(made, v, tag()))}` : ''}</span><span class="m-note">${d[0].toUpperCase() + d.slice(1)}</span></label>`).join('')}</fieldset>
         ${c?.longestMm > 200 ? '<p class="callout warn">At this height it’s wider than the 20 cm the printer can make. Pick a smaller size.</p>' : ''}<p class="fine">Bigger keeps more of the face. ${m ? 'The exact price comes next.' : 'Working out this size…'} Shipping in the US is included.</p>
         <div class="actions"><button class="btn big primary" type="button" id="fg-next"${m && good(c) && c.longestMm <= 200 ? '' : ' disabled'}>${m ? 'Go on' : 'Working out this size…'}</button><button class="btn big ghost" type="button" id="fg-back">Back</button></div>`;
-      p.querySelectorAll('[name=fg-size]').forEach(r => r.addEventListener('change', () => { mm = +r.value; order = null; if (made.has(mm)) { stopJob?.(); q('#fg-load')?.remove(); paint(); p.querySelector('[name=fg-size]:checked').focus(); } else { paint(); p.querySelector('[name=fg-size]:checked').focus(); show(); } }));
+      p.querySelectorAll('[name=fg-size]').forEach(r => r.addEventListener('change', () => { mm = +r.value; order = null; if (made.has(key())) { stopJob?.(); q('#fg-load')?.remove(); paint(); p.querySelector('[name=fg-size]:checked').focus(); } else { paint(); p.querySelector('[name=fg-size]:checked').focus(); show(); } }));
       q('#fg-next').addEventListener('click', () => { go(2); price(); }); q('#fg-back').addEventListener('click', () => go(0));
     } else {
       const [, t] = SIZES.find(([v]) => v === mm), ready = order?.status === 'quoted';
-      p.innerHTML = `<h2 tabindex="-1">Your order</h2><dl class="fg-sum"><div><dt>${esc(j.name)}</dt><dd>${t}, ${mm / 10} cm, full colour, on a stand</dd></div><div><dt>Shipping in the US</dt><dd>Included</dd></div><div><dt>When</dt><dd>${LEAD}</dd></div><div class="fg-total"><dt>Total</dt><dd>${ready ? usd(order.price) : order?.status === 'closed' ? `about ${usd(guess(made, mm))}` : order ? 'Not available' : '<span class="muted">Getting the exact price…</span>'}</dd></div></dl>
+      p.innerHTML = `<h2 tabindex="-1">Your order</h2><dl class="fg-sum"><div><dt>${esc(j.name)}</dt><dd>${t}, ${mm / 10} cm, full colour${opts.hollow ? ', hollow' : ''}${opts.thicken ? ', thin parts thickened' : ''}${opts.stand ? ', on a stand' : ''}</dd></div><div><dt>Shipping in the US</dt><dd>Included</dd></div><div><dt>When</dt><dd>${LEAD}</dd></div><div class="fg-total"><dt>Total</dt><dd>${ready ? usd(order.price) : order?.status === 'closed' ? `about ${usd(guess(made, mm, tag()))}` : order ? 'Not available' : '<span class="muted">Getting the exact price…</span>'}</dd></div></dl>
         ${order?.status === 'closed' ? '<p class="callout"><strong>Ordering isn’t open yet.</strong> Your scan is kept, so you can come back and order this one later.</p>' : order?.status === 'failed' ? `<p class="callout bad" role="alert"><strong>The printer can’t take this one.</strong> ${esc(order.reason || '')}</p>` : `
         <ol class="fg-after"><li>You pay and give the address on Stripe’s secure page.</li><li>We check your model by eye. If it won’t print well, you get your money back.</li><li>We print it and ship it, and email you when it’s on its way.</li></ol>
         <div class="callout fg-policy"><strong>It’s made just for you, so it can’t be returned.</strong> You can cancel for a full refund until we start printing. If it arrives broken, tell us within 7 days with photos of it and its box, and we reprint it. Details are in the terms.</div>
@@ -88,7 +96,7 @@ export function renderFigurine(el, j, { room }) {
   }
   async function price() { // sent to the printer for its price; the model sent is the one that gets printed
     if (order && order.mm === mm && order.status === 'quoted') return paint();
-    const size = mm, m = made.get(mm); order = null; paint();
+    const size = mm, m = made.get(key()); order = null; paint();
     try {
       if (!(await shop()).open) { order = { status: 'closed', mm }; return alive && step === 2 && paint(); }
       let o = await api(`?job=${j.id}&mm=${size}&longest=${Math.ceil(Math.max(size, m.check.longestMm))}`, { method: 'POST', headers: { 'content-type': 'model/gltf-binary' }, body: m.blob }); const id = o.id;

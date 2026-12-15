@@ -23,6 +23,11 @@ You get an email. At `#/orders`: download the model and look at it all round, ta
 is already in its dashboard, named `splatify order ...`), press "I've ordered the print", and "It has shipped" with the tracking link.
 If it won't print well, refund it in Stripe, then press "I've refunded it".
 
+## How it's made (2026-12-15)
+
+The buyer picks the same options as the 3D model page: Hollow (on), Thicken thin parts (off), Stand (off), kept in
+`splatlet.figOpts`. The owner didn't want a stand under every figure. Each choice is a new model (2-3 minutes), shown before paying.
+
 ## Refunds (decided 2026-12-15)
 
 Made to order, so no refunds or returns for a change of mind once printing starts; a full refund before then. Broken in transit
