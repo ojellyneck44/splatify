@@ -24,7 +24,6 @@ export async function authDb(env) {
       db.prepare(`CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, google_sub TEXT UNIQUE, github_id TEXT UNIQUE, apple_sub TEXT,
         created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)`),
-      db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_apple_sub ON users (apple_sub)'),
       db.prepare('CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL)'),
       db.prepare('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)'),
       db.prepare('CREATE TABLE IF NOT EXISTS login_codes (email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0)'),
@@ -196,9 +195,14 @@ export async function oauthCallback(env, request, provider) {
   const rawState = readCookie(request, STATE_COOKIE) || '';
   const [state, mode] = rawState.split(':');
   const native = mode === 'native';
-  const back = (q, extra = '') => new Response(null, {
+  const back = (q, extra = '', extraCookies = []) => new Response(null, {
     status: 302,
-    headers: [['location', native ? `splatify://auth-callback?signin=${q}${extra}` : `/#/?signin=${q}`], ['set-cookie', clearCookie(STATE_COOKIE)], ['cache-control', 'no-store']],
+    headers: [
+      ['location', native ? `splatify://auth-callback?signin=${q}${extra}` : `/#/?signin=${q}`],
+      ['set-cookie', clearCookie(STATE_COOKIE)],
+      ...extraCookies.map(c => ['set-cookie', c]),
+      ['cache-control', 'no-store'],
+    ],
   });
   if (!state || params.get('state') !== state || !params.get('code')) return back('failed');
   const redirect = `${url.origin}/api/auth/${provider}/callback`;
@@ -208,9 +212,7 @@ export async function oauthCallback(env, request, provider) {
   const db = await authDb(env);
   const user = await findOrCreateUser(db, profile);
   const sess = await startSessionRaw(db, user.id);
-  const res = back('ok', native ? `&token=${encodeURIComponent(sess.token)}` : '');
-  res.headers.append('set-cookie', sess.setCookie);
-  return res;
+  return back('ok', native ? `&token=${encodeURIComponent(sess.token)}` : '', [sess.setCookie]);
 }
 
 /* ── Sign in with Apple (native iOS identityToken) ── */
