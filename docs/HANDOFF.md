@@ -1,8 +1,52 @@
-# Handoff: from Claude Code to Google Antigravity (2026-12-10)
+# Handoff: from Claude Code to Google Antigravity (2026-12-10, brought up to date 2026-12-16)
 
 This continues work done with Claude Code (Anthropic's coding agent) over roughly two weeks. You, the Antigravity
 agent, can't see Claude's memory, transcripts or scratch files. Everything you need from them is written here or
 in AGENTS.md. Read both before starting.
+
+## 0. Since the last handoff (2026-12-14 to 2026-12-16)
+Everything below is live on splatify.net and pushed to main, unless it says otherwise. Section 4 has the details of each.
+
+**Scanning**
+- **The visit counter broke every new scan for 11 minutes** on 2026-12-14 (a shadowed name in app.js; all unit tests passed).
+  Fixed in d6554dc. Since then: after touching app.js, send one video through apptest.mjs until it prints `job <id>`.
+- **Runs lost or saved empty** (5aa927a): `oneScale` in colmap.js puts a solve that came back in two pieces back to size, phone.js
+  refuses an empty result, uploads retry with progress (send.js), and the server refuses a splat.ply under 4 KB.
+- **Placing the cameras is 5-8x faster on computers** (81c84d5): solves share features and matches, and pairs with nothing in
+  common are dropped first (`js/prune.js`, `prune-worker.js`). Sneaker: cameras 7:09 -> 1:20, whole scan 18 -> 14 min; Thomas
+  47.5 -> 19.6 min. `splatlet.share = 0` is the old way, for comparisons. Phones are unchanged (`lean`).
+- **Peak memory 4.7 -> 2.7 GB** (ad20a75): three feature workers instead of five (`WORKERS` in colmap.js).
+
+**The viewer and the app on phones**
+- **Leaving full screen was slow on the owner's iPhone.** Five tries; the fifth worked (decf84e), confirmed by the owner. What it
+  took: draw the 3D view only while something changes (viewer.js `idle`), drop to fewer pixels while moving if frames are slow
+  (`moving`), keep drawing while full screen's edges animate (iPhone Safari won't repaint a clip-path over an idle canvas), act on
+  the finger lifting (`pointerup`), and on phones no live blur over a splat (the page's glow is pre-blurred in app.js; the frosted
+  bars are a plain fill). What found it: `?diag` (js/diag.js), a readout of tap and frame timings shown only with `?diag` in the
+  address, and the owner's screen recordings. The iOS Simulator reproduces Safari bugs but not GPU slowness.
+- **A frame-by-frame audit of every animation, spacing, usability and accessibility** (report: the owner's artifact "splatify
+  audit: motion, spacing, usability, accessibility"), all fixed in b78398b. Tools now in `scripts/dev/motion/` (film every
+  interaction with its timings, contact sheets, a jump/timing trace).
+- **A splat seen before isn't downloaded again** (ETag on /api/jobs files); left pages no longer keep a 3D view running; the
+  model page and pose page recover from a crashed worker and never ask Otto for a price after you've left.
+
+**Figurines and payments**
+- **Stripe is set up in test mode** and a whole test order was run on 2026-12-15: paid $99 with the test card, the webhook marked
+  it paid, it showed on #/orders, then it was refunded in Stripe and marked refunded. Set as secrets: `STRIPE_SECRET_KEY` (test),
+  `STRIPE_WEBHOOK_SECRET` (test endpoint "splatify figurine orders" -> https://splatify.net/api/orders/stripe), `OWNER_EMAIL`.
+  **`ORDERS_OPEN` was deleted again**, so the shop is closed to visitors. Going live: live secret key, a live-mode webhook (its
+  own signing secret), `ORDERS_OPEN = 1`, `SHOP_OPEN = true` in scripts/pages.mjs, `npm run pages`, deploy.
+- **Refund policy decided by the owner** (1023d85, docs/figurines.md "Refunds"): no refunds or returns for a change of mind once
+  printing starts; transit damage gets a reprint (a refund only if it can't be reprinted); small breaks up to 25% back; claims
+  within 7 days with photos (edited or generated ones end the claim). Shown before Pay with a second tick, repeated on Stripe's
+  page, and recorded on each payment (`POLICY` in functions/_lib/orders.js). The full text is in the terms draft.
+- **Prices:** every size shows a guess with a 15% margin so checkout comes in at or under it (Medium "about $99", $99 at checkout).
+- **Figurine options** (95a41f1): Hollow on, Thicken thin parts off, Stand off by default; the buyer can change each, as on the
+  3D model page. The owner doesn't want a stand under every figure.
+
+**Waiting on the owner:** legal name and state for the terms/privacy/contact drafts (branch `legal`, now with the refund policy,
+preview https://legal.splatlet.pages.dev); live Stripe keys; whether the order emails arrived in the test (not confirmed); that
+splatify.net shows "Verified" in Resend.
 
 ## 1. What you can and can't rely on
 
@@ -84,10 +128,16 @@ Other helpers:
   `npx wrangler r2 object get splatlet/jobs/<id>/job.json --remote --file job.json`. It gives `owner` (uid) and
   `video` (vid). Then get `splatlet/videos/<uid>/<vid>.json`; its `key` is the video file to fetch the same way.
 - **Model export check:** `node scripts/dev/e2e-model.mjs <jobid> glb` (headless; drives the model page).
+- **Animations, frame by frame:** `node scripts/dev/motion/film.mjs OUTDIR 390 844 1` films 18 interactions at iPhone size with
+  each frame's time and a trace of the moving elements; `sheet.py` makes contact sheets, `trace.py` finds one-frame jumps.
+- **A slow phone:** `FRAME=600 node scripts/dev/slowphone.mjs JOB [HOST]` (full screen in and out, sheets, quick double taps).
+- **On a real phone:** open `splatify.net/?diag`: tap and frame timings, the version it runs, and taps Safari ignored.
+- **Same-Mac timings:** the Mac's speed varies a lot (After Effects renders, battery): compare old and new on the same run, e.g.
+  `splatlet.share = 0` for the old camera placing.
 
 ## 4. In progress and open
 Work passes back and forth between Claude Code and Antigravity. Keep this table current: whoever stops updates it.
-Last updated 2026-12-14 by Claude Code.
+Last updated 2026-12-16 by Claude Code.
 
 | Item | State |
 |---|---|
@@ -97,7 +147,7 @@ Last updated 2026-12-14 by Claude Code.
 | Floor missing from some angles | **Shipped** (`js/floor.js`, on by default, `splatlet.ground = 0` for tests). Splat 7's black gaps gone at low and middle heights, small dark smudges remain; the sneaker is no worse. |
 | Blue funnel over a head (Matthew, the VHS video) | **Fixed** (`js/air.js`, `splatlet.air = 0` for tests): nothing may grow over the subject, from its own outline up (cut-outs of 24 frames). A fixed gap over the head left a stub; cutting it off afterwards left rags. Adds a cut-out pass to every scan of a person or thing. |
 | Rooms: walls planted in training, and a printable model | **Shipped.** `js/room.js` finds the walls, floor and ceiling from the solve's points and plants them (`splatlet.ground = 0` turns it off). Three made-up rooms, views never filmed: 23.75 -> 29.9 dB, 20.4 -> 29.6, and curved furniture 24.0 (that figure is partly the ruler's, see roommodel.mjs `settle`). `js/room-mesh.js` makes the model: 90% of what the cameras saw within 21-25 mm. Still rough: plain faces of furniture, thin arcs. **No real room filmed yet.** |
-| Figurines by mail (docs/figurines.md) | **Built, closed until the owner sets the keys.** `js/figurine.js` (intro, order, status, the owner's list), `js/model-view.js`, `functions/api/orders`, `functions/_lib/orders.js`, test/orders.test.mjs. Tried whole with stand-ins for Otto, Stripe and Resend, never the real ones, nor on an iPhone. The owner has a 100 mm print of themself on order to judge faces. |
+| Figurines by mail (docs/figurines.md) | **Built and tested whole in Stripe test mode (2026-12-15); closed to visitors.** `js/figurine.js` (intro, order, status, the owner's list), `js/model-view.js`, `functions/api/orders`, `functions/_lib/orders.js`, test/orders.test.mjs. Test keys and the test webhook are set; `ORDERS_OPEN` is not. Options (hollow on, thicken and stand off), price guesses on every size, and the refund policy: section 0. Open: Stripe's page shows only "10 cm figurine: name", not the options; the figurine model takes about 2.5 min on a Mac, longer on a phone; the order emails weren't confirmed by the owner. Never tried on an iPhone. |
 | Newcomer's tour | **Shipped.** `js/guide.js`, before the first scan and from the home page. The Home Screen sheet now waits for a first scan. |
 | Faces on figurines | **Checked 2026-12-14:** same as the GLB export, head-on face photo and all. "Thicken thin parts" cracked the nose and brow, so heads are left out of it (print.js `keepTop`). A face photo that fails to load now stops an order. Testing a copied scan? Copy its face-*.jpg and body-*.jpg too. |
 | Found by search | `npm run pages` (`scripts/pages.mjs`, guides in `scripts/guides.mjs`) writes the guides, /guides, /about, 404, sitemap.xml, llms.txt, `_routes.json` and `functions/_lib/pages.js`. Change a page's words: set its `changed` date. Set `SHOP_OPEN` when the shop opens. Other apps' prices on /best-gaussian-splatting-apps were read from their own pages on 2026-12-14: recheck every few months. Shared scans and frames are noindex. Sitemap in Google Search Console (2026-12-14). Still useful: Bing Webmaster Tools, a photo of a real print, posting (Reddit, short videos). |
@@ -105,11 +155,11 @@ Last updated 2026-12-14 by Claude Code.
 | One address | www.splatify.net and splatlet.pages.dev lead to splatify.net: guides and share links by `functions/_middleware.js`, the app's own page by `js/move.js`, which carries the browser's saved splats over. Their API still answers. |
 | Scans on other sites | `/embed/<id>` (functions/embed, embed.html, js/embed.js); the code is copied from a splat's own page. The example on /embed-3d-scan is a copy kept for it (`DEMO` in pages.mjs), in no account: don't delete it. |
 | Who can delete a splat | **Fixed 2026-12-14:** anyone with its link could. Now its delete key (`splatlet.d.<id>`, on the device that made it), its account, an account in the D1 `keepers` table (older splats were recorded there), or OWNER_EMAIL: jobs.js `mayDelete`. Splats made signed out before this, on a device never signed in, can only be deleted by the owner. |
-| Privacy, terms, contact | Drafts on branch `legal` (https://legal.splatlet.pages.dev), waiting for the owner's legal name, state and OK. Before it goes live: merge main into it, and add the visit counts (daily totals, no cookies) to the privacy page. |
+| Privacy, terms, contact | Drafts on branch `legal` (https://legal.splatlet.pages.dev; build them there with `npm run pages`, preview with `npx wrangler pages deploy public --project-name splatlet --branch legal`). Terms now carry the owner's refund policy (2026-12-15). Waiting for the owner's legal name and state. Before it goes live: merge main into it. |
 | Runs lost or saved empty | **Shipped 2026-12-14.** An empty scan was saved as finished (Splat 11: the solve came back in two pieces, what was kept was 600x too small, training went to NaN): `oneScale` in colmap.js, and phone.js refuses an empty result. Checked whole: rc.images' t and rc.points' xyz times 0.0018 in solveOnce gave 0 splats before, 73,953 after. Also: a slow upload was taken for a stuck run (send.js; not tried on a really slow connection), one failed answer while getting frames back ended a splat for good, saved runs were never cleared from the browser, logs now say when each line was written. |
 | Placing the cameras, faster | **Shipped 2026-12-14**, computers only (phones are `lean` and work as before). A video's solves share their features and matches (`keeper` in colmap.js), and pairs of frames with nothing in common are dropped before COLMAP checks them (`js/prune.js`, `prune-worker.js`). Cameras done: sneaker 7:09 -> 1:20, whole scan 18 -> 14.2 min (same Mac, same speed; the commit's 15:10 -> 2:34 was while features ran about 3x slower, why is not known), Thomas (person.mov) 31:38 -> 3:47; Thomas's whole scan 47.5 -> 19.6 min, same 101 cameras, same look side by side. Gabe outdoors 26 min, 150 of 150 cameras. A layout explaining under 94% of its matches is solved again and the better one kept: one early run of Thomas came out 19 degrees off, none of the 36 after it. `splatlet.share = 0` is the old way, for tests. |
 | Motion, spacing and accessibility audit | **Fixed 2026-12-15** (report: the owner's artifact "splatify audit: motion, spacing, usability, accessibility"). motion.js: sheets slide up on phones with their contents from the first frame, the backdrop fades (app.css `.closing`), presses scale evenly with no spring, `fold` animates `<details>`, opening a splat is a quick fade, and a splat the list already knows (with `format`) is drawn before the server answers. Full screen holds the card's place (`.stage-hold`). Re-filmed with the audit's harness: sheet open 0.62 -> 0.33 s, opening a splat settles at 0.3 s with no dark frame, folds and select mode no longer jump. Spacing: Sign in pill 18/16 px, help bubble a rounded box, size buttons centred (numbers only on phones). Not checked on a real iPhone. |
-| Slow taps on phones (leaving full screen, closing the account sheet) | **Fifth try shipped 2026-12-15, needs the owner's iPhone.** `?diag` on the owner's iPhone: the page's own code 0 ms, 3D drawing 0 ms, yet one frame of 0.7-1.8 s as full screen ends: Safari repainting what comes back into view. The splat page's glow is now blurred once in app.js (a 24 px drawing, stretched) instead of a live 60 px CSS blur, and on phones the frosted glass over a splat is a plain fill (app.css, as `.making` already did). If still slow, bisect with `?diag`. Before: the fourth try The owner's screen recording showed it: the button reacted at once, then the full-size view froze 0.8 s and jumped. iPhone Safari doesn't repaint a clip-path over a WebGL canvas that isn't being drawn, and the viewer stopped drawing when still: viewer.js now draws while `stage.style.clipPath` is set. The iOS Simulator reproduces this one (record with `xcrun simctl io <udid> recordVideo`). `?diag` shows tap and frame timings on a phone. Before that, the second try (the first still lagged on the owner's iPhone, and lost the animation). The real cause: full screen is about twice the pixels of the card, and a phone's GPU fell behind. viewer.js now draws at fewer pixels while the view moves and frames are slow (`moving`), sharp again once it stops; the iOS Simulator can't show this (it uses the Mac's GPU). The animation is back as a clip of the full-size view (motion.js `fullScreen`), one new canvas instead of one a frame. Earlier: On a made-up slow phone (600 ms a frame: `FRAME=600 node scripts/dev/slowphone.mjs JOB`) 8.5 s -> 0.6 s and 8 s -> 0.25 s. Full screen is no longer animated (its canvas was made anew each frame), sheets go by the clock (GSAP `lagSmoothing(0)`), and viewer.js draws only while something changes and never behind a sheet: if a view ever looks stale, look at `idle` there. Taps just after leaving full screen are ignored (`leftFull` in app.js). |
+| Slow taps on phones (leaving full screen, closing the account sheet) | **Fixed 2026-12-15, confirmed on the owner's iPhone** (decf84e). See section 0. If it comes back: `splatify.net/?diag` on the phone, and a screen recording. `FRAME=600 node scripts/dev/slowphone.mjs JOB` simulates slow frames, but the real cause was Safari repainting live blurs, which only a real iPhone shows. |
 | Splats kept by the browser | **Shipped 2026-12-14.** Files in /api/jobs/ID/ now carry an ETag, so a splat seen before isn't downloaded again (20-50 MB each time). If how splat.ply is served changes (ply-rot.js), raise the `-2` in the tag. |
 | Memory while placing cameras | **Shipped 2026-12-14** (`WORKERS` in colmap.js): five feature workers of ~800 MB each took the page to 3.8-4.7 GB; three peak at 2.7-2.8 GB, with the same cameras and points, 11-16 s slower. Two would be 2.0-2.1 GB, but training needs about 2.4 GB anyway. Not tried on a computer with little memory. |
 | After touching app.js | Send one video through scripts/dev/apptest.mjs until it prints `job <id>`: a shadowed name broke every scan for 11 minutes on 2026-12-14, with all unit tests passing. |
@@ -130,7 +180,8 @@ Last updated 2026-12-14 by Claude Code.
 | Glare | A robust loss showed no visible difference on glare. It has been on since 919b19a, for ghosting. |
 | Seated people | Get no head crops: head.js only crops when the subject is at least 1.5× as tall as wide. Untested. |
 | Slow camera solve | Mostly fixed, see "Placing the cameras, faster". The global positioner itself is still slow on feature-rich videos (Gabe: 109 s); Hank's, about 85 min before, has not been run again. The "placing cameras" ETA wording is weak. |
-| Untracked files in the tree | `public/lab/brush.*`, `public/models/depth-anything-*`, `public/vendor/brush-js/` and `person-video-results.jpg` belong to other work. Don't commit or delete them. |
+| **Open:** going live with payments | Live Stripe secret key, a live-mode webhook to https://splatify.net/api/orders/stripe for `checkout.session.completed` and `checkout.session.async_payment_succeeded` (its own signing secret), `ORDERS_OPEN = 1`, `SHOP_OPEN = true` in scripts/pages.mjs, `npm run pages`, deploy. The owner types secrets; never ask for them in chat. Sales tax: nothing collects it. |
+| Untracked files in the tree | `docs/HANDOFF_CLAUDE.md`, `public/lab/brush.*`, `public/models/depth-anything-*`, `public/vendor/brush-js/` and `person-video-results.jpg` belong to other work. Don't commit or delete them. |
 
 ## 5. What the owner has taught the previous agent (summary of its memory)
 - **Who decides:** the owner wants minimal back-and-forth and plain explanations. Pick, do, report.
@@ -151,5 +202,10 @@ Last updated 2026-12-14 by Claude Code.
   (Otto refused 8192), and well under 6M triangles. Every price request makes a model in the owner's Otto dashboard.
 - **Not wanted:** hosted GPUs, template hands, rigid segmented posing, and generative fill of unseen parts (it would
   need a server GPU).
+- **Browser:** when the owner says Chrome, use their Chrome (the Claude in Chrome extension), where they're signed in to Stripe
+  and splatify. Never type card numbers, even Stripe's test card, or secrets: hand those steps to the owner.
+- **Motion matters:** they notice lag and wonky animations on their iPhone. Fix the cause, keep the animation, check on their phone.
+- **Figurines:** just the figure by default (no stand); buyers get every option the GLB export has. No refunds for a change of
+  mind; make the policy hard to game.
 - **Rename:** the app was splattle until 2026-12-05. The old domain still redirects and hands saved data over
   (`public/js/move.js`).
