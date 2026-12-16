@@ -383,6 +383,19 @@ public final class SplatifyStore: ObservableObject {
         let u = cacheDir.appendingPathComponent(id, isDirectory: true).appendingPathComponent("thumb.jpg")
         return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
+
+    public func localPlyURL(id: String) -> URL? {
+        let u = cacheDir.appendingPathComponent(id, isDirectory: true).appendingPathComponent("splat.ply")
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+    }
+
+    public func renameSplat(id: String, name: String) {
+        let trimmed = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+        guard !trimmed.isEmpty, let idx = splats.firstIndex(where: { $0.id == id }) else { return }
+        splats[idx].name = trimmed
+        saveLocal()
+        Task { await pushRemoteList() }
+    }
 }
 
 @MainActor

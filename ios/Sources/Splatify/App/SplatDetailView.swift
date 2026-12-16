@@ -15,6 +15,10 @@ public struct SplatDetailView: View {
     @State private var isFullscreen = false
     @State private var confirmDelete = false
     @State private var reportSent = false
+    @State private var showModelExport = false
+    @State private var showPose = false
+    @State private var showRename = false
+    @State private var renameText = ""
 
     public var body: some View {
         ScrollView {
@@ -44,23 +48,76 @@ public struct SplatDetailView: View {
                     .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.12), lineWidth: 1))
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(entry.name)
-                        .font(.title2.bold())
-                        .foregroundStyle(.white)
+                    HStack {
+                        Text(store.splats.first(where: { $0.id == entry.id })?.name ?? entry.name)
+                            .font(.title2.bold())
+                            .foregroundStyle(.white)
+                        Button {
+                            renameText = store.splats.first(where: { $0.id == entry.id })?.name ?? entry.name
+                            showRename = true
+                        } label: {
+                            Image(systemName: "pencil")
+                                .font(.caption.bold())
+                                .foregroundStyle(.white.opacity(0.6))
+                                .padding(6)
+                                .background(Color.white.opacity(0.08), in: Circle())
+                        }
+                        Spacer()
+                    }
                     Text("\(Date(timeIntervalSince1970: entry.createdAt / 1000).formatted(date: .abbreviated, time: .shortened))\(cloud != nil ? " · \(cloud!.count.formatted()) splats" : "")")
                         .font(.footnote.monospaced())
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if let url = URL(string: "https://splatify.net/s/\(entry.id)"), entry.isLocal != true {
-                    ShareLink(item: url) {
-                        Label("Share link", systemImage: "square.and.arrow.up")
-                            .font(.headline)
-                            .foregroundStyle(.black)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 14)
-                            .background(Color(red: 0.78, green: 1.0, blue: 0.24), in: Capsule())
+                if let cloud, let viewJSON {
+                    HStack(spacing: 10) {
+                        Button {
+                            showModelExport = true
+                        } label: {
+                            Label("3D Model", systemImage: "cube.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(Color(red: 0.773, green: 0.957, blue: 0.404), in: Capsule())
+                        }
+                        Button {
+                            showPose = true
+                        } label: {
+                            Label("Pose", systemImage: "figure.walk")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 14)
+                                .background(Color(red: 0.082, green: 0.075, blue: 0.067), in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                        }
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    if let url = URL(string: "https://splatify.net/s/\(entry.id)"), entry.isLocal != true {
+                        ShareLink(item: url) {
+                            Label("Share link", systemImage: "square.and.arrow.up")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .background(Color(red: 0.082, green: 0.075, blue: 0.067), in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                        }
+                    }
+                    if let plyURL = store.localPlyURL(id: entry.id) {
+                        ShareLink(item: plyURL) {
+                            Label("Download .ply", systemImage: "arrow.down.doc")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 13)
+                                .background(Color(red: 0.082, green: 0.075, blue: 0.067), in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                        }
                     }
                 }
 
@@ -119,6 +176,21 @@ public struct SplatDetailView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Thank you. Our team reviews reports within 24 hours.")
+        }
+        .alert("Rename splat", isPresented: $showRename) {
+            TextField("Name", text: $renameText)
+            Button("Save") { store.renameSplat(id: entry.id, name: renameText) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .sheet(isPresented: $showModelExport) {
+            if let cloud, let viewJSON {
+                ModelExportView(entry: entry, cloud: cloud, viewJSON: viewJSON)
+            }
+        }
+        .sheet(isPresented: $showPose) {
+            if let cloud, let viewJSON {
+                PoseView(entry: entry, cloud: cloud, viewJSON: viewJSON)
+            }
         }
     }
 
