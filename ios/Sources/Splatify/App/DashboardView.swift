@@ -96,6 +96,16 @@ public struct DashboardView: View {
             .safeAreaInset(edge: .bottom) {
                 bottomBar
             }
+            .onAppear {
+                if let firstKey = groupedDays.first?.key, expandedDays.isEmpty {
+                    expandedDays.insert(firstKey)
+                }
+            }
+            .onChange(of: groupedDays.first?.key) { _, firstKey in
+                if let firstKey {
+                    expandedDays.insert(firstKey)
+                }
+            }
             .sheet(isPresented: $showAccount) {
                 AccountView(store: store)
             }
@@ -303,7 +313,7 @@ public struct DashboardView: View {
         let isExpanded = expandedDays.contains(day.key) || !query.isEmpty
         return VStack(spacing: 0) {
             Button {
-                withAnimation(.spring(duration: 0.28, bounce: 0.1)) {
+                withAnimation(.easeInOut(duration: 0.22)) {
                     if expandedDays.contains(day.key) { expandedDays.remove(day.key) }
                     else { expandedDays.insert(day.key) }
                 }
@@ -334,10 +344,11 @@ public struct DashboardView: View {
                         row(for: item)
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
         }
         .background(card, in: RoundedRectangle(cornerRadius: 16))
+        .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 

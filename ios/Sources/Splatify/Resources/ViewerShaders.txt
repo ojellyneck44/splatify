@@ -60,7 +60,7 @@ kernel void computeDepthKeys(
     float fx = u.focal.x, fy = u.focal.y, cx = u.focal.z, cy = u.focal.w;
     float px = fx * cam.x / cam.z + cx;
     float py = fy * cam.y / cam.z + cy;
-    float margin = max(u.viewport.x, u.viewport.y) * 1.5f;
+    float margin = 4096.0f;
     if (px < -margin || px > u.viewport.x + margin || py < -margin || py > u.viewport.y + margin) return;
 
     float logDen = max(1e-4f, log2(max(2.0f, u.farClip / max(1e-5f, u.nearClip))));
@@ -235,11 +235,10 @@ vertex SplatQuadOut splatVertex(
     float invDet = 1.0f / det;
     float3 conic = float3(c * invDet, -b * invDet, a * invDet);
 
-    // Tight analytical 2D ellipse bounds (allow full-viewport sky Gaussians without square clipping)
-    float kSigma = sqrt(max(1.0f, 2.0f * log(max(1.5f, g.alpha * 255.0f))));
-    float maxDim = max(u.viewport.x, u.viewport.y) * 1.5f;
-    float rx = min(maxDim, ceil(kSigma * sqrt(max(0.1f, a))));
-    float ry = min(maxDim, ceil(kSigma * sqrt(max(0.1f, c))));
+    // 3.5-sigma analytical 2D ellipse bounds (no square clipping on large background/sky Gaussians)
+    float kSigma = 3.5f;
+    float rx = min(4096.0f, ceil(kSigma * sqrt(max(0.1f, a))));
+    float ry = min(4096.0f, ceil(kSigma * sqrt(max(0.1f, c))));
 
     float2 centerPx = float2(fx * pCam.x * invZ + cx, fy * pCam.y * invZ + cy);
     if (centerPx.x + rx < 0.0f || centerPx.x - rx > u.viewport.x ||
