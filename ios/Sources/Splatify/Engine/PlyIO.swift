@@ -120,8 +120,9 @@ public enum PlyIO {
 
             data.withUnsafeBytes { raw in
                 let base = raw.baseAddress!
-                let chunks = base.advanced(by: bodyOffset).assumingMemoryBound(to: Float.self)
+                let chunksRaw = base.advanced(by: bodyOffset)
                 let verts = base.advanced(by: vertOffset)
+                let cf: (Int) -> Float = { idx in chunksRaw.loadUnaligned(fromByteOffset: idx * 4, as: Float.self) }
 
                 let unorm: (UInt32, Int) -> Float = { v, bits in
                     let mask = UInt32((1 << bits) - 1)
@@ -136,14 +137,14 @@ public enum PlyIO {
                     let p2 = verts.loadUnaligned(fromByteOffset: i * 16 + 8, as: UInt32.self)
                     let p3 = verts.loadUnaligned(fromByteOffset: i * 16 + 12, as: UInt32.self)
 
-                    let x = lerp(chunks[c + 0], chunks[c + 3], unorm(p0 >> 21, 11))
-                    let y = lerp(chunks[c + 1], chunks[c + 4], unorm(p0 >> 11, 10))
-                    let z = lerp(chunks[c + 2], chunks[c + 5], unorm(p0, 11))
+                    let x = lerp(cf(c + 0), cf(c + 3), unorm(p0 >> 21, 11))
+                    let y = lerp(cf(c + 1), cf(c + 4), unorm(p0 >> 11, 10))
+                    let z = lerp(cf(c + 2), cf(c + 5), unorm(p0, 11))
                     cloud.positions.append(SIMD3(x, y, z))
 
-                    let sx = exp(lerp(chunks[c + 6], chunks[c + 9], unorm(p2 >> 21, 11)))
-                    let sy = exp(lerp(chunks[c + 7], chunks[c + 10], unorm(p2 >> 11, 10)))
-                    let sz = exp(lerp(chunks[c + 8], chunks[c + 11], unorm(p2, 11)))
+                    let sx = exp(lerp(cf(c + 6), cf(c + 9), unorm(p2 >> 21, 11)))
+                    let sy = exp(lerp(cf(c + 7), cf(c + 10), unorm(p2 >> 11, 10)))
+                    let sz = exp(lerp(cf(c + 8), cf(c + 11), unorm(p2, 11)))
                     cloud.scales.append(SIMD3(sx, sy, sz))
 
                     let big = Int((p1 >> 30) & 3)
@@ -160,9 +161,9 @@ public enum PlyIO {
                     q[big] = sqrt(max(0, 1 - sumSq))
                     cloud.rotations.append(simd_normalize(SIMD4(q[0], q[1], q[2], q[3])))
 
-                    let cr = lerp(chunks[c + 12], chunks[c + 15], unorm(p3 >> 24, 8))
-                    let cg = lerp(chunks[c + 13], chunks[c + 16], unorm(p3 >> 16, 8))
-                    let cb = lerp(chunks[c + 14], chunks[c + 17], unorm(p3 >> 8, 8))
+                    let cr = lerp(cf(c + 12), cf(c + 15), unorm(p3 >> 24, 8))
+                    let cg = lerp(cf(c + 13), cf(c + 16), unorm(p3 >> 16, 8))
+                    let cb = lerp(cf(c + 14), cf(c + 17), unorm(p3 >> 8, 8))
                     let ca = unorm(p3, 8)
                     cloud.colors.append(SIMD3(min(1, max(0, cr)), min(1, max(0, cg)), min(1, max(0, cb))))
                     cloud.opacities.append(ca)

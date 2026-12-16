@@ -1,0 +1,158 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct SplatGPU {
+    packed_float3 pos;
+    float alpha;
+    packed_float3 scale;
+    float _pad0;
+    float4 rot; // (w, x, y, z)
+    packed_float3 color;
+    float _pad1;
+};
+
+struct SortEntry {
+    float key;
+    uint index;
+};
+
+struct RenderUniforms {
+    float4x4 viewMatrix;   // world -> camera (OpenCV: +x right, +y down, +z forward)
+    float4 focal;          // fx, fy, cx, cy
+    float2 viewport;       // width, height
+    float nearClip;
+    float farClip;
+    uint splatCount;
+    uint padCount;
+};
+
+struct SplatQuadOut {
+    float4 position [[position]];
+    float2 offset;
+    float3 conic;
+    float4 colorAlpha;
+};
+
+kernel void computeDepthKeys(
+    device const SplatGPU* splats [[buffer(0)]],
+    device SortEntry* entries [[buffer(1)]],
+    constant RenderUniforms& u [[buffer(2)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    if (tid >= u.padCount) return;
+    if (tid >= u.splatCount) {
+        entries[tid].key = -1e30f;
+        entries[tid].index = tid;
+        return;
+    }
+    float3 p = float3(splats[tid].pos);
+    float4 cam = u.viewMatrix * float4(p, 1.0f);
+    entries[tid].key = (cam.z > u.nearClip && cam.z < u.farClip && splats[tid].alpha > 0.004f) ? cam.z : -1e20f;
+    entries[tid].index = tid;
+}
+
+kernel void bitonicSortStep(
+    device SortEntry* entries [[buffer(0)]],
+    constant uint2& params [[buffer(1)]], // x = j, y = k
+    constant uint& count [[buffer(2)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint ixj = tid ^ params.x;
+    if (ixj > tid && ixj < count) {
+        bool descending = ((tid & params.y) == 0);
+        SortEntry a = entries[tid];
+        SortEntry b = entries[ixj];
+        if ((descending && a.key < b.key) || (!descending && a.key > b.key)) {
+            entries[tid] = b;
+            entries[ixj] = a;
+        }
+    }
+}
+
+inline float3x3 quatToMat(float4 q) {
+    float w = q.x, x = q.y, y = q.z, z = q.w;
+    return float3x3(
+        float3(1.0f - 2.0f*(y*y + z*z), 2.0f*(x*y + w*z),         2.0f*(x*z - w*y)),
+        float3(2.0f*(x*y - w*z),         1.0f - 2.0f*(x*x + z*z), 2.0f*(y*z + w*x)),
+        float3(2.0f*(x*z + w*y),         2.0f*(y*z - w*x),         1.0f - 2.0f*(x*x + y*y))
+    );
+}
+
+vertex SplatQuadOut splatVertex(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const SplatGPU* splats [[buffer(0)]],
+    device const SortEntry* sorted [[buffer(1)]],
+    constant RenderUniforms& u [[buffer(2)]]
+) {
+    SplatQuadOut out;
+    out.position = float4(2.0f, 2.0f, 2.0f, 1.0f);
+    out.offset = float2(0.0f);
+    out.conic = float3(0.0f);
+    out.colorAlpha = float4(0.0f);
+
+    SortEntry entry = sorted[iid];
+    if (entry.index >= u.splatCount || entry.key <= -1e19f) return out;
+
+    SplatGPU g = splats[entry.index];
+    float4 pCam = u.viewMatrix * float4(float3(g.pos), 1.0f);
+    if (pCam.z <= u.nearClip || pCam.z >= u.farClip) return out;
+
+    float3 s = float3(g.scale);
+    float3x3 R = quatToMat(g.rot);
+    float3x3 RS = float3x3(R[0] * s.x, R[1] * s.y, R[2] * s.z);
+    float3x3 Sigma3D = RS * transpose(RS);
+
+    float3x3 W = float3x3(u.viewMatrix[0].xyz, u.viewMatrix[1].xyz, u.viewMatrix[2].xyz);
+    float invZ = 1.0f / pCam.z;
+    float invZ2 = invZ * invZ;
+    float fx = u.focal.x, fy = u.focal.y, cx = u.focal.z, cy = u.focal.w;
+
+    float3x3 J = float3x3(
+        float3(fx * invZ, 0.0f, 0.0f),
+        float3(0.0f, fy * invZ, 0.0f),
+        float3(-fx * pCam.x * invZ2, -fy * pCam.y * invZ2, 0.0f)
+    );
+    float3x3 T = J * W;
+    float3x3 cov = T * Sigma3D * transpose(T);
+    float a = cov[0][0] + 0.3f;
+    float b = cov[0][1];
+    float c = cov[1][1] + 0.3f;
+    float det = a * c - b * b;
+    if (det <= 1e-6f) return out;
+
+    float invDet = 1.0f / det;
+    float3 conic = float3(c * invDet, -b * invDet, a * invDet);
+
+    float mid = 0.5f * (a + c);
+    float disc = sqrt(max(0.1f, mid * mid - det));
+    float lambdaMax = mid + disc;
+    float radius = min(256.0f, ceil(3.0f * sqrt(lambdaMax)));
+
+    float2 centerPx = float2(fx * pCam.x * invZ + cx, fy * pCam.y * invZ + cy);
+    if (centerPx.x + radius < 0.0f || centerPx.x - radius > u.viewport.x ||
+        centerPx.y + radius < 0.0f || centerPx.y - radius > u.viewport.y) return out;
+
+    const float2 corners[6] = {
+        float2(-1.0f, -1.0f), float2(1.0f, -1.0f), float2(-1.0f, 1.0f),
+        float2(-1.0f,  1.0f), float2(1.0f, -1.0f), float2(1.0f,  1.0f)
+    };
+    float2 q = corners[vid] * radius;
+    float2 px = centerPx + q;
+    float2 ndc = float2((px.x / u.viewport.x) * 2.0f - 1.0f, 1.0f - (px.y / u.viewport.y) * 2.0f);
+    out.position = float4(ndc, 0.0f, 1.0f);
+    out.offset = q;
+    out.conic = conic;
+    out.colorAlpha = float4(float3(g.color), g.alpha);
+    return out;
+}
+
+fragment float4 splatFragment(SplatQuadOut in [[stage_in]]) {
+    float power = -0.5f * (in.conic.x * in.offset.x * in.offset.x +
+                           2.0f * in.conic.y * in.offset.x * in.offset.y +
+                           in.conic.z * in.offset.y * in.offset.y);
+    if (power > 0.0f) power = 0.0f;
+    float a = min(0.99f, in.colorAlpha.a * exp(power));
+    if (a < (1.0f / 255.0f)) discard_fragment();
+    return float4(in.colorAlpha.rgb * a, a);
+}

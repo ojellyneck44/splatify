@@ -169,11 +169,9 @@ public struct MetalSplatViewer: UIViewRepresentable {
 
             do {
                 let lib: MTLLibrary
-                if let url = Bundle.module.url(forResource: "SplatShaders", withExtension: "txt"),
+                if let url = Bundle.module.url(forResource: "ViewerShaders", withExtension: "txt"),
                    let src = try? String(contentsOf: url, encoding: .utf8) {
-                    let opts = MTLCompileOptions()
-                    opts.languageVersion = .version3_0
-                    lib = try dev.makeLibrary(source: src, options: opts)
+                    lib = try dev.makeLibrary(source: src, options: nil)
                 } else {
                     lib = try dev.makeDefaultLibrary(bundle: Bundle.module)
                 }
