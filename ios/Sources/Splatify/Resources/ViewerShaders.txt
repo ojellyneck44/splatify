@@ -12,7 +12,7 @@ struct SplatGPU {
 };
 
 struct SortEntry {
-    float key;
+    uint key;
     uint index;
 };
 
@@ -26,6 +26,13 @@ struct RenderUniforms {
     uint padCount;
 };
 
+struct DrawArgs {
+    uint vertexCount;
+    uint instanceCount;
+    uint vertexStart;
+    uint baseInstance;
+};
+
 struct SplatQuadOut {
     float4 position [[position]];
     float2 offset;
@@ -33,75 +40,125 @@ struct SplatQuadOut {
     float4 colorAlpha;
 };
 
+// 1. Frustum + near/far cull + compact visible splats into sortBufA with 16-bit log-depth key
 kernel void computeDepthKeys(
     device const SplatGPU* splats [[buffer(0)]],
     device SortEntry* entries [[buffer(1)]],
-    constant RenderUniforms& u [[buffer(2)]],
+    device atomic_uint* visCount [[buffer(2)]],
+    constant RenderUniforms& u [[buffer(3)]],
     uint tid [[thread_position_in_grid]]
 ) {
-    if (tid >= u.padCount) return;
-    if (tid >= u.splatCount) {
-        entries[tid].key = -1e30f;
-        entries[tid].index = tid;
-        return;
-    }
-    float3 p = float3(splats[tid].pos);
-    float4 cam = u.viewMatrix * float4(p, 1.0f);
-    entries[tid].key = (cam.z > u.nearClip && cam.z < u.farClip && splats[tid].alpha > 0.004f) ? cam.z : -1e20f;
-    entries[tid].index = tid;
+    if (tid >= u.splatCount) return;
+    SplatGPU g = splats[tid];
+    if (g.alpha <= 0.004f) return;
+
+    float4 cam = u.viewMatrix * float4(float3(g.pos), 1.0f);
+    if (cam.z <= u.nearClip || cam.z >= u.farClip) return;
+
+    // Conservative frustum cull (allow generous margin for large background Gaussians)
+    float fx = u.focal.x, fy = u.focal.y, cx = u.focal.z, cy = u.focal.w;
+    float px = fx * cam.x / cam.z + cx;
+    float py = fy * cam.y / cam.z + cy;
+    float margin = 512.0f;
+    if (px < -margin || px > u.viewport.x + margin || py < -margin || py > u.viewport.y + margin) return;
+
+    float logDen = max(1e-4f, log2(max(2.0f, u.farClip / max(1e-5f, u.nearClip))));
+    float logZ = log2(max(1e-5f, cam.z / max(1e-5f, u.nearClip))) / logDen;
+    uint qz = uint(clamp(1.0f - logZ, 0.0f, 1.0f) * 65535.0f);
+
+    uint dst = atomic_fetch_add_explicit(visCount, 1u, memory_order_relaxed);
+    entries[dst] = SortEntry{ qz, tid };
 }
 
-kernel void bitonicSortStep(
-    device SortEntry* entries [[buffer(0)]],
-    constant uint2& params [[buffer(1)]], // x = j, y = k
-    constant uint& count [[buffer(2)]],
-    uint tid [[thread_position_in_grid]]
-) {
-    uint ixj = tid ^ params.x;
-    if (ixj > tid && ixj < count) {
-        bool descending = ((tid & params.y) == 0);
-        SortEntry a = entries[tid];
-        SortEntry b = entries[ixj];
-        if ((descending && a.key < b.key) || (!descending && a.key > b.key)) {
-            entries[tid] = b;
-            entries[ixj] = a;
-        }
-    }
-}
-
-// Performs all bitonic merge steps j = startJ .. 1 inside fast threadgroup shared memory (startJ <= 256, tg = 512)
-kernel void bitonicSortLocal(
-    device SortEntry* entries [[buffer(0)]],
-    constant uint2& params [[buffer(1)]], // x = startJ (<= 256), y = k
-    constant uint& count [[buffer(2)]],
+// 2. 4-bit (16-bin) GPU Radix Sort: Histogram -> Prefix Sum -> Scatter
+kernel void radixHistogram(
+    device const SortEntry* src [[buffer(0)]],
+    device uint* groupHist [[buffer(1)]],
+    device const uint* visCount [[buffer(2)]],
+    constant uint& shift [[buffer(3)]],
     uint tid [[thread_position_in_grid]],
     uint lid [[thread_position_in_threadgroup]],
     uint gid [[threadgroup_position_in_grid]]
 ) {
-    threadgroup SortEntry shared[512];
-    uint base = gid * 512;
-    uint idx = base + lid;
-    shared[lid] = (idx < count) ? entries[idx] : SortEntry{-1e30f, 0xffffffffu};
+    threadgroup atomic_uint localHist[16];
+    if (lid < 16) atomic_store_explicit(&localHist[lid], 0u, memory_order_relaxed);
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    for (uint j = params.x; j > 0; j >>= 1) {
-        uint ixj = lid ^ j;
-        if (ixj > lid) {
-            uint globalTid = base + lid;
-            bool descending = ((globalTid & params.y) == 0);
-            SortEntry a = shared[lid];
-            SortEntry b = shared[ixj];
-            if ((descending && a.key < b.key) || (!descending && a.key > b.key)) {
-                shared[lid] = b;
-                shared[ixj] = a;
-            }
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint n = visCount[0];
+    if (tid < n) {
+        uint bin = (src[tid].key >> shift) & 0xFu;
+        atomic_fetch_add_explicit(&localHist[bin], 1u, memory_order_relaxed);
     }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    if (idx < count) {
-        entries[idx] = shared[lid];
+    if (lid < 16) {
+        groupHist[gid * 16 + lid] = atomic_load_explicit(&localHist[lid], memory_order_relaxed);
     }
+}
+
+kernel void radixPrefixSum(
+    device uint* groupHist [[buffer(0)]],
+    device const uint* visCount [[buffer(1)]],
+    device DrawArgs* drawArgs [[buffer(2)]],
+    uint lid [[thread_position_in_threadgroup]]
+) {
+    threadgroup uint binTotals[16];
+    threadgroup uint binBase[16];
+
+    uint n = visCount[0];
+    uint numGroups = (n + 255u) / 256u;
+
+    uint sum = 0;
+    for (uint g = 0; g < numGroups; g++) {
+        sum += groupHist[g * 16 + lid];
+    }
+    binTotals[lid] = sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (lid == 0) {
+        uint acc = 0;
+        for (uint b = 0; b < 16; b++) {
+            binBase[b] = acc;
+            acc += binTotals[b];
+        }
+        drawArgs[0].vertexCount = 6u;
+        drawArgs[0].instanceCount = n;
+        drawArgs[0].vertexStart = 0u;
+        drawArgs[0].baseInstance = 0u;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint running = binBase[lid];
+    for (uint g = 0; g < numGroups; g++) {
+        uint c = groupHist[g * 16 + lid];
+        groupHist[g * 16 + lid] = running;
+        running += c;
+    }
+}
+
+kernel void radixScatter(
+    device const SortEntry* src [[buffer(0)]],
+    device SortEntry* dst [[buffer(1)]],
+    device const uint* groupHist [[buffer(2)]],
+    device const uint* visCount [[buffer(3)]],
+    constant uint& shift [[buffer(4)]],
+    uint tid [[thread_position_in_grid]],
+    uint lid [[thread_position_in_threadgroup]],
+    uint gid [[threadgroup_position_in_grid]]
+) {
+    threadgroup uint sharedBins[256];
+    uint n = visCount[0];
+    uint myBin = (tid < n) ? ((src[tid].key >> shift) & 0xFu) : 16u;
+    sharedBins[lid] = myBin;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (tid >= n) return;
+    uint rank = 0;
+    for (uint i = 0; i < lid; i++) {
+        rank += (sharedBins[i] == myBin) ? 1u : 0u;
+    }
+    uint outIdx = groupHist[gid * 16 + myBin] + rank;
+    dst[outIdx] = src[tid];
 }
 
 inline float3x3 quatToMat(float4 q) {
@@ -127,7 +184,7 @@ vertex SplatQuadOut splatVertex(
     out.colorAlpha = float4(0.0f);
 
     SortEntry entry = sorted[iid];
-    if (entry.index >= u.splatCount || entry.key <= -1e19f) return out;
+    if (entry.index >= u.splatCount) return out;
 
     SplatGPU g = splats[entry.index];
     float4 pCam = u.viewMatrix * float4(float3(g.pos), 1.0f);
@@ -159,20 +216,20 @@ vertex SplatQuadOut splatVertex(
     float invDet = 1.0f / det;
     float3 conic = float3(c * invDet, -b * invDet, a * invDet);
 
-    float mid = 0.5f * (a + c);
-    float disc = sqrt(max(0.1f, mid * mid - det));
-    float lambdaMax = mid + disc;
-    float radius = min(128.0f, ceil(3.0f * sqrt(lambdaMax)));
+    // Tight analytical 2D ellipse bounds (no 128px square clipping on sky/background splats)
+    float kSigma = sqrt(max(1.0f, 2.0f * log(max(1.5f, g.alpha * 255.0f))));
+    float rx = min(512.0f, ceil(kSigma * sqrt(max(0.1f, a))));
+    float ry = min(512.0f, ceil(kSigma * sqrt(max(0.1f, c))));
 
     float2 centerPx = float2(fx * pCam.x * invZ + cx, fy * pCam.y * invZ + cy);
-    if (centerPx.x + radius < 0.0f || centerPx.x - radius > u.viewport.x ||
-        centerPx.y + radius < 0.0f || centerPx.y - radius > u.viewport.y) return out;
+    if (centerPx.x + rx < 0.0f || centerPx.x - rx > u.viewport.x ||
+        centerPx.y + ry < 0.0f || centerPx.y - ry > u.viewport.y) return out;
 
     const float2 corners[6] = {
         float2(-1.0f, -1.0f), float2(1.0f, -1.0f), float2(-1.0f, 1.0f),
         float2(-1.0f,  1.0f), float2(1.0f, -1.0f), float2(1.0f,  1.0f)
     };
-    float2 q = corners[vid] * radius;
+    float2 q = corners[vid] * float2(rx, ry);
     float2 px = centerPx + q;
     float2 ndc = float2((px.x / u.viewport.x) * 2.0f - 1.0f, 1.0f - (px.y / u.viewport.y) * 2.0f);
     out.position = float4(ndc, 0.0f, 1.0f);

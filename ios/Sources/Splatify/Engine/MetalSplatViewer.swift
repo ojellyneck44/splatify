@@ -79,7 +79,7 @@ public struct MetalSplatViewer: UIViewRepresentable {
         }
 
         struct SortEntry {
-            var key: Float
+            var key: UInt32
             var index: UInt32
         }
 
@@ -100,12 +100,17 @@ public struct MetalSplatViewer: UIViewRepresentable {
         private var device: MTLDevice!
         private var queue: MTLCommandQueue!
         private var keyPipe: MTLComputePipelineState!
-        private var sortPipe: MTLComputePipelineState!
-        private var sortLocalPipe: MTLComputePipelineState!
+        private var histPipe: MTLComputePipelineState!
+        private var prefixPipe: MTLComputePipelineState!
+        private var scatterPipe: MTLComputePipelineState!
         private var renderPipe: MTLRenderPipelineState!
         private var splatBuf: MTLBuffer?
-        private var sortBuf: MTLBuffer?
-        private var padCount: UInt32 = 0
+        private var sortBufA: MTLBuffer?
+        private var sortBufB: MTLBuffer?
+        private var histBuf: MTLBuffer?
+        private var visCountBuf: MTLBuffer?
+        private var indirectBuf: MTLBuffer?
+        private var maxGroups: Int = 1
         private let inFlight = DispatchSemaphore(value: 2)
         private var lastSortAz: Float = .nan
         private var lastSortEl: Float = .nan
@@ -185,16 +190,18 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 }
 
                 guard let keyFn = lib.makeFunction(name: "computeDepthKeys"),
-                      let sortFn = lib.makeFunction(name: "bitonicSortStep"),
-                      let sortLocalFn = lib.makeFunction(name: "bitonicSortLocal"),
+                      let histFn = lib.makeFunction(name: "radixHistogram"),
+                      let prefixFn = lib.makeFunction(name: "radixPrefixSum"),
+                      let scatterFn = lib.makeFunction(name: "radixScatter"),
                       let vertFn = lib.makeFunction(name: "splatVertex"),
                       let fragFn = lib.makeFunction(name: "splatFragment") else {
                     return
                 }
 
                 keyPipe = try dev.makeComputePipelineState(function: keyFn)
-                sortPipe = try dev.makeComputePipelineState(function: sortFn)
-                sortLocalPipe = try dev.makeComputePipelineState(function: sortLocalFn)
+                histPipe = try dev.makeComputePipelineState(function: histFn)
+                prefixPipe = try dev.makeComputePipelineState(function: prefixFn)
+                scatterPipe = try dev.makeComputePipelineState(function: scatterFn)
 
                 let rp = MTLRenderPipelineDescriptor()
                 rp.vertexFunction = vertFn
@@ -215,9 +222,7 @@ public struct MetalSplatViewer: UIViewRepresentable {
 
             let n = cloud.count
             guard n > 0 else { return }
-            var p2: UInt32 = 1
-            while p2 < UInt32(n) { p2 <<= 1 }
-            padCount = p2
+            maxGroups = max(1, (n + 255) / 256)
 
             var gpuSplats = [SplatGPU]()
             gpuSplats.reserveCapacity(n)
@@ -234,7 +239,11 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 ))
             }
             splatBuf = dev.makeBuffer(bytes: gpuSplats, length: gpuSplats.count * MemoryLayout<SplatGPU>.stride, options: .storageModeShared)
-            sortBuf = dev.makeBuffer(length: Int(padCount) * MemoryLayout<SortEntry>.stride, options: .storageModePrivate)
+            sortBufA = dev.makeBuffer(length: n * MemoryLayout<SortEntry>.stride, options: .storageModePrivate)
+            sortBufB = dev.makeBuffer(length: n * MemoryLayout<SortEntry>.stride, options: .storageModePrivate)
+            histBuf = dev.makeBuffer(length: maxGroups * 16 * MemoryLayout<UInt32>.stride, options: .storageModePrivate)
+            visCountBuf = dev.makeBuffer(length: 4, options: .storageModePrivate)
+            indirectBuf = dev.makeBuffer(length: 16, options: .storageModePrivate)
         }
 
         @objc func onPan(_ g: UIPanGestureRecognizer) {
@@ -306,8 +315,8 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 dirty = true
             }
             guard dirty,
-                  let keyPipe, let sortPipe, let sortLocalPipe, let renderPipe,
-                  let splatBuf, let sortBuf,
+                  let keyPipe, let histPipe, let prefixPipe, let scatterPipe, let renderPipe,
+                  let splatBuf, let sortBufA, let sortBufB, let histBuf, let visCountBuf, let indirectBuf,
                   inFlight.wait(timeout: .now()) == .success else { return }
 
             guard let drawable = mtk.currentDrawable,
@@ -335,69 +344,76 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 nearClip: near,
                 farClip: dist0 * 80,
                 splatCount: UInt32(cloud.count),
-                padCount: padCount
+                padCount: UInt32(cloud.count)
             )
 
             let needSort = lastSortAz.isNaN
-                || abs(az - lastSortAz) > 0.03
-                || abs(el - lastSortEl) > 0.03
+                || abs(az - lastSortAz) > 0.035
+                || abs(el - lastSortEl) > 0.035
                 || abs(dist - lastSortDist) > dist * 0.04
                 || simd_distance(target, lastSortTarget) > dist * 0.03
                 || abs(near - lastSortNear) > 0.02
 
-            // 1. Re-sort only when camera/near changed meaningfully, using fast shared-memory local pass for j <= 256
-            if needSort, let ce = cmd.makeComputeCommandEncoder() {
+            // 1. Frustum cull + 4-pass 4-bit GPU Radix Sort (only when camera moved meaningfully)
+            if needSort {
                 lastSortAz = az
                 lastSortEl = el
                 lastSortDist = dist
                 lastSortTarget = target
                 lastSortNear = near
 
-                ce.setComputePipelineState(keyPipe)
-                ce.setBuffer(splatBuf, offset: 0, index: 0)
-                ce.setBuffer(sortBuf, offset: 0, index: 1)
-                ce.setBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 2)
-                let tg = MTLSize(width: min(256, Int(padCount)), height: 1, depth: 1)
-                let grid = MTLSize(width: Int(padCount), height: 1, depth: 1)
-                ce.dispatchThreads(grid, threadsPerThreadgroup: tg)
-
-                var count = padCount
-                var k: UInt32 = 2
-                while k <= padCount {
-                    var j = k >> 1
-                    if j > 256 {
-                        ce.setComputePipelineState(sortPipe)
-                        ce.setBuffer(sortBuf, offset: 0, index: 0)
-                        ce.setBytes(&count, length: 4, index: 2)
-                        while j > 256 {
-                            var jk = SIMD2<UInt32>(j, k)
-                            ce.setBytes(&jk, length: MemoryLayout<SIMD2<UInt32>>.stride, index: 1)
-                            ce.dispatchThreads(grid, threadsPerThreadgroup: tg)
-                            j >>= 1
-                        }
-                    }
-                    if j > 0 {
-                        ce.setComputePipelineState(sortLocalPipe)
-                        ce.setBuffer(sortBuf, offset: 0, index: 0)
-                        ce.setBytes(&count, length: 4, index: 2)
-                        var jk = SIMD2<UInt32>(j, k)
-                        ce.setBytes(&jk, length: MemoryLayout<SIMD2<UInt32>>.stride, index: 1)
-                        let localTg = MTLSize(width: 512, height: 1, depth: 1)
-                        let localGroups = MTLSize(width: max(1, (Int(padCount) + 511) / 512), height: 1, depth: 1)
-                        ce.dispatchThreadgroups(localGroups, threadsPerThreadgroup: localTg)
-                    }
-                    k <<= 1
+                if let blit = cmd.makeBlitCommandEncoder() {
+                    blit.fill(buffer: visCountBuf, range: 0..<4, value: 0)
+                    blit.endEncoding()
                 }
-                ce.endEncoding()
+                if let ce = cmd.makeComputeCommandEncoder() {
+                    let tg = MTLSize(width: 256, height: 1, depth: 1)
+                    let groups = MTLSize(width: maxGroups, height: 1, depth: 1)
+
+                    ce.setComputePipelineState(keyPipe)
+                    ce.setBuffer(splatBuf, offset: 0, index: 0)
+                    ce.setBuffer(sortBufA, offset: 0, index: 1)
+                    ce.setBuffer(visCountBuf, offset: 0, index: 2)
+                    ce.setBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 3)
+                    ce.dispatchThreadgroups(groups, threadsPerThreadgroup: tg)
+
+                    for pass in 0..<4 {
+                        var shift = UInt32(pass * 4)
+                        let src = (pass % 2 == 0) ? sortBufA : sortBufB
+                        let dst = (pass % 2 == 0) ? sortBufB : sortBufA
+
+                        ce.setComputePipelineState(histPipe)
+                        ce.setBuffer(src, offset: 0, index: 0)
+                        ce.setBuffer(histBuf, offset: 0, index: 1)
+                        ce.setBuffer(visCountBuf, offset: 0, index: 2)
+                        ce.setBytes(&shift, length: 4, index: 3)
+                        ce.dispatchThreadgroups(groups, threadsPerThreadgroup: tg)
+
+                        ce.setComputePipelineState(prefixPipe)
+                        ce.setBuffer(histBuf, offset: 0, index: 0)
+                        ce.setBuffer(visCountBuf, offset: 0, index: 1)
+                        ce.setBuffer(indirectBuf, offset: 0, index: 2)
+                        ce.dispatchThreadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 1, depth: 1))
+
+                        ce.setComputePipelineState(scatterPipe)
+                        ce.setBuffer(src, offset: 0, index: 0)
+                        ce.setBuffer(dst, offset: 0, index: 1)
+                        ce.setBuffer(histBuf, offset: 0, index: 2)
+                        ce.setBuffer(visCountBuf, offset: 0, index: 3)
+                        ce.setBytes(&shift, length: 4, index: 4)
+                        ce.dispatchThreadgroups(groups, threadsPerThreadgroup: tg)
+                    }
+                    ce.endEncoding()
+                }
             }
 
-            // 2. Alpha-blended Gaussian quad pass
+            // 2. Alpha-blended Gaussian quad pass (indirect draw of visible splats only)
             if let re = cmd.makeRenderCommandEncoder(descriptor: rpd) {
                 re.setRenderPipelineState(renderPipe)
                 re.setVertexBuffer(splatBuf, offset: 0, index: 0)
-                re.setVertexBuffer(sortBuf, offset: 0, index: 1)
+                re.setVertexBuffer(sortBufA, offset: 0, index: 1)
                 re.setVertexBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 2)
-                re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: cloud.count)
+                re.drawPrimitives(type: .triangle, indirectBuffer: indirectBuf, indirectBufferOffset: 0)
                 re.endEncoding()
             }
 
