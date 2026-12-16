@@ -354,6 +354,7 @@ public struct DashboardView: View {
                         .font(.title3)
                         .foregroundStyle(selectedIDs.contains(item.id) ? lime : .white.opacity(0.35))
                         .transition(.move(edge: .leading).combined(with: .opacity))
+                    thumbView(for: item)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.name)
                             .font(.subheadline.weight(.semibold))
@@ -373,7 +374,8 @@ public struct DashboardView: View {
             NavigationLink {
                 SplatDetailView(store: store, entry: item)
             } label: {
-                HStack {
+                HStack(spacing: 12) {
+                    thumbView(for: item)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(item.name)
                             .font(.subheadline.weight(.semibold))
@@ -392,6 +394,36 @@ public struct DashboardView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private func thumbView(for item: SplatEntry) -> some View {
+        let localThumb = store.localThumbURL(id: item.id)
+        if let localThumb, let uiImg = UIImage(contentsOfFile: localThumb.path) {
+            Image(uiImage: uiImg)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 46, height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        } else {
+            AsyncImage(url: SplatifyStore.baseURL.appendingPathComponent("api/jobs/\(item.id)/thumb.jpg")) { phase in
+                switch phase {
+                case .success(let img):
+                    img.resizable().scaledToFill()
+                default:
+                    ZStack {
+                        Color.white.opacity(0.05)
+                        Image(systemName: "cube.transparent")
+                            .font(.system(size: 16))
+                            .foregroundStyle(.white.opacity(0.28))
+                    }
+                }
+            }
+            .frame(width: 46, height: 46)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
         }
     }
 

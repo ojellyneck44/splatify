@@ -128,9 +128,10 @@ public struct MetalSplatViewer: UIViewRepresentable {
             self.view = view
             self.parent = parent
 
-            let t = SIMD3<Float>(Float(view.target[0]), Float(view.target[1]), Float(view.target[2]))
-            let e = SIMD3<Float>(Float(view.eye[0]), Float(view.eye[1]), Float(view.eye[2]))
-            let u = simd_normalize(SIMD3<Float>(Float(view.up[0]), Float(view.up[1]), Float(view.up[2])))
+            let t = view.target.count >= 3 ? SIMD3<Float>(Float(view.target[0]), Float(view.target[1]), Float(view.target[2])) : .zero
+            let e = view.eye.count >= 3 ? SIMD3<Float>(Float(view.eye[0]), Float(view.eye[1]), Float(view.eye[2])) : SIMD3<Float>(0, 0, 2)
+            let rawU = view.up.count >= 3 ? SIMD3<Float>(Float(view.up[0]), Float(view.up[1]), Float(view.up[2])) : SIMD3<Float>(0, 1, 0)
+            let u = simd_length(rawU) > 1e-5 ? simd_normalize(rawU) : SIMD3<Float>(0, 1, 0)
             let toEye = e - t
             let d = max(0.3, simd_length(toEye))
             let proj = toEye - u * simd_dot(toEye, u)
@@ -166,29 +167,43 @@ public struct MetalSplatViewer: UIViewRepresentable {
             self.device = dev
             self.queue = q
 
-            let libURL = Bundle.module.url(forResource: "SplatShaders", withExtension: "txt")
-            let lib: MTLLibrary
-            if let url = libURL, let src = try? String(contentsOf: url, encoding: .utf8) {
-                lib = try! dev.makeLibrary(source: src, options: nil)
-            } else {
-                lib = try! dev.makeDefaultLibrary(bundle: Bundle.module)
+            do {
+                let lib: MTLLibrary
+                if let url = Bundle.module.url(forResource: "SplatShaders", withExtension: "txt"),
+                   let src = try? String(contentsOf: url, encoding: .utf8) {
+                    let opts = MTLCompileOptions()
+                    opts.languageVersion = .version3_0
+                    lib = try dev.makeLibrary(source: src, options: opts)
+                } else {
+                    lib = try dev.makeDefaultLibrary(bundle: Bundle.module)
+                }
+
+                guard let keyFn = lib.makeFunction(name: "computeDepthKeys"),
+                      let sortFn = lib.makeFunction(name: "bitonicSortStep"),
+                      let vertFn = lib.makeFunction(name: "splatVertex"),
+                      let fragFn = lib.makeFunction(name: "splatFragment") else {
+                    return
+                }
+
+                keyPipe = try dev.makeComputePipelineState(function: keyFn)
+                sortPipe = try dev.makeComputePipelineState(function: sortFn)
+
+                let rp = MTLRenderPipelineDescriptor()
+                rp.vertexFunction = vertFn
+                rp.fragmentFunction = fragFn
+                rp.colorAttachments[0].pixelFormat = mtk.colorPixelFormat
+                rp.colorAttachments[0].isBlendingEnabled = true
+                rp.colorAttachments[0].rgbBlendOperation = .add
+                rp.colorAttachments[0].alphaBlendOperation = .add
+                rp.colorAttachments[0].sourceRGBBlendFactor = .one
+                rp.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+                rp.colorAttachments[0].sourceAlphaBlendFactor = .one
+                rp.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                renderPipe = try dev.makeRenderPipelineState(descriptor: rp)
+            } catch {
+                print("MetalSplatViewer setup error:", error)
+                return
             }
-
-            keyPipe = try! dev.makeComputePipelineState(function: lib.makeFunction(name: "computeDepthKeys")!)
-            sortPipe = try! dev.makeComputePipelineState(function: lib.makeFunction(name: "bitonicSortStep")!)
-
-            let rp = MTLRenderPipelineDescriptor()
-            rp.vertexFunction = lib.makeFunction(name: "splatVertex")
-            rp.fragmentFunction = lib.makeFunction(name: "splatFragment")
-            rp.colorAttachments[0].pixelFormat = mtk.colorPixelFormat
-            rp.colorAttachments[0].isBlendingEnabled = true
-            rp.colorAttachments[0].rgbBlendOperation = .add
-            rp.colorAttachments[0].alphaBlendOperation = .add
-            rp.colorAttachments[0].sourceRGBBlendFactor = .one
-            rp.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-            rp.colorAttachments[0].sourceAlphaBlendFactor = .one
-            rp.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            renderPipe = try! dev.makeRenderPipelineState(descriptor: rp)
 
             let n = cloud.count
             guard n > 0 else { return }
@@ -283,6 +298,7 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 dirty = true
             }
             guard dirty,
+                  let keyPipe, let sortPipe, let renderPipe,
                   let splatBuf, let sortBuf,
                   let drawable = mtk.currentDrawable,
                   let rpd = mtk.currentRenderPassDescriptor,
@@ -312,7 +328,7 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 ce.setBuffer(splatBuf, offset: 0, index: 0)
                 ce.setBuffer(sortBuf, offset: 0, index: 1)
                 ce.setBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 2)
-                let tg = MTLSize(width: 256, height: 1, depth: 1)
+                let tg = MTLSize(width: min(256, Int(padCount)), height: 1, depth: 1)
                 let grid = MTLSize(width: Int(padCount), height: 1, depth: 1)
                 ce.dispatchThreads(grid, threadsPerThreadgroup: tg)
 

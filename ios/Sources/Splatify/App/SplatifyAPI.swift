@@ -364,6 +364,9 @@ public final class SplatifyStore: ObservableObject {
             try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
             try plyData.write(to: workDir.appendingPathComponent("splat.ply"))
             try viewData.write(to: workDir.appendingPathComponent("view.json"))
+            if let firstFrame = frames.first?.imageURL {
+                try? FileManager.default.copyItem(at: firstFrame, to: workDir.appendingPathComponent("thumb.jpg"))
+            }
             try? FileManager.default.removeItem(at: framesDir)
 
             let entry = SplatEntry(id: id, name: name, createdAt: Date().timeIntervalSince1970 * 1000, status: "ready", isLocal: true)
@@ -374,6 +377,11 @@ public final class SplatifyStore: ObservableObject {
             activeProgress = nil
             statusMessage = error.localizedDescription
         }
+    }
+
+    public func localThumbURL(id: String) -> URL? {
+        let u = cacheDir.appendingPathComponent(id, isDirectory: true).appendingPathComponent("thumb.jpg")
+        return FileManager.default.fileExists(atPath: u.path) ? u : nil
     }
 }
 
