@@ -229,8 +229,9 @@ vertex SplatQuadOut splatVertex(
     float a = cov[0][0] + 0.3f;
     float b = cov[0][1];
     float c = cov[1][1] + 0.3f;
+    if (!isfinite(a) || !isfinite(b) || !isfinite(c) || a > 1e12f || c > 1e12f) return out;
     float det = a * c - b * b;
-    if (det <= 1e-6f) return out;
+    if (!isfinite(det) || det <= 1e-6f) return out;
 
     float invDet = 1.0f / det;
     float3 conic = float3(c * invDet, -b * invDet, a * invDet);
