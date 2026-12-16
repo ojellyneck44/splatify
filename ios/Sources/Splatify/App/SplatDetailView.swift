@@ -151,28 +151,37 @@ public struct SplatDetailView: View {
                     }
                     .padding(12)
                     Spacer()
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Button {
                             isAutoOrbit.toggle()
                         } label: {
                             Image(systemName: isAutoOrbit ? "pause.fill" : "play.fill")
+                                .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(.black)
                                 .frame(width: 32, height: 32)
-                                .background(Color(red: 0.78, green: 1.0, blue: 0.24), in: Circle())
+                                .background(Color(red: 0.773, green: 0.957, blue: 0.404), in: Circle())
+                        }
+                        HStack(spacing: 4) {
+                            Image(systemName: "gauge.with.needle")
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.65))
+                            Slider(value: $orbitSpeed, in: 0.05...1.2)
+                                .tint(Color(red: 0.773, green: 0.957, blue: 0.404))
                         }
                         HStack(spacing: 4) {
                             Image(systemName: "eye")
                                 .font(.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.white.opacity(0.65))
                             Slider(value: $clearView, in: 0...0.65)
-                                .tint(Color(red: 0.78, green: 1.0, blue: 0.24))
+                                .tint(Color(red: 0.773, green: 0.957, blue: 0.404))
                         }
                         Button {
                             resetTrigger += 1
                         } label: {
                             Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
-                                .frame(width: 32, height: 32)
+                                .frame(width: 30, height: 30)
                         }
                     }
                     .padding(.horizontal, 12)

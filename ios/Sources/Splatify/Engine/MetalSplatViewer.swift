@@ -132,6 +132,7 @@ public struct MetalSplatViewer: UIViewRepresentable {
         private var vaz: Float = 0
         private var vel: Float = 0
         private var lastPanPt: CGPoint = .zero
+        private var lastTouchCount: Int = 0
         private var lastPinchScale: CGFloat = 1
         private var dirty = true
         var lastReset = 0
@@ -248,17 +249,23 @@ public struct MetalSplatViewer: UIViewRepresentable {
 
         @objc func onPan(_ g: UIPanGestureRecognizer) {
             let pt = g.location(in: g.view)
-            if g.state == .began {
+            let touches = g.numberOfTouches
+            if g.state == .began || touches != lastTouchCount {
                 lastPanPt = pt
+                lastTouchCount = touches
                 if parent.isAutoOrbit { parent.isAutoOrbit = false }
                 vaz = 0; vel = 0
+                return
+            }
+            if g.state == .ended || g.state == .cancelled {
+                lastTouchCount = 0
                 return
             }
             let dx = Float(pt.x - lastPanPt.x)
             let dy = Float(pt.y - lastPanPt.y)
             lastPanPt = pt
-            if g.numberOfTouches >= 2 {
-                let scale = dist * 0.002
+            if touches >= 2 {
+                let scale = dist * 0.0022
                 let cam = currentCamera()
                 target -= cam.right * (dx * scale) + cam.down * (dy * scale)
             } else {
@@ -348,11 +355,11 @@ public struct MetalSplatViewer: UIViewRepresentable {
             )
 
             let needSort = lastSortAz.isNaN
-                || abs(az - lastSortAz) > 0.035
-                || abs(el - lastSortEl) > 0.035
-                || abs(dist - lastSortDist) > dist * 0.04
-                || simd_distance(target, lastSortTarget) > dist * 0.03
-                || abs(near - lastSortNear) > 0.02
+                || abs(az - lastSortAz) > 0.045
+                || abs(el - lastSortEl) > 0.045
+                || abs(dist - lastSortDist) > dist * 0.05
+                || simd_distance(target, lastSortTarget) > dist * 0.04
+                || abs(near - lastSortNear) > 0.025
 
             // 1. Frustum cull + 4-pass 4-bit GPU Radix Sort (only when camera moved meaningfully)
             if needSort {
