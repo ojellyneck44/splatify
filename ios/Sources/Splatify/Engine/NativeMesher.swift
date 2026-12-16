@@ -10,55 +10,65 @@ public struct GeneratedMesh: Sendable {
 }
 
 public enum NativeMesher {
-    /// Extracts a watertight, colored triangle mesh from a GaussianCloud using dual Surface Nets on a 3D density grid.
+    /// Extracts a smooth, watertight, colored triangle mesh from a GaussianCloud using filtered density + Surface Nets + Taubin smoothing.
     public static func extract(
         cloud: GaussianCloud,
         view: ViewJSON,
         wholeScene: Bool,
         targetHeightMM: Float = 100,
         thicken: Bool = false,
-        gridRes: Int = 88
+        gridRes: Int = 104
     ) -> GeneratedMesh {
         guard cloud.count > 0 else { return GeneratedMesh(positions: [], normals: [], colors: [], indices: []) }
 
-        // 1. Select splats (subject box vs whole scene)
+        // 1. Compute full bounds (respecting box.c, box.r, box.floor, box.top so head and feet are never clipped)
         var center = SIMD3<Float>(0, 0, 0)
-        var radius: Float = 1.5
+        var halfExt = SIMD3<Float>(repeating: 1.5)
         if let box = view.box, box.c.count >= 3 {
-            center = SIMD3<Float>(Float(box.c[0]), Float(box.c[1]), Float(box.c[2]))
-            radius = max(0.3, Float(box.r) * (wholeScene ? 2.4 : 1.15))
+            let bc = SIMD3<Float>(Float(box.c[0]), Float(box.c[1]), Float(box.c[2]))
+            let r = max(0.3, Float(box.r) * (wholeScene ? 2.5 : 1.25))
+            if !wholeScene, let floor = box.floor, let top = box.top {
+                let u = box.up.count >= 3
+                    ? simd_normalize(SIMD3<Float>(Float(box.up[0]), Float(box.up[1]), Float(box.up[2])))
+                    : SIMD3<Float>(0, -1, 0)
+                let midH = Float((floor + top) * 0.5)
+                let curH = simd_dot(bc, u)
+                center = bc + u * (midH - curH)
+                let hHalf = max(r, Float(abs(top - floor)) * 0.58)
+                halfExt = SIMD3<Float>(repeating: max(r, hHalf))
+            } else {
+                center = bc
+                halfExt = SIMD3<Float>(repeating: r)
+            }
         } else {
             var lo = SIMD3<Float>(repeating: .infinity)
             var hi = SIMD3<Float>(repeating: -.infinity)
-            let step = max(1, cloud.count / 10000)
+            let step = max(1, cloud.count / 15000)
             for i in stride(from: 0, to: cloud.count, by: step) {
                 lo = simd_min(lo, cloud.positions[i])
                 hi = simd_max(hi, cloud.positions[i])
             }
             center = (lo + hi) * 0.5
-            radius = max(0.3, simd_length(hi - lo) * 0.55)
+            let maxSide = max(hi.x - lo.x, max(hi.y - lo.y, hi.z - lo.z))
+            halfExt = SIMD3<Float>(repeating: max(0.3, maxSide * 0.58))
         }
 
-        let minB = center - SIMD3<Float>(repeating: radius)
-        let maxB = center + SIMD3<Float>(repeating: radius)
+        let minB = center - halfExt
+        let maxB = center + halfExt
         let span = maxB - minB
-        let voxelSize = (span.x) / Float(gridRes - 1)
+        let voxelSize = span.x / Float(gridRes - 1)
         let invVoxel = 1.0 / max(1e-5, voxelSize)
 
-        var density = [Float](repeating: 0, count: gridRes * gridRes * gridRes)
-        var colAccum = [SIMD3<Float>](repeating: .zero, count: gridRes * gridRes * gridRes)
-        var colWeight = [Float](repeating: 0, count: gridRes * gridRes * gridRes)
+        let totalVoxels = gridRes * gridRes * gridRes
+        var density = [Float](repeating: 0, count: totalVoxels)
+        var colAccum = [SIMD3<Float>](repeating: .zero, count: totalVoxels)
+        var colWeight = [Float](repeating: 0, count: totalVoxels)
 
-        let r2Max = radius * radius * 1.25
-        let minAlpha: Float = 0.03
-        let splatStride = cloud.count > 250_000 ? max(1, cloud.count / 250_000) : 1
-
-        for i in stride(from: 0, to: cloud.count, by: splatStride) {
+        let minAlpha: Float = 0.02
+        for i in 0..<cloud.count {
             let a = cloud.opacities[i]
             if a < minAlpha { continue }
             let p = cloud.positions[i]
-            if simd_length_squared(p - center) > r2Max { continue }
-
             let gx = (p.x - minB.x) * invVoxel
             let gy = (p.y - minB.y) * invVoxel
             let gz = (p.z - minB.z) * invVoxel
@@ -68,7 +78,7 @@ public enum NativeMesher {
 
             let s = cloud.scales[i]
             let sMax = max(s.x, max(s.y, s.z))
-            let radVox = min(3.5, max(thicken ? 1.5 : 1.0, (sMax * 1.8) * invVoxel))
+            let radVox = min(3.2, max(thicken ? 1.85 : 1.35, (sMax * 2.0) * invVoxel))
             let rCeil = Int(ceil(radVox))
             let ix0 = max(0, Int(floor(gx)) - rCeil)
             let ix1 = min(gridRes - 1, Int(ceil(gx)) + rCeil)
@@ -76,7 +86,7 @@ public enum NativeMesher {
             let iy1 = min(gridRes - 1, Int(ceil(gy)) + rCeil)
             let iz0 = max(0, Int(floor(gz)) - rCeil)
             let iz1 = min(gridRes - 1, Int(ceil(gz)) + rCeil)
-            let invSig2 = 1.0 / max(0.35, radVox * radVox * 0.45)
+            let invSig2 = 1.0 / max(0.45, radVox * radVox * 0.5)
             let col = cloud.colors[i]
 
             for z in iz0...iz1 {
@@ -99,8 +109,45 @@ public enum NativeMesher {
             }
         }
 
-        // 2. Surface Nets dual-contouring over active cells
-        let iso: Float = thicken ? 0.22 : 0.34
+        // 2. Separable [1, 2, 1] / 4 3D blur pass on density & colors to bridge gaps and remove splat-marble bumps
+        var blurred = density
+        let strideY = gridRes
+        let strideZ = gridRes * gridRes
+        for _ in 0..<2 {
+            var tmp = blurred
+            // X pass
+            for z in 1..<(gridRes - 1) {
+                for y in 1..<(gridRes - 1) {
+                    let row = z * strideZ + y * strideY
+                    for x in 1..<(gridRes - 1) {
+                        tmp[row + x] = (blurred[row + x - 1] + 2 * blurred[row + x] + blurred[row + x + 1]) * 0.25
+                    }
+                }
+            }
+            // Y pass
+            for z in 1..<(gridRes - 1) {
+                for y in 1..<(gridRes - 1) {
+                    let row = z * strideZ + y * strideY
+                    for x in 1..<(gridRes - 1) {
+                        blurred[row + x] = (tmp[row + x - strideY] + 2 * tmp[row + x] + tmp[row + x + strideY]) * 0.25
+                    }
+                }
+            }
+            // Z pass
+            tmp = blurred
+            for z in 1..<(gridRes - 1) {
+                for y in 1..<(gridRes - 1) {
+                    let row = z * strideZ + y * strideY
+                    for x in 1..<(gridRes - 1) {
+                        blurred[row + x] = (tmp[row + x - strideZ] + 2 * tmp[row + x] + tmp[row + x + strideZ]) * 0.25
+                    }
+                }
+            }
+        }
+        density = blurred
+
+        // 3. Surface Nets dual-contouring over active cells
+        let iso: Float = thicken ? 0.16 : 0.24
         let n1 = gridRes - 1
         var cellVert = [Int32](repeating: -1, count: n1 * n1 * n1)
         var positions: [SIMD3<Float>] = []
@@ -149,13 +196,22 @@ public enum NativeMesher {
                     let local = sum / hits
                     let worldP = minB + (SIMD3<Float>(Float(x), Float(y), Float(z)) + local) * voxelSize
 
-                    // Sample color from surrounding grid nodes
-                    let cx = min(gridRes - 1, max(0, x + Int(local.x.rounded())))
-                    let cy = min(gridRes - 1, max(0, y + Int(local.y.rounded())))
-                    let cz = min(gridRes - 1, max(0, z + Int(local.z.rounded())))
-                    let cIdx = (cz * gridRes + cy) * gridRes + cx
-                    let cw = colWeight[cIdx]
-                    let col = cw > 1e-5 ? (colAccum[cIdx] / cw) : SIMD3<Float>(0.7, 0.7, 0.7)
+                    // Gather color from 3x3x3 neighborhood so surface vertices always inherit rich color
+                    var cSum = SIMD3<Float>.zero
+                    var wSum: Float = 0
+                    let cx = min(gridRes - 2, max(1, x + Int(local.x.rounded())))
+                    let cy = min(gridRes - 2, max(1, y + Int(local.y.rounded())))
+                    let cz = min(gridRes - 2, max(1, z + Int(local.z.rounded())))
+                    for dz in -1...1 {
+                        for dy in -1...1 {
+                            for dx in -1...1 {
+                                let cIdx = ((cz + dz) * gridRes + (cy + dy)) * gridRes + (cx + dx)
+                                cSum += colAccum[cIdx]
+                                wSum += colWeight[cIdx]
+                            }
+                        }
+                    }
+                    let col = wSum > 1e-5 ? (cSum / wSum) : SIMD3<Float>(0.7, 0.7, 0.7)
 
                     cellVert[(z * n1 + y) * n1 + x] = Int32(positions.count)
                     positions.append(worldP)
@@ -164,7 +220,7 @@ public enum NativeMesher {
             }
         }
 
-        // 3. Emit quads (split into 2 triangles) across sign-changing grid edges
+        // 4. Emit quads (split into 2 triangles) across sign-changing grid edges
         var indices: [UInt32] = []
         @inline(__always)
         func cv(_ x: Int, _ y: Int, _ z: Int) -> Int32 {
@@ -203,7 +259,31 @@ public enum NativeMesher {
             return GeneratedMesh(positions: [], normals: [], colors: [], indices: [])
         }
 
-        // 4. Orient +Y up, center at origin, and scale to targetHeightMM (meters for GLB/USDZ, mm for STL)
+        // 5. Taubin mesh smoothing (eliminates voxel staircase without shrinking)
+        var nbrSum = [SIMD3<Float>](repeating: .zero, count: positions.count)
+        var nbrCnt = [Int](repeating: 0, count: positions.count)
+        func smoothPass(_ factor: Float) {
+            for i in 0..<positions.count {
+                nbrSum[i] = .zero
+                nbrCnt[i] = 0
+            }
+            for t in stride(from: 0, to: indices.count, by: 3) {
+                let a = Int(indices[t]), b = Int(indices[t + 1]), c = Int(indices[t + 2])
+                nbrSum[a] += positions[b] + positions[c]; nbrCnt[a] += 2
+                nbrSum[b] += positions[a] + positions[c]; nbrCnt[b] += 2
+                nbrSum[c] += positions[a] + positions[b]; nbrCnt[c] += 2
+            }
+            for i in 0..<positions.count where nbrCnt[i] > 0 {
+                let avg = nbrSum[i] / Float(nbrCnt[i])
+                positions[i] += (avg - positions[i]) * factor
+            }
+        }
+        for _ in 0..<3 {
+            smoothPass(0.5)
+            smoothPass(-0.52)
+        }
+
+        // 6. Orient +Y up, center at origin, and scale to targetHeightMM
         var lo = SIMD3<Float>(repeating: .infinity)
         var hi = SIMD3<Float>(repeating: -.infinity)
         for p in positions {
@@ -224,7 +304,7 @@ public enum NativeMesher {
             indices.swapAt(t + 1, t + 2)
         }
 
-        // 5. Compute smooth vertex normals
+        // 7. Compute smooth vertex normals
         var normals = [SIMD3<Float>](repeating: .zero, count: positions.count)
         for t in stride(from: 0, to: indices.count, by: 3) {
             let i0 = Int(indices[t]), i1 = Int(indices[t + 1]), i2 = Int(indices[t + 2])
@@ -282,9 +362,7 @@ public enum NativeMesher {
         )
         let geo = SCNGeometry(sources: [posSrc, normSrc, colSrc], elements: [elem])
         let mat = SCNMaterial()
-        mat.lightingModel = .physicallyBased
-        mat.roughness.contents = 0.65
-        mat.metalness.contents = 0.05
+        mat.lightingModel = .lambert
         mat.isDoubleSided = true
         geo.materials = [mat]
         return SCNNode(geometry: geo)
@@ -294,7 +372,7 @@ public enum NativeMesher {
         var out = "# splatify 3D model\n"
         out.reserveCapacity(mesh.positions.count * 48 + mesh.indices.count * 12)
         for i in 0..<mesh.positions.count {
-            let p = mesh.positions[i] * 1000.0 // mm
+            let p = mesh.positions[i] * 1000.0
             let c = mesh.colors[i]
             out += String(format: "v %.4f %.4f %.4f %.4f %.4f %.4f\n", p.x, p.y, p.z, c.x, c.y, c.z)
         }
@@ -407,14 +485,14 @@ public enum NativeMesher {
             var le = v.littleEndian
             withUnsafeBytes(of: &le) { glb.append(contentsOf: $0) }
         }
-        appendU32(0x46546C67) // "glTF"
+        appendU32(0x46546C67)
         appendU32(2)
         appendU32(totalLen)
         appendU32(UInt32(jsonData.count))
-        appendU32(0x4E4F534A) // "JSON"
+        appendU32(0x4E4F534A)
         glb.append(jsonData)
         appendU32(UInt32(bin.count))
-        appendU32(0x004E4942) // "BIN\0"
+        appendU32(0x004E4942)
         glb.append(bin)
         return glb
     }
