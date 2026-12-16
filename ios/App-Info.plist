@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>splatify</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>ITSAppUsesNonExemptEncryption</key>
+  <false/>
+  <key>NSCameraUsageDescription</key>
+  <string>With camera access, splatify films a short walk-around video with live lap and sharpness guidance to build a 3D Gaussian splat directly on your iPhone.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Microphone access lets splatify record audio with your captured video if you save or share it later.</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>Photo library access lets you pick an existing walk-around video from your library and turn it into a 3D Gaussian splat on your iPhone.</string>
+  <key>NSPhotoLibraryAddUsageDescription</key>
+  <string>Photo library access lets splatify save your captured videos and exported renders to your Photos.</string>
+  <key>NSMotionUsageDescription</key>
+  <string>Motion sensors help splatify track your turn speed and camera tilt during capture so every angle around your subject is covered.</string>
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>processing</string>
+  </array>
+  <key>BGTaskSchedulerPermittedIdentifiers</key>
+  <array>
+    <string>net.splatify.app.reconstruct</string>
+  </array>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>net.splatify.app</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>splatify</string>
+      </array>
+    </dict>
+  </array>
+  <key>UISupportedInterfaceOrientations</key>
+  <array>
+    <string>UIInterfaceOrientationPortrait</string>
+    <string>UIInterfaceOrientationLandscapeLeft</string>
+    <string>UIInterfaceOrientationLandscapeRight</string>
+  </array>
+  <key>UIStatusBarStyle</key>
+  <string>UIStatusBarStyleLightContent</string>
+</dict>
+</plist>

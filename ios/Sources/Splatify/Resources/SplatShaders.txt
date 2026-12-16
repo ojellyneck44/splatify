@@ -1,0 +1,306 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct SplatGPU {
+    packed_float3 pos;
+    float alpha;
+    packed_float3 scale;
+    float _pad0;
+    float4 rot; // (w, x, y, z)
+    packed_float3 color;
+    float _pad1;
+};
+
+struct SortEntry {
+    float key;
+    uint index;
+};
+
+struct RenderUniforms {
+    float4x4 viewMatrix;   // world -> camera (OpenCV: +x right, +y down, +z forward)
+    float4 focal;          // fx, fy, cx, cy
+    float2 viewport;       // width, height
+    float nearClip;
+    float farClip;
+    uint splatCount;
+    uint padCount;
+};
+
+struct SplatQuadOut {
+    float4 position [[position]];
+    float2 offset;
+    float3 conic;
+    float4 colorAlpha;
+};
+
+// ── GPU Depth Key + Bitonic Sort ──
+kernel void computeDepthKeys(
+    device const SplatGPU* splats [[buffer(0)]],
+    device SortEntry* entries [[buffer(1)]],
+    constant RenderUniforms& u [[buffer(2)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    if (tid >= u.padCount) return;
+    if (tid >= u.splatCount) {
+        entries[tid].key = -1e30f; // padding stays at the front of back-to-front sort and gets skipped
+        entries[tid].index = tid;
+        return;
+    }
+    float3 p = float3(splats[tid].pos);
+    float4 cam = u.viewMatrix * float4(p, 1.0f);
+    // Back-to-front: larger z first (descending)
+    entries[tid].key = (cam.z > u.nearClip && cam.z < u.farClip && splats[tid].alpha > 0.004f) ? cam.z : -1e20f;
+    entries[tid].index = tid;
+}
+
+kernel void bitonicSortStep(
+    device SortEntry* entries [[buffer(0)]],
+    constant uint2& params [[buffer(1)]], // x = j, y = k
+    constant uint& count [[buffer(2)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    uint ixj = tid ^ params.x;
+    if (ixj > tid && ixj < count) {
+        bool descending = ((tid & params.y) == 0);
+        SortEntry a = entries[tid];
+        SortEntry b = entries[ixj];
+        if ((descending && a.key < b.key) || (!descending && a.key > b.key)) {
+            entries[tid] = b;
+            entries[ixj] = a;
+        }
+    }
+}
+
+// ── Forward 3D Gaussian Splatting Renderer ──
+inline float3x3 quatToMat(float4 q) {
+    float w = q.x, x = q.y, y = q.z, z = q.w;
+    return float3x3(
+        float3(1.0f - 2.0f*(y*y + z*z), 2.0f*(x*y + w*z),         2.0f*(x*z - w*y)),
+        float3(2.0f*(x*y - w*z),         1.0f - 2.0f*(x*x + z*z), 2.0f*(y*z + w*x)),
+        float3(2.0f*(x*z + w*y),         2.0f*(y*z - w*x),         1.0f - 2.0f*(x*x + y*y))
+    );
+}
+
+vertex SplatQuadOut splatVertex(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const SplatGPU* splats [[buffer(0)]],
+    device const SortEntry* sorted [[buffer(1)]],
+    constant RenderUniforms& u [[buffer(2)]]
+) {
+    SplatQuadOut out;
+    out.position = float4(2.0f, 2.0f, 2.0f, 1.0f); // offscreen cull default
+    out.offset = float2(0.0f);
+    out.conic = float3(0.0f);
+    out.colorAlpha = float4(0.0f);
+
+    SortEntry entry = sorted[iid];
+    if (entry.index >= u.splatCount || entry.key <= -1e19f) return out;
+
+    SplatGPU g = splats[entry.index];
+    float4 pCam = u.viewMatrix * float4(float3(g.pos), 1.0f);
+    if (pCam.z <= u.nearClip || pCam.z >= u.farClip) return out;
+
+    float3 s = float3(g.scale);
+    float3x3 R = quatToMat(g.rot);
+    float3x3 RS = float3x3(R[0] * s.x, R[1] * s.y, R[2] * s.z);
+    float3x3 Sigma3D = RS * transpose(RS);
+
+    float3x3 W = float3x3(u.viewMatrix[0].xyz, u.viewMatrix[1].xyz, u.viewMatrix[2].xyz);
+    float invZ = 1.0f / pCam.z;
+    float invZ2 = invZ * invZ;
+    float fx = u.focal.x, fy = u.focal.y, cx = u.focal.z, cy = u.focal.w;
+
+    // Jacobian of OpenCV pinhole projection
+    float3x3 J = float3x3(
+        float3(fx * invZ, 0.0f, 0.0f),
+        float3(0.0f, fy * invZ, 0.0f),
+        float3(-fx * pCam.x * invZ2, -fy * pCam.y * invZ2, 0.0f)
+    );
+    float3x3 T = J * W;
+    float3x3 cov = T * Sigma3D * transpose(T);
+    float a = cov[0][0] + 0.3f;
+    float b = cov[0][1];
+    float c = cov[1][1] + 0.3f;
+    float det = a * c - b * b;
+    if (det <= 1e-6f) return out;
+
+    float invDet = 1.0f / det;
+    float3 conic = float3(c * invDet, -b * invDet, a * invDet);
+
+    float mid = 0.5f * (a + c);
+    float disc = sqrt(max(0.1f, mid * mid - det));
+    float lambdaMax = mid + disc;
+    float radius = min(256.0f, ceil(3.0f * sqrt(lambdaMax)));
+
+    float2 centerPx = float2(fx * pCam.x * invZ + cx, fy * pCam.y * invZ + cy);
+    // Frustum cull
+    if (centerPx.x + radius < 0.0f || centerPx.x - radius > u.viewport.x ||
+        centerPx.y + radius < 0.0f || centerPx.y - radius > u.viewport.y) return out;
+
+    // 2 triangles (6 vertices) per quad
+    const float2 corners[6] = {
+        float2(-1.0f, -1.0f), float2(1.0f, -1.0f), float2(-1.0f, 1.0f),
+        float2(-1.0f,  1.0f), float2(1.0f, -1.0f), float2(1.0f,  1.0f)
+    };
+    float2 q = corners[vid] * radius;
+    float2 px = centerPx + q;
+    // OpenCV px (y down) -> Metal NDC (y up)
+    float2 ndc = float2((px.x / u.viewport.x) * 2.0f - 1.0f, 1.0f - (px.y / u.viewport.y) * 2.0f);
+    out.position = float4(ndc, 0.0f, 1.0f);
+    out.offset = q;
+    out.conic = conic;
+    out.colorAlpha = float4(float3(g.color), g.alpha);
+    return out;
+}
+
+fragment float4 splatFragment(SplatQuadOut in [[stage_in]]) {
+    float power = -0.5f * (in.conic.x * in.offset.x * in.offset.x +
+                           2.0f * in.conic.y * in.offset.x * in.offset.y +
+                           in.conic.z * in.offset.y * in.offset.y);
+    if (power > 0.0f) power = 0.0f;
+    float a = min(0.99f, in.colorAlpha.a * exp(power));
+    if (a < (1.0f / 255.0f)) discard_fragment();
+    return float4(in.colorAlpha.rgb * a, a);
+}
+
+// ── Native Metal On-Device 3DGS Training Compute Kernels ──
+struct TrainParam {
+    float3 pos;
+    float logitAlpha;
+    float3 logScale;
+    float _p0;
+    float4 rot;
+    float3 color;
+    float _p1;
+};
+
+struct AdamState {
+    float3 mPos, vPos;
+    float mAlpha, vAlpha;
+    float3 mScale, vScale;
+    float3 mColor, vColor;
+};
+
+struct TrainFrameUniforms {
+    float4x4 viewMatrix;
+    float4 focal;     // fx, fy, cx, cy
+    uint2 imgSize;
+    uint splatCount;
+    float lr;
+    uint step;
+};
+
+// Differentiable point-splat forward + backward pass per pixel tile/sample for fast on-device optimization
+kernel void trainAccumulateGrad(
+    device const TrainParam* params [[buffer(0)]],
+    device atomic_float* gradBuf [[buffer(1)]], // 10 floats per splat: dPos(3), dAlpha(1), dScale(3), dColor(3)
+    texture2d<float, access::read> targetImg [[buffer(2)]],
+    constant TrainFrameUniforms& u [[buffer(3)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= u.imgSize.x || gid.y >= u.imgSize.y) return;
+    float3 target = targetImg.read(gid).rgb;
+    float2 px = float2(gid) + 0.5f;
+
+    // Accumulate top-K nearest splats projecting onto this pixel (fast stochastic/local forward+backward)
+    float3 accum = float3(0.0f);
+    float T = 1.0f;
+    float fx = u.focal.x, fy = u.focal.y, cx = u.focal.z, cy = u.focal.w;
+
+    // First pass: render pixel color from splats within 12px
+    for (uint i = 0; i < u.splatCount; i++) {
+        TrainParam g = params[i];
+        float4 pc = u.viewMatrix * float4(g.pos, 1.0f);
+        if (pc.z <= 0.1f) continue;
+        float2 c = float2(fx * pc.x / pc.z + cx, fy * pc.y / pc.z + cy);
+        float2 d = px - c;
+        float rad = max(1.5f, exp(max(g.logScale.x, max(g.logScale.y, g.logScale.z))) * fx / pc.z);
+        if (dot(d, d) > 9.0f * rad * rad) continue;
+        float alpha = 1.0f / (1.0f + exp(-g.logitAlpha));
+        float gauss = exp(-0.5f * dot(d, d) / max(0.5f, rad * rad));
+        float a = min(0.99f, alpha * gauss);
+        if (a < 0.005f) continue;
+        accum += T * a * clamp(g.color, 0.0f, 1.0f);
+        T *= (1.0f - a);
+        if (T < 0.01f) break;
+    }
+
+    float3 err = accum - target; // L2/L1 gradient seed
+    float3 dLoss = clamp(err, -1.0f, 1.0f) * 2.0f;
+
+    // Second pass: backpropagate to contributing splats
+    float T2 = 1.0f;
+    for (uint i = 0; i < u.splatCount; i++) {
+        TrainParam g = params[i];
+        float4 pc = u.viewMatrix * float4(g.pos, 1.0f);
+        if (pc.z <= 0.1f) continue;
+        float2 c = float2(fx * pc.x / pc.z + cx, fy * pc.y / pc.z + cy);
+        float2 d = px - c;
+        float rad = max(1.5f, exp(max(g.logScale.x, max(g.logScale.y, g.logScale.z))) * fx / pc.z);
+        float r2 = dot(d, d);
+        if (r2 > 9.0f * rad * rad) continue;
+        float alpha = 1.0f / (1.0f + exp(-g.logitAlpha));
+        float invR2 = 1.0f / max(0.5f, rad * rad);
+        float gauss = exp(-0.5f * r2 * invR2);
+        float a = min(0.99f, alpha * gauss);
+        if (a < 0.005f) continue;
+
+        float3 dCol = dLoss * (T2 * a);
+        float dA = dot(dLoss, (clamp(g.color, 0.0f, 1.0f) - accum) * T2);
+        float dLogitA = dA * gauss * alpha * (1.0f - alpha);
+        float dRad = dA * a * (r2 * invR2 / max(0.5f, rad));
+        float2 dCenter = dA * a * (d * invR2);
+
+        uint base = i * 10;
+        atomic_fetch_add_explicit(&gradBuf[base + 0], -dCenter.x * fx / pc.z, memory_order_relaxed);
+        atomic_fetch_add_explicit(&gradBuf[base + 1], -dCenter.y * fy / pc.z, memory_order_relaxed);
+        atomic_fetch_add_explicit(&gradBuf[base + 2], 0.0f, memory_order_relaxed);
+        atomic_fetch_add_explicit(&gradBuf[base + 3], dLogitA, memory_order_relaxed);
+        atomic_fetch_add_explicit(&gradBuf[base + 4], dRad * 0.05f, memory_order_relaxed);
+        atomic_fetch_add_explicit(&gradBuf[base + 5], dRad * 0.05f, memory_order_relaxed);
+        atomic_fetch_add_explicit(&gradBuf[base + 6], dRad * 0.05f, memory_order_relaxed);
+        atomic_fetch_add_explicit(&gradBuf[base + 7], dCol.x, memory_order_relaxed);
+        atomic_fetch_add_explicit(&gradBuf[base + 8], dCol.y, memory_order_relaxed);
+        atomic_fetch_add_explicit(&gradBuf[base + 9], dCol.z, memory_order_relaxed);
+
+        T2 *= (1.0f - a);
+        if (T2 < 0.01f) break;
+    }
+}
+
+kernel void adamStep(
+    device TrainParam* params [[buffer(0)]],
+    device float* gradBuf [[buffer(1)]],
+    device AdamState* adam [[buffer(2)]],
+    constant TrainFrameUniforms& u [[buffer(3)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    if (tid >= u.splatCount) return;
+    uint base = tid * 10;
+    float3 gPos = float3(gradBuf[base + 0], gradBuf[base + 1], gradBuf[base + 2]);
+    float gAlpha = gradBuf[base + 3];
+    float3 gScale = float3(gradBuf[base + 4], gradBuf[base + 5], gradBuf[base + 6]);
+    float3 gColor = float3(gradBuf[base + 7], gradBuf[base + 8], gradBuf[base + 9]);
+    for (uint k = 0; k < 10; k++) gradBuf[base + k] = 0.0f;
+
+    const float b1 = 0.9f, b2 = 0.999f, eps = 1e-8f;
+    AdamState st = adam[tid];
+    st.mPos = b1 * st.mPos + (1.0f - b1) * gPos;
+    st.vPos = b2 * st.vPos + (1.0f - b2) * (gPos * gPos);
+    st.mAlpha = b1 * st.mAlpha + (1.0f - b1) * gAlpha;
+    st.vAlpha = b2 * st.vAlpha + (1.0f - b2) * (gAlpha * gAlpha);
+    st.mScale = b1 * st.mScale + (1.0f - b1) * gScale;
+    st.vScale = b2 * st.vScale + (1.0f - b2) * (gScale * gScale);
+    st.mColor = b1 * st.mColor + (1.0f - b1) * gColor;
+    st.vColor = b2 * st.vColor + (1.0f - b2) * (gColor * gColor);
+    adam[tid] = st;
+
+    float bc1 = 1.0f - pow(b1, float(max(1u, u.step)));
+    float bc2 = 1.0f - pow(b2, float(max(1u, u.step)));
+    float lr = u.lr;
+    params[tid].pos -= (lr * 0.25f) * (st.mPos / bc1) / (sqrt(st.vPos / bc2) + eps);
+    params[tid].logitAlpha -= (lr * 2.0f) * (st.mAlpha / bc1) / (sqrt(st.vAlpha / bc2) + eps);
+    params[tid].logScale = clamp(params[tid].logScale - (lr * 0.5f) * (st.mScale / bc1) / (sqrt(st.vScale / bc2) + eps), -9.0f, 1.5f);
+    params[tid].color = clamp(params[tid].color - (lr * 1.5f) * (st.mColor / bc1) / (sqrt(st.vColor / bc2) + eps), 0.0f, 1.0f);
+}

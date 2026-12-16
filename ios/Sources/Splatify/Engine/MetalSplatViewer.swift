@@ -1,0 +1,351 @@
+import SwiftUI
+import MetalKit
+import simd
+
+public struct MetalSplatViewer: UIViewRepresentable {
+    public let cloud: GaussianCloud
+    public let view: ViewJSON
+    @Binding public var isAutoOrbit: Bool
+    @Binding public var clearView: Float
+    @Binding public var orbitSpeed: Float
+    @Binding public var resetTrigger: Int
+
+    public init(
+        cloud: GaussianCloud,
+        view: ViewJSON,
+        isAutoOrbit: Binding<Bool>,
+        clearView: Binding<Float>,
+        orbitSpeed: Binding<Float>,
+        resetTrigger: Binding<Int>
+    ) {
+        self.cloud = cloud
+        self.view = view
+        self._isAutoOrbit = isAutoOrbit
+        self._clearView = clearView
+        self._orbitSpeed = orbitSpeed
+        self._resetTrigger = resetTrigger
+    }
+
+    public func makeCoordinator() -> Coordinator {
+        Coordinator(cloud: cloud, view: view, parent: self)
+    }
+
+    public func makeUIView(context: Context) -> MTKView {
+        let mtk = MTKView()
+        mtk.device = MTLCreateSystemDefaultDevice()
+        mtk.colorPixelFormat = .bgra8Unorm
+        mtk.clearColor = MTLClearColor(red: 0.043, green: 0.039, blue: 0.035, alpha: 1) // #0b0a09
+        mtk.isPaused = false
+        mtk.enableSetNeedsDisplay = false
+        mtk.preferredFramesPerSecond = 60
+        mtk.delegate = context.coordinator
+        context.coordinator.setup(mtk: mtk)
+
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.onPan(_:)))
+        pan.minimumNumberOfTouches = 1
+        pan.maximumNumberOfTouches = 2
+        mtk.addGestureRecognizer(pan)
+
+        let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.onPinch(_:)))
+        mtk.addGestureRecognizer(pinch)
+
+        let dbl = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.onDoubleTap))
+        dbl.numberOfTapsRequired = 2
+        mtk.addGestureRecognizer(dbl)
+
+        return mtk
+    }
+
+    public func updateUIView(_ uiView: MTKView, context: Context) {
+        context.coordinator.parent = self
+        if context.coordinator.lastReset != resetTrigger {
+            context.coordinator.lastReset = resetTrigger
+            context.coordinator.resetOrbit()
+        }
+        context.coordinator.markDirty()
+    }
+
+    @MainActor
+    public final class Coordinator: NSObject, MTKViewDelegate {
+        struct SplatGPU {
+            var pos: (Float, Float, Float)
+            var alpha: Float
+            var scale: (Float, Float, Float)
+            var pad0: Float = 0
+            var rot: SIMD4<Float>
+            var color: (Float, Float, Float)
+            var pad1: Float = 0
+        }
+
+        struct SortEntry {
+            var key: Float
+            var index: UInt32
+        }
+
+        struct RenderUniforms {
+            var viewMatrix: simd_float4x4
+            var focal: SIMD4<Float>
+            var viewport: SIMD2<Float>
+            var nearClip: Float
+            var farClip: Float
+            var splatCount: UInt32
+            var padCount: UInt32
+        }
+
+        var parent: MetalSplatViewer
+        private let cloud: GaussianCloud
+        private let view: ViewJSON
+
+        private var device: MTLDevice!
+        private var queue: MTLCommandQueue!
+        private var keyPipe: MTLComputePipelineState!
+        private var sortPipe: MTLComputePipelineState!
+        private var renderPipe: MTLRenderPipelineState!
+        private var splatBuf: MTLBuffer?
+        private var sortBuf: MTLBuffer?
+        private var padCount: UInt32 = 0
+
+        // Orbit state (matches viewer-controls.js)
+        private var target0: SIMD3<Float>
+        private var target: SIMD3<Float>
+        private var up: SIMD3<Float>
+        private var basisA: SIMD3<Float>
+        private var basisB: SIMD3<Float>
+        private var dist0: Float
+        private var dist: Float
+        private var el0: Float
+        private var el: Float
+        private var az: Float = 0
+        private var vaz: Float = 0
+        private var vel: Float = 0
+        private var lastPanPt: CGPoint = .zero
+        private var lastPinchScale: CGFloat = 1
+        private var dirty = true
+        var lastReset = 0
+
+        init(cloud: GaussianCloud, view: ViewJSON, parent: MetalSplatViewer) {
+            self.cloud = cloud
+            self.view = view
+            self.parent = parent
+
+            let t = SIMD3<Float>(Float(view.target[0]), Float(view.target[1]), Float(view.target[2]))
+            let e = SIMD3<Float>(Float(view.eye[0]), Float(view.eye[1]), Float(view.eye[2]))
+            let u = simd_normalize(SIMD3<Float>(Float(view.up[0]), Float(view.up[1]), Float(view.up[2])))
+            let toEye = e - t
+            let d = max(0.3, simd_length(toEye))
+            let proj = toEye - u * simd_dot(toEye, u)
+            let a = simd_length(proj) > 1e-5 ? simd_normalize(proj) : simd_normalize(simd_cross(u, SIMD3<Float>(1, 0, 0)))
+            let b = simd_normalize(simd_cross(u, a))
+            let elevation = asin(min(1, max(-1, simd_dot(toEye, u) / d)))
+
+            self.target0 = t
+            self.target = t
+            self.up = u
+            self.basisA = a
+            self.basisB = b
+            self.dist0 = d
+            self.dist = d
+            self.el0 = elevation
+            self.el = elevation
+        }
+
+        func markDirty() { dirty = true }
+
+        func resetOrbit() {
+            target = target0
+            az = 0
+            el = el0
+            dist = dist0
+            vaz = 0
+            vel = 0
+            dirty = true
+        }
+
+        func setup(mtk: MTKView) {
+            guard let dev = mtk.device, let q = dev.makeCommandQueue() else { return }
+            self.device = dev
+            self.queue = q
+
+            let libURL = Bundle.module.url(forResource: "SplatShaders", withExtension: "txt")
+            let lib: MTLLibrary
+            if let url = libURL, let src = try? String(contentsOf: url, encoding: .utf8) {
+                lib = try! dev.makeLibrary(source: src, options: nil)
+            } else {
+                lib = try! dev.makeDefaultLibrary(bundle: Bundle.module)
+            }
+
+            keyPipe = try! dev.makeComputePipelineState(function: lib.makeFunction(name: "computeDepthKeys")!)
+            sortPipe = try! dev.makeComputePipelineState(function: lib.makeFunction(name: "bitonicSortStep")!)
+
+            let rp = MTLRenderPipelineDescriptor()
+            rp.vertexFunction = lib.makeFunction(name: "splatVertex")
+            rp.fragmentFunction = lib.makeFunction(name: "splatFragment")
+            rp.colorAttachments[0].pixelFormat = mtk.colorPixelFormat
+            rp.colorAttachments[0].isBlendingEnabled = true
+            rp.colorAttachments[0].rgbBlendOperation = .add
+            rp.colorAttachments[0].alphaBlendOperation = .add
+            rp.colorAttachments[0].sourceRGBBlendFactor = .one
+            rp.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
+            rp.colorAttachments[0].sourceAlphaBlendFactor = .one
+            rp.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            renderPipe = try! dev.makeRenderPipelineState(descriptor: rp)
+
+            let n = cloud.count
+            guard n > 0 else { return }
+            var p2: UInt32 = 1
+            while p2 < UInt32(n) { p2 <<= 1 }
+            padCount = p2
+
+            var gpuSplats = [SplatGPU]()
+            gpuSplats.reserveCapacity(n)
+            for i in 0..<n {
+                let p = cloud.positions[i]
+                let s = cloud.scales[i]
+                let c = cloud.colors[i]
+                gpuSplats.append(SplatGPU(
+                    pos: (p.x, p.y, p.z),
+                    alpha: cloud.opacities[i],
+                    scale: (s.x, s.y, s.z),
+                    rot: cloud.rotations[i],
+                    color: (c.x, c.y, c.z)
+                ))
+            }
+            splatBuf = dev.makeBuffer(bytes: gpuSplats, length: gpuSplats.count * MemoryLayout<SplatGPU>.stride, options: .storageModeShared)
+            sortBuf = dev.makeBuffer(length: Int(padCount) * MemoryLayout<SortEntry>.stride, options: .storageModePrivate)
+        }
+
+        @objc func onPan(_ g: UIPanGestureRecognizer) {
+            let pt = g.location(in: g.view)
+            if g.state == .began {
+                lastPanPt = pt
+                if parent.isAutoOrbit { parent.isAutoOrbit = false }
+                vaz = 0; vel = 0
+                return
+            }
+            let dx = Float(pt.x - lastPanPt.x)
+            let dy = Float(pt.y - lastPanPt.y)
+            lastPanPt = pt
+            if g.numberOfTouches >= 2 {
+                let scale = dist * 0.002
+                let cam = currentCamera()
+                target -= cam.right * (dx * scale) + cam.down * (dy * scale)
+            } else {
+                vaz = -dx * 0.006
+                vel = dy * 0.006
+                az += vaz
+                el = min(1.55, max(-1.55, el + vel))
+                vaz *= 0.5; vel *= 0.5
+            }
+            dirty = true
+        }
+
+        @objc func onPinch(_ g: UIPinchGestureRecognizer) {
+            if g.state == .began { lastPinchScale = g.scale; return }
+            let ratio = Float(lastPinchScale / max(0.01, g.scale))
+            lastPinchScale = g.scale
+            dist = min(dist0 * 6, max(dist0 * 0.04, dist * ratio))
+            dirty = true
+        }
+
+        @objc func onDoubleTap() {
+            resetOrbit()
+        }
+
+        private func currentCamera() -> (pos: SIMD3<Float>, right: SIMD3<Float>, down: SIMD3<Float>, fwd: SIMD3<Float>, viewMatrix: simd_float4x4) {
+            let ce = cos(el)
+            let pos = target
+                + basisA * (cos(az) * ce * dist)
+                + basisB * (sin(az) * ce * dist)
+                + up * (sin(el) * dist)
+            let fwd = simd_normalize(target - pos)
+            let right = simd_normalize(simd_cross(fwd, up))
+            let down = simd_cross(fwd, right)
+            let col0 = SIMD4<Float>(right.x, down.x, fwd.x, 0)
+            let col1 = SIMD4<Float>(right.y, down.y, fwd.y, 0)
+            let col2 = SIMD4<Float>(right.z, down.z, fwd.z, 0)
+            let col3 = SIMD4<Float>(-simd_dot(right, pos), -simd_dot(down, pos), -simd_dot(fwd, pos), 1)
+            return (pos, right, down, fwd, simd_float4x4(col0, col1, col2, col3))
+        }
+
+        public func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+            dirty = true
+        }
+
+        public func draw(in mtk: MTKView) {
+            if parent.isAutoOrbit {
+                az += parent.orbitSpeed * 0.016
+                dirty = true
+            } else if abs(vaz) > 1e-4 || abs(vel) > 1e-4 {
+                az += vaz
+                el = min(1.55, max(-1.55, el + vel))
+                vaz *= 0.88
+                vel *= 0.88
+                dirty = true
+            }
+            guard dirty,
+                  let splatBuf, let sortBuf,
+                  let drawable = mtk.currentDrawable,
+                  let rpd = mtk.currentRenderPassDescriptor,
+                  let cmd = queue.makeCommandBuffer() else { return }
+            dirty = false
+
+            let w = Float(mtk.drawableSize.width)
+            let h = Float(mtk.drawableSize.height)
+            guard w > 0, h > 0 else { return }
+            let cam = currentCamera()
+            let fovY: Float = 52 * .pi / 180
+            let fy = (h * 0.5) / tan(fovY * 0.5)
+            let near = max(dist0 / 300, dist * (view.room == true ? min(parent.clearView, 0.12) : parent.clearView))
+            var uniforms = RenderUniforms(
+                viewMatrix: cam.viewMatrix,
+                focal: SIMD4<Float>(fy, fy, w * 0.5, h * 0.5),
+                viewport: SIMD2<Float>(w, h),
+                nearClip: near,
+                farClip: dist0 * 80,
+                splatCount: UInt32(cloud.count),
+                padCount: padCount
+            )
+
+            // 1. Compute depth keys + GPU bitonic sort
+            if let ce = cmd.makeComputeCommandEncoder() {
+                ce.setComputePipelineState(keyPipe)
+                ce.setBuffer(splatBuf, offset: 0, index: 0)
+                ce.setBuffer(sortBuf, offset: 0, index: 1)
+                ce.setBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 2)
+                let tg = MTLSize(width: 256, height: 1, depth: 1)
+                let grid = MTLSize(width: Int(padCount), height: 1, depth: 1)
+                ce.dispatchThreads(grid, threadsPerThreadgroup: tg)
+
+                ce.setComputePipelineState(sortPipe)
+                ce.setBuffer(sortBuf, offset: 0, index: 0)
+                var count = padCount
+                ce.setBytes(&count, length: 4, index: 2)
+                var k: UInt32 = 2
+                while k <= padCount {
+                    var j = k >> 1
+                    while j > 0 {
+                        var jk = SIMD2<UInt32>(j, k)
+                        ce.setBytes(&jk, length: MemoryLayout<SIMD2<UInt32>>.stride, index: 1)
+                        ce.dispatchThreads(grid, threadsPerThreadgroup: tg)
+                        j >>= 1
+                    }
+                    k <<= 1
+                }
+                ce.endEncoding()
+            }
+
+            // 2. Alpha-blended Gaussian quad pass
+            if let re = cmd.makeRenderCommandEncoder(descriptor: rpd) {
+                re.setRenderPipelineState(renderPipe)
+                re.setVertexBuffer(splatBuf, offset: 0, index: 0)
+                re.setVertexBuffer(sortBuf, offset: 0, index: 1)
+                re.setVertexBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 2)
+                re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: cloud.count)
+                re.endEncoding()
+            }
+
+            cmd.present(drawable)
+            cmd.commit()
+        }
+    }
+}
