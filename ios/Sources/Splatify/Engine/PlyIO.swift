@@ -73,13 +73,16 @@ public enum PlyIO {
 
     public static func read(data: Data) throws -> GaussianCloud {
         let scanLen = min(data.count, 65536)
-        guard let headStr = String(data: data.prefix(scanLen), encoding: .utf8),
-              let endRange = headStr.range(of: "end_header\n") else {
+        let prefix = data.prefix(scanLen)
+        let lfMarker = Data("end_header\n".utf8)
+        let crlfMarker = Data("end_header\r\n".utf8)
+        let endRange = prefix.range(of: lfMarker) ?? prefix.range(of: crlfMarker)
+        guard let endRange,
+              let headerText = String(data: prefix[..<endRange.lowerBound], encoding: .utf8) else {
             throw PlyError.invalidHeader
         }
-        let headerText = String(headStr[..<endRange.lowerBound])
-        let bodyOffset = headStr[..<endRange.upperBound].utf8.count
-        let lines = headerText.split(separator: "\n").map(String.init)
+        let bodyOffset = endRange.upperBound
+        let lines = headerText.split(whereSeparator: \.isNewline).map(String.init)
         guard lines.first?.hasPrefix("ply") == true else { throw PlyError.invalidHeader }
 
         struct Prop { let type: String; let name: String }

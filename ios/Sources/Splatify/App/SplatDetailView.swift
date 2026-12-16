@@ -19,6 +19,25 @@ public struct SplatDetailView: View {
     public var body: some View {
         ScrollView {
             VStack(spacing: 16) {
+                HStack {
+                    Button {
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 13, weight: .bold))
+                            Text("splatify")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Color(red: 0.082, green: 0.075, blue: 0.067), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
+                    }
+                    Spacer()
+                }
+
                 stageBox
                     .frame(height: 460)
                     .clipShape(RoundedRectangle(cornerRadius: 22))
@@ -77,7 +96,7 @@ public struct SplatDetailView: View {
             .padding(16)
         }
         .background(Color(red: 0.043, green: 0.039, blue: 0.035).ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .navigationBar)
         .task { await load() }
         .fullScreenCover(isPresented: $isFullscreen) {
             ZStack {

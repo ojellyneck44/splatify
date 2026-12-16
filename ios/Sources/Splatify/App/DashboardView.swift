@@ -29,6 +29,11 @@ public struct DashboardView: View {
     @State private var scanName = ""
     @State private var pickedMovie: PhotosPickerItem?
 
+    private let bg = Color(red: 0.043, green: 0.039, blue: 0.035)      // #0b0a09
+    private let card = Color(red: 0.082, green: 0.075, blue: 0.067)    // #151311
+    private let fieldBg = Color(red: 0.063, green: 0.059, blue: 0.055)
+    private let lime = Color(red: 0.773, green: 0.957, blue: 0.404)    // #c5f467
+
     private var filtered: [SplatEntry] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let list = store.splats.filter { !store.blockedIDs.contains($0.id) }
@@ -55,128 +60,41 @@ public struct DashboardView: View {
     public var body: some View {
         NavigationStack {
             ZStack {
-                Color(red: 0.043, green: 0.039, blue: 0.035).ignoresSafeArea()
+                bg.ignoresSafeArea()
+                RadialGradient(
+                    colors: [lime.opacity(0.08), .clear],
+                    center: .top,
+                    startRadius: 10,
+                    endRadius: 320
+                )
+                .ignoresSafeArea()
 
-                List {
-                    if let active = store.activeProgress {
-                        Section {
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text(active.name).font(.headline).foregroundStyle(.white)
-                                    Spacer()
-                                    Text("\(Int(active.progress * 100))%")
-                                        .font(.caption.monospaced())
-                                        .foregroundStyle(Color(red: 0.78, green: 1.0, blue: 0.24))
-                                }
-                                ProgressView(value: active.progress)
-                                    .tint(Color(red: 0.78, green: 1.0, blue: 0.24))
-                                Text(active.detail)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(.vertical, 4)
-                        }
-                        .listRowBackground(Color(red: 0.09, green: 0.085, blue: 0.08))
-                    }
+                ScrollView {
+                    VStack(spacing: 14) {
+                        topBar
+                        queueBar
+                        splatsHeader
+                        searchBar
 
-                    if filtered.isEmpty {
-                        Section {
-                            VStack(spacing: 12) {
-                                Image(systemName: "cube.transparent")
-                                    .font(.system(size: 40))
-                                    .foregroundStyle(Color(red: 0.78, green: 1.0, blue: 0.24))
-                                Text("No splats yet")
-                                    .font(.headline).foregroundStyle(.white)
-                                Text("Film a walk-around video or pick one from Photos to build a 3D splat natively on your iPhone.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 28)
-                        }
-                        .listRowBackground(Color.clear)
-                    } else {
-                        ForEach(groupedDays, id: \.key) { day in
-                            let isExpanded = expandedDays.contains(day.key) || !query.isEmpty
-                            Section {
-                                if isExpanded {
-                                    ForEach(day.items) { item in
-                                        row(for: item)
-                                    }
-                                }
-                            } header: {
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.2)) {
-                                        if expandedDays.contains(day.key) { expandedDays.remove(day.key) }
-                                        else { expandedDays.insert(day.key) }
-                                    }
-                                } label: {
-                                    HStack {
-                                        Text("\(day.label) (\(day.items.count))")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(.secondary)
-                                        Spacer()
-                                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                                            .font(.caption2.weight(.bold))
-                                            .foregroundStyle(.secondary)
-                                    }
+                        if filtered.isEmpty {
+                            emptyCard
+                        } else {
+                            LazyVStack(spacing: 10) {
+                                ForEach(groupedDays, id: \.key) { day in
+                                    dayCard(day)
                                 }
                             }
                         }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 96)
                 }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
-                .searchable(text: $query, prompt: "Search splats")
                 .refreshable { await store.refreshAuthAndSync() }
             }
-            .navigationTitle("splatify")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if !store.splats.isEmpty {
-                        Button(selecting ? "Done" : "Select") {
-                            selecting.toggle()
-                            if !selecting { selectedIDs.removeAll() }
-                        }
-                    }
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if selecting && !selectedIDs.isEmpty {
-                        Button(role: .destructive) {
-                            store.removeSplats(ids: selectedIDs)
-                            selectedIDs.removeAll()
-                            selecting = false
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                    }
-                    Button {
-                        showAccount = true
-                    } label: {
-                        Image(systemName: store.user != nil ? "person.crop.circle.fill" : "person.crop.circle")
-                            .foregroundStyle(store.user != nil ? Color(red: 0.78, green: 1.0, blue: 0.24) : .white)
-                    }
-                    .accessibilityLabel(store.user != nil ? "Account" : "Sign in")
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom) {
-                Button {
-                    scanName = "Splat \(store.splats.count + 1)"
-                    showNewScan = true
-                } label: {
-                    Label("New Splat", systemImage: "plus")
-                        .font(.headline)
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 26)
-                        .padding(.vertical, 14)
-                        .background(Color(red: 0.78, green: 1.0, blue: 0.24), in: Capsule())
-                        .shadow(color: .black.opacity(0.45), radius: 12, y: 4)
-                }
-                .padding(.bottom, 10)
-            }
-            .onChange(of: groupedDays.first?.key) { _, firstKey in
-                if let firstKey, expandedDays.isEmpty { expandedDays.insert(firstKey) }
+                bottomBar
             }
             .sheet(isPresented: $showAccount) {
                 AccountView(store: store)
@@ -221,6 +139,208 @@ public struct DashboardView: View {
         }
     }
 
+    private var topBar: some View {
+        HStack {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.white.opacity(0.06))
+                        .frame(width: 28, height: 28)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.1), lineWidth: 1))
+                    Circle()
+                        .fill(RadialGradient(colors: [lime, lime.opacity(0.15)], center: .center, startRadius: 1, endRadius: 9))
+                        .frame(width: 14, height: 14)
+                }
+                Text("splatify")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(.white)
+            }
+
+            Spacer()
+
+            Button {
+                showAccount = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "person")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(store.user != nil ? "Signed in" : "Sign in")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(store.user != nil ? lime : .white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    Capsule().fill(store.user != nil ? lime.opacity(0.12) : Color.white.opacity(0.07))
+                )
+                .overlay(
+                    Capsule().stroke(store.user != nil ? lime.opacity(0.55) : Color.white.opacity(0.14), lineWidth: 1)
+                )
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(card, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private var queueBar: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let active = store.activeProgress {
+                HStack {
+                    Image(systemName: "sparkles")
+                        .foregroundStyle(lime)
+                    Text(active.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("\(Int(active.progress * 100))%")
+                        .font(.caption.monospaced().weight(.bold))
+                        .foregroundStyle(lime)
+                }
+                ProgressView(value: active.progress)
+                    .tint(lime)
+                Text(active.detail)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.6))
+            } else {
+                HStack(spacing: 10) {
+                    Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(lime)
+                    Text("Render queue")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Text("Ready on device")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.48))
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(card, in: RoundedRectangle(cornerRadius: 18))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private var splatsHeader: some View {
+        HStack(alignment: .center) {
+            Text("Your splats")
+                .font(.title2.weight(.bold))
+                .foregroundStyle(.white)
+            Spacer()
+            if !store.splats.isEmpty {
+                if selecting && !selectedIDs.isEmpty {
+                    Button {
+                        store.removeSplats(ids: selectedIDs)
+                        selectedIDs.removeAll()
+                        withAnimation(.spring(duration: 0.25)) { selecting = false }
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.red)
+                            .padding(.trailing, 8)
+                    }
+                }
+                Button {
+                    withAnimation(.spring(duration: 0.25)) {
+                        selecting.toggle()
+                        if !selecting { selectedIDs.removeAll() }
+                    }
+                } label: {
+                    Text(selecting ? "Done" : "Select")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(selecting ? lime : .white.opacity(0.75))
+                }
+            }
+        }
+        .padding(.top, 4)
+    }
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.4))
+            TextField("Search by name", text: $query)
+                .font(.subheadline)
+                .foregroundStyle(.white)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+            if !query.isEmpty {
+                Button { query = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.white.opacity(0.4))
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(fieldBg, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private var emptyCard: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "cube.transparent")
+                .font(.system(size: 38))
+                .foregroundStyle(lime)
+            Text("No splats yet")
+                .font(.headline).foregroundStyle(.white)
+            Text("Film a walk-around video or pick one from Photos to build a 3D splat natively on your iPhone.")
+                .font(.subheadline)
+                .foregroundStyle(.white.opacity(0.55))
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(28)
+        .background(card, in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    private func dayCard(_ day: (key: String, label: String, items: [SplatEntry])) -> some View {
+        let isExpanded = expandedDays.contains(day.key) || !query.isEmpty
+        return VStack(spacing: 0) {
+            Button {
+                withAnimation(.spring(duration: 0.28, bounce: 0.1)) {
+                    if expandedDays.contains(day.key) { expandedDays.remove(day.key) }
+                    else { expandedDays.insert(day.key) }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text(day.label)
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(.white)
+                    Text("\(day.items.count)")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.45))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                VStack(spacing: 0) {
+                    ForEach(day.items) { item in
+                        Divider().background(Color.white.opacity(0.06))
+                        row(for: item)
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .background(card, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
     @ViewBuilder
     private func row(for item: SplatEntry) -> some View {
         let dt = Date(timeIntervalSince1970: item.createdAt / 1000)
@@ -229,62 +349,144 @@ public struct DashboardView: View {
                 if selectedIDs.contains(item.id) { selectedIDs.remove(item.id) }
                 else { selectedIDs.insert(item.id) }
             } label: {
-                HStack {
+                HStack(spacing: 12) {
                     Image(systemName: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selectedIDs.contains(item.id) ? Color(red: 0.78, green: 1.0, blue: 0.24) : .secondary)
-                    VStack(alignment: .leading) {
-                        Text(item.name).foregroundStyle(.white)
-                        Text(dt.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                        .font(.title3)
+                        .foregroundStyle(selectedIDs.contains(item.id) ? lime : .white.opacity(0.35))
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Text(dt.formatted(date: .omitted, time: .shortened))
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.5))
                     }
+                    Spacer()
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
             }
-            .listRowBackground(Color(red: 0.09, green: 0.085, blue: 0.08))
+            .buttonStyle(.plain)
         } else {
             NavigationLink {
                 SplatDetailView(store: store, entry: item)
             } label: {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(item.name).font(.body.weight(.medium)).foregroundStyle(.white)
+                        Text(item.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
                         Text("\(dt.formatted(date: .omitted, time: .shortened)) · \(item.isLocal == true ? "On-device" : "Synced")")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.5))
                     }
                     Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.35))
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
             }
-            .listRowBackground(Color(red: 0.09, green: 0.085, blue: 0.08))
+            .buttonStyle(.plain)
         }
+    }
+
+    private var bottomBar: some View {
+        Button {
+            scanName = "Splat \(store.splats.count + 1)"
+            showNewScan = true
+        } label: {
+            Label("New splat", systemImage: "plus")
+                .font(.headline.weight(.bold))
+                .foregroundStyle(bg)
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .background(lime, in: Capsule())
+                .shadow(color: .black.opacity(0.5), radius: 14, y: 6)
+        }
+        .padding(.horizontal, 18)
+        .padding(.bottom, 10)
+        .background(
+            LinearGradient(colors: [bg.opacity(0), bg.opacity(0.92), bg], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        )
     }
 
     private var newScanSheet: some View {
         NavigationStack {
-            Form {
-                Section("Details") {
-                    TextField("Splat name", text: $scanName)
-                    Toggle("Open room scan", isOn: $scanRoom)
-                }
-                Section("Capture or Import") {
-                    Button {
-                        showNewScan = false
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                            showCamera = true
+            ZStack {
+                bg.ignoresSafeArea()
+                VStack(spacing: 16) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("SPLAT DETAILS")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.45))
+                        TextField("Splat name", text: $scanName)
+                            .padding(.horizontal, 14)
+                            .frame(height: 46)
+                            .background(fieldBg, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.1), lineWidth: 1))
+                            .foregroundStyle(.white)
+                        Toggle(isOn: $scanRoom) {
+                            Text("Open room scan")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white)
                         }
-                    } label: {
-                        Label("Film with ARKit + Camera", systemImage: "camera.fill")
+                        .tint(lime)
                     }
-                    PhotosPicker(selection: $pickedMovie, matching: .videos) {
-                        Label("Pick video from Photos", systemImage: "photo.on.rectangle")
+                    .padding(16)
+                    .background(card, in: RoundedRectangle(cornerRadius: 20))
+                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.08), lineWidth: 1))
+
+                    VStack(spacing: 10) {
+                        Button {
+                            showNewScan = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                showCamera = true
+                            }
+                        } label: {
+                            Label("Film with ARKit + Camera", systemImage: "camera.fill")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(bg)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 50)
+                                .background(lime, in: Capsule())
+                        }
+
+                        PhotosPicker(selection: $pickedMovie, matching: .videos) {
+                            Label("Pick video from Photos", systemImage: "photo.on.rectangle")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 50)
+                                .background(card, in: Capsule())
+                                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                        }
                     }
+
+                    Spacer()
                 }
+                .padding(20)
             }
-            .navigationTitle("New Splat")
+            .navigationTitle("New splat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Cancel") { showNewScan = false }
+                    Button { showNewScan = false } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.09), in: Circle())
+                    }
                 }
             }
         }
         .presentationDetents([.medium])
+        .preferredColorScheme(.dark)
     }
 }
