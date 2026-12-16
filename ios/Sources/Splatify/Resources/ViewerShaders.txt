@@ -69,6 +69,41 @@ kernel void bitonicSortStep(
     }
 }
 
+// Performs all bitonic merge steps j = startJ .. 1 inside fast threadgroup shared memory (startJ <= 256, tg = 512)
+kernel void bitonicSortLocal(
+    device SortEntry* entries [[buffer(0)]],
+    constant uint2& params [[buffer(1)]], // x = startJ (<= 256), y = k
+    constant uint& count [[buffer(2)]],
+    uint tid [[thread_position_in_grid]],
+    uint lid [[thread_position_in_threadgroup]],
+    uint gid [[threadgroup_position_in_grid]]
+) {
+    threadgroup SortEntry shared[512];
+    uint base = gid * 512;
+    uint idx = base + lid;
+    shared[lid] = (idx < count) ? entries[idx] : SortEntry{-1e30f, 0xffffffffu};
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    for (uint j = params.x; j > 0; j >>= 1) {
+        uint ixj = lid ^ j;
+        if (ixj > lid) {
+            uint globalTid = base + lid;
+            bool descending = ((globalTid & params.y) == 0);
+            SortEntry a = shared[lid];
+            SortEntry b = shared[ixj];
+            if ((descending && a.key < b.key) || (!descending && a.key > b.key)) {
+                shared[lid] = b;
+                shared[ixj] = a;
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    if (idx < count) {
+        entries[idx] = shared[lid];
+    }
+}
+
 inline float3x3 quatToMat(float4 q) {
     float w = q.x, x = q.y, y = q.z, z = q.w;
     return float3x3(
@@ -127,7 +162,7 @@ vertex SplatQuadOut splatVertex(
     float mid = 0.5f * (a + c);
     float disc = sqrt(max(0.1f, mid * mid - det));
     float lambdaMax = mid + disc;
-    float radius = min(256.0f, ceil(3.0f * sqrt(lambdaMax)));
+    float radius = min(128.0f, ceil(3.0f * sqrt(lambdaMax)));
 
     float2 centerPx = float2(fx * pCam.x * invZ + cx, fy * pCam.y * invZ + cy);
     if (centerPx.x + radius < 0.0f || centerPx.x - radius > u.viewport.x ||

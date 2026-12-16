@@ -34,6 +34,7 @@ public struct MetalSplatViewer: UIViewRepresentable {
         let mtk = MTKView()
         mtk.device = MTLCreateSystemDefaultDevice()
         mtk.colorPixelFormat = .bgra8Unorm
+        mtk.contentScaleFactor = min(UIScreen.main.scale, 2.0)
         mtk.clearColor = MTLClearColor(red: 0.043, green: 0.039, blue: 0.035, alpha: 1) // #0b0a09
         mtk.isPaused = false
         mtk.enableSetNeedsDisplay = false
@@ -100,10 +101,17 @@ public struct MetalSplatViewer: UIViewRepresentable {
         private var queue: MTLCommandQueue!
         private var keyPipe: MTLComputePipelineState!
         private var sortPipe: MTLComputePipelineState!
+        private var sortLocalPipe: MTLComputePipelineState!
         private var renderPipe: MTLRenderPipelineState!
         private var splatBuf: MTLBuffer?
         private var sortBuf: MTLBuffer?
         private var padCount: UInt32 = 0
+        private let inFlight = DispatchSemaphore(value: 2)
+        private var lastSortAz: Float = .nan
+        private var lastSortEl: Float = .nan
+        private var lastSortDist: Float = .nan
+        private var lastSortTarget: SIMD3<Float> = .zero
+        private var lastSortNear: Float = .nan
 
         // Orbit state (matches viewer-controls.js)
         private var target0: SIMD3<Float>
@@ -178,6 +186,7 @@ public struct MetalSplatViewer: UIViewRepresentable {
 
                 guard let keyFn = lib.makeFunction(name: "computeDepthKeys"),
                       let sortFn = lib.makeFunction(name: "bitonicSortStep"),
+                      let sortLocalFn = lib.makeFunction(name: "bitonicSortLocal"),
                       let vertFn = lib.makeFunction(name: "splatVertex"),
                       let fragFn = lib.makeFunction(name: "splatFragment") else {
                     return
@@ -185,6 +194,7 @@ public struct MetalSplatViewer: UIViewRepresentable {
 
                 keyPipe = try dev.makeComputePipelineState(function: keyFn)
                 sortPipe = try dev.makeComputePipelineState(function: sortFn)
+                sortLocalPipe = try dev.makeComputePipelineState(function: sortLocalFn)
 
                 let rp = MTLRenderPipelineDescriptor()
                 rp.vertexFunction = vertFn
@@ -296,16 +306,24 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 dirty = true
             }
             guard dirty,
-                  let keyPipe, let sortPipe, let renderPipe,
+                  let keyPipe, let sortPipe, let sortLocalPipe, let renderPipe,
                   let splatBuf, let sortBuf,
-                  let drawable = mtk.currentDrawable,
+                  inFlight.wait(timeout: .now()) == .success else { return }
+
+            guard let drawable = mtk.currentDrawable,
                   let rpd = mtk.currentRenderPassDescriptor,
-                  let cmd = queue.makeCommandBuffer() else { return }
+                  let cmd = queue.makeCommandBuffer() else {
+                inFlight.signal()
+                return
+            }
             dirty = false
 
             let w = Float(mtk.drawableSize.width)
             let h = Float(mtk.drawableSize.height)
-            guard w > 0, h > 0 else { return }
+            guard w > 0, h > 0 else {
+                inFlight.signal()
+                return
+            }
             let cam = currentCamera()
             let fovY: Float = 52 * .pi / 180
             let fy = (h * 0.5) / tan(fovY * 0.5)
@@ -320,8 +338,21 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 padCount: padCount
             )
 
-            // 1. Compute depth keys + GPU bitonic sort
-            if let ce = cmd.makeComputeCommandEncoder() {
+            let needSort = lastSortAz.isNaN
+                || abs(az - lastSortAz) > 0.03
+                || abs(el - lastSortEl) > 0.03
+                || abs(dist - lastSortDist) > dist * 0.04
+                || simd_distance(target, lastSortTarget) > dist * 0.03
+                || abs(near - lastSortNear) > 0.02
+
+            // 1. Re-sort only when camera/near changed meaningfully, using fast shared-memory local pass for j <= 256
+            if needSort, let ce = cmd.makeComputeCommandEncoder() {
+                lastSortAz = az
+                lastSortEl = el
+                lastSortDist = dist
+                lastSortTarget = target
+                lastSortNear = near
+
                 ce.setComputePipelineState(keyPipe)
                 ce.setBuffer(splatBuf, offset: 0, index: 0)
                 ce.setBuffer(sortBuf, offset: 0, index: 1)
@@ -330,18 +361,30 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 let grid = MTLSize(width: Int(padCount), height: 1, depth: 1)
                 ce.dispatchThreads(grid, threadsPerThreadgroup: tg)
 
-                ce.setComputePipelineState(sortPipe)
-                ce.setBuffer(sortBuf, offset: 0, index: 0)
                 var count = padCount
-                ce.setBytes(&count, length: 4, index: 2)
                 var k: UInt32 = 2
                 while k <= padCount {
                     var j = k >> 1
-                    while j > 0 {
+                    if j > 256 {
+                        ce.setComputePipelineState(sortPipe)
+                        ce.setBuffer(sortBuf, offset: 0, index: 0)
+                        ce.setBytes(&count, length: 4, index: 2)
+                        while j > 256 {
+                            var jk = SIMD2<UInt32>(j, k)
+                            ce.setBytes(&jk, length: MemoryLayout<SIMD2<UInt32>>.stride, index: 1)
+                            ce.dispatchThreads(grid, threadsPerThreadgroup: tg)
+                            j >>= 1
+                        }
+                    }
+                    if j > 0 {
+                        ce.setComputePipelineState(sortLocalPipe)
+                        ce.setBuffer(sortBuf, offset: 0, index: 0)
+                        ce.setBytes(&count, length: 4, index: 2)
                         var jk = SIMD2<UInt32>(j, k)
                         ce.setBytes(&jk, length: MemoryLayout<SIMD2<UInt32>>.stride, index: 1)
-                        ce.dispatchThreads(grid, threadsPerThreadgroup: tg)
-                        j >>= 1
+                        let localTg = MTLSize(width: 512, height: 1, depth: 1)
+                        let localGroups = MTLSize(width: max(1, (Int(padCount) + 511) / 512), height: 1, depth: 1)
+                        ce.dispatchThreadgroups(localGroups, threadsPerThreadgroup: localTg)
                     }
                     k <<= 1
                 }
@@ -358,6 +401,8 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 re.endEncoding()
             }
 
+            let sem = inFlight
+            cmd.addCompletedHandler { _ in sem.signal() }
             cmd.present(drawable)
             cmd.commit()
         }
