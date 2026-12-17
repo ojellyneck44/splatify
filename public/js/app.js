@@ -8,7 +8,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=9';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=44';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=45';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -575,7 +575,7 @@ async function start(files) {
           if (ctrl.signal.aborted) return;
           label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
           setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
-        }, PHONE ? 150 : LIMITS.max, seconds, isRoom())); // phones 150 (240 kept all of them in memory and Safari killed the tab twice in a row, 2026-12-03); computers 240
+        }, PHONE ? 150 : (isRoom() ? 250 : LIMITS.max), seconds, isRoom())); // phones 150 (240 kept all of them in memory and Safari killed the tab twice in a row, 2026-12-03); computers 240, rooms 250
       } catch (e) {
         if (e.message.startsWith('Only ')) throw e;
         // The sharp picker couldn't read this video here: fall back to evenly spaced frames.

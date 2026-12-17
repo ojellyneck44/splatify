@@ -64,7 +64,7 @@ const learn = (key, value) => { const old = +localStorage.getItem(key); localSto
 // frames 85 s, 120 frames 284 s on an M5). Thinning to 120 first left a person's 22 s walk 34 frames, and COLMAP placed
 // 17 (2026-12-02); the Mac's walk was 57 of 150. COLMAP_MAX 150 since 2026-12-03 (was 80): with 240 frames picked the
 // walk had 79, and a cap of 80 would have cut the extra views of the face that lifted it 1.4 dB.
-export const COLMAP_PROBE = 60, COLMAP_MAX = 150, ROOM_COLMAP_MAX = 200; // a room has walls, ceiling and floor to cover, not one subject
+export const COLMAP_PROBE = 60, COLMAP_MAX = 150, ROOM_COLMAP_MAX = 250; // a room has walls, ceiling and floor to cover, not one subject
 // Phones find COLMAP's features at half size with 2 workers: Safari doesn't say how much memory it has, so colmap-wasm
 // took 8 GB and ran 5 workers on full 1600 px frames, a few hundred MB each, and the iPhone killed the tab (2026-12-03).
 export const PHONE_SIFT = { workers: 2, maxImageSize: 800 };
@@ -139,7 +139,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=16'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=17'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -321,7 +321,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         for (let attempt = 1; ; attempt++) {
           session = newSession();
           let r = null;
-          try { check(); await session.load(files); check(); r = await session.solve(focalFor(session, kind)); }
+          try { check(); await session.load(files); check(); r = await session.solve({ ...focalFor(session, kind), ...(room ? { pairMinInliersAdj: 15 } : {}) }); }
           catch (e) { if (e.name === 'AbortError' || !session.deviceLost) throw e; }
           check();
           if (r) return r;
@@ -350,14 +350,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=16');
+          const { appCameras } = await import('./colmap.js?v=17');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? ROOM_COLMAP_MAX : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };
@@ -423,7 +423,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       }
       const placed = recon?.cams?.length ?? 0;
       // Below half, the splat is a smear from the views that did line up (30 of 74 on a person, 2026-11-30).
-      if (placed < Math.max(12, files.length * 0.5))
+      if (placed < Math.max(12, files.length * (room ? 0.35 : 0.5)))
         throw new Friendly(`Only ${placed} of ${files.length} frames lined up, too few for a clean splat. The subject has to stay completely still while you walk all the way around it, slowly, at the same distance. If it moved or turned, or you went in close and back out, the frames don't line up. For a person: they stand still and you do the walking.`);
       set({ detail: `${placed} of ${files.length} frames placed` }, true);
       const solved = kept?.recon || { ...recon }; // seed() swaps recon.points for a filtered copy; this keeps the solve's

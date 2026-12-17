@@ -17,8 +17,8 @@ const add = (S, x, y, u, w) => { const r = add.r ??= new Float64Array(9); r[0] =
 const off = (F, x, y, u, w) => { const a = F[0] * x + F[1] * y + F[2], b = F[3] * x + F[4] * y + F[5], c = F[6] * x + F[7] * y + F[8], d = F[0] * u + F[3] * w + F[6], e = F[1] * u + F[4] * w + F[7], n = u * a + w * b + c; return n * n / (a * a + b * b + d * d + e * e); };
 
 // Which of a pair's matches to keep (indices into ia/ib): none when no one camera move explains enough of them.
-export function pruneMatches(ka, kb, ia, ib, { width, height, tol = 0.006, tries = 700, rand = Math.random } = {}) {
-  const n = ia.length; if (n < 15) return []; // COLMAP's own least
+export function pruneMatches(ka, kb, ia, ib, { width, height, tol = 0.006, minKeep = 0, tries = 700, rand = Math.random } = {}) {
+  const n = ia.length; if (n < (minKeep || 15)) return []; // COLMAP's own least
   const s = 2 / Math.max(width, height), cx = width / 2, cy = height / 2, P = new Float64Array(n * 4), t2 = (tol * 2) ** 2; // points from -1 to 1, tol of the long side
   for (let i = 0; i < n; i++) { const a = 6 * ia[i], b = 6 * ib[i]; P[4 * i] = (ka[a] - cx) * s; P[4 * i + 1] = (ka[a + 1] - cy) * s; P[4 * i + 2] = (kb[b] - cx) * s; P[4 * i + 3] = (kb[b + 1] - cy) * s; }
   const m = Math.min(n, 250), some = new Int32Array(m); for (let i = 0; i < m; i++) some[i] = m === n ? i : Math.floor((i + rand()) * n / m);
@@ -33,17 +33,17 @@ export function pruneMatches(ka, kb, ia, ib, { width, height, tol = 0.006, tries
     if (c > top) { top = c; best.set(F); need = Math.min(tries, Math.max(40, Math.ceil(Math.log(0.001) / Math.log(1 - Math.min(0.999, (c / m) ** 3))))); }
   }
   const keep = []; for (let i = 0; i < n; i++) { const k = 4 * i; if (off(best, P[k], P[k + 1], P[k + 2], P[k + 3]) < t2) keep.push(i); }
-  return keep.length < Math.max(10, 4 + 1.5 * Math.sqrt(n)) ? [] : keep; // matches at random agree this well one time in 20: 8 of 16, 12 of 40, 20 of 150, 29 of 300
+  return keep.length < (minKeep || Math.max(10, 4 + 1.5 * Math.sqrt(n))) ? [] : keep; // matches at random agree this well one time in 20: 8 of 16, 12 of 40, 20 of 150, 29 of 300
 }
 
 // Every pair, on up to 6 workers (js/prune-worker.js). matches: [{ a, b, ia, ib }] as SiftMatcher gives them.
-export async function pruneAll(features, matches, { salt = 0, workers = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)) } = {}) {
+export async function pruneAll(features, matches, { salt = 0, loose = false, workers = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 4) - 1)) } = {}) {
   const { width, height } = features[0], out = matches.slice(); let next = 0;
-  const ws = Array.from({ length: workers }, () => new Worker(new URL('./prune-worker.js?v=1', import.meta.url), { type: 'module' }));
+  const ws = Array.from({ length: workers }, () => new Worker(new URL('./prune-worker.js?v=2', import.meta.url), { type: 'module' }));
   try {
     await Promise.all(ws.map(async w => {
       const ask = msg => new Promise((res, rej) => { w.onmessage = e => res(e.data); w.onerror = e => rej(new Error(e.message || 'prune worker')); w.postMessage(msg); });
-      await ask({ keypoints: features.map(f => f.keypoints), width, height, salt });
+      await ask({ keypoints: features.map(f => f.keypoints), width, height, salt, tol: loose ? 0.008 : 0.006, minKeep: loose ? 8 : 0 });
       while (next < matches.length) { const from = next; next += 16; const part = matches.slice(from, from + 16), got = await ask({ pairs: part.map(p => ({ a: p.a, b: p.b, ia: p.ia, ib: p.ib })) }); got.forEach((g, i) => { out[from + i] = { ...part[i], ia: g.ia, ib: g.ib }; }); }
     }));
   } finally { ws.forEach(w => w.terminate()); }
