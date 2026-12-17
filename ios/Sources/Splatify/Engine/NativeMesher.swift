@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 import SceneKit
 import simd
 
@@ -10,7 +11,49 @@ public struct GeneratedMesh: Sendable {
 }
 
 public enum NativeMesher {
-    /// 1:1 Swift port of public/js/mesh.js (splatMesh + blur3 + surfaceNets + largestPiece + taubin)
+    struct SplatGPU {
+        var pos: (Float, Float, Float)
+        var alpha: Float
+        var scale: (Float, Float, Float)
+        var pad0: Float = 0
+        var rot: SIMD4<Float>
+        var color: (Float, Float, Float)
+        var pad1: Float = 0
+    }
+
+    struct SortEntry {
+        var key: UInt32
+        var index: UInt32
+    }
+
+    struct RenderUniforms {
+        var viewMatrix: simd_float4x4
+        var focal: SIMD4<Float>
+        var viewport: SIMD2<Float>
+        var nearClip: Float
+        var farClip: Float
+        var splatCount: UInt32
+        var padCount: UInt32
+        var svSky: SIMD4<Float>
+        var svRing: SIMD4<Float>
+        var svEye: SIMD4<Float>
+        var svEyePlanar: SIMD4<Float>
+    }
+
+    struct RenderMap {
+        let R: [Float] // 9
+        let t: [Float] // 3
+        let fx: Float
+        let fy: Float
+        let cx: Float
+        let cy: Float
+        let w: Int
+        let h: Int
+        var depth: [Float]
+        var rgb: [SIMD3<Float>]
+    }
+
+    /// 1:1 Swift + Metal GPU port of public/js/mesh.js `tsdfMesh` + `placeMesh`.
     public static func extract(
         cloud: GaussianCloud,
         view: ViewJSON,
@@ -21,32 +64,132 @@ public enum NativeMesher {
     ) -> GeneratedMesh {
         guard cloud.count > 0 else { return GeneratedMesh(positions: [], normals: [], colors: [], indices: []) }
 
-        // 1. Filter solid splats (alpha > 0.1) inside view.box when Subject only
-        var solid: [Int] = []
-        solid.reserveCapacity(cloud.count / 2)
-        if !wholeScene, let box = view.box, box.c.count >= 3, box.up.count >= 3 {
-            let c = SIMD3<Float>(Float(box.c[0]), Float(box.c[1]), Float(box.c[2]))
-            let up = simd_normalize(SIMD3<Float>(Float(box.up[0]), Float(box.up[1]), Float(box.up[2])))
-            let r2 = Float(box.r * box.r)
-            let floorH = box.floor.map { Float($0) }
-            let topH = Float(box.top ?? 1e9)
-            for i in 0..<cloud.count {
-                if cloud.opacities[i] <= 0.1 { continue }
-                let v = cloud.positions[i] - c
-                let h = simd_dot(v, up)
-                if h > topH { continue }
-                if let floorH, h < floorH { continue }
-                let rad = v - up * h
-                if simd_length_squared(rad) <= r2 { solid.append(i) }
+        let upVec: SIMD3<Float> = {
+            let u = view.up.count >= 3 ? SIMD3<Float>(Float(view.up[0]), Float(view.up[1]), Float(view.up[2])) : SIMD3<Float>(0, -1, 0)
+            let l = simd_length(u)
+            return l > 1e-5 ? (u / l) : SIMD3<Float>(0, -1, 0)
+        }()
+
+        // 1. Build camera list (view.cams, or ringCams fallback)
+        var cams: [ViewCam] = view.cams ?? []
+        if cams.count < 8 {
+            cams = makeRingCams(view: view, up: upVec, count: 36)
+        }
+
+        // 2. Subject box + floor/feet isolation (matching tsdfMesh in mesh.js)
+        var feetBox: ViewBox? = wholeScene ? nil : view.box
+        var floorCut: Float = -Float.infinity
+        var nearFloor: Float = -Float.infinity
+        var floorRGB: [SIMD3<Float>]? = nil
+
+        if let box = feetBox, box.c.count >= 3, let fl = box.floor, let tp = box.top, tp > fl {
+            let H = Float(tp - fl)
+            let bc = SIMD3<Float>(Float(box.c[0]), Float(box.c[1]), Float(box.c[2]))
+            let bu = box.up.count >= 3 ? simd_normalize(SIMD3<Float>(Float(box.up[0]), Float(box.up[1]), Float(box.up[2]))) : upVec
+            floorCut = Float(fl) + 0.006 * H
+            nearFloor = Float(fl) + 0.03 * H
+
+            var rows: [Int] = []
+            for i in 0..<cloud.count where cloud.opacities[i] >= 0.3 {
+                let v = cloud.positions[i] - bc
+                let h = simd_dot(v, bu)
+                if abs(h - Float(fl)) > 0.02 * H { continue }
+                let r = simd_length(v - bu * h)
+                if r > Float(box.r) && r < 2.0 * Float(box.r) { rows.append(i) }
             }
-        } else {
-            for i in 0..<cloud.count where cloud.opacities[i] > 0.1 {
-                solid.append(i)
+            if rows.count >= 50 {
+                let step = max(1, rows.count / 1500)
+                let pick = stride(from: 0, to: rows.count, by: step).map { rows[$0] }
+                var centers = (0..<6).map { k -> SIMD3<Float> in
+                    let idx = pick[min(pick.count - 1, (k * pick.count) / 6)]
+                    return cloud.colors[idx]
+                }
+                for _ in 0..<6 {
+                    var sums = [SIMD3<Float>](repeating: .zero, count: 6)
+                    var cnts = [Int](repeating: 0, count: 6)
+                    for idx in pick {
+                        let col = cloud.colors[idx]
+                        var best = 0, bestD: Float = .infinity
+                        for k in 0..<6 {
+                            let d = simd_length_squared(col - centers[k])
+                            if d < bestD { bestD = d; best = k }
+                        }
+                        sums[best] += col; cnts[best] += 1
+                    }
+                    for k in 0..<6 where cnts[k] > 0 { centers[k] = sums[k] / Float(cnts[k]) }
+                }
+                floorRGB = centers
+            }
+
+            var expanded = box
+            expanded.floor = Double(floorCut)
+            expanded.r = max(box.r, Double(0.5 * H))
+            expanded.top = tp + Double(0.08 * H)
+            feetBox = expanded
+        } else if let box = feetBox, let tp = box.top {
+            let H = Float(tp - (box.floor ?? (tp - 2 * box.r)))
+            var expanded = box
+            expanded.r = max(box.r, Double(0.5 * H))
+            expanded.top = tp + Double(0.08 * H)
+            feetBox = expanded
+        }
+
+        let boxCenter = feetBox.flatMap { $0.c.count >= 3 ? SIMD3<Float>(Float($0.c[0]), Float($0.c[1]), Float($0.c[2])) : nil } ?? .zero
+        let boxUp = feetBox.flatMap { $0.up.count >= 3 ? simd_normalize(SIMD3<Float>(Float($0.up[0]), Float($0.up[1]), Float($0.up[2]))) : nil } ?? upVec
+        let boxR2 = feetBox.map { Float($0.r * $0.r) } ?? Float.infinity
+        let boxFloor = feetBox?.floor.map { Float($0) }
+        let boxTop = feetBox?.top.map { Float($0) } ?? Float.infinity
+
+        @inline(__always)
+        func inside(_ p: SIMD3<Float>) -> Bool {
+            guard feetBox != nil else { return true }
+            let v = p - boxCenter
+            let h = simd_dot(v, boxUp)
+            if h > boxTop { return false }
+            if let bf = boxFloor, h < bf { return false }
+            return simd_length_squared(v - boxUp * h) <= boxR2
+        }
+
+        // Select splats (ids) & solid splats for bounds
+        var ids: [Int] = []
+        ids.reserveCapacity(cloud.count / 2)
+        for i in 0..<cloud.count {
+            if cloud.opacities[i] <= 0.02 { continue }
+            let p = cloud.positions[i]
+            if !inside(p) { continue }
+            if let floorRGB, nearFloor.isFinite {
+                let h = simd_dot(p - boxCenter, boxUp)
+                if h < nearFloor {
+                    let col = cloud.colors[i]
+                    if floorRGB.contains(where: { simd_length($0 - col) < 0.1 }) { continue }
+                }
+            }
+            ids.append(i)
+        }
+        guard ids.count >= 50 else { return GeneratedMesh(positions: [], normals: [], colors: [], indices: []) }
+
+        var sceneIds = ids
+        if wholeScene && !cams.isEmpty {
+            let cs: [SIMD3<Float>] = cams.compactMap { c in
+                guard c.R.count >= 9, c.t.count >= 3 else { return nil }
+                return SIMD3<Float>(
+                    -Float(c.R[0]*c.t[0] + c.R[3]*c.t[1] + c.R[6]*c.t[2]),
+                    -Float(c.R[1]*c.t[0] + c.R[4]*c.t[1] + c.R[7]*c.t[2]),
+                    -Float(c.R[2]*c.t[0] + c.R[5]*c.t[1] + c.R[8]*c.t[2])
+                )
+            }
+            if !cs.isEmpty {
+                let cm = cs.reduce(.zero, +) / Float(cs.count)
+                let dists = cs.map { simd_length($0 - cm) }.sorted()
+                let cr = max(1e-3, dists[min(dists.count - 1, Int(0.9 * Double(dists.count)))])
+                let near = ids.filter { simd_length(cloud.positions[$0] - cm) <= 2.5 * cr }
+                if near.count >= 200 { sceneIds = near }
             }
         }
+
+        let solid = sceneIds.filter { cloud.opacities[$0] > 0.3 }
         guard solid.count >= 50 else { return GeneratedMesh(positions: [], normals: [], colors: [], indices: []) }
 
-        // 2. 1%..99% percentile bounds on each axis + padding (matching mesh.js)
         func pct(_ axis: Int, _ q: Double) -> Float {
             var vals = [Float]()
             vals.reserveCapacity(solid.count)
@@ -55,116 +198,165 @@ public enum NativeMesher {
                 vals.append(axis == 0 ? p.x : (axis == 1 ? p.y : p.z))
             }
             vals.sort()
-            let k = min(vals.count - 1, max(0, Int(floor(q * Double(vals.count)))))
-            return vals[k]
+            return vals[min(vals.count - 1, max(0, Int(floor(q * Double(vals.count)))))]
         }
 
-        var lo = SIMD3<Float>(pct(0, 0.01), pct(1, 0.01), pct(2, 0.01))
-        var hi = SIMD3<Float>(pct(0, 0.99), pct(1, 0.99), pct(2, 0.99))
+        let qLo = wholeScene ? 0.03 : 0.01
+        let qHi = wholeScene ? 0.97 : 0.99
+        var lo = SIMD3<Float>(pct(0, qLo), pct(1, qLo), pct(2, qLo))
+        var hi = SIMD3<Float>(pct(0, qHi), pct(1, qHi), pct(2, qHi))
+
+        // 3. Render depth + RGB maps from 32 windowed filming cameras on Metal GPU
+        let imgW = 384
+        let viewsCount = 32
+        let corners = (0..<8).map { c in
+            SIMD3<Float>((c & 1) != 0 ? hi.x : lo.x, (c & 2) != 0 ? hi.y : lo.y, (c & 4) != 0 ? hi.z : lo.z)
+        }
+        let windowedCams = cams.compactMap { c -> RenderMap? in
+            if wholeScene {
+                let k = Float(imgW) / Float(max(c.w, c.h))
+                return RenderMap(
+                    R: c.R.map(Float.init), t: c.t.map(Float.init),
+                    fx: Float(c.f) * k, fy: Float(c.fy ?? c.f) * k,
+                    cx: Float(c.cx ?? Double(c.w) * 0.5) * k, cy: Float(c.cy ?? Double(c.h) * 0.5) * k,
+                    w: max(16, Int(ceil(Double(c.w) * Double(k)))),
+                    h: max(16, Int(ceil(Double(c.h) * Double(k)))),
+                    depth: [], rgb: []
+                )
+            }
+            return windowCam(c, corners: corners, imgW: imgW)
+        }
+        let pick: [RenderMap]
+        if windowedCams.count <= viewsCount {
+            pick = windowedCams
+        } else {
+            pick = (0..<viewsCount).map { k in
+                windowedCams[Int((Double(k) * Double(windowedCams.count - 1) / Double(viewsCount - 1)).rounded())]
+            }
+        }
+        guard pick.count >= 4, var maps = renderMapsMetal(cloud: cloud, ids: sceneIds, cams: pick) else {
+            return GeneratedMesh(positions: [], normals: [], colors: [], indices: [])
+        }
+
+        // Median filter depth maps (clean = 1 -> 3x3 median, matches mesh.js clean noise removal)
+        for mIdx in 0..<maps.count {
+            let w = maps[mIdx].w, h = maps[mIdx].h
+            let d = maps[mIdx].depth
+            var out = [Float](repeating: 0, count: w * h)
+            var nb = [Float]()
+            nb.reserveCapacity(9)
+            for y in 0..<h {
+                for x in 0..<w {
+                    nb.removeAll(keepingCapacity: true)
+                    for j in max(0, y - 1)...min(h - 1, y + 1) {
+                        for i in max(0, x - 1)...min(w - 1, x + 1) {
+                            let v = d[j * w + i]
+                            if v > 0 { nb.append(v) }
+                        }
+                    }
+                    if nb.count >= 5 {
+                        nb.sort()
+                        out[y * w + x] = nb[nb.count >> 1]
+                    }
+                }
+            }
+            maps[mIdx].depth = out
+        }
+
+        // 4. TSDF Integration (exact tsdfMesh in mesh.js)
         let ext0 = max(hi.x - lo.x, max(hi.y - lo.y, hi.z - lo.z))
         let h = max(1e-5, 1.2 * ext0 / Float(res))
+        let tau = 3.0 * h
         let pad = 0.1 * ext0 + 3.0 * h
         lo -= SIMD3<Float>(repeating: pad)
         hi += SIMD3<Float>(repeating: pad)
 
-        let NX = max(2, Int(ceil((hi.x - lo.x) / h)) + 1)
-        let NY = max(2, Int(ceil((hi.y - lo.y) / h)) + 1)
-        let NZ = max(2, Int(ceil((hi.z - lo.z) / h)) + 1)
+        let NX = Int(ceil((hi.x - lo.x) / h)) + 1
+        let NY = Int(ceil((hi.y - lo.y) / h)) + 1
+        let NZ = Int(ceil((hi.z - lo.z) / h)) + 1
         let NXY = NX * NY
         let total = NX * NY * NZ
 
-        var dens = [Float](repeating: 0, count: total)
-        var colR = [Float](repeating: 0, count: total)
-        var colG = [Float](repeating: 0, count: total)
-        var colB = [Float](repeating: 0, count: total)
-        var wsum = [Float](repeating: 0, count: total)
+        var field = [Float](repeating: -tau, count: total)
+        var seenThrough = [UInt8](repeating: 0, count: total)
 
-        let maxR = 6
-        let needle: Float = 4.0
-        let minS = max(1e-6, h / 3.0)
-        let invH = 1.0 / h
+        for zi in 0..<NZ {
+            let Z = lo.z + Float(zi) * h
+            for yi in 0..<NY {
+                let Y = lo.y + Float(yi) * h
+                let row = zi * NXY + yi * NX
+                for xi in 0..<NX {
+                    let X = lo.x + Float(xi) * h
+                    let edge = wholeScene && (xi == 0 || yi == 0 || zi == 0 || xi == NX - 1 || yi == NY - 1 || zi == NZ - 1)
+                    if edge { field[row + xi] = -tau; continue }
 
-        // 3. Anisotropic Gaussian density splatting (exact M = R diag(1/s^2) R^T)
-        for idx in solid {
-            let a = cloud.opacities[idx]
-            let sRaw = cloud.scales[idx]
-            let sArr = [sRaw.x, sRaw.y, sRaw.z].sorted()
-            let cap = needle * sArr[1]
-            let sx = min(sRaw.x, cap)
-            let sy = min(sRaw.y, cap)
-            let sz = min(sRaw.z, cap)
-            let reach = 3.0 * max(sx, max(sy, sz))
-            if reach > Float(maxR) * h * 2.0 { continue }
+                    var sum: Float = 0
+                    var wsum: Float = 0
+                    var hidden = 0
+                    var clear = 0
 
-            let q = cloud.rotations[idx] // (w, x, y, z)
-            let w = q.x, x = q.y, y = q.z, z = q.w
-            let r00 = 1 - 2 * (y * y + z * z), r01 = 2 * (x * y - w * z), r02 = 2 * (x * z + w * y)
-            let r10 = 2 * (x * y + w * z),     r11 = 1 - 2 * (x * x + z * z), r12 = 2 * (y * z - w * x)
-            let r20 = 2 * (x * z - w * y),     r21 = 2 * (y * z + w * x),     r22 = 1 - 2 * (x * x + y * y)
-
-            let iv0 = 1.0 / pow(max(sx, minS), 2)
-            let iv1 = 1.0 / pow(max(sy, minS), 2)
-            let iv2 = 1.0 / pow(max(sz, minS), 2)
-
-            let m00 = r00 * iv0 * r00 + r01 * iv1 * r01 + r02 * iv2 * r02
-            let m01 = r00 * iv0 * r10 + r01 * iv1 * r11 + r02 * iv2 * r12
-            let m02 = r00 * iv0 * r20 + r01 * iv1 * r21 + r02 * iv2 * r22
-            let m11 = r10 * iv0 * r10 + r11 * iv1 * r11 + r12 * iv2 * r12
-            let m12 = r10 * iv0 * r20 + r11 * iv1 * r21 + r12 * iv2 * r22
-            let m22 = r20 * iv0 * r20 + r21 * iv1 * r21 + r22 * iv2 * r22
-
-            let p = cloud.positions[idx]
-            let cr = min(maxR, Int(ceil(max(reach, h) * invH)))
-            let gx = Int(((p.x - lo.x) * invH).rounded())
-            let gy = Int(((p.y - lo.y) * invH).rounded())
-            let gz = Int(((p.z - lo.z) * invH).rounded())
-            let c = cloud.colors[idx]
-
-            let z0 = max(0, gz - cr), z1 = min(NZ - 1, gz + cr)
-            let y0 = max(0, gy - cr), y1 = min(NY - 1, gy + cr)
-            let x0 = max(0, gx - cr), x1 = min(NX - 1, gx + cr)
-            if z0 > z1 || y0 > y1 || x0 > x1 { continue }
-
-            for zz in z0...z1 {
-                let dz = lo.z + Float(zz) * h - p.z
-                let zOff = zz * NXY
-                for yy in y0...y1 {
-                    let dy = lo.y + Float(yy) * h - p.y
-                    let yzOff = zOff + yy * NX
-                    for xx in x0...x1 {
-                        let dx = lo.x + Float(xx) * h - p.x
-                        let qVal = dx * (m00 * dx + m01 * dy + m02 * dz)
-                                 + dy * (m01 * dx + m11 * dy + m12 * dz)
-                                 + dz * (m02 * dx + m12 * dy + m22 * dz)
-                        if qVal > 9.0 { continue }
-                        let g = a * exp(-0.5 * qVal)
-                        let v = yzOff + xx
-                        dens[v] += g
-                        wsum[v] += g
-                        colR[v] += g * c.x
-                        colG[v] += g * c.y
-                        colB[v] += g * c.z
+                    if wholeScene || inside(SIMD3<Float>(X, Y, Z)) {
+                        for m in maps {
+                            let R = m.R, t = m.t
+                            let z = R[6] * X + R[7] * Y + R[8] * Z + t[2]
+                            if z < 1e-3 { continue }
+                            let u = Int(m.fx * (R[0] * X + R[1] * Y + R[2] * Z + t[0]) / z + m.cx)
+                            let v = Int(m.fy * (R[3] * X + R[4] * Y + R[5] * Z + t[1]) / z + m.cy)
+                            if u < 0 || v < 0 || u >= m.w || v >= m.h { continue }
+                            let d = m.depth[v * m.w + u]
+                            if d == 0 { sum += tau; wsum += 1; clear += 1; continue }
+                            let sdf = d - z
+                            if sdf < -tau { hidden += 1; continue }
+                            sum += min(sdf, tau)
+                            wsum += 1
+                        }
                     }
+                    field[row + xi] = wsum > 0 ? (-sum / wsum) : (hidden > 0 ? tau : -tau)
+                    seenThrough[row + xi] = UInt8(min(255, clear))
                 }
             }
         }
 
-        // 4. Separable 3D Gaussian blur (sigma = 1.2 cells, matching blur3 in mesh.js)
-        let blurSigma: Float = thicken ? 1.5 : 1.2
-        blur3(&dens, NX: NX, NY: NY, NZ: NZ, sigma: blurSigma)
-        blur3(&colR, NX: NX, NY: NY, NZ: NZ, sigma: blurSigma)
-        blur3(&colG, NX: NX, NY: NY, NZ: NZ, sigma: blurSigma)
-        blur3(&colB, NX: NX, NY: NY, NZ: NZ, sigma: blurSigma)
-        blur3(&wsum, NX: NX, NY: NY, NZ: NZ, sigma: blurSigma)
+        // 5. Morphological close (close = 2, or 3 when thicken is on) + seenThrough carving
+        let closeR = thicken ? 3 : 2
+        var ball: [Int] = []
+        for k in -closeR...closeR {
+            for j in -closeR...closeR {
+                for i in -closeR...closeR {
+                    if Float(i * i + j * j + k * k) <= Float(closeR * closeR) + 0.5 {
+                        ball.append(i + j * NX + k * NXY)
+                    }
+                }
+            }
+        }
+        // Dilate (max), then Erode (min)
+        for isMax in [true, false] {
+            let src = field
+            for zi in closeR..<(NZ - closeR) {
+                for yi in closeR..<(NY - closeR) {
+                    let row = zi * NXY + yi * NX
+                    for xi in closeR..<(NX - closeR) {
+                        let c = row + xi
+                        var v = src[c]
+                        if isMax {
+                            for o in ball { v = max(v, src[c + o]) }
+                        } else {
+                            for o in ball { v = min(v, src[c + o]) }
+                        }
+                        field[c] = v
+                    }
+                }
+            }
+        }
+        for c in 0..<field.count where seenThrough[c] >= 2 && field[c] > 0 {
+            field[c] = -tau
+        }
 
-        // 5. Surface Nets dual-contouring (iso = 0.3, or 0.22 when thickened)
-        let iso: Float = thicken ? 0.22 : 0.30
+        // 6. Surface Nets at iso = 0
         let nX1 = NX - 1, nY1 = NY - 1, nZ1 = NZ - 1
         var cellVert = [Int32](repeating: -1, count: total)
         var positions: [SIMD3<Float>] = []
-        var colors: [SIMD3<Float>] = []
-
-        let corners: [(Int, Int, Int)] = [
+        let cornersIdx: [(Int, Int, Int)] = [
             (0,0,0), (1,0,0), (0,1,0), (1,1,0),
             (0,0,1), (1,0,1), (0,1,1), (1,1,1)
         ]
@@ -181,42 +373,26 @@ public enum NativeMesher {
                     var mask = 0
                     var vals = [Float](repeating: 0, count: 8)
                     for c in 0..<8 {
-                        let v = dens[base + corners[c].0 + corners[c].1 * NX + corners[c].2 * NXY] - iso
+                        let v = field[base + cornersIdx[c].0 + cornersIdx[c].1 * NX + cornersIdx[c].2 * NXY]
                         vals[c] = v
                         if v >= 0 { mask |= (1 << c) }
                     }
                     if mask == 0 || mask == 255 { continue }
-
                     var sum = SIMD3<Float>(0, 0, 0)
                     var hits: Float = 0
                     for (ea, eb) in edges {
                         let va = vals[ea], vb = vals[eb]
                         if (va >= 0) != (vb >= 0) {
                             let t = va / (va - vb)
-                            let pa = SIMD3<Float>(Float(corners[ea].0), Float(corners[ea].1), Float(corners[ea].2))
-                            let pb = SIMD3<Float>(Float(corners[eb].0), Float(corners[eb].1), Float(corners[eb].2))
+                            let pa = SIMD3<Float>(Float(cornersIdx[ea].0), Float(cornersIdx[ea].1), Float(cornersIdx[ea].2))
+                            let pb = SIMD3<Float>(Float(cornersIdx[eb].0), Float(cornersIdx[eb].1), Float(cornersIdx[eb].2))
                             sum += pa + (pb - pa) * t
                             hits += 1
                         }
                     }
                     guard hits > 0 else { continue }
-                    let local = sum / hits
-                    let worldP = lo + (SIMD3<Float>(Float(x), Float(y), Float(z)) + local) * h
-
-                    // Color from 8 corners of the cell (matching mesh.js colorOf)
-                    var crSum: Float = 0, cgSum: Float = 0, cbSum: Float = 0, ww: Float = 0
-                    for c in 0..<8 {
-                        let cv = base + corners[c].0 + corners[c].1 * NX + corners[c].2 * NXY
-                        crSum += colR[cv]
-                        cgSum += colG[cv]
-                        cbSum += colB[cv]
-                        ww += wsum[cv]
-                    }
-                    let col = ww > 1e-6 ? SIMD3<Float>(crSum / ww, cgSum / ww, cbSum / ww) : SIMD3<Float>(0.5, 0.5, 0.5)
-
                     cellVert[base] = Int32(positions.count)
-                    positions.append(worldP)
-                    colors.append(simd_clamp(col, SIMD3(repeating: 0), SIMD3(repeating: 1)))
+                    positions.append(lo + (SIMD3<Float>(Float(x), Float(y), Float(z)) + sum / hits) * h)
                 }
             }
         }
@@ -225,27 +401,17 @@ public enum NativeMesher {
         func emitQuad(_ a: Int32, _ b: Int32, _ c: Int32, _ d: Int32, flip: Bool) {
             guard a >= 0, b >= 0, c >= 0, d >= 0 else { return }
             let ua = UInt32(a), ub = UInt32(b), uc = UInt32(c), ud = UInt32(d)
-            if flip {
-                indices.append(contentsOf: [ua, uc, ub, ua, ud, uc])
-            } else {
-                indices.append(contentsOf: [ua, ub, uc, ua, uc, ud])
-            }
+            if flip { indices.append(contentsOf: [ua, uc, ub, ua, ud, uc]) }
+            else { indices.append(contentsOf: [ua, ub, uc, ua, uc, ud]) }
         }
-
         for z in 1..<nZ1 {
             for y in 1..<nY1 {
                 for x in 1..<nX1 {
                     let base = z * NXY + y * NX + x
-                    let v0 = dens[base] >= iso
-                    if (dens[base + 1] >= iso) != v0 {
-                        emitQuad(cellVert[base - NX - NXY], cellVert[base - NXY], cellVert[base], cellVert[base - NX], flip: !v0)
-                    }
-                    if (dens[base + NX] >= iso) != v0 {
-                        emitQuad(cellVert[base - 1 - NXY], cellVert[base - 1], cellVert[base], cellVert[base - NXY], flip: !v0)
-                    }
-                    if (dens[base + NXY] >= iso) != v0 {
-                        emitQuad(cellVert[base - 1 - NX], cellVert[base - NX], cellVert[base], cellVert[base - 1], flip: !v0)
-                    }
+                    let v0 = field[base] >= 0
+                    if (field[base + 1] >= 0) != v0 { emitQuad(cellVert[base - NX - NXY], cellVert[base - NXY], cellVert[base], cellVert[base - NX], flip: !v0) }
+                    if (field[base + NX] >= 0) != v0 { emitQuad(cellVert[base - 1 - NXY], cellVert[base - 1], cellVert[base], cellVert[base - NXY], flip: !v0) }
+                    if (field[base + NXY] >= 0) != v0 { emitQuad(cellVert[base - 1 - NX], cellVert[base - NX], cellVert[base], cellVert[base - 1], flip: !v0) }
                 }
             }
         }
@@ -254,10 +420,8 @@ public enum NativeMesher {
             return GeneratedMesh(positions: [], normals: [], colors: [], indices: [])
         }
 
-        // 6. Keep only the largest connected piece (matching largestPiece in mesh.js)
-        (positions, colors, indices) = largestPiece(positions: positions, colors: colors, indices: indices)
-
-        // 7. 8 passes of Taubin smoothing (matching taubin in mesh.js: lambda = 0.5, mu = -0.53)
+        // 7. Keep largest edge-manifold connected component + 10 passes of Taubin smoothing
+        (positions, indices) = largestPieceManifold(positions: positions, indices: indices)
         var nbrSum = [SIMD3<Float>](repeating: .zero, count: positions.count)
         var nbrCnt = [Int](repeating: 0, count: positions.count)
         func smoothPass(_ factor: Float) {
@@ -269,35 +433,53 @@ public enum NativeMesher {
                 nbrSum[c] += positions[a] + positions[b]; nbrCnt[c] += 2
             }
             for i in 0..<positions.count where nbrCnt[i] > 0 {
-                let avg = nbrSum[i] / Float(nbrCnt[i])
-                positions[i] += (avg - positions[i]) * factor
+                positions[i] += (nbrSum[i] / Float(nbrCnt[i]) - positions[i]) * factor
             }
         }
-        for _ in 0..<8 {
-            smoothPass(0.5)
-            smoothPass(-0.53)
-        }
+        for _ in 0..<10 { smoothPass(0.5); smoothPass(-0.53) }
 
-        // 8. Orient +Y up, center at origin, and scale to targetHeightMM
-        var mLo = SIMD3<Float>(repeating: .infinity)
-        var mHi = SIMD3<Float>(repeating: -.infinity)
-        for p in positions {
-            mLo = simd_min(mLo, p)
-            mHi = simd_max(mHi, p)
-        }
-        let meshCenter = (mLo + mHi) * 0.5
-        let height = max(1e-4, mHi.y - mLo.y)
-        let scaleM = (targetHeightMM * 0.001) / height
+        // 8. Projective vertex coloring from the rendered Metal RGB+depth maps (within 2 * h of surface)
+        var colors = [SIMD3<Float>](repeating: SIMD3(0.5, 0.5, 0.5), count: positions.count)
         for i in 0..<positions.count {
-            var p = (positions[i] - meshCenter) * scaleM
-            p.y = -p.y
-            positions[i] = p
-        }
-        for t in stride(from: 0, to: indices.count, by: 3) {
-            indices.swapAt(t + 1, t + 2)
+            let P = positions[i]
+            var cSum = SIMD3<Float>.zero
+            var cnt: Float = 0
+            for m in maps {
+                let R = m.R, t = m.t
+                let z = R[6] * P.x + R[7] * P.y + R[8] * P.z + t[2]
+                if z < 1e-3 { continue }
+                let u = Int(m.fx * (R[0] * P.x + R[1] * P.y + R[2] * P.z + t[0]) / z + m.cx)
+                let v = Int(m.fy * (R[3] * P.x + R[4] * P.y + R[5] * P.z + t[1]) / z + m.cy)
+                if u < 0 || v < 0 || u >= m.w || v >= m.h { continue }
+                let q = v * m.w + u
+                let d = m.depth[q]
+                if d == 0 || abs(d - z) > 2.0 * h { continue }
+                cSum += m.rgb[q]
+                cnt += 1
+            }
+            if cnt > 0 { colors[i] = simd_clamp(cSum / cnt, SIMD3(repeating: 0), SIMD3(repeating: 1)) }
         }
 
-        // 9. Smooth vertex normals
+        // 9. placeMesh: rotate `upVec` -> (0, 1, 0), center, and scale to targetHeightMM
+        let targetUp = SIMD3<Float>(0, 1, 0)
+        let rotQ = simd_quatf(from: upVec, to: targetUp)
+        for i in 0..<positions.count { positions[i] = rotQ.act(positions[i]) }
+        var mLo = SIMD3<Float>(repeating: .infinity), mHi = SIMD3<Float>(repeating: -.infinity)
+        for p in positions { mLo = simd_min(mLo, p); mHi = simd_max(mHi, p) }
+        let mCenter = (mLo + mHi) * 0.5
+        let scaleM = (targetHeightMM * 0.001) / max(1e-4, mHi.y - mLo.y)
+        for i in 0..<positions.count { positions[i] = (positions[i] - mCenter) * scaleM }
+
+        // Ensure outward winding via signed volume
+        var vol: Double = 0
+        for t in stride(from: 0, to: indices.count, by: 3) {
+            let a = positions[Int(indices[t])], b = positions[Int(indices[t + 1])], c = positions[Int(indices[t + 2])]
+            vol += Double(simd_dot(a, simd_cross(b, c)))
+        }
+        if vol < 0 {
+            for t in stride(from: 0, to: indices.count, by: 3) { indices.swapAt(t + 1, t + 2) }
+        }
+
         var normals = [SIMD3<Float>](repeating: .zero, count: positions.count)
         for t in stride(from: 0, to: indices.count, by: 3) {
             let i0 = Int(indices[t]), i1 = Int(indices[t + 1]), i2 = Int(indices[t + 2])
@@ -312,109 +494,276 @@ public enum NativeMesher {
         return GeneratedMesh(positions: positions, normals: normals, colors: colors, indices: indices)
     }
 
-    private static func blur3(_ a: inout [Float], NX: Int, NY: Int, NZ: Int, sigma: Float) {
-        let r = Int(ceil(2.5 * sigma))
-        let k = (0..<(2 * r + 1)).map { i -> Float in
-            let d = Float(i - r) / sigma
-            return exp(-0.5 * d * d)
+    private static func makeRingCams(view: ViewJSON, up: SIMD3<Float>, count: Int) -> [ViewCam] {
+        let t = view.target.count >= 3 ? SIMD3<Float>(Float(view.target[0]), Float(view.target[1]), Float(view.target[2])) : .zero
+        let e = view.eye.count >= 3 ? SIMD3<Float>(Float(view.eye[0]), Float(view.eye[1]), Float(view.eye[2])) : SIMD3<Float>(0, 0, 2.5)
+        let toEye = e - t
+        let dist = max(0.5, simd_length(toEye))
+        let proj = toEye - up * simd_dot(toEye, up)
+        let a = simd_length(proj) > 1e-5 ? simd_normalize(proj) : simd_normalize(simd_cross(up, SIMD3<Float>(1, 0, 0)))
+        let b = simd_normalize(simd_cross(up, a))
+        var out: [ViewCam] = []
+        for k in 0..<count {
+            let az = Float(k) / Float(count) * .pi * 2
+            let pos = t + (a * cos(az) + b * sin(az)) * dist
+            let fwd = simd_normalize(t - pos)
+            let right = simd_normalize(simd_cross(fwd, up))
+            let down = simd_cross(fwd, right)
+            let R = [
+                Double(right.x), Double(right.y), Double(right.z),
+                Double(down.x),  Double(down.y),  Double(down.z),
+                Double(fwd.x),   Double(fwd.y),   Double(fwd.z)
+            ]
+            let tv = [
+                Double(-simd_dot(right, pos)),
+                Double(-simd_dot(down, pos)),
+                Double(-simd_dot(fwd, pos))
+            ]
+            out.append(ViewCam(R: R, t: tv, f: 420, fy: 420, cx: 192, cy: 192, w: 384, h: 384))
         }
-        let ks = k.reduce(0, +)
-        let w = k.map { $0 / ks }
-        let NXY = NX * NY
-        var tmp = [Float](repeating: 0, count: a.count)
-
-        // X
-        for z in 0..<NZ {
-            for y in 0..<NY {
-                let row = z * NXY + y * NX
-                for x in 0..<NX {
-                    var s: Float = 0
-                    for i in 0..<w.count {
-                        let xx = min(NX - 1, max(0, x + i - r))
-                        s += w[i] * a[row + xx]
-                    }
-                    tmp[row + x] = s
-                }
-            }
-        }
-        // Y
-        for z in 0..<NZ {
-            for y in 0..<NY {
-                for x in 0..<NX {
-                    var s: Float = 0
-                    for i in 0..<w.count {
-                        let yy = min(NY - 1, max(0, y + i - r))
-                        s += w[i] * tmp[z * NXY + yy * NX + x]
-                    }
-                    a[z * NXY + y * NX + x] = s
-                }
-            }
-        }
-        // Z
-        tmp = a
-        for z in 0..<NZ {
-            for y in 0..<NY {
-                let row = z * NXY + y * NX
-                for x in 0..<NX {
-                    var s: Float = 0
-                    for i in 0..<w.count {
-                        let zz = min(NZ - 1, max(0, z + i - r))
-                        s += w[i] * tmp[zz * NXY + y * NX + x]
-                    }
-                    a[row + x] = s
-                }
-            }
-        }
+        return out
     }
 
-    private static func largestPiece(
-        positions: [SIMD3<Float>],
-        colors: [SIMD3<Float>],
-        indices: [UInt32]
-    ) -> ([SIMD3<Float>], [SIMD3<Float>], [UInt32]) {
-        let nV = positions.count
-        var adj = [[Int]](repeating: [], count: nV)
-        for t in stride(from: 0, to: indices.count, by: 3) {
-            let a = Int(indices[t]), b = Int(indices[t + 1]), c = Int(indices[t + 2])
-            adj[a].append(b); adj[a].append(c)
-            adj[b].append(a); adj[b].append(c)
-            adj[c].append(a); adj[c].append(b)
+    private static func windowCam(_ c: ViewCam, corners: [SIMD3<Float>], imgW: Int) -> RenderMap? {
+        guard c.R.count >= 9, c.t.count >= 3 else { return nil }
+        let R = c.R.map(Float.init), t = c.t.map(Float.init)
+        let fx = Float(c.f), fy = Float(c.fy ?? c.f)
+        let cx = Float(c.cx ?? Double(c.w) * 0.5), cy = Float(c.cy ?? Double(c.h) * 0.5)
+        var u0 = Float.infinity, u1 = -Float.infinity, v0 = Float.infinity, v1 = -Float.infinity
+        for p in corners {
+            let z = R[6] * p.x + R[7] * p.y + R[8] * p.z + t[2]
+            if z < 0.05 { return nil }
+            let u = fx * (R[0] * p.x + R[1] * p.y + R[2] * p.z + t[0]) / z + cx
+            let v = fy * (R[3] * p.x + R[4] * p.y + R[5] * p.z + t[1]) / z + cy
+            u0 = min(u0, u); u1 = max(u1, u); v0 = min(v0, v); v1 = max(v1, v)
         }
-        var seen = [Bool](repeating: false, count: nV)
-        var bestVerts: [Int] = []
-        var stack: [Int] = []
-        for i in 0..<nV where !seen[i] {
-            var comp: [Int] = []
-            seen[i] = true
-            stack.append(i)
-            while let u = stack.popLast() {
-                comp.append(u)
-                for v in adj[u] where !seen[v] {
-                    seen[v] = true
-                    stack.append(v)
+        let mu = (u1 - u0) * 0.12, mv = (v1 - v0) * 0.12
+        let x0 = max(0, u0 - mu), x1 = min(Float(c.w), u1 + mu)
+        let y0 = max(0, v0 - mv), y1 = min(Float(c.h), v1 + mv)
+        let cw = x1 - x0, ch = y1 - y0
+        if cw < 16 || ch < 16 { return nil }
+        let s = Float(imgW) / max(cw, ch)
+        return RenderMap(
+            R: R, t: t,
+            fx: fx * s, fy: fy * s,
+            cx: (cx - x0) * s, cy: (cy - y0) * s,
+            w: max(16, Int(ceil(cw * s))),
+            h: max(16, Int(ceil(ch * s))),
+            depth: [], rgb: []
+        )
+    }
+
+    private static func renderMapsMetal(cloud: GaussianCloud, ids: [Int], cams: [RenderMap]) -> [RenderMap]? {
+        guard let dev = MTLCreateSystemDefaultDevice(),
+              let queue = dev.makeCommandQueue(),
+              let url = Bundle.module.url(forResource: "ViewerShaders", withExtension: "txt"),
+              let src = try? String(contentsOf: url, encoding: .utf8),
+              let lib = try? dev.makeLibrary(source: src, options: nil),
+              let keyFn = lib.makeFunction(name: "computeDepthKeys"),
+              let histFn = lib.makeFunction(name: "radixHistogram"),
+              let prefixFn = lib.makeFunction(name: "radixPrefixSum"),
+              let scatterFn = lib.makeFunction(name: "radixScatter"),
+              let vertFn = lib.makeFunction(name: "splatVertex"),
+              let fragFn = lib.makeFunction(name: "tsdfFragment"),
+              let keyPipe = try? dev.makeComputePipelineState(function: keyFn),
+              let histPipe = try? dev.makeComputePipelineState(function: histFn),
+              let prefixPipe = try? dev.makeComputePipelineState(function: prefixFn),
+              let scatterPipe = try? dev.makeComputePipelineState(function: scatterFn) else {
+            return nil
+        }
+
+        let rp = MTLRenderPipelineDescriptor()
+        rp.vertexFunction = vertFn
+        rp.fragmentFunction = fragFn
+        for idx in 0..<2 {
+            rp.colorAttachments[idx].pixelFormat = .rgba16Float
+            rp.colorAttachments[idx].isBlendingEnabled = true
+            rp.colorAttachments[idx].rgbBlendOperation = .add
+            rp.colorAttachments[idx].alphaBlendOperation = .add
+            rp.colorAttachments[idx].sourceRGBBlendFactor = .one
+            rp.colorAttachments[idx].destinationRGBBlendFactor = .oneMinusSourceAlpha
+            rp.colorAttachments[idx].sourceAlphaBlendFactor = .one
+            rp.colorAttachments[idx].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+        }
+        guard let renderPipe = try? dev.makeRenderPipelineState(descriptor: rp) else { return nil }
+
+        let n = ids.count
+        let maxGroups = max(1, (n + 255) / 256)
+        var gpuSplats = [SplatGPU]()
+        gpuSplats.reserveCapacity(n)
+        for i in ids {
+            let p = cloud.positions[i], s = cloud.scales[i], c = cloud.colors[i]
+            gpuSplats.append(SplatGPU(pos: (p.x, p.y, p.z), alpha: cloud.opacities[i], scale: (s.x, s.y, s.z), rot: cloud.rotations[i], color: (c.x, c.y, c.z)))
+        }
+        guard let splatBuf = dev.makeBuffer(bytes: gpuSplats, length: n * MemoryLayout<SplatGPU>.stride, options: .storageModeShared),
+              let sortBufA = dev.makeBuffer(length: n * MemoryLayout<SortEntry>.stride, options: .storageModePrivate),
+              let sortBufB = dev.makeBuffer(length: n * MemoryLayout<SortEntry>.stride, options: .storageModePrivate),
+              let histBuf = dev.makeBuffer(length: maxGroups * 16 * 4, options: .storageModePrivate),
+              let visCountBuf = dev.makeBuffer(length: 4, options: .storageModePrivate),
+              let indirectBuf = dev.makeBuffer(length: 16, options: .storageModePrivate) else {
+            return nil
+        }
+
+        var results = cams
+        for mIdx in 0..<cams.count {
+            let m = cams[mIdx]
+            let td = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: m.w, height: m.h, mipmapped: false)
+            td.usage = [.renderTarget, .shaderRead]
+            td.storageMode = .shared
+            guard let colTex = dev.makeTexture(descriptor: td),
+                  let depTex = dev.makeTexture(descriptor: td),
+                  let cmd = queue.makeCommandBuffer() else { continue }
+
+            let R = m.R, t = m.t
+            let viewMat = simd_float4x4(
+                SIMD4<Float>(R[0], R[3], R[6], 0),
+                SIMD4<Float>(R[1], R[4], R[7], 0),
+                SIMD4<Float>(R[2], R[5], R[8], 0),
+                SIMD4<Float>(t[0], t[1], t[2], 1)
+            )
+            var uniforms = RenderUniforms(
+                viewMatrix: viewMat,
+                focal: SIMD4<Float>(m.fx, m.fy, m.cx, m.cy),
+                viewport: SIMD2<Float>(Float(m.w), Float(m.h)),
+                nearClip: 0.05,
+                farClip: 100.0,
+                splatCount: UInt32(n),
+                padCount: UInt32(n),
+                svSky: SIMD4<Float>(0, 1, 0, 1e9),
+                svRing: SIMD4<Float>(0, 0, 0, 0),
+                svEye: SIMD4<Float>(0, 0, 0, 1e9),
+                svEyePlanar: SIMD4<Float>(0, 0, 0, -1e9)
+            )
+
+            if let blit = cmd.makeBlitCommandEncoder() {
+                blit.fill(buffer: visCountBuf, range: 0..<4, value: 0)
+                blit.endEncoding()
+            }
+            if let ce = cmd.makeComputeCommandEncoder() {
+                let tg = MTLSize(width: 256, height: 1, depth: 1)
+                let groups = MTLSize(width: maxGroups, height: 1, depth: 1)
+                ce.setComputePipelineState(keyPipe)
+                ce.setBuffer(splatBuf, offset: 0, index: 0)
+                ce.setBuffer(sortBufA, offset: 0, index: 1)
+                ce.setBuffer(visCountBuf, offset: 0, index: 2)
+                ce.setBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 3)
+                ce.dispatchThreadgroups(groups, threadsPerThreadgroup: tg)
+                for pass in 0..<4 {
+                    var shift = UInt32(pass * 4)
+                    let src = (pass % 2 == 0) ? sortBufA : sortBufB
+                    let dst = (pass % 2 == 0) ? sortBufB : sortBufA
+                    ce.setComputePipelineState(histPipe)
+                    ce.setBuffer(src, offset: 0, index: 0)
+                    ce.setBuffer(histBuf, offset: 0, index: 1)
+                    ce.setBuffer(visCountBuf, offset: 0, index: 2)
+                    ce.setBytes(&shift, length: 4, index: 3)
+                    ce.dispatchThreadgroups(groups, threadsPerThreadgroup: tg)
+                    ce.setComputePipelineState(prefixPipe)
+                    ce.setBuffer(histBuf, offset: 0, index: 0)
+                    ce.setBuffer(visCountBuf, offset: 0, index: 1)
+                    ce.setBuffer(indirectBuf, offset: 0, index: 2)
+                    ce.dispatchThreadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 1, depth: 1))
+                    ce.setComputePipelineState(scatterPipe)
+                    ce.setBuffer(src, offset: 0, index: 0)
+                    ce.setBuffer(dst, offset: 0, index: 1)
+                    ce.setBuffer(histBuf, offset: 0, index: 2)
+                    ce.setBuffer(visCountBuf, offset: 0, index: 3)
+                    ce.setBytes(&shift, length: 4, index: 4)
+                    ce.dispatchThreadgroups(groups, threadsPerThreadgroup: tg)
+                }
+                ce.endEncoding()
+            }
+
+            let rpd = MTLRenderPassDescriptor()
+            rpd.colorAttachments[0].texture = colTex
+            rpd.colorAttachments[0].loadAction = .clear
+            rpd.colorAttachments[0].storeAction = .store
+            rpd.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            rpd.colorAttachments[1].texture = depTex
+            rpd.colorAttachments[1].loadAction = .clear
+            rpd.colorAttachments[1].storeAction = .store
+            rpd.colorAttachments[1].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+
+            if let re = cmd.makeRenderCommandEncoder(descriptor: rpd) {
+                re.setRenderPipelineState(renderPipe)
+                re.setVertexBuffer(splatBuf, offset: 0, index: 0)
+                re.setVertexBuffer(sortBufA, offset: 0, index: 1)
+                re.setVertexBytes(&uniforms, length: MemoryLayout<RenderUniforms>.stride, index: 2)
+                re.drawPrimitives(type: .triangle, indirectBuffer: indirectBuf, indirectBufferOffset: 0)
+                re.endEncoding()
+            }
+            cmd.commit()
+            cmd.waitUntilCompleted()
+
+            let count = m.w * m.h
+            var colRaw = [Float16](repeating: 0, count: count * 4)
+            var depRaw = [Float16](repeating: 0, count: count * 4)
+            colRaw.withUnsafeMutableBytes { ptr in
+                colTex.getBytes(ptr.baseAddress!, bytesPerRow: m.w * 8, from: MTLRegionMake2D(0, 0, m.w, m.h), mipmapLevel: 0)
+            }
+            depRaw.withUnsafeMutableBytes { ptr in
+                depTex.getBytes(ptr.baseAddress!, bytesPerRow: m.w * 8, from: MTLRegionMake2D(0, 0, m.w, m.h), mipmapLevel: 0)
+            }
+
+            var depths = [Float](repeating: 0, count: count)
+            var rgbs = [SIMD3<Float>](repeating: .zero, count: count)
+            for p in 0..<count {
+                let a = Float(colRaw[p * 4 + 3])
+                if a >= 0.7 {
+                    depths[p] = Float(depRaw[p * 4]) / a
+                    rgbs[p] = SIMD3<Float>(Float(colRaw[p * 4]) / a, Float(colRaw[p * 4 + 1]) / a, Float(colRaw[p * 4 + 2]) / a)
                 }
             }
-            if comp.count > bestVerts.count { bestVerts = comp }
+            results[mIdx].depth = depths
+            results[mIdx].rgb = rgbs
         }
-        var remap = [Int32](repeating: -1, count: nV)
-        var outP: [SIMD3<Float>] = []
-        var outC: [SIMD3<Float>] = []
-        outP.reserveCapacity(bestVerts.count)
-        outC.reserveCapacity(bestVerts.count)
-        for (newIdx, oldIdx) in bestVerts.enumerated() {
-            remap[oldIdx] = Int32(newIdx)
-            outP.append(positions[oldIdx])
-            outC.append(colors[oldIdx])
+        return results
+    }
+
+    private static func largestPieceManifold(
+        positions: [SIMD3<Float>],
+        indices: [UInt32]
+    ) -> ([SIMD3<Float>], [UInt32]) {
+        let nv = positions.count
+        let nt = indices.count / 3
+        var parent = Array(0..<nt)
+        func find(_ x0: Int) -> Int {
+            var x = x0
+            while parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x] }
+            return x
         }
-        var outI: [UInt32] = []
-        outI.reserveCapacity(indices.count)
-        for t in stride(from: 0, to: indices.count, by: 3) {
-            let a = remap[Int(indices[t])], b = remap[Int(indices[t + 1])], c = remap[Int(indices[t + 2])]
-            if a >= 0, b >= 0, c >= 0 {
-                outI.append(UInt32(a)); outI.append(UInt32(b)); outI.append(UInt32(c))
+        var edges: [Int64: [Int]] = [:]
+        edges.reserveCapacity(nt * 2)
+        for f in 0..<nt {
+            for j in 0..<3 {
+                let a = Int(indices[3 * f + j]), b = Int(indices[3 * f + (j + 1) % 3])
+                let lo = min(a, b), hi = max(a, b)
+                let k = Int64(lo) * Int64(nv) + Int64(hi)
+                edges[k, default: []].append(f)
             }
         }
-        return (outP, outC, outI)
+        for e in edges.values where e.count == 2 {
+            let r0 = find(e[0]), r1 = find(e[1])
+            if r0 != r1 { parent[r0] = r1 }
+        }
+        var counts: [Int: Int] = [:]
+        for f in 0..<nt { counts[find(f), default: 0] += 1 }
+        let best = counts.max(by: { $0.value < $1.value })?.key ?? -1
+
+        var remap = [Int32](repeating: -1, count: nv)
+        var outP: [SIMD3<Float>] = []
+        var outI: [UInt32] = []
+        for f in 0..<nt where find(f) == best {
+            for k in 0..<3 {
+                let v = Int(indices[3 * f + k])
+                if remap[v] < 0 {
+                    remap[v] = Int32(outP.count)
+                    outP.append(positions[v])
+                }
+                outI.append(UInt32(remap[v]))
+            }
+        }
+        return (outP, outI)
     }
 
     public static func toSCNNode(_ mesh: GeneratedMesh) -> SCNNode {

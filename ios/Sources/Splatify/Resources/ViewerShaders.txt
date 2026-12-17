@@ -43,6 +43,12 @@ struct SplatQuadOut {
     float2 offset;
     float3 conic;
     float4 colorAlpha;
+    float depth;
+};
+
+struct TsdfFragOut {
+    float4 color [[color(0)]];
+    float4 depth [[color(1)]];
 };
 
 // 1. Frustum + near/far cull + compact visible splats into sortBufA with 16-bit log-depth key
@@ -271,6 +277,7 @@ vertex SplatQuadOut splatVertex(
     out.offset = q;
     out.conic = conic;
     out.colorAlpha = float4(float3(g.color), g.alpha);
+    out.depth = pCam.z;
     return out;
 }
 
@@ -282,4 +289,17 @@ fragment float4 splatFragment(SplatQuadOut in [[stage_in]]) {
     float a = min(0.99f, in.colorAlpha.a * exp(power));
     if (a < (1.0f / 255.0f)) discard_fragment();
     return float4(in.colorAlpha.rgb * a, a);
+}
+
+fragment TsdfFragOut tsdfFragment(SplatQuadOut in [[stage_in]]) {
+    float power = -0.5f * (in.conic.x * in.offset.x * in.offset.x +
+                           2.0f * in.conic.y * in.offset.x * in.offset.y +
+                           in.conic.z * in.offset.y * in.offset.y);
+    if (power > 0.0f) power = 0.0f;
+    float a = min(0.99f, in.colorAlpha.a * exp(power));
+    if (a < (1.0f / 255.0f)) discard_fragment();
+    TsdfFragOut res;
+    res.color = float4(in.colorAlpha.rgb * a, a);
+    res.depth = float4(in.depth * a, 0.0f, 0.0f, a);
+    return res;
 }
