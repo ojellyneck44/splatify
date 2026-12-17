@@ -79,27 +79,52 @@ public enum NativeMesher {
             cams = makeRingCams(view: view, up: upVec, count: 36)
         }
 
-        // 2. Subject box + floor/feet isolation (matching tsdfMesh in mesh.js)
+        // 2. Subject box + floor/feet isolation (matching tsdfMesh + box.plane + underSubject in mesh.js)
         var feetBox: ViewBox? = wholeScene ? nil : view.box
         var floorCut: Float = -Float.infinity
         var nearFloor: Float = -Float.infinity
         var floorRGB: [SIMD3<Float>]? = nil
+        var footCells: Set<SIMD2<Int32>>? = nil
+        var footCellSize: Float = 0.02
+        var footE1 = SIMD3<Float>(1, 0, 0)
+        var footE2 = SIMD3<Float>(0, 0, 1)
 
-        if let box = feetBox, box.c.count >= 3, let fl = box.floor, let tp = box.top, tp > fl {
-            let H = Float(tp - fl)
+        if let box = feetBox, box.c.count >= 3, let fl = box.floor, let tp = box.top {
+            let ground = Float(box.plane ?? fl)
+            let H = max(0.2, Float(tp) - ground)
             let bc = SIMD3<Float>(Float(box.c[0]), Float(box.c[1]), Float(box.c[2]))
             let bu = box.up.count >= 3 ? simd_normalize(SIMD3<Float>(Float(box.up[0]), Float(box.up[1]), Float(box.up[2]))) : upVec
-            floorCut = Float(fl) + 0.006 * H
-            nearFloor = Float(fl) + 0.03 * H
+
+            if box.plane != nil && tp > Double(ground) {
+                floorCut = ground + 0.006 * H
+                nearFloor = ground + 0.03 * H
+            } else {
+                // Fallback if plane wasn't saved: still allow down to floor - 0.04 * H so shoes aren't cut off
+                floorCut = Float(fl) - 0.04 * H
+                nearFloor = Float(fl) + 0.02 * H
+            }
+
+            let ref = abs(bu.x) < 0.9 ? SIMD3<Float>(1, 0, 0) : SIMD3<Float>(0, 1, 0)
+            footE1 = simd_normalize(simd_cross(ref, bu))
+            footE2 = simd_cross(bu, footE1)
+            footCellSize = 0.014 * H
 
             var rows: [Int] = []
+            var cells = Set<SIMD2<Int32>>()
             for i in 0..<cloud.count where cloud.opacities[i] >= 0.3 {
                 let v = cloud.positions[i] - bc
                 let h = simd_dot(v, bu)
-                if abs(h - Float(fl)) > 0.02 * H { continue }
-                let r = simd_length(v - bu * h)
-                if r > Float(box.r) && r < 2.0 * Float(box.r) { rows.append(i) }
+                if h > ground + 0.03 * H && h < ground + 0.08 * H {
+                    let gx = Int32(floor(simd_dot(v, footE1) / footCellSize))
+                    let gy = Int32(floor(simd_dot(v, footE2) / footCellSize))
+                    cells.insert(SIMD2(gx, gy))
+                }
+                if abs(h - ground) <= 0.02 * H {
+                    let r = simd_length(v - bu * h)
+                    if r > Float(box.r) && r < 2.0 * Float(box.r) { rows.append(i) }
+                }
             }
+            if cells.count > 20 { footCells = cells }
             if rows.count >= 50 {
                 let step = max(1, rows.count / 1500)
                 let pick = stride(from: 0, to: rows.count, by: step).map { rows[$0] }
@@ -160,11 +185,25 @@ public enum NativeMesher {
             if cloud.opacities[i] <= 0.02 { continue }
             let p = cloud.positions[i]
             if !inside(p) { continue }
-            if let floorRGB, nearFloor.isFinite {
-                let h = simd_dot(p - boxCenter, boxUp)
+            if nearFloor.isFinite {
+                let v = p - boxCenter
+                let h = simd_dot(v, boxUp)
                 if h < nearFloor {
-                    let col = cloud.colors[i]
-                    if floorRGB.contains(where: { simd_length($0 - col) < 0.1 }) { continue }
+                    if let footCells {
+                        let gx = Int32(floor(simd_dot(v, footE1) / footCellSize))
+                        let gy = Int32(floor(simd_dot(v, footE2) / footCellSize))
+                        var under = false
+                        for dx in Int32(-1)...1 where !under {
+                            for dy in Int32(-1)...1 {
+                                if footCells.contains(SIMD2(gx + dx, gy + dy)) { under = true; break }
+                            }
+                        }
+                        if !under { continue }
+                    }
+                    if let floorRGB {
+                        let col = cloud.colors[i]
+                        if floorRGB.contains(where: { simd_length($0 - col) < 0.1 }) { continue }
+                    }
                 }
             }
             ids.append(i)
@@ -204,8 +243,8 @@ public enum NativeMesher {
             return vals[min(vals.count - 1, max(0, Int(floor(q * Double(vals.count)))))]
         }
 
-        let qLo = wholeScene ? 0.03 : 0.01
-        let qHi = wholeScene ? 0.97 : 0.99
+        let qLo = wholeScene ? 0.03 : 0.002
+        let qHi = wholeScene ? 0.97 : 0.998
         var lo = SIMD3<Float>(pct(0, qLo), pct(1, qLo), pct(2, qLo))
         var hi = SIMD3<Float>(pct(0, qHi), pct(1, qHi), pct(2, qHi))
 

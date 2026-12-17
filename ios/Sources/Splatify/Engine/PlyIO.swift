@@ -40,6 +40,7 @@ public struct ViewBox: Codable, Sendable {
     public var c: [Double]
     public var up: [Double]
     public var floor: Double?
+    public var plane: Double?
     public var r: Double
     public var top: Double?
 }
