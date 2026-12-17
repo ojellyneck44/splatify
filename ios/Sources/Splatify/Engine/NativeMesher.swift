@@ -63,8 +63,9 @@ public enum NativeMesher {
         wholeScene: Bool,
         targetHeightMM: Float = 100,
         thicken: Bool = false,
-        res: Int = 180
-    ) -> GeneratedMesh {
+        res: Int = 180,
+        splatID: String? = nil
+    ) async -> GeneratedMesh {
         guard cloud.count > 0 else { return GeneratedMesh(positions: [], normals: [], colors: [], uvs: [], indices: [], textureData: nil) }
 
         let upVec: SIMD3<Float> = {
@@ -226,17 +227,23 @@ public enum NativeMesher {
                     if let footCells {
                         let gx = Int32(floor(simd_dot(v, footE1) / footCellSize))
                         let gy = Int32(floor(simd_dot(v, footE2) / footCellSize))
+                        let boxPlane = Float(feetBox?.plane ?? -1e9)
+                        let veryNearPlane = h < boxPlane + 0.015 * max(0.3, (boxFloor ?? 0) - boxPlane + 1.0)
                         var under = false
-                        for dx in Int32(-1)...1 where !under {
-                            for dy in Int32(-1)...1 {
-                                if footCells.contains(SIMD2(gx + dx, gy + dy)) { under = true; break }
+                        if veryNearPlane {
+                            under = footCells.contains(SIMD2(gx, gy))
+                        } else {
+                            for dx in Int32(-1)...1 where !under {
+                                for dy in Int32(-1)...1 {
+                                    if footCells.contains(SIMD2(gx + dx, gy + dy)) { under = true; break }
+                                }
                             }
                         }
                         if !under { continue }
                     }
                     if let floorRGB {
                         let col = cloud.colors[i]
-                        if floorRGB.contains(where: { simd_length($0 - col) < 0.1 }) { continue }
+                        if floorRGB.contains(where: { simd_length($0 - col) < 0.15 }) { continue }
                     }
                 }
             }
@@ -393,8 +400,8 @@ public enum NativeMesher {
             }
         }
 
-        // 5. Morphological close (close = 2, or 3 when thicken is on) + seenThrough carving
-        let closeR = thicken ? 3 : 2
+        // 5. Morphological close (close = 2) + seenThrough carving + optional thicken dilation
+        let closeR = 2
         var ball: [Int] = []
         for k in -closeR...closeR {
             for j in -closeR...closeR {
@@ -426,6 +433,43 @@ public enum NativeMesher {
         }
         for c in 0..<field.count where seenThrough[c] >= 2 && field[c] > 0 {
             field[c] = -tau
+        }
+        if thicken {
+            let keepTop: Float = (view.faces?.isEmpty == false) ? 0.18 : 0.0
+            var minU: Float = .infinity, maxU: Float = -.infinity
+            for sx in [lo.x, hi.x] {
+                for sy in [lo.y, hi.y] {
+                    for sz in [lo.z, hi.z] {
+                        let u = simd_dot(SIMD3<Float>(sx, sy, sz), upVec)
+                        minU = min(minU, u); maxU = max(maxU, u)
+                    }
+                }
+            }
+            let hCut = maxU - (maxU - minU) * keepTop
+            var thickField = field
+            for k in 1..<(NZ - 1) {
+                let vz = lo.z + (Float(k) + 0.5) * h
+                for j in 1..<(NY - 1) {
+                    let vy = lo.y + (Float(j) + 0.5) * h
+                    let row = (k * NY + j) * NX
+                    for i in 1..<(NX - 1) {
+                        if keepTop > 0 {
+                            let vx = lo.x + (Float(i) + 0.5) * h
+                            if simd_dot(SIMD3<Float>(vx, vy, vz), upVec) > hCut { continue }
+                        }
+                        let c = row + i
+                        if field[c] > 0 { continue }
+                        let mx = max(
+                            max(field[c - 1], field[c + 1]),
+                            max(max(field[c - NX], field[c + NX]), max(field[c - NXY], field[c + NXY]))
+                        )
+                        if mx > 0 {
+                            thickField[c] = max(field[c], mx * 0.65)
+                        }
+                    }
+                }
+            }
+            field = thickField
         }
 
         // 6. Surface Nets at iso = 0
@@ -514,8 +558,11 @@ public enum NativeMesher {
         }
         for _ in 0..<10 { smoothPass(0.5); smoothPass(-0.53) }
 
-        // 8. Bake 2048x2048 UV texture atlas from the 40 rendered 512px Metal RGB+depth maps (in world space before placeMesh)
-        let baked = bakeTextureAtlas(positions: positions, indices: indices, maps: maps, h: h)
+        // 8. Fetch high-res face + body photos (when available) and bake 2048x2048 UV texture atlas
+        let photos = (!wholeScene && splatID != nil)
+            ? await fetchHighResPhotos(splatID: splatID!, view: view, positions: positions, indices: indices, upVec: upVec, maps: maps, h: h)
+            : []
+        let baked = bakeTextureAtlas(positions: positions, indices: indices, maps: maps, photos: photos, h: h)
         positions = baked.positions
         indices = baked.indices
         let uvs = baked.uvs
@@ -889,10 +936,211 @@ public enum NativeMesher {
         return (outP, outI)
     }
 
+    private struct PhotoMap: Sendable {
+        let R: [Float]
+        let t: [Float]
+        let fx: Float
+        let fy: Float
+        let cx: Float
+        let cy: Float
+        let w: Int
+        let h: Int
+        let rgba: [UInt8]
+        let depth: [Float]
+        let dw: Int
+        let dh: Int
+        let isFace: Bool
+        let weight: Float
+    }
+
+    private static func decodeRGBA(_ data: Data) -> (w: Int, h: Int, rgba: [UInt8])? {
+        guard let img = UIImage(data: data), let cg = img.cgImage else { return nil }
+        let w = cg.width, h = cg.height
+        guard w > 8, h > 8 else { return nil }
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &rgba, width: w, height: h,
+            bitsPerComponent: 8, bytesPerRow: w * 4, space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return (w, h, rgba)
+    }
+
+    private static func rasterizeMeshDepth(
+        positions: [SIMD3<Float>],
+        indices: [UInt32],
+        R: [Float], t: [Float],
+        fx: Float, fy: Float, cx: Float, cy: Float,
+        w: Int, h: Int
+    ) -> (depth: [Float], dw: Int, dh: Int) {
+        let scale = min(1.0, 256.0 / Float(max(w, h)))
+        let dw = max(16, Int(round(Float(w) * scale)))
+        let dh = max(16, Int(round(Float(h) * scale)))
+        let sfx = fx * scale, sfy = fy * scale, scx = cx * scale, scy = cy * scale
+        var depth = [Float](repeating: .infinity, count: dw * dh)
+
+        let nv = positions.count
+        var px = [Float](repeating: 0, count: nv)
+        var py = [Float](repeating: 0, count: nv)
+        var pz = [Float](repeating: -1, count: nv)
+        for i in 0..<nv {
+            let P = positions[i]
+            let z = R[6] * P.x + R[7] * P.y + R[8] * P.z + t[2]
+            pz[i] = z
+            if z > 0.05 {
+                px[i] = sfx * (R[0] * P.x + R[1] * P.y + R[2] * P.z + t[0]) / z + scx
+                py[i] = sfy * (R[3] * P.x + R[4] * P.y + R[5] * P.z + t[1]) / z + scy
+            }
+        }
+
+        for tri in stride(from: 0, to: indices.count, by: 3) {
+            let i0 = Int(indices[tri]), i1 = Int(indices[tri + 1]), i2 = Int(indices[tri + 2])
+            let z0 = pz[i0], z1 = pz[i1], z2 = pz[i2]
+            if z0 <= 0.05 || z1 <= 0.05 || z2 <= 0.05 { continue }
+            let x0 = px[i0], y0 = py[i0], x1 = px[i1], y1 = py[i1], x2 = px[i2], y2 = py[i2]
+            let area = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0)
+            if abs(area) < 1e-4 { continue }
+            let invA = 1.0 / area
+            let minX = max(0, Int(floor(min(x0, min(x1, x2)))))
+            let maxX = min(dw - 1, Int(ceil(max(x0, max(x1, x2)))))
+            let minY = max(0, Int(floor(min(y0, min(y1, y2)))))
+            let maxY = min(dh - 1, Int(ceil(max(y0, max(y1, y2)))))
+            if minX > maxX || minY > maxY { continue }
+            for y in minY...maxY {
+                let fy0 = Float(y) + 0.5
+                for x in minX...maxX {
+                    let fx0 = Float(x) + 0.5
+                    let w0 = ((x1 - fx0) * (y2 - fy0) - (y1 - fy0) * (x2 - fx0)) * invA
+                    let w1 = ((x2 - fx0) * (y0 - fy0) - (y2 - fy0) * (x0 - fx0)) * invA
+                    let w2 = 1.0 - w0 - w1
+                    if w0 >= -1e-4 && w1 >= -1e-4 && w2 >= -1e-4 {
+                        let z = w0 * z0 + w1 * z1 + w2 * z2
+                        let idx = y * dw + x
+                        if z < depth[idx] { depth[idx] = z }
+                    }
+                }
+            }
+        }
+        return (depth, dw, dh)
+    }
+
+    private static func fetchHighResPhotos(
+        splatID: String,
+        view: ViewJSON,
+        positions: [SIMD3<Float>],
+        indices: [UInt32],
+        upVec: SIMD3<Float>,
+        maps: [RenderMap],
+        h: Float
+    ) async -> [PhotoMap] {
+        guard !positions.isEmpty else { return [] }
+        let baseURL = "https://splatify.net/api/jobs/\(splatID)/"
+        var out: [PhotoMap] = []
+
+        // Estimate head center (top 15% of subject along upVec) & forward direction
+        let heights = positions.map { simd_dot($0, upVec) }
+        let hMin = heights.min() ?? 0, hMax = heights.max() ?? 1
+        let headCut = hMax - 0.15 * max(0.1, hMax - hMin)
+        var headSum = SIMD3<Float>.zero
+        var headCnt = 0
+        for (i, p) in positions.enumerated() where heights[i] >= headCut {
+            headSum += p; headCnt += 1
+        }
+        let headCenter = headCnt > 0 ? headSum / Float(headCnt) : .zero
+        let eye = view.eye.count >= 3 ? SIMD3<Float>(Float(view.eye[0]), Float(view.eye[1]), Float(view.eye[2])) : SIMD3<Float>(0, 0, 2.5)
+        let tgt = view.target.count >= 3 ? SIMD3<Float>(Float(view.target[0]), Float(view.target[1]), Float(view.target[2])) : .zero
+        var fwd = eye - tgt
+        fwd -= upVec * simd_dot(fwd, upVec)
+        if simd_length(fwd) < 1e-4 { fwd = SIMD3<Float>(0, 0, 1) } else { fwd = simd_normalize(fwd) }
+
+        // 1. Best front-facing, sharpest face photo (matches web mesh-worker.js facePhoto)
+        if let faces = view.faces, !faces.isEmpty {
+            let scored: [(cam: PhotoCam, cos: Float)] = faces.compactMap { c in
+                guard c.R.count >= 9, c.t.count >= 3 else { return nil }
+                let R = c.R.map(Float.init), t = c.t.map(Float.init)
+                let C = SIMD3<Float>(
+                    -(R[0] * t[0] + R[3] * t[1] + R[6] * t[2]),
+                    -(R[1] * t[0] + R[4] * t[1] + R[7] * t[2]),
+                    -(R[2] * t[0] + R[5] * t[1] + R[8] * t[2])
+                )
+                let dir = simd_normalize(C - headCenter)
+                return (c, simd_dot(dir, fwd))
+            }
+            if let bestCos = scored.map(\.cos).max(), bestCos >= 0.55 {
+                let top4 = scored.filter { $0.cos > bestCos - 0.15 }
+                    .sorted { $0.cos > $1.cos }
+                    .prefix(4)
+                var cands: [(cam: PhotoCam, cos: Float, sharp: Double, w: Int, h: Int, rgba: [UInt8])] = []
+                for item in top4 {
+                    guard let url = URL(string: baseURL + item.cam.file),
+                          let (data, resp) = try? await URLSession.shared.data(from: url),
+                          (resp as? HTTPURLResponse)?.statusCode == 200,
+                          let img = decodeRGBA(data) else { continue }
+                    let w = img.w, hPx = img.h, d = img.rgba
+                    var e: Double = 0
+                    for y in (hPx >> 2)..<((3 * hPx) >> 2) {
+                        for x in (w >> 2)..<((3 * w) >> 2) {
+                            let idx = 4 * (y * w + x)
+                            let l = Int(d[idx + 1])
+                            let dx = l - Int(d[idx + 5])
+                            let dy = l - Int(d[idx + 4 * w + 1])
+                            e += Double(dx * dx + dy * dy)
+                        }
+                    }
+                    let sharp = e / Double(max(1, (w * hPx) / 4))
+                    cands.append((item.cam, item.cos, sharp, img.w, img.h, img.rgba))
+                }
+                if let picked = cands.reduce(cands.first, { best, cur in
+                    guard let best else { return cur }
+                    return (cur.cos > best.cos - 0.035 && cur.sharp > best.sharp) ? cur : best
+                }) {
+                    let R = picked.cam.R.map(Float.init), t = picked.cam.t.map(Float.init)
+                    let fx = Float(picked.cam.f), fy = Float(picked.cam.fy ?? picked.cam.f)
+                    let cx = Float(picked.cam.cx ?? Double(picked.w) * 0.5)
+                    let cy = Float(picked.cam.cy ?? Double(picked.h) * 0.5)
+                    let zb = rasterizeMeshDepth(positions: positions, indices: indices, R: R, t: t, fx: fx, fy: fy, cx: cx, cy: cy, w: picked.w, h: picked.h)
+                    out.append(PhotoMap(R: R, t: t, fx: fx, fy: fy, cx: cx, cy: cy, w: picked.w, h: picked.h, rgba: picked.rgba, depth: zb.depth, dw: zb.dw, dh: zb.dh, isFace: true, weight: 8.0))
+                }
+            }
+        }
+
+        // 2. High-res body/clothing photos in parallel
+        if let bodies = view.bodies, !bodies.isEmpty {
+            let fetched: [(PhotoCam, Int, Int, [UInt8])] = await withTaskGroup(of: (PhotoCam, Int, Int, [UInt8])?.self) { group in
+                for b in bodies.prefix(16) {
+                    group.addTask {
+                        guard let url = URL(string: baseURL + b.file),
+                              let (data, resp) = try? await URLSession.shared.data(from: url),
+                              (resp as? HTTPURLResponse)?.statusCode == 200,
+                              let img = decodeRGBA(data) else { return nil }
+                        return (b, img.w, img.h, img.rgba)
+                    }
+                }
+                var arr: [(PhotoCam, Int, Int, [UInt8])] = []
+                for await item in group {
+                    if let item { arr.append(item) }
+                }
+                return arr
+            }
+            for (b, w, hPx, rgba) in fetched {
+                let R = b.R.map(Float.init), t = b.t.map(Float.init)
+                let fx = Float(b.f), fy = Float(b.fy ?? b.f)
+                let cx = Float(b.cx ?? Double(w) * 0.5)
+                let cy = Float(b.cy ?? Double(hPx) * 0.5)
+                let zb = rasterizeMeshDepth(positions: positions, indices: indices, R: R, t: t, fx: fx, fy: fy, cx: cx, cy: cy, w: w, h: hPx)
+                out.append(PhotoMap(R: R, t: t, fx: fx, fy: fy, cx: cx, cy: cy, w: w, h: hPx, rgba: rgba, depth: zb.depth, dw: zb.dw, dh: zb.dh, isFace: false, weight: 3.0))
+            }
+        }
+        return out
+    }
+
     private static func bakeTextureAtlas(
         positions: [SIMD3<Float>],
         indices: [UInt32],
         maps: [RenderMap],
+        photos: [PhotoMap] = [],
         h: Float
     ) -> (positions: [SIMD3<Float>], indices: [UInt32], uvs: [SIMD2<Float>], colors: [SIMD3<Float>], textureData: Data?) {
         let nt = indices.count / 3
@@ -907,9 +1155,12 @@ public enum NativeMesher {
         let actualAtlas = cols * cellPx
         var rgba = [UInt8](repeating: 255, count: actualAtlas * actualAtlas * 4)
 
-        // Precompute camera centers + forward vectors for best-view selection
+        // Precompute camera forward vectors for best-view selection
         let camDirs: [SIMD3<Float>] = maps.map { m in
             SIMD3<Float>(-m.R[6], -m.R[7], -m.R[8])
+        }
+        let photoDirs: [SIMD3<Float>] = photos.map { p in
+            SIMD3<Float>(-p.R[6], -p.R[7], -p.R[8])
         }
 
         var outP = [SIMD3<Float>]()
@@ -943,25 +1194,81 @@ public enum NativeMesher {
             return (c0 * (1 - fy) + c1 * fy, true)
         }
 
+        @inline(__always)
+        func samplePhoto(_ P: SIMD3<Float>, _ nrm: SIMD3<Float>, _ pIdx: Int) -> (col: SIMD3<Float>, w: Float)? {
+            let ph = photos[pIdx]
+            let cosA = simd_dot(nrm, photoDirs[pIdx])
+            let minCos: Float = ph.isFace ? 0.25 : 0.15
+            if cosA < minCos { return nil }
+            let R = ph.R, t = ph.t
+            let z = R[6] * P.x + R[7] * P.y + R[8] * P.z + t[2]
+            if z < 0.05 { return nil }
+            let uf = ph.fx * (R[0] * P.x + R[1] * P.y + R[2] * P.z + t[0]) / z + ph.cx
+            let vf = ph.fy * (R[3] * P.x + R[4] * P.y + R[5] * P.z + t[1]) / z + ph.cy
+            let u0 = Int(floor(uf)), v0 = Int(floor(vf))
+            if u0 < 0 || v0 < 0 || u0 + 1 >= ph.w || v0 + 1 >= ph.h { return nil }
+
+            // Check mesh z-buffer occlusion
+            let du = min(ph.dw - 1, max(0, Int(uf * Float(ph.dw) / Float(ph.w))))
+            let dv = min(ph.dh - 1, max(0, Int(vf * Float(ph.dh) / Float(ph.h))))
+            let zBuf = ph.depth[dv * ph.dw + du]
+            if !zBuf.isFinite || abs(zBuf - z) > dTol { return nil }
+
+            // Smooth border feathering so face/body photo edges never leave splotches
+            let un = uf / Float(ph.w), vn = vf / Float(ph.h)
+            let edge = min(min(un, 1.0 - un), min(vn, 1.0 - vn))
+            let eLo: Float = ph.isFace ? 0.08 : 0.03
+            let eHi: Float = ph.isFace ? 0.28 : 0.14
+            if edge <= eLo { return nil }
+            let tEdge = min(1.0, (edge - eLo) / (eHi - eLo))
+            let feather = tEdge * tEdge * (3.0 - 2.0 * tEdge)
+
+            let fx = uf - Float(u0), fy = vf - Float(v0)
+            let q00 = (v0 * ph.w + u0) * 4
+            let q10 = q00 + 4
+            let q01 = q00 + ph.w * 4
+            let q11 = q01 + 4
+            let inv255: Float = 1.0 / 255.0
+            let c00 = SIMD3<Float>(Float(ph.rgba[q00]), Float(ph.rgba[q00 + 1]), Float(ph.rgba[q00 + 2])) * inv255
+            let c10 = SIMD3<Float>(Float(ph.rgba[q10]), Float(ph.rgba[q10 + 1]), Float(ph.rgba[q10 + 2])) * inv255
+            let c01 = SIMD3<Float>(Float(ph.rgba[q01]), Float(ph.rgba[q01 + 1]), Float(ph.rgba[q01 + 2])) * inv255
+            let c11 = SIMD3<Float>(Float(ph.rgba[q11]), Float(ph.rgba[q11 + 1]), Float(ph.rgba[q11 + 2])) * inv255
+            let col = (c00 * (1 - fx) + c10 * fx) * (1 - fy) + (c01 * (1 - fx) + c11 * fx) * fy
+            let w = ph.weight * feather * cosA * cosA * cosA
+            return (col, w)
+        }
+
         func samplePoint(_ P: SIMD3<Float>, _ nrm: SIMD3<Float>) -> SIMD3<Float> {
             var bestCol = SIMD3<Float>(0.5, 0.5, 0.5)
             var bestScore: Float = -2.0
             var avgCol = SIMD3<Float>.zero
             var avgW: Float = 0
+            for pIdx in 0..<photos.count {
+                if let sp = samplePhoto(P, nrm, pIdx) {
+                    avgCol += sp.col * sp.w
+                    avgW += sp.w
+                    if sp.w > bestScore {
+                        bestScore = sp.w
+                        bestCol = sp.col
+                    }
+                }
+            }
             for mIdx in 0..<maps.count {
                 let s = sampleCam(P, mIdx)
                 if !s.ok { continue }
                 let align = max(0.05, abs(simd_dot(nrm, camDirs[mIdx])))
-                avgCol += s.col * align
-                avgW += align
-                if align > bestScore {
-                    bestScore = align
+                let w = align * align
+                avgCol += s.col * w
+                avgW += w
+                if w > bestScore {
+                    bestScore = w
                     bestCol = s.col
                 }
             }
             if avgW > 0 {
-                // Blend top view (sharpest) with weighted average (smooth transitions)
-                return simd_clamp(bestCol * 0.7 + (avgCol / avgW) * 0.3, SIMD3(repeating: 0), SIMD3(repeating: 1))
+                let smooth = avgCol / avgW
+                // Smoothly favor high-res face/body weighted blend while keeping crisp detail
+                return simd_clamp(smooth * 0.65 + bestCol * 0.35, SIMD3(repeating: 0), SIMD3(repeating: 1))
             }
             return bestCol
         }

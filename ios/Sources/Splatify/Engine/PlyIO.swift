@@ -45,6 +45,20 @@ public struct ViewBox: Codable, Sendable {
     public var top: Double?
 }
 
+public struct PhotoCam: Codable, Sendable {
+    public var R: [Double]
+    public var t: [Double]
+    public var f: Double
+    public var fy: Double?
+    public var cx: Double?
+    public var cy: Double?
+    public var w: Int
+    public var h: Int
+    public var file: String
+    public var hR: [Double]?
+    public var ht: [Double]?
+}
+
 public struct ViewJSON: Codable, Sendable {
     public var registered: Int?
     public var target: [Double]
@@ -54,6 +68,8 @@ public struct ViewJSON: Codable, Sendable {
     public var sky: Double?
     public var box: ViewBox?
     public var cams: [ViewCam]?
+    public var faces: [PhotoCam]?
+    public var bodies: [PhotoCam]?
 }
 
 public enum PlyError: Error, LocalizedError {

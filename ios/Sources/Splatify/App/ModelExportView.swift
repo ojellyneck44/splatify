@@ -60,11 +60,25 @@ public struct ModelPreviewScene: UIViewRepresentable {
             scene.rootNode.addChildNode(l)
         }
 
+        var lo = SIMD3<Float>(repeating: .infinity), hi = SIMD3<Float>(repeating: -.infinity)
+        for p in mesh.positions { lo = simd_min(lo, p); hi = simd_max(hi, p) }
+        let span = mesh.positions.isEmpty ? Float(0.1) : max(0.05, simd_length(hi - lo))
+        let camDist = span * 1.45
+
         let cam = SCNNode()
         cam.camera = SCNCamera()
         cam.camera?.fieldOfView = 40
         cam.camera?.automaticallyAdjustsZRange = true
-        cam.position = SCNVector3(0, 0, 0.175)
+        cam.position = SCNVector3(0, 0, camDist)
+        #if targetEnvironment(simulator)
+        if let yIdx = ProcessInfo.processInfo.arguments.firstIndex(of: "-testYaw"),
+           yIdx + 1 < ProcessInfo.processInfo.arguments.count,
+           let yawDeg = Double(ProcessInfo.processInfo.arguments[yIdx + 1]) {
+            let rad = Float(yawDeg * .pi / 180.0)
+            node.removeAllActions()
+            node.eulerAngles.y = rad
+        }
+        #endif
         scene.rootNode.addChildNode(cam)
         v.scene = scene
         v.pointOfView = cam
@@ -96,6 +110,15 @@ public struct ModelExportView: View {
         self.entry = entry
         self.cloud = cloud
         self.viewJSON = viewJSON
+        #if targetEnvironment(simulator)
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-testWholeScene") {
+            _wholeScene = State(initialValue: true)
+        }
+        if args.contains("-testThicken") {
+            _thicken = State(initialValue: true)
+        }
+        #endif
     }
 
     public var body: some View {
@@ -271,9 +294,11 @@ public struct ModelExportView: View {
 
     private func rebuildMesh() async {
         building = true
-        let c = cloud, v = viewJSON, ws = wholeScene, th = thicken
+        mesh = nil
+        exportedURL = nil
+        let c = cloud, v = viewJSON, ws = wholeScene, th = thicken, sid = entry.id
         let built = await Task.detached(priority: .userInitiated) {
-            NativeMesher.extract(cloud: c, view: v, wholeScene: ws, targetHeightMM: 100, thicken: th)
+            await NativeMesher.extract(cloud: c, view: v, wholeScene: ws, targetHeightMM: 100, thicken: th, splatID: sid)
         }.value
         self.mesh = built
         self.building = false

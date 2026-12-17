@@ -93,9 +93,9 @@ public struct PoseView: View {
                 }
             }
             .task {
-                let c = cloud, v = viewJSON
+                let c = cloud, v = viewJSON, sid = entry.id
                 let built = await Task.detached(priority: .userInitiated) {
-                    NativeMesher.extract(cloud: c, view: v, wholeScene: false, targetHeightMM: 120, thicken: false)
+                    await NativeMesher.extract(cloud: c, view: v, wholeScene: false, targetHeightMM: 120, thicken: false, splatID: sid)
                 }.value
                 self.mesh = built
                 self.building = false
