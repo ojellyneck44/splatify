@@ -88,7 +88,7 @@ public enum NativeMesher {
         for idx in solid {
             let a = cloud.opacities[idx]
             let sRaw = cloud.scales[idx]
-            var sArr = [sRaw.x, sRaw.y, sRaw.z].sorted()
+            let sArr = [sRaw.x, sRaw.y, sRaw.z].sorted()
             let cap = needle * sArr[1]
             let sx = min(sRaw.x, cap)
             let sy = min(sRaw.y, cap)

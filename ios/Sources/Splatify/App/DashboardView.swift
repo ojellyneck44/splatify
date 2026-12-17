@@ -24,6 +24,8 @@ public struct DashboardView: View {
     @State private var expandedDays: Set<String> = []
     @State private var showAccount = false
     @State private var showNewScan = false
+    @State private var showQueue = false
+    @State private var deepLinkEntry: SplatEntry?
     @State private var showCamera = false
     @State private var scanRoom = false
     @State private var scanName = ""
@@ -100,6 +102,12 @@ public struct DashboardView: View {
                 if let firstKey = groupedDays.first?.key, expandedDays.isEmpty {
                     expandedDays.insert(firstKey)
                 }
+                let args = ProcessInfo.processInfo.arguments
+                if let idx = args.firstIndex(of: "--open-splat"), idx + 1 < args.count, deepLinkEntry == nil {
+                    let id = args[idx + 1]
+                    deepLinkEntry = store.splats.first(where: { $0.id == id })
+                        ?? SplatEntry(id: id, name: "Shared splat", createdAt: Date().timeIntervalSince1970 * 1000, status: "ready")
+                }
             }
             .onChange(of: groupedDays.first?.key) { _, firstKey in
                 if let firstKey {
@@ -111,6 +119,23 @@ public struct DashboardView: View {
             }
             .sheet(isPresented: $showNewScan) {
                 newScanSheet
+            }
+            .sheet(isPresented: $showQueue) {
+                renderQueueSheet
+            }
+            .navigationDestination(item: $deepLinkEntry) { item in
+                SplatDetailView(store: store, entry: item)
+            }
+            .onOpenURL { url in
+                let parts = url.pathComponents.filter { $0 != "/" }
+                if url.host == "s", let id = parts.first, !id.isEmpty {
+                    deepLinkEntry = store.splats.first(where: { $0.id == id })
+                        ?? SplatEntry(id: id, name: "Shared splat", createdAt: Date().timeIntervalSince1970 * 1000, status: "ready")
+                } else if let idx = parts.firstIndex(of: "s"), idx + 1 < parts.count {
+                    let id = parts[idx + 1]
+                    deepLinkEntry = store.splats.first(where: { $0.id == id })
+                        ?? SplatEntry(id: id, name: "Shared splat", createdAt: Date().timeIntervalSince1970 * 1000, status: "ready")
+                }
             }
             .fullScreenCover(isPresented: $showCamera) {
                 CaptureView(room: scanRoom) { scan in
@@ -195,43 +220,103 @@ public struct DashboardView: View {
     }
 
     private var queueBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let active = store.activeProgress {
-                HStack {
-                    Image(systemName: "sparkles")
-                        .foregroundStyle(lime)
-                    Text(active.name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Spacer()
-                    Text("\(Int(active.progress * 100))%")
-                        .font(.caption.monospaced().weight(.bold))
-                        .foregroundStyle(lime)
-                }
-                ProgressView(value: active.progress)
-                    .tint(lime)
-                Text(active.detail)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
-            } else {
-                HStack(spacing: 10) {
-                    Image(systemName: "text.line.first.and.arrowtriangle.forward")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(lime)
-                    Text("Render queue")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Spacer()
-                    Text("Ready on device")
+        Button {
+            showQueue = true
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                if let active = store.activeProgress {
+                    HStack {
+                        Image(systemName: "sparkles")
+                            .foregroundStyle(lime)
+                        Text(active.name)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text("\(Int(active.progress * 100))%")
+                            .font(.caption.monospaced().weight(.bold))
+                            .foregroundStyle(lime)
+                    }
+                    ProgressView(value: active.progress)
+                        .tint(lime)
+                    Text(active.detail)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(.white.opacity(0.6))
+                } else {
+                    HStack(spacing: 10) {
+                        Image(systemName: "text.line.first.and.arrowtriangle.forward")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(lime)
+                        Text("Render queue")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text("Nothing queued")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.48))
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.white.opacity(0.35))
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(card, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var renderQueueSheet: some View {
+        NavigationStack {
+            ZStack {
+                bg.ignoresSafeArea()
+                VStack(spacing: 16) {
+                    if let active = store.activeProgress {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(active.name).font(.headline).foregroundStyle(.white)
+                                Spacer()
+                                Text("\(Int(active.progress * 100))%").font(.caption.monospaced().bold()).foregroundStyle(lime)
+                            }
+                            ProgressView(value: active.progress).tint(lime)
+                            Text(active.detail).font(.caption).foregroundStyle(.white.opacity(0.6))
+                        }
+                        .padding(16)
+                        .background(card, in: RoundedRectangle(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                    } else {
+                        VStack(spacing: 10) {
+                            Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(lime)
+                            Text("Nothing queued").font(.headline).foregroundStyle(.white)
+                            Text("All scans run natively on your iPhone with Metal + ARKit.")
+                                .font(.subheadline).foregroundStyle(.white.opacity(0.55)).multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(28)
+                        .background(card, in: RoundedRectangle(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                    }
+                    Spacer()
+                }
+                .padding(20)
+            }
+            .navigationTitle("Render queue")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showQueue = false } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .frame(width: 30, height: 30)
+                            .background(Color.white.opacity(0.09), in: Circle())
+                    }
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(card, in: RoundedRectangle(cornerRadius: 18))
-        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .presentationDetents([.medium])
+        .preferredColorScheme(.dark)
     }
 
     private var splatsHeader: some View {

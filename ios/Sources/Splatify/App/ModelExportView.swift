@@ -50,8 +50,9 @@ public struct ModelPreviewScene: UIViewRepresentable {
 
         let cam = SCNNode()
         cam.camera = SCNCamera()
+        cam.camera?.fieldOfView = 40
         cam.camera?.automaticallyAdjustsZRange = true
-        cam.position = SCNVector3(0, 0.04, 0.24)
+        cam.position = SCNVector3(0, 0, 0.16)
         scene.rootNode.addChildNode(cam)
         v.scene = scene
         v.pointOfView = cam
@@ -225,8 +226,11 @@ public struct ModelExportView: View {
                     }
                 }
             }
-            .task(id: "\(wholeScene)-\(Int(heightMM))-\(thicken)") {
+            .task(id: "\(wholeScene)-\(thicken)") {
                 await rebuildMesh()
+            }
+            .onChange(of: heightMM) { _, _ in
+                Task { await prepareExportFile() }
             }
             .onChange(of: format) { _, _ in
                 Task { await prepareExportFile() }
@@ -237,9 +241,9 @@ public struct ModelExportView: View {
 
     private func rebuildMesh() async {
         building = true
-        let c = cloud, v = viewJSON, ws = wholeScene, h = Float(heightMM), th = thicken
+        let c = cloud, v = viewJSON, ws = wholeScene, th = thicken
         let built = await Task.detached(priority: .userInitiated) {
-            NativeMesher.extract(cloud: c, view: v, wholeScene: ws, targetHeightMM: h, thicken: th)
+            NativeMesher.extract(cloud: c, view: v, wholeScene: ws, targetHeightMM: 100, thicken: th)
         }.value
         self.mesh = built
         self.building = false
@@ -247,21 +251,27 @@ public struct ModelExportView: View {
     }
 
     private func prepareExportFile() async {
-        guard let mesh, !mesh.positions.isEmpty else { exportedURL = nil; return }
+        guard var exportMesh = mesh, !exportMesh.positions.isEmpty else { exportedURL = nil; return }
+        let factor = Float(heightMM / 100.0)
+        if abs(factor - 1.0) > 1e-4 {
+            for i in 0..<exportMesh.positions.count {
+                exportMesh.positions[i] *= factor
+            }
+        }
         let cleanName = entry.name.replacingOccurrences(of: "/", with: "-")
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(cleanName).\(format.ext)")
         try? FileManager.default.removeItem(at: url)
 
         switch format {
         case .glb:
-            try? NativeMesher.exportGLB(mesh).write(to: url)
+            try? NativeMesher.exportGLB(exportMesh).write(to: url)
         case .stl:
-            try? NativeMesher.exportSTL(mesh).write(to: url)
+            try? NativeMesher.exportSTL(exportMesh).write(to: url)
         case .obj:
-            try? NativeMesher.exportOBJ(mesh).write(to: url)
+            try? NativeMesher.exportOBJ(exportMesh).write(to: url)
         case .usdz:
             let scene = SCNScene()
-            scene.rootNode.addChildNode(NativeMesher.toSCNNode(mesh))
+            scene.rootNode.addChildNode(NativeMesher.toSCNNode(exportMesh))
             scene.write(to: url, options: nil, delegate: nil, progressHandler: nil)
         }
         self.exportedURL = FileManager.default.fileExists(atPath: url.path) ? url : nil

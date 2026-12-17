@@ -161,8 +161,9 @@ private struct PosedSceneCanvas: UIViewRepresentable {
 
         let cam = SCNNode()
         cam.camera = SCNCamera()
+        cam.camera?.fieldOfView = 40
         cam.camera?.automaticallyAdjustsZRange = true
-        cam.position = SCNVector3(0, 0.04, 0.25)
+        cam.position = SCNVector3(0, 0, 0.19)
         scene.rootNode.addChildNode(cam)
         v.scene = scene
         v.pointOfView = cam

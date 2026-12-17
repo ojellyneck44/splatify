@@ -19,6 +19,10 @@ public struct SplatDetailView: View {
     @State private var showPose = false
     @State private var showRename = false
     @State private var renameText = ""
+    @State private var showAccount = false
+
+    private let lime = Color(red: 0.773, green: 0.957, blue: 0.404)
+    private let card = Color(red: 0.082, green: 0.075, blue: 0.067)
 
     public var body: some View {
         ScrollView {
@@ -27,50 +31,91 @@ public struct SplatDetailView: View {
                     Button {
                         dismiss()
                     } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.06), in: Circle())
+                    }
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.white.opacity(0.06))
+                            .frame(width: 28, height: 28)
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.1), lineWidth: 1))
+                        Circle()
+                            .fill(RadialGradient(colors: [lime, lime.opacity(0.15)], center: .center, startRadius: 1, endRadius: 9))
+                            .frame(width: 14, height: 14)
+                    }
+                    Spacer()
+                    Button {
+                        showAccount = true
+                    } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "chevron.left")
-                                .font(.system(size: 13, weight: .bold))
-                            Text("splatify")
+                            Image(systemName: "person")
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(store.user != nil ? "Signed in" : "Sign in")
                                 .font(.subheadline.weight(.semibold))
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(store.user != nil ? lime : .white)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(Color(red: 0.082, green: 0.075, blue: 0.067), in: Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.1), lineWidth: 1))
+                        .background(Capsule().fill(store.user != nil ? lime.opacity(0.12) : Color.white.opacity(0.07)))
+                        .overlay(Capsule().stroke(store.user != nil ? lime.opacity(0.55) : Color.white.opacity(0.14), lineWidth: 1))
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(card, in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
+
+                HStack(spacing: 12) {
+                    AsyncImage(url: SplatifyStore.baseURL.appendingPathComponent("api/jobs/\(entry.id)/thumb.jpg")) { phase in
+                        switch phase {
+                        case .success(let img): img.resizable().scaledToFill()
+                        default:
+                            ZStack {
+                                Color.white.opacity(0.05)
+                                Image(systemName: "cube.transparent").foregroundStyle(.white.opacity(0.3))
+                            }
+                        }
+                    }
+                    .frame(width: 50, height: 50)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.08), lineWidth: 1))
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text(store.splats.first(where: { $0.id == entry.id })?.name ?? entry.name)
+                                .font(.title3.bold())
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Button {
+                                renameText = store.splats.first(where: { $0.id == entry.id })?.name ?? entry.name
+                                showRename = true
+                            } label: {
+                                Image(systemName: "pencil")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(.white.opacity(0.6))
+                                    .padding(5)
+                                    .background(Color.white.opacity(0.08), in: Circle())
+                            }
+                        }
+                        Text("\(Date(timeIntervalSince1970: entry.createdAt / 1000).formatted(date: .abbreviated, time: .shortened))\(cloud != nil ? " · \(cloud!.count.formatted()) splats" : "")")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.white.opacity(0.55))
                     }
                     Spacer()
                 }
+                .padding(14)
+                .background(card, in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
 
                 stageBox
                     .frame(height: 460)
                     .clipShape(RoundedRectangle(cornerRadius: 22))
                     .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.12), lineWidth: 1))
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(store.splats.first(where: { $0.id == entry.id })?.name ?? entry.name)
-                            .font(.title2.bold())
-                            .foregroundStyle(.white)
-                        Button {
-                            renameText = store.splats.first(where: { $0.id == entry.id })?.name ?? entry.name
-                            showRename = true
-                        } label: {
-                            Image(systemName: "pencil")
-                                .font(.caption.bold())
-                                .foregroundStyle(.white.opacity(0.6))
-                                .padding(6)
-                                .background(Color.white.opacity(0.08), in: Circle())
-                        }
-                        Spacer()
-                    }
-                    Text("\(Date(timeIntervalSince1970: entry.createdAt / 1000).formatted(date: .abbreviated, time: .shortened))\(cloud != nil ? " · \(cloud!.count.formatted()) splats" : "")")
-                        .font(.footnote.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                if let cloud, let viewJSON {
+                if cloud != nil, viewJSON != nil {
                     HStack(spacing: 10) {
                         Button {
                             showModelExport = true
@@ -154,7 +199,12 @@ public struct SplatDetailView: View {
         }
         .background(Color(red: 0.043, green: 0.039, blue: 0.035).ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .task { await load() }
+        .task {
+            await load()
+            if ProcessInfo.processInfo.arguments.contains("--open-model"), cloud != nil, viewJSON != nil {
+                showModelExport = true
+            }
+        }
         .fullScreenCover(isPresented: $isFullscreen) {
             ZStack {
                 Color(red: 0.043, green: 0.039, blue: 0.035).ignoresSafeArea()
@@ -191,6 +241,9 @@ public struct SplatDetailView: View {
             if let cloud, let viewJSON {
                 PoseView(entry: entry, cloud: cloud, viewJSON: viewJSON)
             }
+        }
+        .sheet(isPresented: $showAccount) {
+            AccountView(store: store)
         }
     }
 
