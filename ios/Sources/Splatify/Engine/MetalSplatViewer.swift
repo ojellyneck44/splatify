@@ -91,6 +91,10 @@ public struct MetalSplatViewer: UIViewRepresentable {
             var farClip: Float
             var splatCount: UInt32
             var padCount: UInt32
+            var svSky: SIMD4<Float>
+            var svRing: SIMD4<Float>
+            var svEye: SIMD4<Float>
+            var svEyePlanar: SIMD4<Float>
         }
 
         var parent: MetalSplatViewer
@@ -117,6 +121,12 @@ public struct MetalSplatViewer: UIViewRepresentable {
         private var lastSortDist: Float = .nan
         private var lastSortTarget: SIMD3<Float> = .zero
         private var lastSortNear: Float = .nan
+        private var skyH: Float = 1e9
+        private var ringCenter: SIMD3<Float> = .zero
+        private var ringRadius: Float = 0
+        private var floorCut: Float = -1e9
+        private var lastMoveTime: CFAbsoluteTime = 0
+        private var isSharpScale = true
 
         // Orbit state (matches viewer-controls.js)
         private var target0: SIMD3<Float>
@@ -162,6 +172,40 @@ public struct MetalSplatViewer: UIViewRepresentable {
             self.dist = d
             self.el0 = elevation
             self.el = elevation
+
+            // Exact skyHeight, walkRing, and svFloor from public/js/viewer-controls.js
+            let camCenters: [SIMD3<Float>] = (view.cams ?? []).compactMap { cam in
+                guard cam.R.count >= 9, cam.t.count >= 3 else { return nil }
+                let rx = -(Float(cam.R[0] * cam.t[0] + cam.R[3] * cam.t[1] + cam.R[6] * cam.t[2]))
+                let ry = -(Float(cam.R[1] * cam.t[0] + cam.R[4] * cam.t[1] + cam.R[7] * cam.t[2]))
+                let rz = -(Float(cam.R[2] * cam.t[0] + cam.R[5] * cam.t[1] + cam.R[8] * cam.t[2]))
+                return SIMD3<Float>(rx, ry, rz)
+            }
+            if let explicitSky = view.sky {
+                self.skyH = Float(explicitSky)
+            } else if let box = view.box, box.c.count >= 3, let top = box.top {
+                let bc = SIMD3<Float>(Float(box.c[0]), Float(box.c[1]), Float(box.c[2]))
+                let camHs = camCenters.map { simd_dot($0, u) }.sorted()
+                let q75 = camHs.isEmpty ? -Float.infinity : camHs[Int((0.75 * Double(camHs.count - 1)).rounded())]
+                self.skyH = max(simd_dot(bc, u) + Float(top), q75)
+            } else if !camCenters.isEmpty {
+                self.skyH = camCenters.map { simd_dot($0, u) }.max() ?? 1e9
+            }
+            if camCenters.count >= 4 {
+                let rc = camCenters.reduce(.zero, +) / Float(camCenters.count)
+                var rr: Float = 0
+                for p in camCenters {
+                    let dp = p - rc
+                    let hp = simd_dot(dp, u)
+                    rr = max(rr, simd_length(dp - u * hp))
+                }
+                self.ringCenter = rc
+                self.ringRadius = rr
+            }
+            if view.room != true, let box = view.box, box.c.count >= 3, let fl = box.floor, let tp = box.top {
+                let bc = SIMD3<Float>(Float(box.c[0]), Float(box.c[1]), Float(box.c[2]))
+                self.floorCut = simd_dot(bc, u) + Float(fl + 0.1 * (tp - fl))
+            }
         }
 
         func markDirty() { dirty = true }
@@ -276,6 +320,7 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 vaz *= 0.5; vel *= 0.5
             }
             dirty = true
+            lastMoveTime = CFAbsoluteTimeGetCurrent()
         }
 
         @objc func onPinch(_ g: UIPinchGestureRecognizer) {
@@ -284,6 +329,7 @@ public struct MetalSplatViewer: UIViewRepresentable {
             lastPinchScale = g.scale
             dist = min(dist0 * 6, max(dist0 * 0.04, dist * ratio))
             dirty = true
+            lastMoveTime = CFAbsoluteTimeGetCurrent()
         }
 
         @objc func onDoubleTap() {
@@ -314,13 +360,28 @@ public struct MetalSplatViewer: UIViewRepresentable {
             if parent.isAutoOrbit {
                 az += parent.orbitSpeed * 0.016
                 dirty = true
+                lastMoveTime = CFAbsoluteTimeGetCurrent()
             } else if abs(vaz) > 1e-4 || abs(vel) > 1e-4 {
                 az += vaz
                 el = min(1.55, max(-1.55, el + vel))
                 vaz *= 0.88
                 vel *= 0.88
                 dirty = true
+                lastMoveTime = CFAbsoluteTimeGetCurrent()
             }
+
+            // Adaptive scale (matches viewer.js: lower pixel ratio while moving, crisp 2x when still)
+            let moving = (CFAbsoluteTimeGetCurrent() - lastMoveTime) < 0.25
+            let targetScale: CGFloat = moving ? 1.25 : min(UIScreen.main.scale, 2.0)
+            if abs(mtk.contentScaleFactor - targetScale) > 0.05 {
+                mtk.contentScaleFactor = targetScale
+                isSharpScale = !moving
+                dirty = true
+            } else if !moving && !isSharpScale {
+                isSharpScale = true
+                dirty = true
+            }
+
             guard dirty,
                   let keyPipe, let histPipe, let prefixPipe, let scatterPipe, let renderPipe,
                   let splatBuf, let sortBufA, let sortBufB, let histBuf, let visCountBuf, let indirectBuf,
@@ -344,6 +405,9 @@ public struct MetalSplatViewer: UIViewRepresentable {
             let fovY: Float = 52 * .pi / 180
             let fy = (h * 0.5) / tan(fovY * 0.5)
             let near = max(dist0 / 300, dist * (view.room == true ? min(parent.clearView, 0.12) : parent.clearView))
+            let eyeH = simd_dot(cam.pos, up)
+            let eyeOff = cam.pos - ringCenter
+            let eyePlanar = eyeOff - up * simd_dot(eyeOff, up)
             var uniforms = RenderUniforms(
                 viewMatrix: cam.viewMatrix,
                 focal: SIMD4<Float>(fy, fy, w * 0.5, h * 0.5),
@@ -351,7 +415,11 @@ public struct MetalSplatViewer: UIViewRepresentable {
                 nearClip: near,
                 farClip: dist0 * 80,
                 splatCount: UInt32(cloud.count),
-                padCount: UInt32(cloud.count)
+                padCount: UInt32(cloud.count),
+                svSky: SIMD4<Float>(up.x, up.y, up.z, skyH),
+                svRing: SIMD4<Float>(ringCenter.x, ringCenter.y, ringCenter.z, ringRadius),
+                svEye: SIMD4<Float>(cam.pos.x, cam.pos.y, cam.pos.z, eyeH),
+                svEyePlanar: SIMD4<Float>(eyePlanar.x, eyePlanar.y, eyePlanar.z, floorCut)
             )
 
             let needSort = lastSortAz.isNaN

@@ -16,7 +16,6 @@ public struct SplatDetailView: View {
     @State private var confirmDelete = false
     @State private var reportSent = false
     @State private var showModelExport = false
-    @State private var showPose = false
     @State private var showRename = false
     @State private var renameText = ""
     @State private var showAccount = false
@@ -116,27 +115,59 @@ public struct SplatDetailView: View {
                     .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.12), lineWidth: 1))
 
                 if cloud != nil, viewJSON != nil {
-                    HStack(spacing: 10) {
-                        Button {
-                            showModelExport = true
-                        } label: {
-                            Label("3D Model", systemImage: "cube.fill")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(.black)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(Color(red: 0.773, green: 0.957, blue: 0.404), in: Capsule())
+                    Button {
+                        showModelExport = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "cube.fill")
+                                .font(.title3)
+                                .foregroundStyle(lime)
+                                .frame(width: 36, height: 36)
+                                .background(lime.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("3D model and printing")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                Text("Print it in colour, or files for 3D apps and AR")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.55))
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(.white.opacity(0.45))
                         }
-                        Button {
-                            showPose = true
-                        } label: {
-                            Label("Pose", systemImage: "figure.walk")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 14)
-                                .background(Color(red: 0.082, green: 0.075, blue: 0.067), in: Capsule())
-                                .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                        .padding(14)
+                        .background(card, in: RoundedRectangle(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
+                    if viewJSON?.room != true, entry.isLocal != true,
+                       let figURL = URL(string: "https://splatify.net/#/s/\(entry.id)/figurine") {
+                        Link(destination: figURL) {
+                            HStack(spacing: 12) {
+                                Image(systemName: "figure.stand")
+                                    .font(.title3)
+                                    .foregroundStyle(lime)
+                                    .frame(width: 36, height: 36)
+                                    .background(lime.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Get it as a figurine")
+                                        .font(.subheadline.weight(.bold))
+                                        .foregroundStyle(.white)
+                                    Text("See it first, then have it printed and mailed to you")
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.55))
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white.opacity(0.45))
+                            }
+                            .padding(14)
+                            .background(card, in: RoundedRectangle(cornerRadius: 18))
+                            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
                         }
                     }
                 }
@@ -235,11 +266,6 @@ public struct SplatDetailView: View {
         .sheet(isPresented: $showModelExport) {
             if let cloud, let viewJSON {
                 ModelExportView(entry: entry, cloud: cloud, viewJSON: viewJSON)
-            }
-        }
-        .sheet(isPresented: $showPose) {
-            if let cloud, let viewJSON {
-                PoseView(entry: entry, cloud: cloud, viewJSON: viewJSON)
             }
         }
         .sheet(isPresented: $showAccount) {

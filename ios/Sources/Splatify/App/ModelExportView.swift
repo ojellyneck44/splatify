@@ -74,6 +74,7 @@ public struct ModelExportView: View {
     @State private var mesh: GeneratedMesh?
     @State private var building = true
     @State private var exportedURL: URL?
+    @State private var showPose = false
 
     private let bg = Color(red: 0.043, green: 0.039, blue: 0.035)
     private let card = Color(red: 0.082, green: 0.075, blue: 0.067)
@@ -209,6 +210,20 @@ public struct ModelExportView: View {
                                     .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
                             }
                         }
+
+                        if viewJSON.room != true, mesh != nil {
+                            Button {
+                                showPose = true
+                            } label: {
+                                Label("Pose & Animate", systemImage: "figure.walk")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 48)
+                                    .background(card, in: Capsule())
+                                    .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                            }
+                        }
                     }
                     .padding(16)
                 }
@@ -234,6 +249,9 @@ public struct ModelExportView: View {
             }
             .onChange(of: format) { _, _ in
                 Task { await prepareExportFile() }
+            }
+            .sheet(isPresented: $showPose) {
+                PoseView(entry: entry, cloud: cloud, viewJSON: viewJSON)
             }
         }
         .preferredColorScheme(.dark)

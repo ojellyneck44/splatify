@@ -25,6 +25,10 @@ struct RenderUniforms {
     float farClip;
     uint splatCount;
     uint padCount;
+    float4 svSky;          // xyz = up, w = skyHeight (1e9 if none)
+    float4 svRing;         // xyz = walkRing center, w = walkRing radius (0 if none)
+    float4 svEye;          // xyz = eye pos, w = dot(eye, up)
+    float4 svEyePlanar;    // xyz = planar eye offset from ring center, w = svFloor
 };
 
 struct DrawArgs {
@@ -53,7 +57,18 @@ kernel void computeDepthKeys(
     SplatGPU g = splats[tid];
     if (g.alpha <= 0.004f) return;
 
-    float4 cam = u.viewMatrix * float4(float3(g.pos), 1.0f);
+    float3 p = float3(g.pos);
+    // Exact sky cut + wall cut from public/js/viewer-controls.js
+    float svH = dot(p, u.svSky.xyz);
+    if (svH > u.svSky.w && svH < u.svEye.w) return;
+    if (u.svRing.w > 0.0f && svH > u.svEyePlanar.w) {
+        float3 svQ = p - u.svRing.xyz;
+        float3 svP = svQ - dot(svQ, u.svSky.xyz) * u.svSky.xyz;
+        float svR = length(svP);
+        if (svR > u.svRing.w && dot(svP, u.svEyePlanar.xyz) > svR * svR) return;
+    }
+
+    float4 cam = u.viewMatrix * float4(p, 1.0f);
     if (cam.z <= u.nearClip || cam.z >= u.farClip) return;
 
     // Conservative frustum cull (large margin so giant sky Gaussians never get culled near edges)
