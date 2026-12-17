@@ -40,13 +40,25 @@ public struct ModelPreviewScene: UIViewRepresentable {
         }
         scene.rootNode.addChildNode(node)
 
-        let keyLight = SCNNode()
-        keyLight.light = SCNLight()
-        keyLight.light?.type = .directional
-        keyLight.light?.intensity = 900
-        keyLight.position = SCNVector3(1.5, 2.0, 2.0)
-        keyLight.look(at: SCNVector3Zero)
-        scene.rootNode.addChildNode(keyLight)
+        let amb = SCNNode()
+        amb.light = SCNLight()
+        amb.light?.type = .ambient
+        amb.light?.intensity = 650
+        scene.rootNode.addChildNode(amb)
+
+        for (pos, intensity) in [
+            (SCNVector3(1.5, 2.0, 2.0), CGFloat(600)),
+            (SCNVector3(-1.5, 1.0, 1.5), CGFloat(450)),
+            (SCNVector3(0.0, 1.5, -2.0), CGFloat(450))
+        ] {
+            let l = SCNNode()
+            l.light = SCNLight()
+            l.light?.type = .directional
+            l.light?.intensity = intensity
+            l.position = pos
+            l.look(at: SCNVector3Zero)
+            scene.rootNode.addChildNode(l)
+        }
 
         let cam = SCNNode()
         cam.camera = SCNCamera()

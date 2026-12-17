@@ -150,14 +150,28 @@ private struct PosedSceneCanvas: UIViewRepresentable {
         }
         scene.rootNode.addChildNode(node)
 
+        let amb = SCNNode()
+        amb.light = SCNLight()
+        amb.light?.type = .ambient
+        amb.light?.intensity = 650
+        scene.rootNode.addChildNode(amb)
+
         let light = SCNNode()
         light.light = SCNLight()
         light.light?.type = .directional
-        light.light?.intensity = 1000
+        light.light?.intensity = 750
         let rad = Float(lightAngle * .pi / 180)
         light.position = SCNVector3(cos(rad) * 2, 1.5, sin(rad) * 2)
         light.look(at: SCNVector3Zero)
         scene.rootNode.addChildNode(light)
+
+        let fill = SCNNode()
+        fill.light = SCNLight()
+        fill.light?.type = .directional
+        fill.light?.intensity = 450
+        fill.position = SCNVector3(-cos(rad) * 2, 0.8, -sin(rad) * 2)
+        fill.look(at: SCNVector3Zero)
+        scene.rootNode.addChildNode(fill)
 
         let cam = SCNNode()
         cam.camera = SCNCamera()

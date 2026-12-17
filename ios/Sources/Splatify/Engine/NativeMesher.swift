@@ -1,13 +1,16 @@
 import Foundation
 import Metal
 import SceneKit
+import UIKit
 import simd
 
 public struct GeneratedMesh: Sendable {
     public var positions: [SIMD3<Float>]
     public var normals: [SIMD3<Float>]
     public var colors: [SIMD3<Float>]
+    public var uvs: [SIMD2<Float>]
     public var indices: [UInt32]
+    public var textureData: Data?
 }
 
 public enum NativeMesher {
@@ -62,7 +65,7 @@ public enum NativeMesher {
         thicken: Bool = false,
         res: Int = 180
     ) -> GeneratedMesh {
-        guard cloud.count > 0 else { return GeneratedMesh(positions: [], normals: [], colors: [], indices: []) }
+        guard cloud.count > 0 else { return GeneratedMesh(positions: [], normals: [], colors: [], uvs: [], indices: [], textureData: nil) }
 
         let upVec: SIMD3<Float> = {
             let u = view.up.count >= 3 ? SIMD3<Float>(Float(view.up[0]), Float(view.up[1]), Float(view.up[2])) : SIMD3<Float>(0, -1, 0)
@@ -166,7 +169,7 @@ public enum NativeMesher {
             }
             ids.append(i)
         }
-        guard ids.count >= 50 else { return GeneratedMesh(positions: [], normals: [], colors: [], indices: []) }
+        guard ids.count >= 50 else { return GeneratedMesh(positions: [], normals: [], colors: [], uvs: [], indices: [], textureData: nil) }
 
         var sceneIds = ids
         if wholeScene && !cams.isEmpty {
@@ -188,7 +191,7 @@ public enum NativeMesher {
         }
 
         let solid = sceneIds.filter { cloud.opacities[$0] > 0.3 }
-        guard solid.count >= 50 else { return GeneratedMesh(positions: [], normals: [], colors: [], indices: []) }
+        guard solid.count >= 50 else { return GeneratedMesh(positions: [], normals: [], colors: [], uvs: [], indices: [], textureData: nil) }
 
         func pct(_ axis: Int, _ q: Double) -> Float {
             var vals = [Float]()
@@ -206,9 +209,9 @@ public enum NativeMesher {
         var lo = SIMD3<Float>(pct(0, qLo), pct(1, qLo), pct(2, qLo))
         var hi = SIMD3<Float>(pct(0, qHi), pct(1, qHi), pct(2, qHi))
 
-        // 3. Render depth + RGB maps from 32 windowed filming cameras on Metal GPU
-        let imgW = 384
-        let viewsCount = 32
+        // 3. Render depth + RGB maps from 40 windowed filming cameras at 512px on Metal GPU (exact tsdfMesh params)
+        let imgW = 512
+        let viewsCount = 40
         let corners = (0..<8).map { c in
             SIMD3<Float>((c & 1) != 0 ? hi.x : lo.x, (c & 2) != 0 ? hi.y : lo.y, (c & 4) != 0 ? hi.z : lo.z)
         }
@@ -235,7 +238,7 @@ public enum NativeMesher {
             }
         }
         guard pick.count >= 4, var maps = renderMapsMetal(cloud: cloud, ids: sceneIds, cams: pick) else {
-            return GeneratedMesh(positions: [], normals: [], colors: [], indices: [])
+            return GeneratedMesh(positions: [], normals: [], colors: [], uvs: [], indices: [], textureData: nil)
         }
 
         // Median filter depth maps (clean = 1 -> 3x3 median, matches mesh.js clean noise removal)
@@ -417,7 +420,7 @@ public enum NativeMesher {
         }
 
         guard !positions.isEmpty, !indices.isEmpty else {
-            return GeneratedMesh(positions: [], normals: [], colors: [], indices: [])
+            return GeneratedMesh(positions: [], normals: [], colors: [], uvs: [], indices: [], textureData: nil)
         }
 
         // 7. Keep largest edge-manifold connected component + 10 passes of Taubin smoothing
@@ -438,27 +441,13 @@ public enum NativeMesher {
         }
         for _ in 0..<10 { smoothPass(0.5); smoothPass(-0.53) }
 
-        // 8. Projective vertex coloring from the rendered Metal RGB+depth maps (within 2 * h of surface)
-        var colors = [SIMD3<Float>](repeating: SIMD3(0.5, 0.5, 0.5), count: positions.count)
-        for i in 0..<positions.count {
-            let P = positions[i]
-            var cSum = SIMD3<Float>.zero
-            var cnt: Float = 0
-            for m in maps {
-                let R = m.R, t = m.t
-                let z = R[6] * P.x + R[7] * P.y + R[8] * P.z + t[2]
-                if z < 1e-3 { continue }
-                let u = Int(m.fx * (R[0] * P.x + R[1] * P.y + R[2] * P.z + t[0]) / z + m.cx)
-                let v = Int(m.fy * (R[3] * P.x + R[4] * P.y + R[5] * P.z + t[1]) / z + m.cy)
-                if u < 0 || v < 0 || u >= m.w || v >= m.h { continue }
-                let q = v * m.w + u
-                let d = m.depth[q]
-                if d == 0 || abs(d - z) > 2.0 * h { continue }
-                cSum += m.rgb[q]
-                cnt += 1
-            }
-            if cnt > 0 { colors[i] = simd_clamp(cSum / cnt, SIMD3(repeating: 0), SIMD3(repeating: 1)) }
-        }
+        // 8. Bake 2048x2048 UV texture atlas from the 40 rendered 512px Metal RGB+depth maps (in world space before placeMesh)
+        let baked = bakeTextureAtlas(positions: positions, indices: indices, maps: maps, h: h)
+        positions = baked.positions
+        indices = baked.indices
+        let uvs = baked.uvs
+        let colors = baked.colors
+        let textureData = baked.textureData
 
         // 9. placeMesh: rotate `upVec` -> (0, 1, 0), center, and scale to targetHeightMM
         let targetUp = SIMD3<Float>(0, 1, 0)
@@ -491,7 +480,7 @@ public enum NativeMesher {
             normals[i] = len > 1e-8 ? (normals[i] / len) : SIMD3<Float>(0, 1, 0)
         }
 
-        return GeneratedMesh(positions: positions, normals: normals, colors: colors, indices: indices)
+        return GeneratedMesh(positions: positions, normals: normals, colors: colors, uvs: uvs, indices: indices, textureData: textureData)
     }
 
     private static func makeRingCams(view: ViewJSON, up: SIMD3<Float>, count: Int) -> [ViewCam] {
@@ -766,6 +755,145 @@ public enum NativeMesher {
         return (outP, outI)
     }
 
+    private static func bakeTextureAtlas(
+        positions: [SIMD3<Float>],
+        indices: [UInt32],
+        maps: [RenderMap],
+        h: Float
+    ) -> (positions: [SIMD3<Float>], indices: [UInt32], uvs: [SIMD2<Float>], colors: [SIMD3<Float>], textureData: Data?) {
+        let nt = indices.count / 3
+        guard nt > 0, !maps.isEmpty else {
+            return (positions, indices, Array(repeating: .zero, count: positions.count), Array(repeating: SIMD3(0.5, 0.5, 0.5), count: positions.count), nil)
+        }
+
+        let atlasSize = 2048
+        let cols = max(1, Int(ceil(sqrt(Double(nt)))))
+        let cellPx = max(4, atlasSize / cols)
+        let inner = max(2, cellPx - 2)
+        let actualAtlas = cols * cellPx
+        var rgba = [UInt8](repeating: 255, count: actualAtlas * actualAtlas * 4)
+
+        // Precompute camera centers + forward vectors for best-view selection
+        let camDirs: [SIMD3<Float>] = maps.map { m in
+            SIMD3<Float>(-m.R[6], -m.R[7], -m.R[8])
+        }
+
+        var outP = [SIMD3<Float>]()
+        var outI = [UInt32]()
+        var outUV = [SIMD2<Float>]()
+        var outC = [SIMD3<Float>]()
+        outP.reserveCapacity(nt * 3)
+        outI.reserveCapacity(nt * 3)
+        outUV.reserveCapacity(nt * 3)
+        outC.reserveCapacity(nt * 3)
+
+        let invA = 1.0 / Float(actualAtlas)
+        let dTol = 2.5 * h
+
+        @inline(__always)
+        func sampleCam(_ P: SIMD3<Float>, _ mIdx: Int) -> (col: SIMD3<Float>, ok: Bool) {
+            let m = maps[mIdx]
+            let R = m.R, t = m.t
+            let z = R[6] * P.x + R[7] * P.y + R[8] * P.z + t[2]
+            if z < 1e-3 { return (.zero, false) }
+            let uf = m.fx * (R[0] * P.x + R[1] * P.y + R[2] * P.z + t[0]) / z + m.cx
+            let vf = m.fy * (R[3] * P.x + R[4] * P.y + R[5] * P.z + t[1]) / z + m.cy
+            let u0 = Int(floor(uf)), v0 = Int(floor(vf))
+            if u0 < 0 || v0 < 0 || u0 + 1 >= m.w || v0 + 1 >= m.h { return (.zero, false) }
+            let d = m.depth[v0 * m.w + u0]
+            if d == 0 || abs(d - z) > dTol { return (.zero, false) }
+            let fx = uf - Float(u0), fy = vf - Float(v0)
+            let q00 = v0 * m.w + u0, q10 = q00 + 1, q01 = q00 + m.w, q11 = q01 + 1
+            let c0 = m.rgb[q00] * (1 - fx) + m.rgb[q10] * fx
+            let c1 = m.rgb[q01] * (1 - fx) + m.rgb[q11] * fx
+            return (c0 * (1 - fy) + c1 * fy, true)
+        }
+
+        func samplePoint(_ P: SIMD3<Float>, _ nrm: SIMD3<Float>) -> SIMD3<Float> {
+            var bestCol = SIMD3<Float>(0.5, 0.5, 0.5)
+            var bestScore: Float = -2.0
+            var avgCol = SIMD3<Float>.zero
+            var avgW: Float = 0
+            for mIdx in 0..<maps.count {
+                let s = sampleCam(P, mIdx)
+                if !s.ok { continue }
+                let align = max(0.05, abs(simd_dot(nrm, camDirs[mIdx])))
+                avgCol += s.col * align
+                avgW += align
+                if align > bestScore {
+                    bestScore = align
+                    bestCol = s.col
+                }
+            }
+            if avgW > 0 {
+                // Blend top view (sharpest) with weighted average (smooth transitions)
+                return simd_clamp(bestCol * 0.7 + (avgCol / avgW) * 0.3, SIMD3(repeating: 0), SIMD3(repeating: 1))
+            }
+            return bestCol
+        }
+
+        for f in 0..<nt {
+            let pA = positions[Int(indices[3 * f])]
+            let pB = positions[Int(indices[3 * f + 1])]
+            let pC = positions[Int(indices[3 * f + 2])]
+            let e1 = pB - pA, e2 = pC - pA
+            let nLen = simd_length(simd_cross(e1, e2))
+            let nrm = nLen > 1e-8 ? (simd_cross(e1, e2) / nLen) : SIMD3<Float>(0, 1, 0)
+
+            let gx = f % cols
+            let gy = f / cols
+            let ox = gx * cellPx
+            let oy = gy * cellPx
+
+            let u0 = (Float(ox) + 1.0) * invA
+            let v0 = (Float(oy) + 1.0) * invA
+            let u1 = (Float(ox + 1 + inner)) * invA
+            let v1 = (Float(oy + 1 + inner)) * invA
+
+            let baseV = UInt32(outP.count)
+            outP.append(pA); outP.append(pB); outP.append(pC)
+            outI.append(baseV); outI.append(baseV + 1); outI.append(baseV + 2)
+            outUV.append(SIMD2(u0, v0))
+            outUV.append(SIMD2(u1, v0))
+            outUV.append(SIMD2(u0, v1))
+            outC.append(samplePoint(pA, nrm))
+            outC.append(samplePoint(pB, nrm))
+            outC.append(samplePoint(pC, nrm))
+
+            for py in 0..<cellPx {
+                for px in 0..<cellPx {
+                    var s = min(1.0, max(0.0, (Float(px) - 0.5) / Float(inner)))
+                    var t = min(1.0, max(0.0, (Float(py) - 0.5) / Float(inner)))
+                    if s + t > 1.0 {
+                        let inv = 1.0 / (s + t)
+                        s *= inv
+                        t *= inv
+                    }
+                    let P = pA + e1 * s + e2 * t
+                    let col = samplePoint(P, nrm)
+                    let pix = ((oy + py) * actualAtlas + (ox + px)) * 4
+                    rgba[pix + 0] = UInt8(min(255, max(0, Int((col.x * 255.0).rounded()))))
+                    rgba[pix + 1] = UInt8(min(255, max(0, Int((col.y * 255.0).rounded()))))
+                    rgba[pix + 2] = UInt8(min(255, max(0, Int((col.z * 255.0).rounded()))))
+                    rgba[pix + 3] = 255
+                }
+            }
+        }
+
+        var texData: Data? = nil
+        let cs = CGColorSpaceCreateDeviceRGB()
+        if let provider = CGDataProvider(data: Data(rgba) as CFData),
+           let cgImg = CGImage(
+            width: actualAtlas, height: actualAtlas,
+            bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: actualAtlas * 4,
+            space: cs, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent
+           ) {
+            texData = UIImage(cgImage: cgImg).jpegData(compressionQuality: 0.92)
+        }
+        return (outP, outI, outUV, outC, texData)
+    }
+
     public static func toSCNNode(_ mesh: GeneratedMesh) -> SCNNode {
         let posSrc = SCNGeometrySource(
             data: mesh.positions.withUnsafeBufferPointer { Data(buffer: $0) },
@@ -787,25 +915,46 @@ public enum NativeMesher {
             dataOffset: 0,
             dataStride: MemoryLayout<SIMD3<Float>>.stride
         )
-        let colSrc = SCNGeometrySource(
-            data: mesh.colors.withUnsafeBufferPointer { Data(buffer: $0) },
-            semantic: .color,
-            vectorCount: mesh.colors.count,
-            usesFloatComponents: true,
-            componentsPerVector: 3,
-            bytesPerComponent: 4,
-            dataOffset: 0,
-            dataStride: MemoryLayout<SIMD3<Float>>.stride
-        )
+        var sources = [posSrc, normSrc]
+        if mesh.uvs.count == mesh.positions.count {
+            let uvSrc = SCNGeometrySource(
+                data: mesh.uvs.withUnsafeBufferPointer { Data(buffer: $0) },
+                semantic: .texcoord,
+                vectorCount: mesh.uvs.count,
+                usesFloatComponents: true,
+                componentsPerVector: 2,
+                bytesPerComponent: 4,
+                dataOffset: 0,
+                dataStride: MemoryLayout<SIMD2<Float>>.stride
+            )
+            sources.append(uvSrc)
+        } else {
+            let colSrc = SCNGeometrySource(
+                data: mesh.colors.withUnsafeBufferPointer { Data(buffer: $0) },
+                semantic: .color,
+                vectorCount: mesh.colors.count,
+                usesFloatComponents: true,
+                componentsPerVector: 3,
+                bytesPerComponent: 4,
+                dataOffset: 0,
+                dataStride: MemoryLayout<SIMD3<Float>>.stride
+            )
+            sources.append(colSrc)
+        }
         let elem = SCNGeometryElement(
             data: mesh.indices.withUnsafeBufferPointer { Data(buffer: $0) },
             primitiveType: .triangles,
             primitiveCount: mesh.indices.count / 3,
             bytesPerIndex: 4
         )
-        let geo = SCNGeometry(sources: [posSrc, normSrc, colSrc], elements: [elem])
+        let geo = SCNGeometry(sources: sources, elements: [elem])
         let mat = SCNMaterial()
-        mat.lightingModel = .lambert
+        mat.lightingModel = .physicallyBased
+        mat.roughness.contents = 0.85
+        mat.metalness.contents = 0.0
+        if let texData = mesh.textureData, let img = UIImage(data: texData) {
+            mat.diffuse.contents = img
+        }
         mat.isDoubleSided = true
         geo.materials = [mat]
         return SCNNode(geometry: geo)
@@ -885,6 +1034,16 @@ public enum NativeMesher {
         }
         let colLen = mesh.colors.count * 12
 
+        let uvOff = bin.count
+        let hasUV = mesh.uvs.count == mesh.positions.count && mesh.textureData != nil
+        if hasUV {
+            for uv in mesh.uvs {
+                var f = (uv.x, uv.y)
+                withUnsafeBytes(of: &f) { bin.append(contentsOf: $0) }
+            }
+        }
+        let uvLen = hasUV ? mesh.uvs.count * 8 : 0
+
         let idxOff = bin.count
         for idx in mesh.indices {
             var u = idx.littleEndian
@@ -893,32 +1052,51 @@ public enum NativeMesher {
         let idxLen = mesh.indices.count * 4
         while bin.count % 4 != 0 { bin.append(0) }
 
-        let jsonObj: [String: Any] = [
+        let texOff = bin.count
+        let texLen = (hasUV ? mesh.textureData?.count : nil) ?? 0
+        if hasUV, let texData = mesh.textureData {
+            bin.append(texData)
+            while bin.count % 4 != 0 { bin.append(0) }
+        }
+
+        var bufferViews: [[String: Any]] = [
+            ["buffer": 0, "byteOffset": 0, "byteLength": posLen, "target": 34962],
+            ["buffer": 0, "byteOffset": normOff, "byteLength": normLen, "target": 34962],
+            ["buffer": 0, "byteOffset": colOff, "byteLength": colLen, "target": 34962],
+            ["buffer": 0, "byteOffset": idxOff, "byteLength": idxLen, "target": 34963]
+        ]
+        var accessors: [[String: Any]] = [
+            ["bufferView": 0, "componentType": 5126, "count": mesh.positions.count, "type": "VEC3",
+             "min": [lo.x, lo.y, lo.z], "max": [hi.x, hi.y, hi.z]],
+            ["bufferView": 1, "componentType": 5126, "count": mesh.normals.count, "type": "VEC3"],
+            ["bufferView": 2, "componentType": 5126, "count": mesh.colors.count, "type": "VEC3"],
+            ["bufferView": 3, "componentType": 5125, "count": mesh.indices.count, "type": "SCALAR"]
+        ]
+        var attrs: [String: Int] = ["POSITION": 0, "NORMAL": 1, "COLOR_0": 2]
+        var prim: [String: Any] = ["attributes": attrs, "indices": 3]
+        var jsonObj: [String: Any] = [
             "asset": ["version": "2.0", "generator": "splatify-ios"],
             "scene": 0,
             "scenes": [["nodes": [0]]],
             "nodes": [["mesh": 0]],
-            "meshes": [[
-                "primitives": [[
-                    "attributes": ["POSITION": 0, "NORMAL": 1, "COLOR_0": 2],
-                    "indices": 3
-                ]]
-            ]],
-            "buffers": [["byteLength": bin.count]],
-            "bufferViews": [
-                ["buffer": 0, "byteOffset": 0, "byteLength": posLen, "target": 34962],
-                ["buffer": 0, "byteOffset": normOff, "byteLength": normLen, "target": 34962],
-                ["buffer": 0, "byteOffset": colOff, "byteLength": colLen, "target": 34962],
-                ["buffer": 0, "byteOffset": idxOff, "byteLength": idxLen, "target": 34963]
-            ],
-            "accessors": [
-                ["bufferView": 0, "componentType": 5126, "count": mesh.positions.count, "type": "VEC3",
-                 "min": [lo.x, lo.y, lo.z], "max": [hi.x, hi.y, hi.z]],
-                ["bufferView": 1, "componentType": 5126, "count": mesh.normals.count, "type": "VEC3"],
-                ["bufferView": 2, "componentType": 5126, "count": mesh.colors.count, "type": "VEC3"],
-                ["bufferView": 3, "componentType": 5125, "count": mesh.indices.count, "type": "SCALAR"]
-            ]
+            "buffers": [["byteLength": bin.count]]
         ]
+        if hasUV && texLen > 0 {
+            let uvBV = bufferViews.count
+            bufferViews.append(["buffer": 0, "byteOffset": uvOff, "byteLength": uvLen, "target": 34962])
+            let imgBV = bufferViews.count
+            bufferViews.append(["buffer": 0, "byteOffset": texOff, "byteLength": texLen])
+            let uvAcc = accessors.count
+            accessors.append(["bufferView": uvBV, "componentType": 5126, "count": mesh.uvs.count, "type": "VEC2"])
+            attrs["TEXCOORD_0"] = uvAcc
+            prim = ["attributes": attrs, "indices": 3, "material": 0]
+            jsonObj["images"] = [["bufferView": imgBV, "mimeType": "image/jpeg"]]
+            jsonObj["textures"] = [["source": 0]]
+            jsonObj["materials"] = [["pbrMetallicRoughness": ["baseColorTexture": ["index": 0], "metallicFactor": 0.0, "roughnessFactor": 0.85]]]
+        }
+        jsonObj["meshes"] = [["primitives": [prim]]]
+        jsonObj["bufferViews"] = bufferViews
+        jsonObj["accessors"] = accessors
         var jsonData = (try? JSONSerialization.data(withJSONObject: jsonObj)) ?? Data()
         while jsonData.count % 4 != 0 { jsonData.append(0x20) }
 

@@ -257,10 +257,12 @@ vertex SplatQuadOut splatVertex(
     float invDet = 1.0f / det;
     float3 conic = float3(c * invDet, -b * invDet, a * invDet);
 
-    // 3.5-sigma analytical 2D ellipse bounds (no square clipping on large background/sky Gaussians)
+    // 3.5-sigma analytical 2D ellipse bounds; cull giant screen-spanning haze floaters
     float kSigma = 3.5f;
-    float rx = min(4096.0f, ceil(kSigma * sqrt(max(0.1f, a))));
-    float ry = min(4096.0f, ceil(kSigma * sqrt(max(0.1f, c))));
+    float maxQuad = max(u.viewport.x, u.viewport.y) * 0.55f;
+    float rx = ceil(kSigma * sqrt(max(0.1f, a)));
+    float ry = ceil(kSigma * sqrt(max(0.1f, c)));
+    if (rx > maxQuad || ry > maxQuad) return out;
 
     float2 centerPx = float2(fx * pCam.x * invZ + cx, fy * pCam.y * invZ + cy);
     if (centerPx.x + rx < 0.0f || centerPx.x - rx > u.viewport.x ||
