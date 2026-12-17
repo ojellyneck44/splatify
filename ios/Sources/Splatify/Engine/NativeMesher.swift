@@ -79,8 +79,41 @@ public enum NativeMesher {
             cams = makeRingCams(view: view, up: upVec, count: 36)
         }
 
-        // 2. Subject box + floor/feet isolation (matching tsdfMesh + box.plane + underSubject in mesh.js)
+        // 2. modelBox (exact port of public/js/isolate.js: isolationBox + modelBox) + floor/feet isolation
         var feetBox: ViewBox? = wholeScene ? nil : view.box
+        if var b = feetBox, b.c.count >= 3 {
+            let bc = SIMD3<Float>(Float(b.c[0]), Float(b.c[1]), Float(b.c[2]))
+            let bu = b.up.count >= 3 ? simd_normalize(SIMD3<Float>(Float(b.up[0]), Float(b.up[1]), Float(b.up[2]))) : upVec
+            var solidPts: [SIMD3<Float>] = []
+            var by: [Float] = []
+            let step = max(1, cloud.count / 30000)
+            for i in stride(from: 0, to: cloud.count, by: step) where cloud.opacities[i] > 0.3 {
+                let p = cloud.positions[i]
+                solidPts.append(p)
+                let v = p - bc
+                let h = simd_dot(v, bu)
+                let r = simd_length(v - bu * h)
+                if r < 1.6 * Float(b.r) { by.append(h) }
+            }
+            if by.count >= 50 && (solidPts.count - by.count) < Int(0.03 * Double(solidPts.count)) {
+                by.sort()
+                b.floor = Double(by[min(by.count - 1, max(0, Int(0.001 * Double(by.count))))])
+                b.plane = nil
+                feetBox = b
+            } else if let own = computeIsolationBox(cams: cams, points: solidPts, fallbackC: bc, up: bu) {
+                let shift = Double(simd_dot(own.c - bc, bu))
+                let ownFloor = own.floor.map { $0 + shift }
+                let ownPlane = own.plane.map { $0 + shift }
+                if let bf = b.floor, let of = ownFloor {
+                    b.floor = min(bf, of)
+                } else {
+                    b.floor = ownFloor ?? b.floor
+                }
+                b.plane = ownPlane ?? b.plane
+                feetBox = b
+            }
+        }
+
         var floorCut: Float = -Float.infinity
         var nearFloor: Float = -Float.infinity
         var floorRGB: [SIMD3<Float>]? = nil
@@ -90,70 +123,71 @@ public enum NativeMesher {
         var footE2 = SIMD3<Float>(0, 0, 1)
 
         if let box = feetBox, box.c.count >= 3, let fl = box.floor, let tp = box.top {
-            let ground = Float(box.plane ?? fl)
-            let H = max(0.2, Float(tp) - ground)
             let bc = SIMD3<Float>(Float(box.c[0]), Float(box.c[1]), Float(box.c[2]))
             let bu = box.up.count >= 3 ? simd_normalize(SIMD3<Float>(Float(box.up[0]), Float(box.up[1]), Float(box.up[2]))) : upVec
+            if let plane = box.plane, tp > plane {
+                let H = max(0.2, Float(tp - plane))
+                floorCut = Float(plane) + 0.006 * H
+                nearFloor = Float(plane) + 0.03 * H
 
-            if box.plane != nil && tp > Double(ground) {
-                floorCut = ground + 0.006 * H
-                nearFloor = ground + 0.03 * H
-            } else {
-                // Fallback if plane wasn't saved: still allow down to floor - 0.04 * H so shoes aren't cut off
-                floorCut = Float(fl) - 0.04 * H
-                nearFloor = Float(fl) + 0.02 * H
-            }
+                let ref = abs(bu.x) < 0.9 ? SIMD3<Float>(1, 0, 0) : SIMD3<Float>(0, 1, 0)
+                footE1 = simd_normalize(simd_cross(ref, bu))
+                footE2 = simd_cross(bu, footE1)
+                footCellSize = 0.012 * H
 
-            let ref = abs(bu.x) < 0.9 ? SIMD3<Float>(1, 0, 0) : SIMD3<Float>(0, 1, 0)
-            footE1 = simd_normalize(simd_cross(ref, bu))
-            footE2 = simd_cross(bu, footE1)
-            footCellSize = 0.014 * H
-
-            var rows: [Int] = []
-            var cells = Set<SIMD2<Int32>>()
-            for i in 0..<cloud.count where cloud.opacities[i] >= 0.3 {
-                let v = cloud.positions[i] - bc
-                let h = simd_dot(v, bu)
-                if h > ground + 0.03 * H && h < ground + 0.08 * H {
-                    let gx = Int32(floor(simd_dot(v, footE1) / footCellSize))
-                    let gy = Int32(floor(simd_dot(v, footE2) / footCellSize))
-                    cells.insert(SIMD2(gx, gy))
-                }
-                if abs(h - ground) <= 0.02 * H {
-                    let r = simd_length(v - bu * h)
-                    if r > Float(box.r) && r < 2.0 * Float(box.r) { rows.append(i) }
-                }
-            }
-            if cells.count > 20 { footCells = cells }
-            if rows.count >= 50 {
-                let step = max(1, rows.count / 1500)
-                let pick = stride(from: 0, to: rows.count, by: step).map { rows[$0] }
-                var centers = (0..<6).map { k -> SIMD3<Float> in
-                    let idx = pick[min(pick.count - 1, (k * pick.count) / 6)]
-                    return cloud.colors[idx]
-                }
-                for _ in 0..<6 {
-                    var sums = [SIMD3<Float>](repeating: .zero, count: 6)
-                    var cnts = [Int](repeating: 0, count: 6)
-                    for idx in pick {
-                        let col = cloud.colors[idx]
-                        var best = 0, bestD: Float = .infinity
-                        for k in 0..<6 {
-                            let d = simd_length_squared(col - centers[k])
-                            if d < bestD { bestD = d; best = k }
-                        }
-                        sums[best] += col; cnts[best] += 1
+                var rows: [Int] = []
+                var cells = Set<SIMD2<Int32>>()
+                for i in 0..<cloud.count where cloud.opacities[i] >= 0.3 {
+                    let v = cloud.positions[i] - bc
+                    let h = simd_dot(v, bu)
+                    if h > Float(plane) + 0.03 * H && h < Float(plane) + 0.08 * H {
+                        let gx = Int32(floor(simd_dot(v, footE1) / footCellSize))
+                        let gy = Int32(floor(simd_dot(v, footE2) / footCellSize))
+                        cells.insert(SIMD2(gx, gy))
                     }
-                    for k in 0..<6 where cnts[k] > 0 { centers[k] = sums[k] / Float(cnts[k]) }
+                    if abs(h - Float(plane)) <= 0.02 * H {
+                        let r = simd_length(v - bu * h)
+                        if r > Float(box.r) && r < 2.0 * Float(box.r) { rows.append(i) }
+                    }
                 }
-                floorRGB = centers
+                if cells.count > 20 { footCells = cells }
+                if rows.count >= 50 {
+                    let step = max(1, rows.count / 1500)
+                    let pick = stride(from: 0, to: rows.count, by: step).map { rows[$0] }
+                    var centers = (0..<6).map { k -> SIMD3<Float> in
+                        let idx = pick[min(pick.count - 1, (k * pick.count) / 6)]
+                        return cloud.colors[idx]
+                    }
+                    for _ in 0..<6 {
+                        var sums = [SIMD3<Float>](repeating: .zero, count: 6)
+                        var cnts = [Int](repeating: 0, count: 6)
+                        for idx in pick {
+                            let col = cloud.colors[idx]
+                            var best = 0, bestD: Float = .infinity
+                            for k in 0..<6 {
+                                let d = simd_length_squared(col - centers[k])
+                                if d < bestD { bestD = d; best = k }
+                            }
+                            sums[best] += col; cnts[best] += 1
+                        }
+                        for k in 0..<6 where cnts[k] > 0 { centers[k] = sums[k] / Float(cnts[k]) }
+                    }
+                    floorRGB = centers
+                }
+                var expanded = box
+                expanded.floor = Double(floorCut)
+                expanded.r = max(box.r, Double(0.5 * H))
+                expanded.top = tp + Double(0.08 * H)
+                feetBox = expanded
+            } else {
+                // No floor plane (already isolated): keep down to pct(0.001) so soles/feet are never cut
+                let H = max(0.2, Float(tp - fl))
+                var expanded = box
+                expanded.floor = fl - Double(0.01 * H)
+                expanded.r = max(box.r, Double(0.5 * H))
+                expanded.top = tp + Double(0.08 * H)
+                feetBox = expanded
             }
-
-            var expanded = box
-            expanded.floor = Double(floorCut)
-            expanded.r = max(box.r, Double(0.5 * H))
-            expanded.top = tp + Double(0.08 * H)
-            feetBox = expanded
         } else if let box = feetBox, let tp = box.top {
             let H = Float(tp - (box.floor ?? (tp - 2 * box.r)))
             var expanded = box
@@ -520,6 +554,67 @@ public enum NativeMesher {
         }
 
         return GeneratedMesh(positions: positions, normals: normals, colors: colors, uvs: uvs, indices: indices, textureData: textureData)
+    }
+
+    private static func computeIsolationBox(
+        cams: [ViewCam],
+        points: [SIMD3<Float>],
+        fallbackC: SIMD3<Float>,
+        up: SIMD3<Float>
+    ) -> (c: SIMD3<Float>, floor: Double?, plane: Double?)? {
+        guard cams.count >= 6, points.count >= 50 else { return nil }
+        let camCenters: [SIMD3<Float>] = cams.compactMap { k in
+            guard k.R.count >= 9, k.t.count >= 3 else { return nil }
+            return SIMD3<Float>(
+                -Float(k.R[0] * k.t[0] + k.R[3] * k.t[1] + k.R[6] * k.t[2]),
+                -Float(k.R[1] * k.t[0] + k.R[4] * k.t[1] + k.R[7] * k.t[2]),
+                -Float(k.R[2] * k.t[0] + k.R[5] * k.t[1] + k.R[8] * k.t[2])
+            )
+        }
+        guard !camCenters.isEmpty else { return nil }
+        let c = fallbackC
+        let reaches = camCenters.map { cc -> Float in
+            let v = cc - c
+            let h = simd_dot(v, up)
+            return simd_length(v - up * h)
+        }.sorted()
+        let reach = max(0.3, reaches[reaches.count / 2])
+
+        struct PtHR { let h: Float; let r: Float }
+        var inner: [PtHR] = []
+        var negCount = 0
+        for p in points {
+            let v = p - c
+            let h = simd_dot(v, up)
+            let r = simd_length(v - up * h)
+            if r < 0.7 * reach {
+                inner.append(PtHR(h: h, r: r))
+                if h < 0 { negCount += 1 }
+            }
+        }
+        let bin = 0.02 * reach
+        var counts: [Int: Int] = [:]
+        for p in inner where p.h < 0 {
+            let k = Int(floor(p.h / bin))
+            counts[k, default: 0] += 1
+        }
+        var best = 0, peak = 0
+        for (k, n) in counts {
+            let n3 = n + (counts[k - 1] ?? 0) + (counts[k + 1] ?? 0)
+            if n3 > best { best = n3; peak = k }
+        }
+        guard best >= 15 && Float(best) >= 0.1 * Float(negCount) else {
+            return (c, nil, nil)
+        }
+        let near = inner.filter { abs($0.h / bin - (Float(peak) + 0.5)) <= 1.5 }
+        let ring = near.filter { $0.r > 0.25 * reach }
+        let layer = (ring.count >= 15 ? ring : near).map(\.h).sorted()
+        guard !layer.isEmpty else { return (c, nil, nil) }
+        let p50 = layer[layer.count / 2]
+        let p84 = layer[min(layer.count - 1, Int(0.84 * Double(layer.count)))]
+        let plane = Double(p50)
+        let floorVal = Double(p50 + 2.0 * max(p84 - p50, 0.1 * bin))
+        return (c, floorVal, plane)
     }
 
     private static func makeRingCams(view: ViewJSON, up: SIMD3<Float>, count: Int) -> [ViewCam] {

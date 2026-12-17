@@ -64,7 +64,7 @@ public struct ModelPreviewScene: UIViewRepresentable {
         cam.camera = SCNCamera()
         cam.camera?.fieldOfView = 40
         cam.camera?.automaticallyAdjustsZRange = true
-        cam.position = SCNVector3(0, 0, 0.16)
+        cam.position = SCNVector3(0, 0, 0.175)
         scene.rootNode.addChildNode(cam)
         v.scene = scene
         v.pointOfView = cam
