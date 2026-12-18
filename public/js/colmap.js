@@ -188,7 +188,7 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
     return errs[errs.length >> 1] <= 2.5 / focal ? { R: ref.R, t: ref.t, inliers } : null;
   };
 
-  const growPnP = async () => { for (let round = 0; round < 30; round++) {
+  const growPnP = async () => { for (let round = 0; round < 80; round++) {
     let added = 0;
     const cands = [];
     for (let u = 0; u < n; u++) {
@@ -264,7 +264,7 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
         images[u] = { name: images[u].name, registered: true, R: Float64Array.from(ref.R), t: [...ref.t] };
         for (const edge of adj[u]) if (images[edge.other].registered) triangulatePair(u, edge.other, edge);
         bridged++; sinceBA++;
-        if (bridged >= 3) break;
+        if (bridged >= 6) break;
       }
       if (!bridged) break;
       await runBA(12);
@@ -291,16 +291,19 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
     if (camTracks[i] < 8 || d0 > 12 * r90) { images[i].registered = false; images[i].R = null; images[i].t = null; }
   }
   ba = await runBA(35);
-  for (let pass = 0; pass < 5; pass++) {
+  const triedSub = new Set();
+  for (let pass = 0; pass < 6; pass++) {
     if (!reconstruct || images.filter(i => i.registered).length >= 0.85 * n) break;
     let didMerge = 0;
+    let subRegIndices = [];
     try {
     const subIdx = [];
-    for (let u = 0; u < n; u++) if (!images[u].registered) subIdx.push(u);
+    for (let u = 0; u < n; u++) if (!images[u].registered && !triedSub.has(u)) subIdx.push(u);
     if (subIdx.length >= 6) {
       const ofIdx = new Map(subIdx.map((orig, si) => [orig, si]));
       const subMatches = matches.filter(m => ofIdx.has(m.a) && ofIdx.has(m.b)).map(m => ({ ...m, a: ofIdx.get(m.a), b: ofIdx.get(m.b) }));
       const sub = await reconstruct(subIdx.map(i => images[i].name), subIdx.map(i => features[i]), subMatches, { seed: 0, onLog: () => {} });
+      subRegIndices = subIdx.filter((_, si) => sub.images[si]?.registered);
       const subPtOf = Array.from({ length: subIdx.length }, () => new Map());
       sub.points.forEach((p, pi) => { for (const [si, kp] of p.track) if (si >= 0 && si < subIdx.length) subPtOf[si].set(kp, pi); });
       const corr = [];
@@ -378,7 +381,11 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
       }
     }
   } catch (e) { log(`colmap: sub-merge skipped (${e.message})`); }
-  if (!didMerge) break;
+  if (!didMerge) {
+    if (!subRegIndices.length) break;
+    for (const oi of subRegIndices) triedSub.add(oi);
+    continue;
+  }
   await growPnP();
   ba = await runBA(25);
   }

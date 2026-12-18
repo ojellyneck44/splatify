@@ -20,8 +20,8 @@ export function roomPlanes(cams, points, err = null) {
   // level: the up that piles the points sharpest (floor, shelves, table tops), from the cameras' own, within ±28° first, then fine-tuned
   const subPts = pts.length > 4000 ? pts.filter((_, i) => i % Math.ceil(pts.length / 4000) === 0) : pts;
   const peakySub = d => { const h = new Map(); let s = 0; for (const p of subPts) { const k = Math.floor(dot(p, d) / (2 * bin)); h.set(k, (h.get(k) || 0) + 1); } for (const n of h.values()) s += n * n; return s; };
-  { const [f1, f2] = flat(up); let bu = up, bs = peakySub(up); for (let a = -0.14; a <= 0.141; a += 0.035) for (let b = -0.14; b <= 0.141; b += 0.035) { if (a * a + b * b > 0.025) continue; const cand = unit([0, 1, 2].map(k => up[k] + a * f1[k] + b * f2[k])), sc = peakySub(cand); if (sc > bs) { bs = sc; bu = cand; } } up = bu; }
-  for (const [span, step] of [[0.1, 0.02], [0.02, 0.004], [0.004, 0.0008]]) for (const e of flat(up)) { const u0 = up; up = unit(add(u0, e, best(v => peaky(unit(add(u0, e, v))), -span, span, step))); }
+  { const [f1, f2] = flat(up); let bu = up, bs = peakySub(up); for (let a = -0.08; a <= 0.081; a += 0.02) for (let b = -0.08; b <= 0.081; b += 0.02) { if (a * a + b * b > 0.008) continue; const cand = unit([0, 1, 2].map(k => up[k] + a * f1[k] + b * f2[k])), sc = peakySub(cand); if (sc > bs) { bs = sc; bu = cand; } } up = bu; }
+  for (const [span, step] of [[0.04, 0.008], [0.008, 0.002], [0.002, 0.0005]]) for (const e of flat(up)) { const u0 = up; up = unit(add(u0, e, best(v => peaky(unit(add(u0, e, v))), -span, span, step))); }
   const [e1, e2] = flat(up), dir = t => e1.map((v, i) => Math.cos(t) * v + Math.sin(t) * e2[i]), both = t => peaky(dir(t)) + peaky(dir(t + Math.PI / 2));
   let yaw = best(both, 0, Math.PI / 2, 0.01); for (const s of [0.01, 0.002, 0.0004]) yaw = best(both, yaw - s, yaw + s, s / 5);
   const x = dir(yaw), z = cross(x, up), ax = [x, up, z], Q = pts.map(p => ax.map(a => dot(p, a))), CQ = C.map(p => ax.map(a => dot(p, a))), planes = [];
