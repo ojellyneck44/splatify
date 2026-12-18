@@ -8,9 +8,20 @@ public struct MovieTransferable: Transferable {
         FileRepresentation(contentType: .movie) { movie in
             SentTransferredFile(movie.url)
         } importing: { received in
-            let dst = FileManager.default.temporaryDirectory.appendingPathComponent("pick-\(UUID().uuidString).mov")
+            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
+            let dst = FileManager.default.temporaryDirectory.appendingPathComponent("pick-\(UUID().uuidString).\(ext)")
             try? FileManager.default.removeItem(at: dst)
             try FileManager.default.copyItem(at: received.file, to: dst)
+            return Self(url: dst)
+        }
+        DataRepresentation(importedContentType: .mpeg4Movie) { data in
+            let dst = FileManager.default.temporaryDirectory.appendingPathComponent("pick-\(UUID().uuidString).mp4")
+            try data.write(to: dst)
+            return Self(url: dst)
+        }
+        DataRepresentation(importedContentType: .quickTimeMovie) { data in
+            let dst = FileManager.default.temporaryDirectory.appendingPathComponent("pick-\(UUID().uuidString).mov")
+            try data.write(to: dst)
             return Self(url: dst)
         }
     }
@@ -28,8 +39,20 @@ public struct DashboardView: View {
     @State private var deepLinkEntry: SplatEntry?
     @State private var showCamera = false
     @State private var scanRoom = false
+    @State private var scanModel = "chisel"
+    @State private var showFilmingGuide = false
+    @State private var loadingPickedVideo = false
     @State private var scanName = ""
     @State private var pickedMovie: PhotosPickerItem?
+
+    private func nextSplatNumber() -> Int {
+        let maxN = store.splats.compactMap { s -> Int? in
+            let parts = s.name.split(separator: " ")
+            guard parts.count == 2, parts[0].lowercased() == "splat", let n = Int(parts[1]) else { return nil }
+            return n
+        }.max() ?? 0
+        return maxN + 1
+    }
 
     private let bg = Color(red: 0.043, green: 0.039, blue: 0.035)      // #0b0a09
     private let card = Color(red: 0.082, green: 0.075, blue: 0.067)    // #151311
@@ -92,7 +115,6 @@ public struct DashboardView: View {
                     .padding(.top, 8)
                     .padding(.bottom, 96)
                 }
-                .refreshable { await store.refreshAuthAndSync() }
             }
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom) {
@@ -142,7 +164,7 @@ public struct DashboardView: View {
                     let nm = scanName.trimmingCharacters(in: .whitespacesAndNewlines)
                     Task {
                         await store.runNativeScan(
-                            name: nm.isEmpty ? "Splat \(store.splats.count + 1)" : nm,
+                            name: nm.isEmpty ? "Splat \(nextSplatNumber())" : nm,
                             videoURL: scan.videoURL,
                             recordedPoses: scan.recordedPoses,
                             room: scan.room
@@ -153,16 +175,35 @@ public struct DashboardView: View {
             .onChange(of: pickedMovie) { _, item in
                 guard let item else { return }
                 pickedMovie = nil
-                showNewScan = false
+                loadingPickedVideo = true
                 Task {
-                    if let movie = try? await item.loadTransferable(type: MovieTransferable.self) {
+                    defer { loadingPickedVideo = false }
+                    do {
                         let nm = scanName.trimmingCharacters(in: .whitespacesAndNewlines)
-                        await store.runNativeScan(
-                            name: nm.isEmpty ? "Splat \(store.splats.count + 1)" : nm,
-                            videoURL: movie.url,
-                            recordedPoses: nil,
-                            room: scanRoom
-                        )
+                        let finalName = nm.isEmpty ? "Splat \(nextSplatNumber())" : nm
+                        if let movie = try await item.loadTransferable(type: MovieTransferable.self) {
+                            showNewScan = false
+                            await store.runNativeScan(
+                                name: finalName,
+                                videoURL: movie.url,
+                                recordedPoses: nil,
+                                room: scanRoom
+                            )
+                        } else if let data = try await item.loadTransferable(type: Data.self) {
+                            let dst = FileManager.default.temporaryDirectory.appendingPathComponent("pick-\(UUID().uuidString).mp4")
+                            try data.write(to: dst)
+                            showNewScan = false
+                            await store.runNativeScan(
+                                name: finalName,
+                                videoURL: dst,
+                                recordedPoses: nil,
+                                room: scanRoom
+                            )
+                        } else {
+                            store.statusMessage = "Could not load that video from Photos."
+                        }
+                    } catch {
+                        store.statusMessage = "Could not load video: \(error.localizedDescription)"
                     }
                 }
             }
@@ -182,9 +223,9 @@ public struct DashboardView: View {
                         .fill(Color.white.opacity(0.06))
                         .frame(width: 28, height: 28)
                         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.1), lineWidth: 1))
-                    Circle()
-                        .fill(RadialGradient(colors: [lime, lime.opacity(0.15)], center: .center, startRadius: 1, endRadius: 9))
-                        .frame(width: 14, height: 14)
+                    Image(systemName: "cube.transparent")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(lime)
                 }
                 Text("splatify")
                     .font(.title3.weight(.bold))
@@ -525,7 +566,7 @@ public struct DashboardView: View {
 
     private var bottomBar: some View {
         Button {
-            scanName = "Splat \(store.splats.count + 1)"
+            scanName = "Splat \(nextSplatNumber())"
             showNewScan = true
         } label: {
             Label("New splat", systemImage: "plus")
@@ -548,57 +589,121 @@ public struct DashboardView: View {
         NavigationStack {
             ZStack {
                 bg.ignoresSafeArea()
-                VStack(spacing: 16) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("SPLAT DETAILS")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.45))
-                        TextField("Splat name", text: $scanName)
-                            .padding(.horizontal, 14)
-                            .frame(height: 46)
-                            .background(fieldBg, in: RoundedRectangle(cornerRadius: 14))
-                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.1), lineWidth: 1))
-                            .foregroundStyle(.white)
-                        Toggle(isOn: $scanRoom) {
-                            Text("Open room scan")
-                                .font(.subheadline.weight(.medium))
+                ScrollView {
+                    VStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            TextField("Name your splat", text: $scanName)
+                                .font(.title3.weight(.semibold))
                                 .foregroundStyle(.white)
+                                .padding(.vertical, 6)
+                            Rectangle()
+                                .fill(Color.white.opacity(0.18))
+                                .frame(height: 1)
+                        }
+
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("What are you filming?")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.55))
+                            Picker("Subject", selection: $scanRoom) {
+                                Text("Thing or Person").tag(false)
+                                Text("A Room").tag(true)
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                        .padding(14)
+                        .background(card, in: RoundedRectangle(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
+
+                        DisclosureGroup(isExpanded: $showFilmingGuide) {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(scanRoom
+                                     ? "• Walk along the walls facing inward — don't spin in the center.\n• Film three laps: eye level, tilted up, and tilted down."
+                                     : "• Walk three slow laps around them: eye level, high above head tilted down, and low tilted up.\n• Keep them centered head-to-toe in even light.")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.7))
+                            }
+                            .padding(.top, 6)
+                        } label: {
+                            HStack {
+                                Label("How to film it", systemImage: "film")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                Spacer()
+                                Text("Guide")
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.45))
+                            }
                         }
                         .tint(lime)
-                    }
-                    .padding(16)
-                    .background(card, in: RoundedRectangle(cornerRadius: 20))
-                    .overlay(RoundedRectangle(cornerRadius: 20).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                        .padding(14)
+                        .background(card, in: RoundedRectangle(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
 
-                    VStack(spacing: 10) {
-                        Button {
-                            showNewScan = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                showCamera = true
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Splat model")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.55))
+                            HStack(spacing: 10) {
+                                ForEach([("chisel", "Chisel", scanRoom ? "~15 min" : "~8 min", "Sharper details"),
+                                         ("stamp", "Stamp", scanRoom ? "~7 min" : "~4 min", "Faster preview")], id: \.0) { id, title, eta, note in
+                                    Button {
+                                        scanModel = id
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            HStack {
+                                                Text(title).font(.subheadline.weight(.bold)).foregroundStyle(.white)
+                                                Spacer()
+                                                Text(eta).font(.caption2.monospaced()).foregroundStyle(scanModel == id ? lime : .white.opacity(0.5))
+                                            }
+                                            Text(note).font(.caption2).foregroundStyle(.white.opacity(0.55))
+                                        }
+                                        .padding(11)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(scanModel == id ? lime.opacity(0.14) : Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+                                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(scanModel == id ? lime : Color.white.opacity(0.08), lineWidth: 1))
+                                    }
+                                }
                             }
-                        } label: {
-                            Label("Film with ARKit + Camera", systemImage: "camera.fill")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(bg)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 50)
-                                .background(lime, in: Capsule())
                         }
+                        .padding(14)
+                        .background(card, in: RoundedRectangle(cornerRadius: 18))
+                        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
 
-                        PhotosPicker(selection: $pickedMovie, matching: .videos) {
-                            Label("Pick video from Photos", systemImage: "photo.on.rectangle")
+                        VStack(spacing: 10) {
+                            Button {
+                                showNewScan = false
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                                    showCamera = true
+                                }
+                            } label: {
+                                Label("Film with ARKit + Camera", systemImage: "camera.fill")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(bg)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 50)
+                                    .background(lime, in: Capsule())
+                            }
+
+                            PhotosPicker(selection: $pickedMovie, matching: .videos) {
+                                HStack {
+                                    if loadingPickedVideo {
+                                        ProgressView().tint(.white)
+                                    }
+                                    Label(loadingPickedVideo ? "Loading video..." : "Pick video from Photos", systemImage: "photo.on.rectangle")
+                                }
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 50)
                                 .background(card, in: Capsule())
                                 .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                            }
+                            .disabled(loadingPickedVideo)
                         }
                     }
-
-                    Spacer()
+                    .padding(20)
                 }
-                .padding(20)
             }
             .navigationTitle("New splat")
             .navigationBarTitleDisplayMode(.inline)
@@ -614,7 +719,7 @@ public struct DashboardView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
         .preferredColorScheme(.dark)
     }
 }

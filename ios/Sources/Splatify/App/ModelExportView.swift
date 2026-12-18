@@ -100,7 +100,9 @@ public struct ModelExportView: View {
     @State private var mesh: GeneratedMesh?
     @State private var building = true
     @State private var exportedURL: URL?
+    @State private var exportedGLBData: Data?
     @State private var showPose = false
+    @State private var showOrderSheet = false
 
     private let bg = Color(red: 0.043, green: 0.039, blue: 0.035)
     private let card = Color(red: 0.082, green: 0.075, blue: 0.067)
@@ -223,7 +225,7 @@ public struct ModelExportView: View {
                         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08), lineWidth: 1))
 
                         if let exportedURL {
-                            ShareLink(item: exportedURL) {
+                            ActivityShareButton(items: [exportedURL]) {
                                 Label("Save / Share \(format.rawValue)", systemImage: "square.and.arrow.up")
                                     .font(.headline.weight(.bold))
                                     .foregroundStyle(bg)
@@ -233,9 +235,10 @@ public struct ModelExportView: View {
                             }
                         }
 
-                        if entry.isLocal != true,
-                           let printURL = URL(string: "https://splatify.net/#/s/\(entry.id)/print") {
-                            Link(destination: printURL) {
+                        if entry.isLocal != true, let mesh, let glbData = exportedGLBData {
+                            Button {
+                                showOrderSheet = true
+                            } label: {
                                 Label("Order 3D Print", systemImage: "shippingbox.fill")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
@@ -288,6 +291,11 @@ public struct ModelExportView: View {
             .sheet(isPresented: $showPose) {
                 PoseView(entry: entry, cloud: cloud, viewJSON: viewJSON)
             }
+            .sheet(isPresented: $showOrderSheet) {
+                if let mesh, let glbData = exportedGLBData {
+                    OrderFigurineView(store: SplatifyStore(), entry: entry, mesh: mesh, glbData: glbData)
+                }
+            }
         }
         .preferredColorScheme(.dark)
     }
@@ -317,9 +325,11 @@ public struct ModelExportView: View {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(cleanName).\(format.ext)")
         try? FileManager.default.removeItem(at: url)
 
+        let glb = NativeMesher.exportGLB(exportMesh)
+        self.exportedGLBData = glb
         switch format {
         case .glb:
-            try? NativeMesher.exportGLB(exportMesh).write(to: url)
+            try? glb.write(to: url)
         case .stl:
             try? NativeMesher.exportSTL(exportMesh).write(to: url)
         case .obj:

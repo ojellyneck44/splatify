@@ -45,9 +45,7 @@ public enum NativeTrainer {
         let libURL = Bundle.module.url(forResource: "SplatShaders", withExtension: "txt")
         let lib: MTLLibrary
         if let url = libURL, let src = try? String(contentsOf: url, encoding: .utf8) {
-            let opts = MTLCompileOptions()
-            opts.languageVersion = .version3_0
-            lib = try await dev.makeLibrary(source: src, options: opts)
+            lib = try await dev.makeLibrary(source: src, options: nil)
         } else {
             lib = try dev.makeDefaultLibrary(bundle: Bundle.module)
         }

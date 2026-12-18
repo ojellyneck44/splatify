@@ -127,6 +127,8 @@ public struct MetalSplatViewer: UIViewRepresentable {
         private var floorCut: Float = -1e9
         private var lastMoveTime: CFAbsoluteTime = 0
         private var isSharpScale = true
+        private var isTouching = false
+        private var wasAutoOrbit = false
 
         // Orbit state (matches viewer-controls.js)
         private var target0: SIMD3<Float>
@@ -295,14 +297,21 @@ public struct MetalSplatViewer: UIViewRepresentable {
             let pt = g.location(in: g.view)
             let touches = g.numberOfTouches
             if g.state == .began || touches != lastTouchCount {
+                if g.state == .began {
+                    isTouching = true
+                    wasAutoOrbit = parent.isAutoOrbit
+                    if parent.isAutoOrbit { parent.isAutoOrbit = false }
+                }
                 lastPanPt = pt
                 lastTouchCount = touches
-                if parent.isAutoOrbit { parent.isAutoOrbit = false }
                 vaz = 0; vel = 0
                 return
             }
             if g.state == .ended || g.state == .cancelled {
                 lastTouchCount = 0
+                isTouching = false
+                if wasAutoOrbit { parent.isAutoOrbit = true }
+                wasAutoOrbit = false
                 return
             }
             let dx = Float(pt.x - lastPanPt.x)
@@ -324,7 +333,19 @@ public struct MetalSplatViewer: UIViewRepresentable {
         }
 
         @objc func onPinch(_ g: UIPinchGestureRecognizer) {
-            if g.state == .began { lastPinchScale = g.scale; return }
+            if g.state == .began {
+                isTouching = true
+                if !wasAutoOrbit { wasAutoOrbit = parent.isAutoOrbit }
+                if parent.isAutoOrbit { parent.isAutoOrbit = false }
+                lastPinchScale = g.scale
+                return
+            }
+            if g.state == .ended || g.state == .cancelled {
+                isTouching = false
+                if wasAutoOrbit { parent.isAutoOrbit = true }
+                wasAutoOrbit = false
+                return
+            }
             let ratio = Float(lastPinchScale / max(0.01, g.scale))
             lastPinchScale = g.scale
             dist = min(dist0 * 6, max(dist0 * 0.04, dist * ratio))
@@ -357,11 +378,11 @@ public struct MetalSplatViewer: UIViewRepresentable {
         }
 
         public func draw(in mtk: MTKView) {
-            if parent.isAutoOrbit {
+            if !isTouching && parent.isAutoOrbit {
                 az += parent.orbitSpeed * 0.016
                 dirty = true
                 lastMoveTime = CFAbsoluteTimeGetCurrent()
-            } else if abs(vaz) > 1e-4 || abs(vel) > 1e-4 {
+            } else if !isTouching && (abs(vaz) > 1e-4 || abs(vel) > 1e-4) {
                 az += vaz
                 el = min(1.55, max(-1.55, el + vel))
                 vaz *= 0.88
@@ -371,8 +392,8 @@ public struct MetalSplatViewer: UIViewRepresentable {
             }
 
             // Adaptive scale (matches viewer.js: lower pixel ratio while moving, crisp 2x when still)
-            let moving = (CFAbsoluteTimeGetCurrent() - lastMoveTime) < 0.25
-            let targetScale: CGFloat = moving ? 1.25 : min(UIScreen.main.scale, 2.0)
+            let moving = isTouching || (CFAbsoluteTimeGetCurrent() - lastMoveTime) < 0.25
+            let targetScale: CGFloat = moving ? 1.0 : min(UIScreen.main.scale, 2.0)
             if abs(mtk.contentScaleFactor - targetScale) > 0.05 {
                 mtk.contentScaleFactor = targetScale
                 isSharpScale = !moving

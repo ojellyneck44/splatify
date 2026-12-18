@@ -192,10 +192,20 @@ struct TrainFrameUniforms {
     uint step;
 };
 
+// Atomic float add via CAS on atomic_uint for broad Metal 2/3 & Simulator compatibility.
+inline void atomicAddFloat(device atomic_uint* addr, float val) {
+    uint expected = atomic_load_explicit(addr, memory_order_relaxed);
+    while (true) {
+        float current = as_type<float>(expected);
+        uint next = as_type<uint>(current + val);
+        if (atomic_compare_exchange_weak_explicit(addr, &expected, next, memory_order_relaxed, memory_order_relaxed)) break;
+    }
+}
+
 // Differentiable point-splat forward + backward pass per pixel tile/sample for fast on-device optimization
 kernel void trainAccumulateGrad(
     device const TrainParam* params [[buffer(0)]],
-    device atomic_float* gradBuf [[buffer(1)]], // 10 floats per splat: dPos(3), dAlpha(1), dScale(3), dColor(3)
+    device atomic_uint* gradBuf [[buffer(1)]], // 10 floats per splat: dPos(3), dAlpha(1), dScale(3), dColor(3)
     texture2d<float, access::read> targetImg [[buffer(2)]],
     constant TrainFrameUniforms& u [[buffer(3)]],
     uint2 gid [[thread_position_in_grid]]
@@ -254,16 +264,15 @@ kernel void trainAccumulateGrad(
         float2 dCenter = dA * a * (d * invR2);
 
         uint base = i * 10;
-        atomic_fetch_add_explicit(&gradBuf[base + 0], -dCenter.x * fx / pc.z, memory_order_relaxed);
-        atomic_fetch_add_explicit(&gradBuf[base + 1], -dCenter.y * fy / pc.z, memory_order_relaxed);
-        atomic_fetch_add_explicit(&gradBuf[base + 2], 0.0f, memory_order_relaxed);
-        atomic_fetch_add_explicit(&gradBuf[base + 3], dLogitA, memory_order_relaxed);
-        atomic_fetch_add_explicit(&gradBuf[base + 4], dRad * 0.05f, memory_order_relaxed);
-        atomic_fetch_add_explicit(&gradBuf[base + 5], dRad * 0.05f, memory_order_relaxed);
-        atomic_fetch_add_explicit(&gradBuf[base + 6], dRad * 0.05f, memory_order_relaxed);
-        atomic_fetch_add_explicit(&gradBuf[base + 7], dCol.x, memory_order_relaxed);
-        atomic_fetch_add_explicit(&gradBuf[base + 8], dCol.y, memory_order_relaxed);
-        atomic_fetch_add_explicit(&gradBuf[base + 9], dCol.z, memory_order_relaxed);
+        atomicAddFloat(&gradBuf[base + 0], -dCenter.x * fx / pc.z);
+        atomicAddFloat(&gradBuf[base + 1], -dCenter.y * fy / pc.z);
+        atomicAddFloat(&gradBuf[base + 3], dLogitA);
+        atomicAddFloat(&gradBuf[base + 4], dRad * 0.05f);
+        atomicAddFloat(&gradBuf[base + 5], dRad * 0.05f);
+        atomicAddFloat(&gradBuf[base + 6], dRad * 0.05f);
+        atomicAddFloat(&gradBuf[base + 7], dCol.x);
+        atomicAddFloat(&gradBuf[base + 8], dCol.y);
+        atomicAddFloat(&gradBuf[base + 9], dCol.z);
 
         T2 *= (1.0f - a);
         if (T2 < 0.01f) break;

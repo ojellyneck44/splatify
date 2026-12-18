@@ -176,6 +176,10 @@ private final class CaptureModel: NSObject, ObservableObject, ARSessionDelegate 
     private var recordedPoses: [(timestamp: Double, R: [Double], t: [Double], f: Double)] = []
     private var lastSampleAt: Double = 0
     private var currentYawRate: Double = 0
+    private let writerQueue = DispatchQueue(label: "splatify.capture.writer")
+    private var pendingStartWidth = 1920
+    private var pendingStartHeight = 1080
+    private var writerStarted = false
 
     func startSession(room: Bool) {
         judge = CaptureJudge(room: room)
@@ -206,27 +210,32 @@ private final class CaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         recordedPoses.removeAll()
         startTime = nil
         elapsed = 0
+        writerStarted = false
+        outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("scan-\(UUID().uuidString).mov")
+        isRecording = true
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
 
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("scan-\(UUID().uuidString).mov")
+    private func ensureWriter(width: Int, height: Int, startTS: Double) {
+        guard !writerStarted, let url = outputURL else { return }
+        writerStarted = true
         try? FileManager.default.removeItem(at: url)
         guard let w = try? AVAssetWriter(outputURL: url, fileType: .mov) else { return }
         let settings: [String: Any] = [
             AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: 1080,
-            AVVideoHeightKey: 1920,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
         ]
         let inp = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
         inp.expectsMediaDataInRealTime = true
+        inp.transform = CGAffineTransform(rotationAngle: .pi / 2)
         let adp = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: inp, sourcePixelBufferAttributes: nil)
         if w.canAdd(inp) { w.add(inp) }
         w.startWriting()
-
+        w.startSession(atSourceTime: CMTime(seconds: startTS, preferredTimescale: 600))
         writer = w
         videoInput = inp
         adaptor = adp
-        outputURL = url
-        isRecording = true
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
     func finishRecording(room: Bool) async -> CapturedScan? {
@@ -237,12 +246,15 @@ private final class CaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         writer = nil
         videoInput = nil
         adaptor = nil
+        writerStarted = false
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         return CapturedScan(videoURL: url, recordedPoses: recordedPoses, room: room)
     }
 
     nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
         let pb = frame.capturedImage
+        let wPx = CVPixelBufferGetWidth(pb)
+        let hPx = CVPixelBufferGetHeight(pb)
         let ts = frame.timestamp
         let cam = frame.camera
         let transform = cam.transform
@@ -250,43 +262,38 @@ private final class CaptureModel: NSObject, ObservableObject, ARSessionDelegate 
         let imgRes = cam.imageResolution
 
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            if self.isRecording, let w = self.writer, let inp = self.videoInput, let adp = self.adaptor {
-                if self.startTime == nil {
-                    self.startTime = ts
-                    w.startSession(atSourceTime: CMTime(seconds: ts, preferredTimescale: 600))
-                }
-                if inp.isReadyForMoreMediaData {
-                    adp.append(pb, withPresentationTime: CMTime(seconds: ts, preferredTimescale: 600))
-                }
-                let relT = ts - (self.startTime ?? ts)
-                self.elapsed = relT
+            guard let self, self.isRecording else { return }
+            if self.startTime == nil {
+                self.startTime = ts
+                self.ensureWriter(width: wPx, height: hPx, startTS: ts)
+            }
+            if let inp = self.videoInput, let adp = self.adaptor, inp.isReadyForMoreMediaData {
+                adp.append(pb, withPresentationTime: CMTime(seconds: ts, preferredTimescale: 600))
+            }
+            let relT = ts - (self.startTime ?? ts)
+            self.elapsed = relT
 
-                // Convert ARKit camera-to-world (Y up, Z backward) -> OpenCV world-to-camera (Y down, Z forward)
-                if relT - self.lastSampleAt >= 0.15 {
-                    self.lastSampleAt = relT
-                    let c2w = transform
-                    // ARKit camera axes in world: right = col0, up = col1, back = col2 -> OpenCV right = col0, down = -col1, fwd = -col2
-                    let right = SIMD3<Double>(Double(c2w.columns.0.x), Double(c2w.columns.0.y), Double(c2w.columns.0.z))
-                    let down = SIMD3<Double>(-Double(c2w.columns.1.x), -Double(c2w.columns.1.y), -Double(c2w.columns.1.z))
-                    let fwd = SIMD3<Double>(-Double(c2w.columns.2.x), -Double(c2w.columns.2.y), -Double(c2w.columns.2.z))
-                    let C = SIMD3<Double>(Double(c2w.columns.3.x), Double(c2w.columns.3.y), Double(c2w.columns.3.z))
-                    // Flip world Y so OpenCV world up is -Y
-                    let R: [Double] = [
-                        right.x, -right.y, right.z,
-                        down.x,  -down.y,  down.z,
-                        fwd.x,   -fwd.y,   fwd.z,
-                    ]
-                    let Cw = SIMD3<Double>(C.x, -C.y, C.z)
-                    let t: [Double] = [-simd_dot(right, Cw), -simd_dot(down, Cw), -simd_dot(fwd, Cw)]
-                    let f = Double(intr.columns.0.x) * (960.0 / max(1.0, Double(imgRes.width)))
-                    self.recordedPoses.append((relT, R, t, f))
+            if relT - self.lastSampleAt >= 0.15 {
+                self.lastSampleAt = relT
+                let c2w = transform
+                let right = SIMD3<Double>(Double(c2w.columns.0.x), Double(c2w.columns.0.y), Double(c2w.columns.0.z))
+                let down = SIMD3<Double>(-Double(c2w.columns.1.x), -Double(c2w.columns.1.y), -Double(c2w.columns.1.z))
+                let fwd = SIMD3<Double>(-Double(c2w.columns.2.x), -Double(c2w.columns.2.y), -Double(c2w.columns.2.z))
+                let C = SIMD3<Double>(Double(c2w.columns.3.x), Double(c2w.columns.3.y), Double(c2w.columns.3.z))
+                let R: [Double] = [
+                    right.x, -right.y, right.z,
+                    down.x,  -down.y,  down.z,
+                    fwd.x,   -fwd.y,   fwd.z,
+                ]
+                let Cw = SIMD3<Double>(C.x, -C.y, C.z)
+                let t: [Double] = [-simd_dot(right, Cw), -simd_dot(down, Cw), -simd_dot(fwd, Cw)]
+                let f = Double(intr.columns.0.x) * (960.0 / max(1.0, Double(imgRes.width)))
+                self.recordedPoses.append((relT, R, t, f))
 
-                    let adv = self.judge.push(t: relT, luma: 120, sharp: 40, slide: 0.2, yawDegPerSec: self.currentYawRate)
-                    self.advice = adv
-                    self.lap = self.judge.lap
-                    self.sectors = self.judge.sectors
-                }
+                let adv = self.judge.push(t: relT, luma: 120, sharp: 40, slide: 0.2, yawDegPerSec: self.currentYawRate)
+                self.advice = adv
+                self.lap = self.judge.lap
+                self.sectors = self.judge.sectors
             }
         }
     }

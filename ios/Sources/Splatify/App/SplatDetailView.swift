@@ -41,9 +41,9 @@ public struct SplatDetailView: View {
                             .fill(Color.white.opacity(0.06))
                             .frame(width: 28, height: 28)
                             .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.white.opacity(0.1), lineWidth: 1))
-                        Circle()
-                            .fill(RadialGradient(colors: [lime, lime.opacity(0.15)], center: .center, startRadius: 1, endRadius: 9))
-                            .frame(width: 14, height: 14)
+                        Image(systemName: "cube.transparent")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(lime)
                     }
                     Spacer()
                     Button {
@@ -159,6 +159,8 @@ public struct SplatDetailView: View {
                                     Text("See it first, then have it printed and mailed to you")
                                         .font(.caption)
                                         .foregroundStyle(.white.opacity(0.55))
+                                        .multilineTextAlignment(.leading)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.right")
@@ -174,7 +176,7 @@ public struct SplatDetailView: View {
 
                 HStack(spacing: 10) {
                     if let url = URL(string: "https://splatify.net/s/\(entry.id)"), entry.isLocal != true {
-                        ShareLink(item: url) {
+                        ActivityShareButton(items: [url]) {
                             Label("Share link", systemImage: "square.and.arrow.up")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
@@ -185,7 +187,7 @@ public struct SplatDetailView: View {
                         }
                     }
                     if let plyURL = store.localPlyURL(id: entry.id) {
-                        ShareLink(item: plyURL) {
+                        ActivityShareButton(items: [plyURL]) {
                             Label("Download .ply", systemImage: "arrow.down.doc")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.white)
@@ -236,10 +238,13 @@ public struct SplatDetailView: View {
                 showModelExport = true
             }
         }
-        .fullScreenCover(isPresented: $isFullscreen) {
-            ZStack {
-                Color(red: 0.043, green: 0.039, blue: 0.035).ignoresSafeArea()
-                stageBox.ignoresSafeArea()
+        .overlay {
+            if isFullscreen {
+                ZStack {
+                    Color(red: 0.043, green: 0.039, blue: 0.035).ignoresSafeArea()
+                    stageBox
+                }
+                .transition(.opacity)
             }
         }
         .alert("Delete this splat?", isPresented: $confirmDelete) {
@@ -286,12 +291,15 @@ public struct SplatDetailView: View {
                     orbitSpeed: $orbitSpeed,
                     resetTrigger: $resetTrigger
                 )
+                .ignoresSafeArea(edges: isFullscreen ? .all : [])
 
                 VStack {
                     HStack {
                         Spacer()
                         Button {
-                            isFullscreen.toggle()
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                isFullscreen.toggle()
+                            }
                         } label: {
                             Image(systemName: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                                 .font(.system(size: 15, weight: .semibold))
@@ -300,7 +308,8 @@ public struct SplatDetailView: View {
                                 .background(.black.opacity(0.72), in: Circle())
                         }
                     }
-                    .padding(12)
+                    .padding(.top, isFullscreen ? 8 : 12)
+                    .padding(.horizontal, 12)
                     Spacer()
                     HStack(spacing: 10) {
                         Button {
