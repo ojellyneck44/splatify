@@ -17,7 +17,10 @@ export function roomPlanes(cams, points, err = null) {
   // how sharply the points pile up along a direction: things in a room stand square to its walls
   const peaky = d => { const h = new Map(); let s = 0; for (const p of pts) { const k = Math.floor(dot(p, d) / bin); h.set(k, (h.get(k) || 0) + 1); } for (const n of h.values()) s += n * n; return s; };
   const best = (f, from, to, step) => { let b = -1, at = from; for (let v = from; v <= to + 1e-9; v += step) { const s = f(v); if (s > b) { b = s; at = v; } } return at; };
-  // level: the up that piles the points sharpest (floor, shelves, table tops), from the cameras' own, within 6°
+  // level: the up that piles the points sharpest (floor, shelves, table tops), from the cameras' own, within ±28° first, then fine-tuned
+  const subPts = pts.length > 4000 ? pts.filter((_, i) => i % Math.ceil(pts.length / 4000) === 0) : pts;
+  const peakySub = d => { const h = new Map(); let s = 0; for (const p of subPts) { const k = Math.floor(dot(p, d) / (2 * bin)); h.set(k, (h.get(k) || 0) + 1); } for (const n of h.values()) s += n * n; return s; };
+  { const [f1, f2] = flat(up); let bu = up, bs = peakySub(up); for (let a = -0.48; a <= 0.481; a += 0.06) for (let b = -0.48; b <= 0.481; b += 0.06) { if (a * a + b * b > 0.25) continue; const cand = unit([0, 1, 2].map(k => up[k] + a * f1[k] + b * f2[k])), sc = peakySub(cand); if (sc > bs) { bs = sc; bu = cand; } } up = bu; }
   for (const [span, step] of [[0.1, 0.02], [0.02, 0.004], [0.004, 0.0008]]) for (const e of flat(up)) { const u0 = up; up = unit(add(u0, e, best(v => peaky(unit(add(u0, e, v))), -span, span, step))); }
   const [e1, e2] = flat(up), dir = t => e1.map((v, i) => Math.cos(t) * v + Math.sin(t) * e2[i]), both = t => peaky(dir(t)) + peaky(dir(t + Math.PI / 2));
   let yaw = best(both, 0, Math.PI / 2, 0.01); for (const s of [0.01, 0.002, 0.0004]) yaw = best(both, yaw - s, yaw + s, s / 5);
@@ -27,7 +30,7 @@ export function roomPlanes(cams, points, err = null) {
   // in, the first sheet spread over the wall and as strong as its surroundings: a wall's pictures make a stronger one further in.
   const sig = keep.map(i => Math.max(0.00015 * size, err ? err[i] / 3 : 0.002 * size));
   for (let a = 0; a < 3; a++) for (const side of [-1, 1]) {
-    const edge = pct(CQ.map(c => side * c[a]), 0.90), v = Q.map((q, i) => ({ h: side * q[a], q, e: sig[i] })).filter(p => p.h > edge + 0.02 * size && p.e < 0.01 * size).sort((p, q) => q.h - p.h); if (v.length < 8) continue;
+    const edge = pct(CQ.map(c => side * c[a]), 0.90), v = Q.map((q, i) => ({ h: side * q[a], q, e: sig[i] })).filter(p => p.h > edge + 0.005 * size && p.e < 0.01 * size).sort((p, q) => q.h - p.h); if (v.length < 8) continue;
     // the room ends at its walls: next to nothing well measured lies beyond one (a level of shelf tops, the real ceiling over it, was taken for it)
     const sure = v.filter(p => p.e < 0.003 * size), ends = at => { let n = 0; for (const p of sure) { if (p.h <= at + 0.012 * size) break; n++; } return n <= Math.max(5, 0.02 * sure.length); };
     const o = [0, 1, 2].filter(i => i !== a), lo = o.map(i => pct(Q.map(q => q[i]), 0.03)), hi = o.map(i => pct(Q.map(q => q[i]), 0.97)), step = 0.0002 * size, n = Math.ceil((v[0].h - v.at(-1).h) / step) + 1, f = new Float64Array(n), top = v[0].h;
@@ -45,7 +48,7 @@ export function roomPlanes(cams, points, err = null) {
     }
     const put = (on, cells) => { let W = 0, H = 0; for (const p of on) { const w = 1 / p.e ** 2; W += w; H += w * p.h; } planes.push({ axis: a, side, at: side * H / W, n: on.length, cells }); };
     // the outermost that's spread over the wall, isn't dwarfed by a sheet just further in (then it's that one's skirt, or strays), and ends the room
-    const win = found.find(c => { const next = found.filter(q => q.at <= c.at && q.at > c.at - 0.022 * size); return c.cells >= 7 && c.f >= Math.max(0.4, 0.08 * Math.max(...next.map(q => q.f))) && c.on.length >= 0.035 * Math.max(...next.map(q => q.on.length)) && ends(c.at); });
+    const win = found.find(c => { const next = found.filter(q => q.at <= c.at && q.at > c.at - 0.022 * size); return c.cells >= 5 && c.f >= Math.max(0.25, 0.08 * Math.max(...next.map(q => q.f))) && c.on.length >= 0.035 * Math.max(...next.map(q => q.on.length)) && ends(c.at); });
     if (win) { put(win.on, win.cells); continue; }
     // a bare ceiling has a dozen points, none of them good: the densest layer 4 mm in each metre thick, near where the room ends
     const thick = 0.005 * size; let best = null; for (const c of v) { if (c.h < top - 0.3 * size) break; const on = v.filter(p => Math.abs(p.h - c.h) < thick + p.e), cells = cellsOf(on), w = on.reduce((t, p) => t + 1 / (1 + p.e / thick), 0) * cells; if (on.length >= 8 && cells >= 4 && ends(c.h) && (!best || w > best.w)) best = { w, on, cells }; }
@@ -174,4 +177,57 @@ export async function plantRoom(files, cams, points, log = () => {}, cloud = nul
 // where a wall wasn't found, over the points.
 export function roomSpans({ ax, planes, points }) {
   return [0, 1, 2].map(a => { const p = planes.filter(q => q.axis === a); if (p.length === 2) return Math.abs(p[0].at - p[1].at); const v = []; for (let i = 0; i < points.length; i += 4) v.push(dot(ax[a], [points[i], points[i + 1], points[i + 2]])); const lo = p.find(q => q.side < 0)?.at ?? pct(v, 0.01), hi = p.find(q => q.side > 0)?.at ?? pct(v, 0.99); return hi - lo; });
+}
+
+// Interior free-space carving for room scans: voxels on rays between >= 2 cameras and confirmed 3D points (with a 1-voxel
+// safety margin around every point) are marked empty so training cannot place mid-air floaters/billboards in front of cameras.
+export function roomFreeAir(cams, points, { behind = null, res = 120 } = {}) {
+  const X = points.map(p => p.X || p);
+  if (cams.length < 4 || X.length < 100) return behind || (() => false);
+  const C = cams.map(center);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const c of C) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], c[k]); hi[k] = Math.max(hi[k], c[k]); }
+  for (const p of X) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
+  const h = Math.max(1e-3, Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / res);
+  for (let k = 0; k < 3; k++) { lo[k] -= h; hi[k] += h; }
+  const NX = Math.ceil((hi[0] - lo[0]) / h) + 1, NY = Math.ceil((hi[1] - lo[1]) / h) + 1, NZ = Math.ceil((hi[2] - lo[2]) / h) + 1, NXY = NX * NY;
+  const occ = new Uint8Array(NXY * NZ), hits = new Uint8Array(NXY * NZ), seen = new Int32Array(NXY * NZ).fill(-1);
+  const idx = (x, y, z) => (x >= 0 && y >= 0 && z >= 0 && x < NX && y < NY && z < NZ ? x + y * NX + z * NXY : -1);
+  for (const p of X) {
+    const i = idx(Math.floor((p[0] - lo[0]) / h), Math.floor((p[1] - lo[1]) / h), Math.floor((p[2] - lo[2]) / h));
+    if (i >= 0) occ[i] = 1;
+  }
+  for (const c of C) {
+    const gx = Math.floor((c[0] - lo[0]) / h), gy = Math.floor((c[1] - lo[1]) / h), gz = Math.floor((c[2] - lo[2]) / h);
+    for (let dz = -2; dz <= 2; dz++) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      if (dx * dx + dy * dy + dz * dz > 5) continue;
+      const i = idx(gx + dx, gy + dy, gz + dz); if (i >= 0 && !occ[i]) hits[i] = Math.max(hits[i], 2);
+    }
+  }
+  const everyP = Math.max(1, Math.floor(X.length / 8000));
+  cams.forEach((cam, ci) => {
+    const c = C[ci], R = cam.R, t = cam.t, fx = cam.f ?? cam.fx ?? 1, fy = cam.fy ?? fx, cx = cam.cx ?? 0, cy = cam.cy ?? 0, w = cam.width ?? cam.w ?? 0, hh = cam.height ?? cam.h ?? 0;
+    for (let pi = 0; pi < X.length; pi += everyP) {
+      const p = X[pi], z = R[6] * p[0] + R[7] * p[1] + R[8] * p[2] + t[2];
+      if (z <= 2 * h) continue;
+      if (w && hh) {
+        const u = fx * (R[0] * p[0] + R[1] * p[1] + R[2] * p[2] + t[0]) / z + cx, v = fy * (R[3] * p[0] + R[4] * p[1] + R[5] * p[2] + t[1]) / z + cy;
+        if (u < 0 || v < 0 || u >= w || v >= hh) continue;
+      }
+      const dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2], dist = Math.hypot(dx, dy, dz);
+      const stop = Math.min(0.85, Math.max(0, 1 - 2.2 * h / Math.max(1e-6, dist))), steps = Math.min(96, Math.floor(dist * stop / (0.8 * h)));
+      for (let s = 1; s <= steps; s++) {
+        const f = stop * s / steps;
+        const i = idx(Math.floor((c[0] + f * dx - lo[0]) / h), Math.floor((c[1] + f * dy - lo[1]) / h), Math.floor((c[2] + f * dz - lo[2]) / h));
+        if (i < 0) continue;
+        if (occ[i]) break;
+        if (seen[i] !== ci) { seen[i] = ci; if (hits[i] < 255) hits[i]++; }
+      }
+    }
+  });
+  return (x, y, z) => {
+    if (behind?.(x, y, z)) return true;
+    const i = idx(Math.floor((x - lo[0]) / h), Math.floor((y - lo[1]) / h), Math.floor((z - lo[2]) / h));
+    return i >= 0 && !occ[i] && hits[i] >= 2;
+  };
 }

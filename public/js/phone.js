@@ -139,7 +139,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=17'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=24'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -278,8 +278,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // expComp: each frame's brightness learnt alongside the splat (Splat.js's exposure compensation, made to work
           // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
           // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: room ? Math.max(V.maxSplats, 1200000) : V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video' && !room, // a plain ceiling or wall is no blur
-            needleReg: 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}), ...TRAINER() },
+          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: room ? Math.max(V.maxSplats, 1200000) : V.maxSplats, capMult: 8, ...(room ? { shDeg: 1 } : {}) }), excludeBlurry: kind === 'video' && !room, // a plain ceiling or wall is no blur
+            needleReg: room ? 0.025 : 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : room ? { robustLoss: 3.0, robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}), ...TRAINER() },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });
@@ -350,7 +350,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=17');
+          const { appCameras } = await import('./colmap.js?v=24');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
@@ -372,7 +372,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             } catch (e) { keepLog(`moved: ${e.message}`); }
             if (!isolate && localStorage.getItem('splatlet.ground') !== '0') try { // bare ground planted (js/floor.js); splatlet.ground = 0 turns it off for tests
               if (room) {
-                const { plantRoom, measureRoom, walled } = await import('./room.js?v=5'), how = localStorage.getItem('splatlet.stereo'); // 0: not measured, model: for the 3D model alone; for tests
+                const { plantRoom, measureRoom, walled } = await import('./room.js?v=8'), how = localStorage.getItem('splatlet.stereo'); // 0: not measured, model: for the 3D model alone; for tests
                 const cloud = PHONE || how === '0' ? null : await measureRoom(files, c.cams, c.points, keepLog, p => set({ stage: 'cameras', progress: 0.24 + 0.01 * p, detail: `Measuring the room ${Math.round(100 * p)}%` })); check();
                 const o = await plantRoom(files, c.cams, c.points, keepLog, cloud); c.points = c.points.concat(o.add); colmapInfo.shape = o.shape; colmapInfo.walls = o.walls;
                 if (cloud && o.shape) { const { writeCloud } = await import('./stereo.js?v=1'); colmapInfo.cloud = writeCloud(cloud); }
@@ -479,8 +479,13 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
           const { emptyAir } = await import('./air.js?v=2'); air = emptyAir(frameCams(), solved, { outlines }); if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
         } catch (e) { keepLog(`air: ${e.message}`); }
-        // nor behind a room's bare walls, where no camera sees: clouds there hid the room from outside (js/room.js)
-        if (room && colmapInfo?.walls && session.trainer) try { const { walled } = await import('./room.js?v=5'); air = walled(...colmapInfo.walls, frameCams()).behind; session.trainer.hullKill = air; } catch (e) { keepLog(`walls: ${e.message}`); }
+        // nor behind a room's bare walls or in carved free air between cameras and confirmed surfaces (js/room.js)
+        if (room && session.trainer) try {
+          const { walled, roomFreeAir } = await import('./room.js?v=8');
+          const behind = colmapInfo?.walls ? walled(...colmapInfo.walls, frameCams()).behind : null;
+          air = roomFreeAir(frameCams(), solved.points, { behind });
+          session.trainer.hullKill = air;
+        } catch (e) { keepLog(`walls: ${e.message}`); }
       };
       await plant(); check();
       // Balance training steps evenly around the 360° orbit so sparse back-walk angles get as much background detail
@@ -663,20 +668,20 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const o = await dropStrays(raw, m, R); if (o.kept < o.of && o.kept >= 0.75 * o.of) { raw = o.blob; keepLog(`dropped ${o.of - o.kept} stray splats far from the scene`); }
         }
       } catch (e) { keepLog(`strays not dropped: ${e.message}`); }
-      else try { // room: drop huge blurry foreground clouds, lens-hugging floaters, and far strays
+      else try { // room: drop spiky needles, translucent haze, foreground clouds, lens-hugging floaters, and far strays
         const { filterPly } = await import('./isolate.js?v=10'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
         if (C.length >= 4) {
           const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(0.5, ...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));
-          const maxR2 = (2.2 * R) ** 2, camR2 = (0.04 * R) ** 2, bigS = Math.log(0.05 * R), hugeS = Math.log(0.12 * R);
+          const maxR2 = (2.0 * R) ** 2, camR2 = (0.05 * R) ** 2, hugeS = Math.log(0.06 * R), needleS = Math.log(0.015 * R);
           const o = await filterPly(raw, (d, n, st, x, names) => {
-            const s0 = names.indexOf('scale_0'), op = names.indexOf('opacity'), keep = new Uint8Array(n);
+            const s0 = names.indexOf('scale_0'), keep = new Uint8Array(n);
             for (let i = 0; i < n; i++) {
               const p = i * st, px = d[p + x], py = d[p + x + 1], pz = d[p + x + 2];
               if ((px - m[0]) ** 2 + (py - m[1]) ** 2 + (pz - m[2]) ** 2 > maxR2) continue;
               if (s0 >= 0) {
-                const ms = Math.max(d[p + s0], d[p + s0 + 1], d[p + s0 + 2]);
+                const a = d[p + s0], b = d[p + s0 + 1], c = d[p + s0 + 2], ms = Math.max(a, b, c), mn = Math.min(a, b, c);
                 if (ms > hugeS) continue;
-                if (ms > bigS && op >= 0 && d[p + op] < 0.2) continue;
+                if (ms > needleS && ms - mn > 2.4) continue; // drop extreme spiky needles (ratio > ~11x)
               }
               let nearCam = false;
               for (let k = 0; k < C.length; k++) { const c = C[k]; if ((px - c[0]) ** 2 + (py - c[1]) ** 2 + (pz - c[2]) ** 2 < camR2) { nearCam = true; break; } }
@@ -684,7 +689,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             }
             return keep;
           });
-          if (o.kept < o.of && o.kept >= 0.5 * o.of) { raw = o.blob; keepLog(`room cleanup: dropped ${o.of - o.kept} floaters/strays`); }
+          if (o.kept < o.of && o.kept >= 50000) { raw = o.blob; keepLog(`room cleanup: kept ${o.kept} of ${o.of} (dropped ${o.of - o.kept} floaters/needles/fog)`); }
+          else keepLog(`room cleanup skipped: kept ${o.kept} of ${o.of}`);
         }
       } catch (e) { keepLog(`room cleanup: ${e.message}`); }
       if (air) try { // what drifted over the subject after the last clear-out

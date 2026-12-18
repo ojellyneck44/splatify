@@ -43,7 +43,7 @@ export function straightKeypoints(kp, { width, height }, { f, k1 }) { // x, y, t
 // keep: a keeper() shared by a video's solves, so each frame's features are found once and each pair matched once.
 async function solveOnce(files, { kind = 'video', room = false, lens = null, sift = {}, keep = null, log = () => {}, onProgress = () => {} } = {}) {
   const { defaultWorkers, extractFeatures, reconstruct, SiftMatcher, sequentialPairs, exhaustivePairs } = await import(COLMAP), { parseCameras } = await import(SPLATJS);
-  const n = files.length, pairs = kind === 'video' && !(room && n <= 260) ? sequentialPairs(n, { window: room ? 30 : 15, jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
+  const n = files.length, pairs = kind === 'video' && !(room && n <= 260) ? sequentialPairs(n, { window: room ? 20 : 15, jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
   const at = [performance.now()], K = keep || keeper(), fresh = files.filter(f => !K.features.has(f));
   if (fresh.length) (await extractFeatures(fresh, { workers: Math.min(WORKERS, defaultWorkers()), ...sift, onProgress: (done, total) => onProgress({ stage: 'features', done, total }) })).forEach((x, i) => { K.features.set(fresh[i], x); K.ids.set(fresh[i], K.n++); });
   const features = files.map(f => K.features.get(f)); at.push(performance.now());
@@ -62,8 +62,8 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, sif
     if (rc.images.filter(i => i.registered).length < 0.45 * n) { const rRaw = await solve(matches, 0), rN = rRaw.images.filter(i => i.registered).length, cN = rc.images.filter(i => i.registered).length; if (rN > cN) { rc = rRaw; log(`colmap: unpruned pairs placed ${rN} of ${n} (kept over ${cN})`); } }
   } catch (e) { log(`colmap: pairs not thinned out (${e.message})`); rc = null; }
   rc ??= await solve(matches, 0);
-  if (room && rc.images.filter(i => i.registered).length >= 8 && rc.images.filter(i => i.registered).length < 0.75 * n) {
-    rc = await expandRoom(rc, features, matches, log, !lens);
+  if (room && rc.images.filter(i => i.registered).length >= 8 && rc.images.filter(i => i.registered).length < 0.85 * n) {
+    rc = await expandRoom(rc, features, matches, log, !lens, reconstruct);
   }
   onProgress({ stage: 'mapping', done: 1, total: 1 }); at.push(performance.now());
   const timings = { features: at[1] - at[0], matching: at[2] - at[1], mapping: at[3] - at[2] };
@@ -85,7 +85,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, sif
 
 // Grow a fragmented GLOMAP room solve into the rest of the room using COLMAP's SIFT tracks + GPU matches via incremental
 // PnP + triangulation + bundle adjustment (handles pure-rotation corner turns where GLOMAP's global graph splits).
-async function expandRoom(rc, features, matches, log, distorted = true) {
+async function expandRoom(rc, features, matches, log, distorted = true, reconstruct = null) {
   const { p3pBearings, refinePose, ransacE, decomposeE, selectPose, triangulateN, parallaxAngle, reprojError, makeRng, m3mul, m3mulv } = await import(GEOM);
   const { bundleAdjust } = await import(BA);
   const { focal, cx, cy } = rc.camera, n = rc.images.length, rng = makeRng(42);
@@ -97,11 +97,12 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
   for (const m of matches) { adj[m.a].push({ other: m.b, ia: m.ia, ib: m.ib }); adj[m.b].push({ other: m.a, ia: m.ib, ib: m.ia }); }
   const norm = (img, kp) => { const k = features[img].keypoints; return [(k[6 * kp] - cx) / focal, (k[6 * kp + 1] - cy) / focal]; };
   const depth = (cam, X) => cam.R[6] * X[0] + cam.R[7] * X[1] + cam.R[8] * X[2] + cam.t[2];
-  const minInl = 6;
-  const thresh = (distorted ? 9 : 8) / focal, triThresh = (distorted ? 5 : 4) / focal, startReg = images.filter(i => i.registered).length;
+  const minInl = 10;
+  const thresh = (distorted ? 7 : 6) / focal, triThresh = (distorted ? 5 : 4) / focal, startReg = images.filter(i => i.registered).length;
   let maxSeen = 0, edgeToUnreg = 0, sinceBA = 0;
 
   const camCenter = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
+  const wasReg = images.map(i => !!i.registered);
   const initRegs = images.filter(i => i.registered);
   const initC = initRegs.map(camCenter);
   const medOf = a => [...a].sort((x, y) => x - y)[a.length >> 1];
@@ -109,7 +110,8 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
   const initSpread = Math.max(0.5, medOf(initC.map(c => Math.hypot(c[0] - initMid[0], c[1] - initMid[1], c[2] - initMid[2]))));
   const upSum = [0, 1, 2].map(k => initRegs.reduce((s, im) => s - im.R[3 + k], 0));
   const upLen = Math.hypot(...upSum) || 1, initUp = upSum.map(v => v / upLen);
-  const maxCamDist = 7 * initSpread, maxVertDist = 2.2 * initSpread;
+  const maxCamDist = 7 * initSpread, maxVertDist = 2.5 * initSpread;
+  const upOk = R => -(R[3] * initUp[0] + R[4] * initUp[1] + R[5] * initUp[2]) >= 0.65;
   const inBounds = cu => {
     const dv = [cu[0] - initMid[0], cu[1] - initMid[1], cu[2] - initMid[2]];
     const vert = Math.abs(dv[0] * initUp[0] + dv[1] * initUp[1] + dv[2] * initUp[2]);
@@ -186,7 +188,7 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
     return errs[errs.length >> 1] <= 2.5 / focal ? { R: ref.R, t: ref.t, inliers } : null;
   };
 
-  for (let round = 0; round < 30; round++) {
+  const growPnP = async () => { for (let round = 0; round < 30; round++) {
     let added = 0;
     const cands = [];
     for (let u = 0; u < n; u++) {
@@ -198,7 +200,7 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
         const map = ptOfKey[edge.other];
         for (let k = 0; k < edge.ia.length; k++) {
           const pi = map.get(edge.ib[k]);
-          if (pi != null && !seen.has(edge.ia[k])) seen.set(edge.ia[k], pi);
+          if (pi != null && points[pi].track.length >= 2 && !seen.has(edge.ia[k])) seen.set(edge.ia[k], pi);
         }
       }
       if (seen.size > maxSeen) maxSeen = seen.size;
@@ -210,7 +212,8 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
       const kps = [], objPts = [], imgPts = [], pIdxs = [];
       for (const [kp, pi] of seen) { kps.push(kp); pIdxs.push(pi); objPts.push(points[pi].xyz); imgPts.push(norm(u, kp)); }
       const pose = p3p(objPts, imgPts);
-      if (!pose || !inBounds(camCenter(pose))) continue;
+      const cu = pose && camCenter(pose);
+      if (!pose || !inBounds(cu) || !upOk(pose.R)) continue;
       images[u] = { name: images[u].name, registered: true, R: Float64Array.from(pose.R), t: [...pose.t] };
       added++; sinceBA++;
       for (const ii of pose.inliers) { points[pIdxs[ii]].track.push([u, kps[ii]]); ptOfKey[u].set(kps[ii], pIdxs[ii]); }
@@ -222,61 +225,166 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
         sinceBA = 0;
       }
     }
-    if (added) continue;
-    // Bridge across doorways/turns where < minInl 3D points are visible yet: 5-point E + 1D scale from >= 2 3D points
-    let bridged = 0;
-    for (let u = 0; u < n; u++) {
-      if (images[u].registered) continue;
-      let bestEdge = null, bestSeen = null;
-      for (const edge of adj[u]) {
-        if (!images[edge.other].registered || edge.ia.length < 14) continue;
-        const map = ptOfKey[edge.other], s = [];
-        for (let k = 0; k < edge.ia.length; k++) { const pi = map.get(edge.ib[k]); if (pi != null) s.push([edge.ia[k], pi]); }
-        if (s.length >= 2 && (!bestEdge || edge.ia.length > bestEdge.ia.length)) { bestEdge = edge; bestSeen = s; }
+      if (added) continue;
+      // Bridge across doorways/turns with upright + multi-point scale consistency checks (no sideways flips or teleports)
+      let bridged = 0;
+      for (let u = 0; u < n; u++) {
+        if (images[u].registered) continue;
+        let bestEdge = null, bestSeen = null;
+        for (const edge of adj[u]) {
+          if (!images[edge.other].registered || edge.ia.length < 14) continue;
+          const map = ptOfKey[edge.other], s = [];
+          for (let k = 0; k < edge.ia.length; k++) { const pi = map.get(edge.ib[k]); if (pi != null) s.push([edge.ia[k], pi]); }
+          if (s.length >= 3 && (!bestEdge || edge.ia.length > bestEdge.ia.length)) { bestEdge = edge; bestSeen = s; }
+        }
+        if (!bestEdge) continue;
+        const camO = images[bestEdge.other];
+        const x1 = Array.from(bestEdge.ib, kp => norm(bestEdge.other, kp)), x2 = Array.from(bestEdge.ia, kp => norm(u, kp));
+        const er = ransacE(x1, x2, 3.5 / focal, rng, 600);
+        if (!er || er.inliers.length < 14) continue;
+        const rel = selectPose(decomposeE(er.U, er.V), x1, x2, er.inliers);
+        if (!rel || rel.count < 12) continue;
+        const Ru = m3mul(rel.R, camO.R);
+        if (!upOk(Ru)) continue;
+        const Rto = m3mulv(rel.R, camO.t), td = rel.t, scales = [];
+        for (const [ku, pi] of bestSeen) {
+          const P = m3mulv(Ru, points[pi].xyz).map((v, k) => v + Rto[k]), [ux, uy] = norm(u, ku);
+          const ax = ux * td[2] - td[0], bx = P[0] - ux * P[2]; if (Math.abs(ax) > 1e-4 && bx / ax > 0) scales.push(bx / ax);
+          const ay = uy * td[2] - td[1], by = P[1] - uy * P[2]; if (Math.abs(ay) > 1e-4 && by / ay > 0) scales.push(by / ay);
+        }
+        if (scales.length < 3) continue;
+        scales.sort((a, b) => a - b);
+        const sc = scales[scales.length >> 1];
+        if (scales.filter(s => Math.abs(s - sc) <= 0.25 * sc).length < 3) continue;
+        const tu = Rto.map((v, k) => v + sc * td[k]), pose = { R: Ru, t: tu };
+        if (!inBounds(camCenter(pose))) continue;
+        const inObj = bestSeen.map(([, pi]) => points[pi].xyz), inImg = bestSeen.map(([ku]) => norm(u, ku));
+        const ref = refinePose(pose.R, pose.t, inObj, inImg, 10);
+        if (!inBounds(camCenter(ref)) || !upOk(ref.R)) continue;
+        images[u] = { name: images[u].name, registered: true, R: Float64Array.from(ref.R), t: [...ref.t] };
+        for (const edge of adj[u]) if (images[edge.other].registered) triangulatePair(u, edge.other, edge);
+        bridged++; sinceBA++;
+        if (bridged >= 3) break;
       }
-      if (!bestEdge) continue;
-      const camO = images[bestEdge.other];
-      const x1 = Array.from(bestEdge.ib, kp => norm(bestEdge.other, kp)), x2 = Array.from(bestEdge.ia, kp => norm(u, kp));
-      const er = ransacE(x1, x2, 4 / focal, rng, 600);
-      if (!er || er.inliers.length < 12) continue;
-      const rel = selectPose(decomposeE(er.U, er.V), x1, x2, er.inliers);
-      if (!rel || rel.count < 10) continue;
-      const Ru = m3mul(rel.R, camO.R), Rto = m3mulv(rel.R, camO.t), td = rel.t, scales = [];
-      for (const [ku, pi] of bestSeen) {
-        const P = m3mulv(Ru, points[pi].xyz).map((v, k) => v + Rto[k]), [ux, uy] = norm(u, ku);
-        const ax = ux * td[2] - td[0], bx = P[0] - ux * P[2]; if (Math.abs(ax) > 1e-4 && bx / ax > 0) scales.push(bx / ax);
-        const ay = uy * td[2] - td[1], by = P[1] - uy * P[2]; if (Math.abs(ay) > 1e-4 && by / ay > 0) scales.push(by / ay);
-      }
-      if (!scales.length) continue;
-      scales.sort((a, b) => a - b);
-      const sc = scales[scales.length >> 1], tu = Rto.map((v, k) => v + sc * td[k]);
-      const pose = { R: Ru, t: tu };
-      if (!inBounds(camCenter(pose))) continue;
-      const inObj = bestSeen.map(([, pi]) => points[pi].xyz), inImg = bestSeen.map(([ku]) => norm(u, ku));
-      const ref = refinePose(pose.R, pose.t, inObj, inImg, 10);
-      if (!inBounds(camCenter(ref))) continue;
-      images[u] = { name: images[u].name, registered: true, R: Float64Array.from(ref.R), t: [...ref.t] };
-      for (const edge of adj[u]) if (images[edge.other].registered) triangulatePair(u, edge.other, edge);
-      bridged++; sinceBA++;
-      if (bridged >= 3) break;
-    }
-    if (!bridged) break;
-  }
+      if (!bridged) break;
+      await runBA(12);
+      const px4b = 4 / focal;
+      for (const p of points) p.track = p.track.filter(([img, kp]) => images[img]?.registered && reprojError(images[img].R, images[img].t, p.xyz, norm(img, kp)) <= px4b);
+      sinceBA = 0;
+  } };
+  await growPnP();
 
   const endReg = images.filter(i => i.registered).length;
   log(`colmap: room PnP ${startReg} -> ${endReg} of ${n} (maxSeen ${maxSeen}, edges->unreg ${edgeToUnreg})`);
-  if (endReg <= startReg) return rc;
-  await runBA(25);
-  // Drop outlier tracks (> 4 px) and any camera left with < 6 points, then re-run BA cleanly
+  let ba = await runBA(35);
+  // Drop outlier tracks (> 4 px), cameras outside 4.5x init R90 or with < 8 tracks, and re-run BA cleanly
+  const r0s = initC.map(c => Math.hypot(c[0] - initMid[0], c[1] - initMid[1], c[2] - initMid[2])).sort((a, b) => a - b);
+  const r90 = Math.max(0.5, r0s[Math.min(r0s.length - 1, Math.floor(0.9 * r0s.length))]);
   const px4 = 4 / focal, camTracks = new Int32Array(n);
   for (const p of points) {
     p.track = p.track.filter(([img, kp]) => images[img]?.registered && reprojError(images[img].R, images[img].t, p.xyz, norm(img, kp)) <= px4);
     if (p.track.length >= 2) for (const [img] of p.track) camTracks[img]++;
   }
-  for (let i = startReg; i < n; i++) if (images[i].registered && camTracks[i] < 6) { images[i].registered = false; images[i].R = null; images[i].t = null; }
-  const ba = await runBA(35);
-  if (ba) log(`colmap: room PnP grew ${startReg} -> ${endReg} of ${n} cameras, ${points.length} pts (BA rms ${ba.rmsAfter.toFixed(2)} px)`);
-  else log(`colmap: room PnP grew ${startReg} -> ${endReg} of ${n} cameras`);
+  for (let i = 0; i < n; i++) {
+    if (wasReg[i] || !images[i].registered) continue;
+    const cu = camCenter(images[i]), d0 = Math.hypot(cu[0] - initMid[0], cu[1] - initMid[1], cu[2] - initMid[2]);
+    if (camTracks[i] < 8 || d0 > 4.5 * r90) { images[i].registered = false; images[i].R = null; images[i].t = null; }
+  }
+  ba = await runBA(35);
+  for (let pass = 0; pass < 3; pass++) {
+    if (!reconstruct || images.filter(i => i.registered).length >= 0.85 * n) break;
+    let didMerge = 0;
+    try {
+    const subIdx = [];
+    for (let u = 0; u < n; u++) if (!images[u].registered) subIdx.push(u);
+    if (subIdx.length >= 6) {
+      const ofIdx = new Map(subIdx.map((orig, si) => [orig, si]));
+      const subMatches = matches.filter(m => ofIdx.has(m.a) && ofIdx.has(m.b)).map(m => ({ ...m, a: ofIdx.get(m.a), b: ofIdx.get(m.b) }));
+      const sub = await reconstruct(subIdx.map(i => images[i].name), subIdx.map(i => features[i]), subMatches, { seed: 0, onLog: () => {} });
+      const subPtOf = Array.from({ length: subIdx.length }, () => new Map());
+      sub.points.forEach((p, pi) => { for (const [si, kp] of p.track) if (si >= 0 && si < subIdx.length) subPtOf[si].set(kp, pi); });
+      const corr = [];
+      for (let si = 0; si < subIdx.length; si++) {
+        if (!sub.images[si]?.registered) continue;
+        const oi = subIdx[si];
+        for (const e of adj[oi]) {
+          if (!images[e.other].registered) continue;
+          for (let k = 0; k < e.ia.length; k++) {
+            const pSub = subPtOf[si].get(e.ia[k]), pRc = ptOfKey[e.other].get(e.ib[k]);
+            if (pSub != null && pRc != null) corr.push([sub.points[pSub].xyz, points[pRc].xyz]);
+          }
+        }
+      }
+      log(`colmap: unreg sub-recon ${sub.images.filter(i => i.registered).length}/${subIdx.length} reg, ${corr.length} 3D-3D matches`);
+      if (corr.length >= 8) {
+        // Estimate Sim3 from 3-point triplets via RANSAC (scale + R + t)
+        const basis = (a, b, c) => {
+          const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], lu = Math.hypot(...u); if (lu < 1e-6) return null;
+          const ex = u.map(v => v / lu), w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+          const d = ex[0] * w[0] + ex[1] * w[1] + ex[2] * w[2];
+          const v = [w[0] - d * ex[0], w[1] - d * ex[1], w[2] - d * ex[2]], lv = Math.hypot(...v); if (lv < 1e-6) return null;
+          const ey = v.map(x => x / lv), ez = [ex[1] * ey[2] - ex[2] * ey[1], ex[2] * ey[0] - ex[0] * ey[2], ex[0] * ey[1] - ex[1] * ey[0]];
+          return [ex[0], ey[0], ez[0], ex[1], ey[1], ez[1], ex[2], ey[2], ez[2]];
+        };
+        const tr3 = R => [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]];
+        let bestInl = 0, bestT = null;
+        const tol = 0.25 * initSpread;
+        for (let it = 0; it < 600; it++) {
+          const i0 = (rng() * corr.length) | 0, i1 = (rng() * corr.length) | 0, i2 = (rng() * corr.length) | 0;
+          if (i0 === i1 || i1 === i2 || i0 === i2) continue;
+          const [s0, d0] = corr[i0], [s1, d1] = corr[i1], [s2, d2] = corr[i2];
+          const ls = Math.hypot(s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]), ld = Math.hypot(d1[0] - d0[0], d1[1] - d0[1], d1[2] - d0[2]);
+          if (ls < 1e-5 || ld < 1e-5) continue;
+          const sc = ld / ls, Bs = basis(s0, s1, s2), Bd = basis(d0, d1, d2);
+          if (!Bs || !Bd) continue;
+          const A = m3mul(Bd, tr3(Bs));
+          const as0 = m3mulv(A, s0), tA = [d0[0] - sc * as0[0], d0[1] - sc * as0[1], d0[2] - sc * as0[2]];
+          let inl = 0;
+          for (const [sp, dp] of corr) {
+            const p = m3mulv(A, sp);
+            if (Math.hypot(tA[0] + sc * p[0] - dp[0], tA[1] + sc * p[1] - dp[1], tA[2] + sc * p[2] - dp[2]) < tol) inl++;
+          }
+          if (inl > bestInl) {
+            let okUp = 0, totUp = 0;
+            for (let si = 0; si < subIdx.length; si++) if (sub.images[si]?.registered) {
+              totUp++; if (upOk(m3mul(sub.images[si].R, tr3(A)))) okUp++;
+            }
+            if (totUp && okUp >= 0.75 * totUp) { bestInl = inl; bestT = { sc, A, tA }; }
+          }
+        }
+        log(`colmap: sub-recon bestInl ${bestInl}/${corr.length}`);
+        if (bestT && bestInl >= Math.max(12, Math.floor(0.08 * corr.length))) {
+          const { sc, A, tA } = bestT;
+          const cSub = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
+          let merged = 0;
+          for (let si = 0; si < subIdx.length; si++) {
+            const oi = subIdx[si];
+            if (!sub.images[si]?.registered) continue;
+            const C = cSub(sub.images[si]), p = m3mulv(A, C);
+            const Co = [tA[0] + sc * p[0], tA[1] + sc * p[1], tA[2] + sc * p[2]];
+            if (!inBounds(Co)) continue;
+            const Ro = m3mul(sub.images[si].R, tr3(A)), to = m3mulv(Ro, Co).map(v => -v);
+            if (!upOk(Ro)) continue;
+            images[oi] = { name: images[oi].name, registered: true, R: Float64Array.from(Ro), t: to };
+            for (const e of adj[oi]) if (images[e.other].registered) triangulatePair(oi, e.other, e);
+            merged++;
+          }
+          if (merged) {
+            ba = await runBA(25);
+            log(`colmap: merged unreg sub-recon (+${merged} cameras via ${bestInl}/${corr.length} 3D-3D inliers)`);
+            didMerge = merged;
+          }
+        }
+      }
+    }
+  } catch (e) { log(`colmap: sub-merge skipped (${e.message})`); }
+  if (!didMerge) break;
+  await growPnP();
+  ba = await runBA(25);
+  }
+  const finalReg = images.filter(i => i.registered).length;
+  if (ba) log(`colmap: room PnP grew ${startReg} -> ${finalReg} of ${n} cameras, ${points.length} pts (BA rms ${ba.rmsAfter.toFixed(2)} px)`);
+  else log(`colmap: room PnP grew ${startReg} -> ${finalReg} of ${n} cameras`);
   return { ...rc, images, points };
 }
 
