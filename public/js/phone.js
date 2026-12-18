@@ -563,7 +563,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       set({ stage: 'packing', progress: 0.9, eta: 15, detail: 'Packing it to view on a phone' }, true);
       const fc0 = frameCams();
       const view = cameraView(fc0.length >= 4 ? fc0 : metas);
-      if (room) { view.room = true; if (colmapInfo?.shape) view.shape = colmapInfo.shape; if (colmapInfo?.cloud) view.cloud = 'points.bin'; } // its walls and best points, for its 3D model (js/room.js)
+      if (room) { view.room = true; if (colmapInfo?.shape) { view.shape = colmapInfo.shape; if (colmapInfo.shape.ax?.[1]) view.up = colmapInfo.shape.ax[1]; } if (colmapInfo?.cloud) view.cloud = 'points.bin'; } // its walls and best points, for its 3D model (js/room.js)
       // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
       try {
         const { isolationBox } = await import('./isolate.js?v=10'), box = isoBox || isolationBox(fc0, recon.points.map(p => p.X));
@@ -663,6 +663,30 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const o = await dropStrays(raw, m, R); if (o.kept < o.of && o.kept >= 0.75 * o.of) { raw = o.blob; keepLog(`dropped ${o.of - o.kept} stray splats far from the scene`); }
         }
       } catch (e) { keepLog(`strays not dropped: ${e.message}`); }
+      else try { // room: drop huge blurry foreground clouds, lens-hugging floaters, and far strays
+        const { filterPly } = await import('./isolate.js?v=10'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
+        if (C.length >= 4) {
+          const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(0.5, ...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));
+          const maxR2 = (2.2 * R) ** 2, camR2 = (0.04 * R) ** 2, bigS = Math.log(0.05 * R), hugeS = Math.log(0.12 * R);
+          const o = await filterPly(raw, (d, n, st, x, names) => {
+            const s0 = names.indexOf('scale_0'), op = names.indexOf('opacity'), keep = new Uint8Array(n);
+            for (let i = 0; i < n; i++) {
+              const p = i * st, px = d[p + x], py = d[p + x + 1], pz = d[p + x + 2];
+              if ((px - m[0]) ** 2 + (py - m[1]) ** 2 + (pz - m[2]) ** 2 > maxR2) continue;
+              if (s0 >= 0) {
+                const ms = Math.max(d[p + s0], d[p + s0 + 1], d[p + s0 + 2]);
+                if (ms > hugeS) continue;
+                if (ms > bigS && op >= 0 && d[p + op] < 0.2) continue;
+              }
+              let nearCam = false;
+              for (let k = 0; k < C.length; k++) { const c = C[k]; if ((px - c[0]) ** 2 + (py - c[1]) ** 2 + (pz - c[2]) ** 2 < camR2) { nearCam = true; break; } }
+              if (!nearCam) keep[i] = 1;
+            }
+            return keep;
+          });
+          if (o.kept < o.of && o.kept >= 0.5 * o.of) { raw = o.blob; keepLog(`room cleanup: dropped ${o.of - o.kept} floaters/strays`); }
+        }
+      } catch (e) { keepLog(`room cleanup: ${e.message}`); }
       if (air) try { // what drifted over the subject after the last clear-out
         const { filterPly } = await import('./isolate.js?v=10'), o = await filterPly(raw, (d, n, st, x) => { const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = air(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; return keep; });
         if (o.kept < o.of) { raw = o.blob; keepLog(`air: ${o.of - o.kept} splats ${room ? 'behind the walls' : 'over the subject'} dropped`); }

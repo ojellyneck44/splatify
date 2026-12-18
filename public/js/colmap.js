@@ -71,7 +71,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, sif
   const centre = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
   const reg = rc.images.filter(im => im.registered), C = reg.map(centre);
   const med = a => [...a].sort((x, y) => x - y)[a.length >> 1], mid = [0, 1, 2].map(k => med(C.map(c => c[k])));
-  const dist = C.map(c => Math.hypot(c[0] - mid[0], c[1] - mid[1], c[2] - mid[2])), cut = (room ? 6 : 3) * med(dist);
+  const dist = C.map(c => Math.hypot(c[0] - mid[0], c[1] - mid[1], c[2] - mid[2])), cut = (room ? 3.5 : 3) * med(dist);
   const placed = reg.filter((_, i) => dist[i] <= cut);
   log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off)` : ''}, ${rc.points.length} points, ` +
     `${Object.entries(timings).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)} s`).join(', ')}`);
@@ -99,7 +99,34 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
   const depth = (cam, X) => cam.R[6] * X[0] + cam.R[7] * X[1] + cam.R[8] * X[2] + cam.t[2];
   const minInl = 6;
   const thresh = (distorted ? 9 : 8) / focal, triThresh = (distorted ? 5 : 4) / focal, startReg = images.filter(i => i.registered).length;
-  let maxSeen = 0, edgeToUnreg = 0;
+  let maxSeen = 0, edgeToUnreg = 0, sinceBA = 0;
+
+  // Spatial bounds of the initial GLOMAP component so PnP can never teleport to -24 units
+  const camCenter = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
+  const initC = images.filter(i => i.registered).map(camCenter);
+  const medOf = a => [...a].sort((x, y) => x - y)[a.length >> 1];
+  const initMid = [0, 1, 2].map(k => medOf(initC.map(c => c[k])));
+  const initSpread = Math.max(0.5, medOf(initC.map(c => Math.hypot(c[0] - initMid[0], c[1] - initMid[1], c[2] - initMid[2]))));
+  const maxCamDist = 7 * initSpread;
+
+  const triangulatePair = (u, o, edge) => {
+    const camU = images[u], camO = images[o];
+    for (let k = 0; k < edge.ia.length; k++) {
+      const ku = edge.ia[k], ko = edge.ib[k];
+      if (ptOfKey[u].has(ku) || ptOfKey[o].has(ko)) continue;
+      const xu = norm(u, ku), xo = norm(o, ko);
+      const X = triangulateN([camU, camO], [xu, xo]);
+      if (!X || depth(camU, X) <= 0.05 || depth(camO, X) <= 0.05) continue;
+      if (reprojError(camU.R, camU.t, X, xu) > triThresh || reprojError(camO.R, camO.t, X, xo) > triThresh) continue;
+      if (parallaxAngle(camU, camO, X) < 0.004) continue;
+      const c = features[u].colors.subarray(3 * ku, 3 * ku + 3);
+      const pi = points.length;
+      points.push({ xyz: X, color: [c[0], c[1], c[2]], track: [[u, ku], [o, ko]] });
+      ptOfKey[u].set(ku, pi); ptOfKey[o].set(ko, pi);
+    }
+  };
+  // Seed missing 2-view tracks among already-registered cameras before growing
+  for (let u = 0; u < n; u++) if (images[u].registered) for (const edge of adj[u]) if (edge.other > u && images[edge.other].registered) triangulatePair(u, edge.other, edge);
 
   const runBA = async maxIters => {
     const regIdx = [], ciOf = new Map();
@@ -145,8 +172,11 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
     for (let i = 0; i < m; i++) if (reprojError(bestPose.R, bestPose.t, objPts[i], imgPts[i]) < thresh) { inObj.push(objPts[i]); inImg.push(imgPts[i]); }
     const ref = refinePose(bestPose.R, bestPose.t, inObj, inImg, 12);
     const inliers = [];
-    for (let i = 0; i < m; i++) if (reprojError(ref.R, ref.t, objPts[i], imgPts[i]) < thresh) inliers.push(i);
-    return inliers.length >= minInl ? { R: ref.R, t: ref.t, inliers } : null;
+    const errs = [];
+    for (let i = 0; i < m; i++) { const e = reprojError(ref.R, ref.t, objPts[i], imgPts[i]); if (e < thresh) { inliers.push(i); errs.push(e); } }
+    if (inliers.length < minInl) return null;
+    errs.sort((a, b) => a - b);
+    return errs[errs.length >> 1] <= 2.5 / focal ? { R: ref.R, t: ref.t, inliers } : null;
   };
 
   for (let round = 0; round < 30; round++) {
@@ -174,27 +204,17 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
       for (const [kp, pi] of seen) { kps.push(kp); pIdxs.push(pi); objPts.push(points[pi].xyz); imgPts.push(norm(u, kp)); }
       const pose = p3p(objPts, imgPts);
       if (!pose) continue;
+      const cu = camCenter(pose);
+      if (Math.hypot(cu[0] - initMid[0], cu[1] - initMid[1], cu[2] - initMid[2]) > maxCamDist) continue;
       images[u] = { name: images[u].name, registered: true, R: Float64Array.from(pose.R), t: [...pose.t] };
-      added++;
+      added++; sinceBA++;
       for (const ii of pose.inliers) { points[pIdxs[ii]].track.push([u, kps[ii]]); ptOfKey[u].set(kps[ii], pIdxs[ii]); }
-      const camU = images[u];
-      for (const edge of adj[u]) {
-        const o = edge.other;
-        if (!images[o].registered) continue;
-        const camO = images[o];
-        for (let k = 0; k < edge.ia.length; k++) {
-          const ku = edge.ia[k], ko = edge.ib[k];
-          if (ptOfKey[u].has(ku) || ptOfKey[o].has(ko)) continue;
-          const xu = norm(u, ku), xo = norm(o, ko);
-          const X = triangulateN([camU, camO], [xu, xo]);
-          if (!X || depth(camU, X) <= 0.05 || depth(camO, X) <= 0.05) continue;
-          if (reprojError(camU.R, camU.t, X, xu) > triThresh || reprojError(camO.R, camO.t, X, xo) > triThresh) continue;
-          if (parallaxAngle(camU, camO, X) < 0.015) continue;
-          const c = features[u].colors.subarray(3 * ku, 3 * ku + 3);
-          const pi = points.length;
-          points.push({ xyz: X, color: [c[0], c[1], c[2]], track: [[u, ku], [o, ko]] });
-          ptOfKey[u].set(ku, pi); ptOfKey[o].set(ko, pi);
-        }
+      for (const edge of adj[u]) if (images[edge.other].registered) triangulatePair(u, edge.other, edge);
+      if (sinceBA >= 25) {
+        await runBA(10);
+        const px5 = 5 / focal;
+        for (const p of points) p.track = p.track.filter(([img, kp]) => images[img]?.registered && reprojError(images[img].R, images[img].t, p.xyz, norm(img, kp)) <= px5);
+        sinceBA = 0;
       }
     }
     if (!added) break;
