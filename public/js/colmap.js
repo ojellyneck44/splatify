@@ -398,6 +398,83 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
   ba = await runBA(25);
   }
   await growPnP(7, 2.0 / focal);
+  // Anchor-guided gap filling: solve each contiguous unregistered gap together with its neighboring placed anchor cameras
+  // (fast ~2s local COLMAP solve), then align directly via exact anchor camera poses (rotations + center ratios) instead of noisy 3D-3D triplets.
+  if (reconstruct) {
+    const gaps = [];
+    for (let i = 0; i < n; ) {
+      if (images[i].registered) { i++; continue; }
+      const s = i; while (i < n && !images[i].registered) i++;
+      if (i - s >= 3) gaps.push([s, i - 1]);
+    }
+    const tr3 = R => [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]];
+    const cOf = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
+    const medOf2 = a => { const s = [...a].sort((x, y) => x - y); return s[s.length >> 1]; };
+    for (const [gs, ge] of gaps) {
+      const gapSet = new Set(); for (let u = gs; u <= ge; u++) gapSet.add(u);
+      const ancScores = new Map();
+      for (let u = Math.max(0, gs - 10); u < gs; u++) if (images[u].registered) ancScores.set(u, (ancScores.get(u) || 0) + 1000);
+      for (let u = ge + 1; u <= Math.min(n - 1, ge + 10); u++) if (images[u].registered) ancScores.set(u, (ancScores.get(u) || 0) + 1000);
+      for (let u = gs; u <= ge; u++) for (const e of adj[u]) if (images[e.other].registered) ancScores.set(e.other, (ancScores.get(e.other) || 0) + e.ia.length);
+      const anchors = [...ancScores.entries()].sort((a, b) => b[1] - a[1]).slice(0, 14).map(([u]) => u);
+      if (anchors.length < 2) continue;
+      const locIdx = [...gapSet, ...anchors].sort((a, b) => a - b);
+      const ofLoc = new Map(locIdx.map((orig, li) => [orig, li]));
+      const locMatches = matches.filter(m => ofLoc.has(m.a) && ofLoc.has(m.b)).map(m => ({ ...m, a: ofLoc.get(m.a), b: ofLoc.get(m.b) }));
+      if (locMatches.length < 10) continue;
+      try {
+        const sub = await reconstruct(locIdx.map(i => images[i].name), locIdx.map(i => features[i]), locMatches, { seed: 0, onLog: () => {} });
+        const shared = [];
+        for (let li = 0; li < locIdx.length; li++) {
+          const oi = locIdx[li];
+          if (!gapSet.has(oi) && sub.images[li]?.registered && images[oi].registered) {
+            shared.push({ oi, Cl: cOf(sub.images[li]), Cw: cOf(images[oi]), Rl: sub.images[li].R, Rw: images[oi].R });
+          }
+        }
+        if (shared.length < 2) continue;
+        // Choose the anchor rotation A = Rw^T * Rl that gives the tightest center fit across all shared anchors
+        let best = null;
+        for (const a0 of shared) {
+          const A = m3mul(tr3(a0.Rw), a0.Rl);
+          const scales = [];
+          for (let i = 0; i < shared.length; i++) for (let j = i + 1; j < shared.length; j++) {
+            const dl = Math.hypot(shared[j].Cl[0] - shared[i].Cl[0], shared[j].Cl[1] - shared[i].Cl[1], shared[j].Cl[2] - shared[i].Cl[2]);
+            const dw = Math.hypot(shared[j].Cw[0] - shared[i].Cw[0], shared[j].Cw[1] - shared[i].Cw[1], shared[j].Cw[2] - shared[i].Cw[2]);
+            if (dl > 1e-4 && dw > 1e-4) scales.push(dw / dl);
+          }
+          if (!scales.length) continue;
+          const sc = medOf2(scales); if (!(sc > 1e-4 && sc < 1e4)) continue;
+          const ts = shared.map(s => { const p = m3mulv(A, s.Cl); return [s.Cw[0] - sc * p[0], s.Cw[1] - sc * p[1], s.Cw[2] - sc * p[2]]; });
+          const tA = [0, 1, 2].map(k => medOf2(ts.map(t => t[k])));
+          const errs = shared.map(s => { const p = m3mulv(A, s.Cl); return Math.hypot(tA[0] + sc * p[0] - s.Cw[0], tA[1] + sc * p[1] - s.Cw[1], tA[2] + sc * p[2] - s.Cw[2]); });
+          const medE = medOf2(errs);
+          if (!best || medE < best.medE) best = { sc, A, tA, medE };
+        }
+        if (!best || best.medE > 0.30 * initSpread) {
+          log(`colmap: gap ${gs}-${ge} skipped (${shared.length} anchors, medE ${best ? (best.medE / initSpread).toFixed(2) : 'na'})`);
+          continue;
+        }
+        const { sc, A, tA } = best;
+        let gapAdded = 0;
+        for (let li = 0; li < locIdx.length; li++) {
+          const oi = locIdx[li];
+          if (!gapSet.has(oi) || !sub.images[li]?.registered || images[oi].registered) continue;
+          const Cl = cOf(sub.images[li]), p = m3mulv(A, Cl);
+          const Co = [tA[0] + sc * p[0], tA[1] + sc * p[1], tA[2] + sc * p[2]];
+          const Ro = m3mul(sub.images[li].R, tr3(A)), to = m3mulv(Ro, Co).map(v => -v);
+          if (!inBounds(Co) || !upOk(Ro)) continue;
+          images[oi] = { name: images[oi].name, registered: true, R: Float64Array.from(Ro), t: to };
+          for (const e of adj[oi]) if (images[e.other].registered) triangulatePair(oi, e.other, e);
+          gapAdded++;
+        }
+        if (gapAdded) {
+          await runBA(20);
+          log(`colmap: gap ${gs}-${ge} filled +${gapAdded}/${ge - gs + 1} (${shared.length} anchors, err ${(best.medE / initSpread).toFixed(2)})`);
+        }
+      } catch (e) { log(`colmap: gap ${gs}-${ge} error (${e.message})`); }
+    }
+    await growPnP(7, 2.0 / focal);
+  }
   ba = await runBA(25);
   const ranges = [];
   for (let i = 0; i < n; ) {
