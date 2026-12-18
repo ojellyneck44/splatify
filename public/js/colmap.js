@@ -353,7 +353,7 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
           }
         }
         log(`colmap: sub-recon bestInl ${bestInl}/${corr.length}`);
-        if (bestT && (bestInl >= 80 || bestInl >= Math.max(15, Math.floor(0.14 * corr.length)))) {
+        if (bestT && (bestInl >= 55 || bestInl >= Math.max(15, Math.floor(0.14 * corr.length)))) {
           const { sc, A, tA } = bestT;
           const cSub = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
           let merged = 0;

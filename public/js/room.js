@@ -205,7 +205,7 @@ export function roomFreeAir(cams, points, { behind = null, res = 120 } = {}) {
       const i = idx(gx + dx, gy + dy, gz + dz); if (i >= 0 && !occ[i]) hits[i] = Math.max(hits[i], 2);
     }
   }
-  const everyP = Math.max(1, Math.floor(X.length / 8000));
+  const everyP = Math.max(1, Math.floor(X.length / 16000));
   cams.forEach((cam, ci) => {
     const c = C[ci], R = cam.R, t = cam.t, fx = cam.f ?? cam.fx ?? 1, fy = cam.fy ?? fx, cx = cam.cx ?? 0, cy = cam.cy ?? 0, w = cam.width ?? cam.w ?? 0, hh = cam.height ?? cam.h ?? 0;
     for (let pi = 0; pi < X.length; pi += everyP) {
@@ -216,7 +216,7 @@ export function roomFreeAir(cams, points, { behind = null, res = 120 } = {}) {
         if (u < 0 || v < 0 || u >= w || v >= hh) continue;
       }
       const dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2], dist = Math.hypot(dx, dy, dz);
-      const stop = Math.min(0.85, Math.max(0, 1 - 2.2 * h / Math.max(1e-6, dist))), steps = Math.min(96, Math.floor(dist * stop / (0.8 * h)));
+      const stop = Math.min(0.94, Math.max(0, 1 - 2.2 * h / Math.max(1e-6, dist))), steps = Math.min(96, Math.floor(dist * stop / (0.8 * h)));
       for (let s = 1; s <= steps; s++) {
         const f = stop * s / steps;
         const i = idx(Math.floor((c[0] + f * dx - lo[0]) / h), Math.floor((c[1] + f * dy - lo[1]) / h), Math.floor((c[2] + f * dz - lo[2]) / h));
