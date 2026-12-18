@@ -110,7 +110,7 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
   const initSpread = Math.max(0.5, medOf(initC.map(c => Math.hypot(c[0] - initMid[0], c[1] - initMid[1], c[2] - initMid[2]))));
   const upSum = [0, 1, 2].map(k => initRegs.reduce((s, im) => s - im.R[3 + k], 0));
   const upLen = Math.hypot(...upSum) || 1, initUp = upSum.map(v => v / upLen);
-  const maxCamDist = 7 * initSpread, maxVertDist = 2.5 * initSpread;
+  const maxCamDist = 18 * initSpread, maxVertDist = 4 * initSpread;
   const upOk = R => -(R[3] * initUp[0] + R[4] * initUp[1] + R[5] * initUp[2]) >= 0.65;
   const inBounds = cu => {
     const dv = [cu[0] - initMid[0], cu[1] - initMid[1], cu[2] - initMid[2]];
@@ -232,18 +232,18 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
         if (images[u].registered) continue;
         let bestEdge = null, bestSeen = null;
         for (const edge of adj[u]) {
-          if (!images[edge.other].registered || edge.ia.length < 14) continue;
+          if (!images[edge.other].registered || edge.ia.length < 10) continue;
           const map = ptOfKey[edge.other], s = [];
           for (let k = 0; k < edge.ia.length; k++) { const pi = map.get(edge.ib[k]); if (pi != null) s.push([edge.ia[k], pi]); }
-          if (s.length >= 3 && (!bestEdge || edge.ia.length > bestEdge.ia.length)) { bestEdge = edge; bestSeen = s; }
+          if (s.length >= 2 && (!bestEdge || edge.ia.length > bestEdge.ia.length)) { bestEdge = edge; bestSeen = s; }
         }
         if (!bestEdge) continue;
         const camO = images[bestEdge.other];
         const x1 = Array.from(bestEdge.ib, kp => norm(bestEdge.other, kp)), x2 = Array.from(bestEdge.ia, kp => norm(u, kp));
         const er = ransacE(x1, x2, 3.5 / focal, rng, 600);
-        if (!er || er.inliers.length < 14) continue;
+        if (!er || er.inliers.length < 10) continue;
         const rel = selectPose(decomposeE(er.U, er.V), x1, x2, er.inliers);
-        if (!rel || rel.count < 12) continue;
+        if (!rel || rel.count < 8) continue;
         const Ru = m3mul(rel.R, camO.R);
         if (!upOk(Ru)) continue;
         const Rto = m3mulv(rel.R, camO.t), td = rel.t, scales = [];
@@ -252,10 +252,10 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
           const ax = ux * td[2] - td[0], bx = P[0] - ux * P[2]; if (Math.abs(ax) > 1e-4 && bx / ax > 0) scales.push(bx / ax);
           const ay = uy * td[2] - td[1], by = P[1] - uy * P[2]; if (Math.abs(ay) > 1e-4 && by / ay > 0) scales.push(by / ay);
         }
-        if (scales.length < 3) continue;
+        if (scales.length < 2) continue;
         scales.sort((a, b) => a - b);
         const sc = scales[scales.length >> 1];
-        if (scales.filter(s => Math.abs(s - sc) <= 0.25 * sc).length < 3) continue;
+        if (scales.filter(s => Math.abs(s - sc) <= 0.35 * sc).length < 2) continue;
         const tu = Rto.map((v, k) => v + sc * td[k]), pose = { R: Ru, t: tu };
         if (!inBounds(camCenter(pose))) continue;
         const inObj = bestSeen.map(([, pi]) => points[pi].xyz), inImg = bestSeen.map(([ku]) => norm(u, ku));
@@ -288,10 +288,10 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
   for (let i = 0; i < n; i++) {
     if (wasReg[i] || !images[i].registered) continue;
     const cu = camCenter(images[i]), d0 = Math.hypot(cu[0] - initMid[0], cu[1] - initMid[1], cu[2] - initMid[2]);
-    if (camTracks[i] < 8 || d0 > 4.5 * r90) { images[i].registered = false; images[i].R = null; images[i].t = null; }
+    if (camTracks[i] < 8 || d0 > 12 * r90) { images[i].registered = false; images[i].R = null; images[i].t = null; }
   }
   ba = await runBA(35);
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 5; pass++) {
     if (!reconstruct || images.filter(i => i.registered).length >= 0.85 * n) break;
     let didMerge = 0;
     try {
@@ -328,7 +328,7 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
         };
         const tr3 = R => [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]];
         let bestInl = 0, bestT = null;
-        const tol = 0.25 * initSpread;
+        const tol = 0.16 * initSpread;
         for (let it = 0; it < 600; it++) {
           const i0 = (rng() * corr.length) | 0, i1 = (rng() * corr.length) | 0, i2 = (rng() * corr.length) | 0;
           if (i0 === i1 || i1 === i2 || i0 === i2) continue;
@@ -353,7 +353,7 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
           }
         }
         log(`colmap: sub-recon bestInl ${bestInl}/${corr.length}`);
-        if (bestT && bestInl >= Math.max(12, Math.floor(0.08 * corr.length))) {
+        if (bestT && (bestInl >= 80 || bestInl >= Math.max(15, Math.floor(0.14 * corr.length)))) {
           const { sc, A, tA } = bestT;
           const cSub = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
           let merged = 0;
@@ -562,7 +562,7 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
     [from, to] = w2; log(`walk around (second look): frames ${from}-${to} of ${files.length}; placing the cameras again on those alone`);
     /* the lens just measured on all of them, not again on fewer */ sel = choose(from, to); c = await colmapCameras(sel.map(i => files[i]), { kind, lens: lens || c.lens, sift, keep: keep1, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
   }
-  if (c.placed < Math.max(12, sel.length * (room ? 0.35 : 0.50))) return { placed: c.placed, of: sel.length };
+  if (c.placed < Math.max(12, sel.length * (room ? 0.25 : 0.50))) return { placed: c.placed, of: sel.length };
   // 4. A last look at the walk on the final cameras, the first with enough placed to tell it apart, and nothing solved
   // again: training keeps the walk's stretch and, inside it, only cameras at walking distance. On a person's video the
   // pass before placed 35 of 83 and kept 37 s; on the final 70 cameras the walk ended at 22 s (where the Mac's does),

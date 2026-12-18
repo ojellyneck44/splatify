@@ -20,7 +20,7 @@ export function roomPlanes(cams, points, err = null) {
   // level: the up that piles the points sharpest (floor, shelves, table tops), from the cameras' own, within ±28° first, then fine-tuned
   const subPts = pts.length > 4000 ? pts.filter((_, i) => i % Math.ceil(pts.length / 4000) === 0) : pts;
   const peakySub = d => { const h = new Map(); let s = 0; for (const p of subPts) { const k = Math.floor(dot(p, d) / (2 * bin)); h.set(k, (h.get(k) || 0) + 1); } for (const n of h.values()) s += n * n; return s; };
-  { const [f1, f2] = flat(up); let bu = up, bs = peakySub(up); for (let a = -0.48; a <= 0.481; a += 0.06) for (let b = -0.48; b <= 0.481; b += 0.06) { if (a * a + b * b > 0.25) continue; const cand = unit([0, 1, 2].map(k => up[k] + a * f1[k] + b * f2[k])), sc = peakySub(cand); if (sc > bs) { bs = sc; bu = cand; } } up = bu; }
+  { const [f1, f2] = flat(up); let bu = up, bs = peakySub(up); for (let a = -0.14; a <= 0.141; a += 0.035) for (let b = -0.14; b <= 0.141; b += 0.035) { if (a * a + b * b > 0.025) continue; const cand = unit([0, 1, 2].map(k => up[k] + a * f1[k] + b * f2[k])), sc = peakySub(cand); if (sc > bs) { bs = sc; bu = cand; } } up = bu; }
   for (const [span, step] of [[0.1, 0.02], [0.02, 0.004], [0.004, 0.0008]]) for (const e of flat(up)) { const u0 = up; up = unit(add(u0, e, best(v => peaky(unit(add(u0, e, v))), -span, span, step))); }
   const [e1, e2] = flat(up), dir = t => e1.map((v, i) => Math.cos(t) * v + Math.sin(t) * e2[i]), both = t => peaky(dir(t)) + peaky(dir(t + Math.PI / 2));
   let yaw = best(both, 0, Math.PI / 2, 0.01); for (const s of [0.01, 0.002, 0.0004]) yaw = best(both, yaw - s, yaw + s, s / 5);
@@ -88,6 +88,7 @@ export function wallSpots(g, points, err, views, { cell = 0.014 * g.size, near =
       const Y = r.map((v, i) => 0.3 * v + 0.6 * gr[i] + 0.1 * bl[i]).sort((x, y) => x - y); if (Y[Math.floor(0.8 * Y.length)] - Y[Math.floor(0.2 * Y.length)] > 0.13) continue;
       grid[j * na + i] = { plane: k, i, j, X, rgb: [mid(r), mid(gr), mid(bl)] };
     }
+    if (!pl.n) return; // never plant wall splats on fallback planes with no measured points
     // joined up from the measured points on it (and on what hangs flat on it)
     const seen = new Uint8Array(na * nb), queue = []; for (const i of good) if (Math.abs(P[i][pl.axis] - pl.at) < 0.01 * size) { const x = Math.floor((P[i][a] - ends[a][0]) / cell), y = Math.floor((P[i][b] - ends[b][0]) / cell); for (const [u, v] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + u, Y = y + v, o = Y * na + X; if (X >= 0 && Y >= 0 && X < na && Y < nb && grid[o] && !seen[o]) { seen[o] = 1; queue.push(o); } } }
     const start = queue.splice(0), parts = []; seen.fill(0);

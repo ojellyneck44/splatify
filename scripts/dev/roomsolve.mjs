@@ -11,13 +11,13 @@ try {
   await send('Page.enable'); await send('DOM.enable'); await send('Page.navigate', { url: 'http://127.0.0.1:8797/' }); await sleep(3000);
   await js(`document.body.innerHTML = '<input type=file id=F>'; 1`); const { root } = (await send('DOM.getDocument')).result, { nodeId } = (await send('DOM.querySelector', { nodeId: root.nodeId, selector: '#F' })).result; await send('DOM.setFileInputFiles', { nodeId, files: [VIDEO] });
   await js(`window.__log = []; (async () => { try {
-    const { pickSharpFrames } = await import('/js/frames.js?v=9'), { appCameras } = await import('/js/colmap.js?v=14'), f = document.getElementById('F').files[0], d = await new Promise(r => { const v = document.createElement('video'); v.onloadedmetadata = () => r(v.duration); v.src = URL.createObjectURL(f); });
+    const { pickSharpFrames } = await import('/js/frames.js?v=9'), { appCameras } = await import('/js/colmap.js?v=25'), f = document.getElementById('F').files[0], d = await new Promise(r => { const v = document.createElement('video'); v.onloadedmetadata = () => r(v.duration); v.src = URL.createObjectURL(f); });
     const p = await pickSharpFrames(f, () => {}, undefined, d, true), files = []; for await (const b of p.frames) files.push(new File([b], String(files.length).padStart(4, '0') + '.jpg', { type: 'image/jpeg', lastModified: files.length })); __log.push(p.how);
     const c = await appCameras(files, { kind: 'video', room: true, probe: 60, max: 250, crops: false, sift: {}, log: m => { if (!/^colmap: \\[|Marked|Ceres/.test(m)) __log.push(m); }, onProgress: () => {} });
     if (!c.cams) { __log.push('NO CAMS: placed ' + c.placed + ' of ' + c.of); window.__err = __log.join('\\n'); return; }
     window.__out = JSON.stringify({ cams: c.cams.map(k => ({ name: k.name, R: [...k.R], t: [...k.t], f: k.f ?? k.fx, cx: k.cx, cy: k.cy, w: k.width ?? k.w, h: k.height ?? k.h })), points: c.points.map(p => [...p.X.map(v => +v.toFixed(5)), ...p.rgb.map(v => +v.toFixed(3)), +p.s.toFixed(5)]) });
   } catch (e) { window.__err = String(e.stack || e); } })(); 1`);
   for (let i = 0; i < 400; i++) { await sleep(3000); const s = await js(`window.__err || (window.__out ? 'ok' : '')`); if (s === 'ok') { writeFileSync(OUT, await js('window.__out')); break; } if (s) throw new Error(s); }
-  console.log((await js(`__log.filter(l => /placed|lens|frames/.test(l)).join('\\n')`)));
+  console.log((await js(`__log.filter(l => /placed|lens|frames|PnP|sub-recon|merged/.test(l)).join('\\n')`)));
 } finally { chrome.kill(); }
 process.exit(0);
