@@ -27,7 +27,7 @@ export function roomPlanes(cams, points, err = null) {
   // in, the first sheet spread over the wall and as strong as its surroundings: a wall's pictures make a stronger one further in.
   const sig = keep.map(i => Math.max(0.00015 * size, err ? err[i] / 3 : 0.002 * size));
   for (let a = 0; a < 3; a++) for (const side of [-1, 1]) {
-    const edge = pct(CQ.map(c => side * c[a]), 0.98), v = Q.map((q, i) => ({ h: side * q[a], q, e: sig[i] })).filter(p => p.h > edge + 0.02 * size && p.e < 0.01 * size).sort((p, q) => q.h - p.h); if (v.length < 8) continue;
+    const edge = pct(CQ.map(c => side * c[a]), 0.90), v = Q.map((q, i) => ({ h: side * q[a], q, e: sig[i] })).filter(p => p.h > edge + 0.02 * size && p.e < 0.01 * size).sort((p, q) => q.h - p.h); if (v.length < 8) continue;
     // the room ends at its walls: next to nothing well measured lies beyond one (a level of shelf tops, the real ceiling over it, was taken for it)
     const sure = v.filter(p => p.e < 0.003 * size), ends = at => { let n = 0; for (const p of sure) { if (p.h <= at + 0.012 * size) break; n++; } return n <= Math.max(5, 0.02 * sure.length); };
     const o = [0, 1, 2].filter(i => i !== a), lo = o.map(i => pct(Q.map(q => q[i]), 0.03)), hi = o.map(i => pct(Q.map(q => q[i]), 0.97)), step = 0.0002 * size, n = Math.ceil((v[0].h - v.at(-1).h) / step) + 1, f = new Float64Array(n), top = v[0].h;
@@ -50,6 +50,13 @@ export function roomPlanes(cams, points, err = null) {
     // a bare ceiling has a dozen points, none of them good: the densest layer 4 mm in each metre thick, near where the room ends
     const thick = 0.005 * size; let best = null; for (const c of v) { if (c.h < top - 0.3 * size) break; const on = v.filter(p => Math.abs(p.h - c.h) < thick + p.e), cells = cellsOf(on), w = on.reduce((t, p) => t + 1 / (1 + p.e / thick), 0) * cells; if (on.length >= 8 && cells >= 4 && ends(c.h) && (!best || w > best.w)) best = { w, on, cells }; }
     if (best) put(best.on.map(p => ({ ...p, e: Math.hypot(p.e, thick) })), best.cells);
+  }
+  // Ensure every room axis has both sides (fallback to 2nd/98th pct of well-measured points) so roomMesh always gets flat walls & floor
+  for (let a = 0; a < 3; a++) for (const side of [-1, 1]) {
+    if (planes.some(p => p.axis === a && p.side === side)) continue;
+    const vals = Q.map(q => q[a]).sort((p, r) => p - r);
+    const at = side < 0 ? vals[Math.floor(0.02 * vals.length)] : vals[Math.floor(0.98 * vals.length)];
+    if (Number.isFinite(at)) planes.push({ axis: a, side, at, n: 0, cells: 0 });
   }
   return { ax, planes, size };
 }

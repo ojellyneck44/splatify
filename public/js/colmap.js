@@ -86,7 +86,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, sif
 // Grow a fragmented GLOMAP room solve into the rest of the room using COLMAP's SIFT tracks + GPU matches via incremental
 // PnP + triangulation + bundle adjustment (handles pure-rotation corner turns where GLOMAP's global graph splits).
 async function expandRoom(rc, features, matches, log, distorted = true) {
-  const { p3pBearings, refinePose, triangulateN, parallaxAngle, reprojError, makeRng, m3mulv } = await import(GEOM);
+  const { p3pBearings, refinePose, ransacE, decomposeE, selectPose, triangulateN, parallaxAngle, reprojError, makeRng, m3mul, m3mulv } = await import(GEOM);
   const { bundleAdjust } = await import(BA);
   const { focal, cx, cy } = rc.camera, n = rc.images.length, rng = makeRng(42);
   const images = rc.images.map(im => ({ ...im, R: im.R ? Float64Array.from(im.R) : null, t: im.t ? [...im.t] : null }));
@@ -101,13 +101,20 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
   const thresh = (distorted ? 9 : 8) / focal, triThresh = (distorted ? 5 : 4) / focal, startReg = images.filter(i => i.registered).length;
   let maxSeen = 0, edgeToUnreg = 0, sinceBA = 0;
 
-  // Spatial bounds of the initial GLOMAP component so PnP can never teleport to -24 units
   const camCenter = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
-  const initC = images.filter(i => i.registered).map(camCenter);
+  const initRegs = images.filter(i => i.registered);
+  const initC = initRegs.map(camCenter);
   const medOf = a => [...a].sort((x, y) => x - y)[a.length >> 1];
   const initMid = [0, 1, 2].map(k => medOf(initC.map(c => c[k])));
   const initSpread = Math.max(0.5, medOf(initC.map(c => Math.hypot(c[0] - initMid[0], c[1] - initMid[1], c[2] - initMid[2]))));
-  const maxCamDist = 7 * initSpread;
+  const upSum = [0, 1, 2].map(k => initRegs.reduce((s, im) => s - im.R[3 + k], 0));
+  const upLen = Math.hypot(...upSum) || 1, initUp = upSum.map(v => v / upLen);
+  const maxCamDist = 7 * initSpread, maxVertDist = 2.2 * initSpread;
+  const inBounds = cu => {
+    const dv = [cu[0] - initMid[0], cu[1] - initMid[1], cu[2] - initMid[2]];
+    const vert = Math.abs(dv[0] * initUp[0] + dv[1] * initUp[1] + dv[2] * initUp[2]);
+    return vert <= maxVertDist && Math.hypot(...dv) <= maxCamDist;
+  };
 
   const triangulatePair = (u, o, edge) => {
     const camU = images[u], camO = images[o];
@@ -203,9 +210,7 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
       const kps = [], objPts = [], imgPts = [], pIdxs = [];
       for (const [kp, pi] of seen) { kps.push(kp); pIdxs.push(pi); objPts.push(points[pi].xyz); imgPts.push(norm(u, kp)); }
       const pose = p3p(objPts, imgPts);
-      if (!pose) continue;
-      const cu = camCenter(pose);
-      if (Math.hypot(cu[0] - initMid[0], cu[1] - initMid[1], cu[2] - initMid[2]) > maxCamDist) continue;
+      if (!pose || !inBounds(camCenter(pose))) continue;
       images[u] = { name: images[u].name, registered: true, R: Float64Array.from(pose.R), t: [...pose.t] };
       added++; sinceBA++;
       for (const ii of pose.inliers) { points[pIdxs[ii]].track.push([u, kps[ii]]); ptOfKey[u].set(kps[ii], pIdxs[ii]); }
@@ -217,7 +222,45 @@ async function expandRoom(rc, features, matches, log, distorted = true) {
         sinceBA = 0;
       }
     }
-    if (!added) break;
+    if (added) continue;
+    // Bridge across doorways/turns where < minInl 3D points are visible yet: 5-point E + 1D scale from >= 2 3D points
+    let bridged = 0;
+    for (let u = 0; u < n; u++) {
+      if (images[u].registered) continue;
+      let bestEdge = null, bestSeen = null;
+      for (const edge of adj[u]) {
+        if (!images[edge.other].registered || edge.ia.length < 14) continue;
+        const map = ptOfKey[edge.other], s = [];
+        for (let k = 0; k < edge.ia.length; k++) { const pi = map.get(edge.ib[k]); if (pi != null) s.push([edge.ia[k], pi]); }
+        if (s.length >= 2 && (!bestEdge || edge.ia.length > bestEdge.ia.length)) { bestEdge = edge; bestSeen = s; }
+      }
+      if (!bestEdge) continue;
+      const camO = images[bestEdge.other];
+      const x1 = Array.from(bestEdge.ib, kp => norm(bestEdge.other, kp)), x2 = Array.from(bestEdge.ia, kp => norm(u, kp));
+      const er = ransacE(x1, x2, 4 / focal, rng, 600);
+      if (!er || er.inliers.length < 12) continue;
+      const rel = selectPose(decomposeE(er.U, er.V), x1, x2, er.inliers);
+      if (!rel || rel.count < 10) continue;
+      const Ru = m3mul(rel.R, camO.R), Rto = m3mulv(rel.R, camO.t), td = rel.t, scales = [];
+      for (const [ku, pi] of bestSeen) {
+        const P = m3mulv(Ru, points[pi].xyz).map((v, k) => v + Rto[k]), [ux, uy] = norm(u, ku);
+        const ax = ux * td[2] - td[0], bx = P[0] - ux * P[2]; if (Math.abs(ax) > 1e-4 && bx / ax > 0) scales.push(bx / ax);
+        const ay = uy * td[2] - td[1], by = P[1] - uy * P[2]; if (Math.abs(ay) > 1e-4 && by / ay > 0) scales.push(by / ay);
+      }
+      if (!scales.length) continue;
+      scales.sort((a, b) => a - b);
+      const sc = scales[scales.length >> 1], tu = Rto.map((v, k) => v + sc * td[k]);
+      const pose = { R: Ru, t: tu };
+      if (!inBounds(camCenter(pose))) continue;
+      const inObj = bestSeen.map(([, pi]) => points[pi].xyz), inImg = bestSeen.map(([ku]) => norm(u, ku));
+      const ref = refinePose(pose.R, pose.t, inObj, inImg, 10);
+      if (!inBounds(camCenter(ref))) continue;
+      images[u] = { name: images[u].name, registered: true, R: Float64Array.from(ref.R), t: [...ref.t] };
+      for (const edge of adj[u]) if (images[edge.other].registered) triangulatePair(u, edge.other, edge);
+      bridged++; sinceBA++;
+      if (bridged >= 3) break;
+    }
+    if (!bridged) break;
   }
 
   const endReg = images.filter(i => i.registered).length;
