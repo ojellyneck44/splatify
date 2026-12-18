@@ -57,6 +57,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       return;
     }
     if (!made.has(key)) {
+      if (asRoom) made.clear(); // keep only one room mesh in RAM so switching Floor Plan / Thicken never stalls the worker
       postMessage({ progress: 0.02 });
       const cams = view.cams?.length >= 8 ? view.cams : view.target && view.eye ? ringCams(view) : null;
       if (!cams) throw new Error('This splat has no cameras to make a model from');
@@ -89,13 +90,51 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       // head, and without one both poses painted every photo twice, a little apart (a shoe, 2026-12-06)
       let photos = null, tcams = cams, size = 1024;
       if (scope === 'subject' && view.bodies?.length >= 4) try { photos = await bodyPhotos(url, view.bodies); tcams = view.bodies.flatMap(b => (b.hR && mesh.face ? [{ ...b, name: b.file, part: 'body' }, { ...b, R: b.hR, t: b.ht, name: b.file, part: 'head' }] : [{ ...b, name: b.file }])); size = Math.min(2048, Math.max(...view.bodies.map(b => Math.max(b.w, b.h)))); } catch { photos = null; tcams = cams; size = 1024; }
-      if (asRoom) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
-      const tex = textureMesh(s, mesh, tcams, { pics: asRoom ? splat.pics.pics : null, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
-      const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
-      c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
-      const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
-      made.set(key, { mesh: { ...mesh, colors: tex.colors, outward: tex.outward }, tex, jpeg, box, photo: mesh.face && view.faces?.length ? !!face : null });
-      postMessage({ progress: 0.96 });
+      if (asRoom && print?.floorPlan) {
+        // Architectural Floor Plan: skip slow camera projection and shade vertices by surface normal + height using a tiny 256×1 ramp
+        // (readable crisp walls/floor even in unlit GLB viewers like macOS Preview, ~3× faster than camera texture baking)
+        const p = mesh.positions, tri = mesh.indices, nv = p.length / 3, nx = new Float32Array(nv), ny = new Float32Array(nv), nz = new Float32Array(nv);
+        for (let i = 0; i < tri.length; i += 3) {
+          const a = tri[i] * 3, b = tri[i + 1] * 3, c = tri[i + 2] * 3;
+          const e1x = p[b] - p[a], e1y = p[b + 1] - p[a + 1], e1z = p[b + 2] - p[a + 2];
+          const e2x = p[c] - p[a], e2y = p[c + 1] - p[a + 1], e2z = p[c + 2] - p[a + 2];
+          const fx = e1y * e2z - e1z * e2y, fy = e1z * e2x - e1x * e2z, fz = e1x * e2y - e1y * e2x;
+          for (const k of [tri[i], tri[i + 1], tri[i + 2]]) { nx[k] += fx; ny[k] += fy; nz[k] += fz; }
+        }
+        const up = view.shape.ax[1], rgt = view.shape.ax[0], fwd = view.shape.ax[2];
+        const hVals = new Float32Array(nv); let hMin = Infinity, hMax = -Infinity;
+        for (let i = 0; i < nv; i++) { const hv = p[3 * i] * up[0] + p[3 * i + 1] * up[1] + p[3 * i + 2] * up[2]; hVals[i] = hv; if (hv < hMin) hMin = hv; if (hv > hMax) hMax = hv; }
+        const hSpan = Math.max(1e-5, hMax - hMin);
+        const uv = new Float32Array(tri.length * 2), vShade = new Float32Array(nv), colors = new Uint8Array(nv * 3);
+        const lx = 0.52 * rgt[0] + 0.72 * up[0] + 0.45 * fwd[0], ly = 0.52 * rgt[1] + 0.72 * up[1] + 0.45 * fwd[1], lz = 0.52 * rgt[2] + 0.72 * up[2] + 0.45 * fwd[2];
+        for (let i = 0; i < nv; i++) {
+          const l = Math.hypot(nx[i], ny[i], nz[i]) || 1, ux = nx[i] / l, uy = ny[i] / l, uz = nz[i] / l;
+          const upDot = ux * up[0] + uy * up[1] + uz * up[2];
+          const lit = 0.5 + 0.5 * (ux * lx + uy * ly + uz * lz);
+          const ht = (hVals[i] - hMin) / hSpan;
+          const shade = Math.max(0.05, Math.min(0.95, 0.22 + 0.48 * lit + 0.22 * ht + (upDot > 0.7 ? 0.12 : 0)));
+          vShade[i] = shade;
+          const g = Math.round(60 + 185 * shade);
+          colors[3 * i] = g; colors[3 * i + 1] = g + 2; colors[3 * i + 2] = Math.min(255, g + 5);
+        }
+        for (let i = 0; i < tri.length; i++) { uv[2 * i] = vShade[tri[i]]; uv[2 * i + 1] = 0.5; }
+        const c = new OffscreenCanvas(256, 16), g = c.getContext('2d');
+        const grad = g.createLinearGradient(0, 0, 256, 0);
+        grad.addColorStop(0, '#3e4248'); grad.addColorStop(0.5, '#9ea5ad'); grad.addColorStop(1, '#f0f2f4');
+        g.fillStyle = grad; g.fillRect(0, 0, 256, 16);
+        const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.94 })).arrayBuffer());
+        made.set(key, { mesh: { ...mesh, colors, outward: true }, tex: { uv, colors, outward: true, atlas: { w: 256, h: 16 } }, jpeg, box, photo: null });
+        postMessage({ progress: 0.96 });
+      } else {
+        if (asRoom) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
+        const tex = textureMesh(s, mesh, tcams, { pics: asRoom ? splat.pics.pics : null, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
+        const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
+        c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
+        const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
+        if (tex.atlas.w <= 4096) tex.atlas = { w: tex.atlas.w, h: tex.atlas.h }; // free 67 MB raw RGBA buffer once JPEG is encoded
+        made.set(key, { mesh: { ...mesh, colors: tex.colors, outward: tex.outward }, tex, jpeg, box, photo: mesh.face && view.faces?.length ? !!face : null });
+        postMessage({ progress: 0.96 });
+      }
     }
     const { mesh, tex, jpeg, box, photo } = made.get(key), up = asRoom ? view.shape.ax[1] : view.box?.up || view.up || [0, -1, 0], along = asRoom ? view.shape.ax[0] : null;
     let blob;
