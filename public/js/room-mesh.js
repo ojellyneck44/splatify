@@ -47,7 +47,7 @@ export function spread({ w, h, rgb }, known, guess, { tie = 0.0005, edge = 0.05,
 
 // shape: { ax, planes, size, points: [x, y, z, err, ...], cloud? } (view.json `shape`; cloud: { pos, cell }, js/stereo.js, points.bin). res: cells along the longest side. wall: the
 // walls' and floor's thickness, as a share of the room's height. Returns { positions, colors, indices, cell, outward, room }.
-export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even = 1.3, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
+export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even = 1.3, floorPlan = false, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
   let { cloud } = shape; const { ax, planes, size } = shape, n = shape.points.length / 4, pts = Array.from({ length: n }, (_, i) => shape.points.slice(4 * i, 4 * i + 3)), err = Array.from({ length: n }, (_, i) => shape.points[4 * i + 3]);
   const guesses = [], { spots, ends, cell } = wallSpots(shape, pts, err, maps, { near: guesses }), at = (a, b) => planes.findIndex(p => p.axis === a && p.side === b);
   // the confirmed bare places, looked up by plane and cell
@@ -82,7 +82,10 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
     for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
       const X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h, box = Math.min(X - lo0[0], hi0[0] - X, Y - lo0[1], hi0[1] - Y, Z - lo0[2], hi0[2] - Z); // how deep in the block
       let f = tau, known = 0; const R3 = [X, Y, Z], into = Math.min(...[0, 1, 2].map(k => Math.min(R3[k] - ends[k][0], k === 1 ? Infinity : ends[k][1] - R3[k]))); // how far into the room, under 0 in its walls and floor
-      if (box > -h && into > -2 * h) { let w = 0;
+      if (floorPlan) {
+        f = into <= 0 ? -into : -tau;
+        known = 1;
+      } else if (box > -h && into > -2 * h) { let w = 0;
         for (const v of views) {
           const dx = X - v.c[0], dy = Y - v.c[1], dz = Z - v.c[2], z = v.M[0][2] * dx + v.M[1][2] * dy + v.M[2][2] * dz; if (z < 1e-3) continue;
           const u = v.fx * (v.M[0][0] * dx + v.M[1][0] * dy + v.M[2][0] * dz) / z + v.cx, q = v.fy * (v.M[0][1] * dx + v.M[1][1] * dy + v.M[2][1] * dz) / z + v.cy; if (u < 0 || q < 0 || u >= v.w || q >= v.h) continue;

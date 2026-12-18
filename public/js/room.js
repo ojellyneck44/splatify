@@ -13,15 +13,18 @@ const add = (a, b, k) => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
 export function roomPlanes(cams, points, err = null) {
   if (cams.length < 8 || points.length < 200) return null;
   const C = cams.map(center), mid = [0, 1, 2].map(a => pct(C.map(c => c[a]), 0.5)), far = points.map(p => Math.hypot(...sub(p, mid))), lim = 3 * pct(far, 0.75), keep = points.map((_, i) => i).filter(i => far[i] < lim), pts = keep.map(i => points[i]), size = 2 * pct(far, 0.75);
-  let up = sceneUp(cams); const bin = 0.0015 * size, flat = u => { const a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = unit(cross(a, u)); return [x, cross(x, u)]; };
-  // how sharply the points pile up along a direction: things in a room stand square to its walls
+  const up0 = sceneUp(cams);
+  let up = up0; const bin = 0.0015 * size, flat = u => { const a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = unit(cross(a, u)); return [x, cross(x, u)]; };
+  // how sharply the points pile up along a direction: floor first (below cameras), then all horizontal surfaces
+  const camMedUp = pct(C.map(c => dot(c, up0)), 0.5);
+  const floorPts = pts.filter(p => { const h = dot(p, up0) - camMedUp; return h < -0.04 * size && h > -0.45 * size; });
+  const levelPts = floorPts.length >= 120 ? floorPts : (pts.length > 4000 ? pts.filter((_, i) => i % Math.ceil(pts.length / 4000) === 0) : pts);
   const peaky = d => { const h = new Map(); let s = 0; for (const p of pts) { const k = Math.floor(dot(p, d) / bin); h.set(k, (h.get(k) || 0) + 1); } for (const n of h.values()) s += n * n; return s; };
+  const peakyLvl = d => { const h = new Map(); let s = 0; for (const p of levelPts) { const k = Math.floor(dot(p, d) / (1.5 * bin)); h.set(k, (h.get(k) || 0) + 1); } for (const n of h.values()) s += n * n; return s; };
   const best = (f, from, to, step) => { let b = -1, at = from; for (let v = from; v <= to + 1e-9; v += step) { const s = f(v); if (s > b) { b = s; at = v; } } return at; };
-  // level: the up that piles the points sharpest (floor, shelves, table tops), from the cameras' own, within ±28° first, then fine-tuned
-  const subPts = pts.length > 4000 ? pts.filter((_, i) => i % Math.ceil(pts.length / 4000) === 0) : pts;
-  const peakySub = d => { const h = new Map(); let s = 0; for (const p of subPts) { const k = Math.floor(dot(p, d) / (2 * bin)); h.set(k, (h.get(k) || 0) + 1); } for (const n of h.values()) s += n * n; return s; };
-  { const [f1, f2] = flat(up); let bu = up, bs = peakySub(up); for (let a = -0.08; a <= 0.081; a += 0.02) for (let b = -0.08; b <= 0.081; b += 0.02) { if (a * a + b * b > 0.008) continue; const cand = unit([0, 1, 2].map(k => up[k] + a * f1[k] + b * f2[k])), sc = peakySub(cand); if (sc > bs) { bs = sc; bu = cand; } } up = bu; }
-  for (const [span, step] of [[0.04, 0.008], [0.008, 0.002], [0.002, 0.0005]]) for (const e of flat(up)) { const u0 = up; up = unit(add(u0, e, best(v => peaky(unit(add(u0, e, v))), -span, span, step))); }
+  // level: lock up onto the flat floor / horizontal surfaces within ±10° of the cameras' own up
+  { const [f1, f2] = flat(up); let bu = up, bs = peakyLvl(up); for (let a = -0.16; a <= 0.161; a += 0.02) for (let b = -0.16; b <= 0.161; b += 0.02) { if (a * a + b * b > 0.032) continue; const cand = unit([0, 1, 2].map(k => up[k] + a * f1[k] + b * f2[k])), sc = peakyLvl(cand); if (sc > bs) { bs = sc; bu = cand; } } up = bu; }
+  for (const [span, step] of [[0.04, 0.008], [0.008, 0.002], [0.002, 0.0005]]) for (const e of flat(up)) { const u0 = up; up = unit(add(u0, e, best(v => peakyLvl(unit(add(u0, e, v))), -span, span, step))); }
   const [e1, e2] = flat(up), dir = t => e1.map((v, i) => Math.cos(t) * v + Math.sin(t) * e2[i]), both = t => peaky(dir(t)) + peaky(dir(t + Math.PI / 2));
   let yaw = best(both, 0, Math.PI / 2, 0.01); for (const s of [0.01, 0.002, 0.0004]) yaw = best(both, yaw - s, yaw + s, s / 5);
   const x = dir(yaw), z = cross(x, up), ax = [x, up, z], Q = pts.map(p => ax.map(a => dot(p, a))), CQ = C.map(p => ax.map(a => dot(p, a))), planes = [];
@@ -54,11 +57,14 @@ export function roomPlanes(cams, points, err = null) {
     const thick = 0.005 * size; let best = null; for (const c of v) { if (c.h < top - 0.3 * size) break; const on = v.filter(p => Math.abs(p.h - c.h) < thick + p.e), cells = cellsOf(on), w = on.reduce((t, p) => t + 1 / (1 + p.e / thick), 0) * cells; if (on.length >= 8 && cells >= 4 && ends(c.h) && (!best || w > best.w)) best = { w, on, cells }; }
     if (best) put(best.on.map(p => ({ ...p, e: Math.hypot(p.e, thick) })), best.cells);
   }
-  // Ensure every room axis has both sides (fallback to 2nd/98th pct of well-measured points) so roomMesh always gets flat walls & floor
+  // Ensure every room axis has both sides (fallback to 5th/95th pct clamped near camera walk) so roomMesh doesn't invent extra space
   for (let a = 0; a < 3; a++) for (const side of [-1, 1]) {
     if (planes.some(p => p.axis === a && p.side === side)) continue;
     const vals = Q.map(q => q[a]).sort((p, r) => p - r);
-    const at = side < 0 ? vals[Math.floor(0.02 * vals.length)] : vals[Math.floor(0.98 * vals.length)];
+    const cvals = CQ.map(c => c[a]).sort((p, r) => p - r);
+    const qAt = side < 0 ? vals[Math.floor(0.05 * vals.length)] : vals[Math.floor(0.95 * vals.length)];
+    const cAt = side < 0 ? cvals[0] - 0.12 * size : cvals[cvals.length - 1] + 0.12 * size;
+    const at = side < 0 ? Math.max(qAt, cAt) : Math.min(qAt, cAt);
     if (Number.isFinite(at)) planes.push({ axis: a, side, at, n: 0, cells: 0 });
   }
   return { ax, planes, size };

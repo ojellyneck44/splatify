@@ -10,7 +10,7 @@ const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D a
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
-const fresh = () => new Worker(new URL('./mesh-worker.js?v=64', import.meta.url), { type: 'module' });
+const fresh = () => new Worker(new URL('./mesh-worker.js?v=65', import.meta.url), { type: 'module' });
 const stop = (why = 'stopped') => { worker?.terminate(); worker = null; busy = false; window.__splatifyGenerating = false; turn++; const c = current; current = null; c?.rej(new Error(why)); };
 // Left the page: a model only being looked at is dropped (it went on, and was then sent to Otto for a price); a file asked for is finished.
 export const leaveModelPage = () => { if (current?.look) stop(); };
@@ -31,7 +31,8 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
       <div class="mp-result" id="mp-result" aria-live="polite"><p class="muted">Making the model…</p></div>
       <div class="mp-files" id="mp-files" hidden>
         <button class="btn primary big" data-print="3mf">Download 3MF (colour)</button>
-        <div class="mp-row"><button class="btn" data-print="stl">STL (shape only)</button><button class="btn" data-print="glb">GLB</button></div>
+        <div class="mp-row"><button class="btn" data-print="stl">STL (one-colour print)</button><button class="btn" data-print="obj">OBJ (one-colour)</button></div>
+        <button class="btn" data-print="glb">GLB (full colour)</button>
         <p class="fine">3MF keeps the full-colour texture for colour printers and services like Otto (ottomfg.com, which also takes the GLB). STL is the shape alone, for single-colour printers.</p>
       </div>
     </section>
@@ -126,6 +127,6 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     } catch (e) { if (e.message !== 'stopped') toast(format === 'figure' && /^This doesn't look like a person/.test(e.message) ? e.message : `The 3D model couldn't be made: ${e.message}`); }
     finally { b.innerHTML = html; el.querySelectorAll('[data-model]').forEach(x => { x.disabled = false; }); }
   }));
-  if (whole) import('./room-page.js?v=7').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
+  if (whole) import('./room-page.js?v=8').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
   else prepare();
 }

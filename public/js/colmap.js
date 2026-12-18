@@ -71,7 +71,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, sif
   const centre = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
   const reg = rc.images.filter(im => im.registered), C = reg.map(centre);
   const med = a => [...a].sort((x, y) => x - y)[a.length >> 1], mid = [0, 1, 2].map(k => med(C.map(c => c[k])));
-  const dist = C.map(c => Math.hypot(c[0] - mid[0], c[1] - mid[1], c[2] - mid[2])), cut = (room ? 3.5 : 3) * med(dist);
+  const dist = C.map(c => Math.hypot(c[0] - mid[0], c[1] - mid[1], c[2] - mid[2])), cut = (room ? 6.0 : 3) * med(dist);
   const placed = reg.filter((_, i) => dist[i] <= cut);
   log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off)` : ''}, ${rc.points.length} points, ` +
     `${Object.entries(timings).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)} s`).join(', ')}`);
@@ -230,14 +230,16 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
       let bridged = 0;
       for (let u = 0; u < n; u++) {
         if (images[u].registered) continue;
-        let bestEdge = null, bestSeen = null;
+        let bestEdge = null;
+        const seenMap = new Map();
         for (const edge of adj[u]) {
-          if (!images[edge.other].registered || edge.ia.length < 10) continue;
-          const map = ptOfKey[edge.other], s = [];
-          for (let k = 0; k < edge.ia.length; k++) { const pi = map.get(edge.ib[k]); if (pi != null) s.push([edge.ia[k], pi]); }
-          if (s.length >= 2 && (!bestEdge || edge.ia.length > bestEdge.ia.length)) { bestEdge = edge; bestSeen = s; }
+          if (!images[edge.other].registered) continue;
+          if (edge.ia.length >= 10 && (!bestEdge || edge.ia.length > bestEdge.ia.length)) bestEdge = edge;
+          const map = ptOfKey[edge.other];
+          for (let k = 0; k < edge.ia.length; k++) { const pi = map.get(edge.ib[k]); if (pi != null && !seenMap.has(edge.ia[k])) seenMap.set(edge.ia[k], pi); }
         }
-        if (!bestEdge) continue;
+        const bestSeen = Array.from(seenMap);
+        if (!bestEdge || bestSeen.length < 2) continue;
         const camO = images[bestEdge.other];
         const x1 = Array.from(bestEdge.ib, kp => norm(bestEdge.other, kp)), x2 = Array.from(bestEdge.ia, kp => norm(u, kp));
         const er = ransacE(x1, x2, 3.5 / focal, rng, 600);
@@ -292,7 +294,7 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
   }
   ba = await runBA(35);
   const triedSub = new Set();
-  for (let pass = 0; pass < 6; pass++) {
+  for (let pass = 0; pass < 8; pass++) {
     if (!reconstruct || images.filter(i => i.registered).length >= 0.85 * n) break;
     let didMerge = 0;
     let subRegIndices = [];
@@ -347,12 +349,15 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
             const p = m3mulv(A, sp);
             if (Math.hypot(tA[0] + sc * p[0] - dp[0], tA[1] + sc * p[1] - dp[1], tA[2] + sc * p[2] - dp[2]) < tol) inl++;
           }
-          if (inl > bestInl) {
-            let okUp = 0, totUp = 0;
+          if (inl > bestInl && sc > 0.05 && sc < 20) {
+            let ok = 0, tot = 0;
+            const cSub = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
             for (let si = 0; si < subIdx.length; si++) if (sub.images[si]?.registered) {
-              totUp++; if (upOk(m3mul(sub.images[si].R, tr3(A)))) okUp++;
+              tot++;
+              const C = cSub(sub.images[si]), p = m3mulv(A, C), Co = [tA[0] + sc * p[0], tA[1] + sc * p[1], tA[2] + sc * p[2]];
+              if (upOk(m3mul(sub.images[si].R, tr3(A))) && inBounds(Co)) ok++;
             }
-            if (totUp && okUp >= 0.75 * totUp) { bestInl = inl; bestT = { sc, A, tA }; }
+            if (tot && ok >= 0.75 * tot) { bestInl = inl; bestT = { sc, A, tA }; }
           }
         }
         log(`colmap: sub-recon bestInl ${bestInl}/${corr.length}`);
