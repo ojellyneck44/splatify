@@ -414,7 +414,8 @@ const NOTES = {
 };
 function paintVersions() {
   const where = chosenWhere(), onPhone = where === 'here' && PHONE, v = chosenVersion();
-  const minutes = k => (onPhone ? phoneMinutes(k) : computerMinutes(k));
+  const roomFactor = isRoom() ? 1.6 : 1;
+  const minutes = k => Math.round((onPhone ? phoneMinutes(k) : computerMinutes(k)) * roomFactor);
   const hereOpt = document.querySelector('input[name=where][value=here]');
   hereOpt.disabled = !here;
   $('where').hidden = !PHONE; // a computer makes its own
@@ -424,8 +425,8 @@ function paintVersions() {
   $('where-here-note').textContent = !here ? (inAppBrowser ? `${inAppBrowser}'s built-in browser can't make splats. Open splatify in Safari or Chrome to make them on this phone.` : "This browser can't make splats itself (it needs WebGPU).")
     : PHONE ? "Nothing leaves your phone but the frames. The catch: less detail than a computer, and faces on people can come out doubled (only computers take close-ups of the head). Keep splatify open with the screen on while it works: it gets warm and uses battery."
     : 'Keep splatify open while it works.';
-  $('where-here-eta').textContent = here ? `${PHONE ? phoneMinutes(v) : computerMinutes(v)} min` : '';
-  $('where-link-eta').textContent = `${computerMinutes(v)} min`;
+  $('where-here-eta').textContent = here ? `${Math.round((PHONE ? phoneMinutes(v) : computerMinutes(v)) * roomFactor)} min` : '';
+  $('where-link-eta').textContent = `${Math.round(computerMinutes(v) * roomFactor)} min`;
   document.querySelector(`input[name=where][value=${where}]`).checked = true;
   $('phone-catch').hidden = !(onPhone && here && !isRoom()); // the phone's downsides, next to the buttons (the user, 2026-12-06)
   // the render queue is for accounts (the user, 2026-12-07: a reason to sign in)
@@ -728,7 +729,6 @@ function renderSplat(page, j) {
         <button class="btn big primary" id="share">${ICON.share}Share link</button>
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
       </div>
-      ${!entry(j.id) || isSaved(j.id) ? '' : '<button class="btn ghost wide" id="embed" type="button">Put it on your website</button>'}
       ${ext(j) === 'ply' && !j.room && !roomIds().includes(j.id) ? `<a class="nav-row fig-only" href="#/s/${j.id}/figurine"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 10h6l-1 7h-4zM6 21h12"/></svg></span><span class="nav-text"><b>Get it as a figurine</b><span>See it first, then have it printed and mailed to you</span></span>${ICON.chev}</a>` : ''}
       ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or files for 3D apps and AR</span></span>${ICON.chev}</a>` : ''}
       <p class="fine" id="coverage-note" hidden></p>
@@ -980,7 +980,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=37').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=38').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -1018,17 +1018,18 @@ $('back').addEventListener('click', () => { const fig = location.hash.match(/^#\
 let leaveFig = null;
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=11'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=12'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
-  if (path === 'figurine') return f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showGuide() });
+  if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<div class="pass"><h1 class="mp-title">${j ? 'Not ready yet' : 'That scan is gone'}</h1><p class="muted">${j ? 'You can see the figurine once the scan is finished.' : 'It was deleted, or the link is wrong.'}</p><a class="btn big" href="${j ? `#/s/${id}` : '#/figurine'}">${j ? 'See how it’s doing' : 'Figurines'}</a></div>`; return; }
   leaveFig = f.renderFigurine(page, j, { room: !!j.room || roomIds().includes(id) });
 }
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
-const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=6'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
-const figShop = () => import('./figurine.js?v=11').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=7'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
+const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=7'); openFilmingGuide(); };
+const figShop = () => import('./figurine.js?v=12').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1043,12 +1044,21 @@ async function showModelPage(id) {
   const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=37');
+  const { renderModelPage } = await import('./print-page.js?v=38');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });
 }
-addEventListener('hashchange', route);
+let lastHash = location.hash;
+addEventListener('beforeunload', e => { if (window.__splatifyGenerating) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('hashchange', () => {
+  if (window.__splatifyGenerating && location.hash !== lastHash) {
+    if (!confirm('A 3D model is still being made. Are you sure you want to leave?')) { history.pushState(null, '', lastHash); return; }
+    window.__splatifyGenerating = false;
+  }
+  lastHash = location.hash;
+  route();
+});
 
 // ── Add to Home Screen (after Taglet and Any Day Now) ──
 // On a phone in the browser rather than the Home Screen app, a sheet explains how to add splatify, each time it's

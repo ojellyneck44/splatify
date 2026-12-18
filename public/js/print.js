@@ -114,7 +114,7 @@ export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shell
       // the grid's edge to check, and the next way tried if it didn't. None drains: the pocket is filled back in.
       const p0 = [lo[0] + (low % NX) * h, lo[1] + (((low / NX) | 0) % NY) * h, lo[2] + ((low / NXY) | 0) * h];
       let way = null, cut = 0;
-      for (const [name, dir] of [['down', U.map(v => -v)], ['back', e1], ['side', e2], ['other side', e2.map(v => -v)], ['front', e1.map(v => -v)]]) {
+      for (const [name, dir] of [['down', U.map(v => -v)]]) {
         const undo = [];
         for (let i = 0; i < n; i++) {
           if (!S[i]) continue;

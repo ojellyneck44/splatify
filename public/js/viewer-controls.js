@@ -36,7 +36,8 @@ const STYLE = `
 .sv-panel small { color: rgba(243, 236, 226, .7); font: inherit; font-size: 12px; }
 .sv-panel .sv-go { all: unset; box-sizing: border-box; text-align: center; padding: 11px; border-radius: 999px; background: #c6f24e; color: #1e2a00; font-weight: 650; cursor: pointer; }
 .sv-panel .sv-go:focus-visible { outline: 2px solid #f3ece2; outline-offset: 2px; }
-.sv-unfilmed { position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(11, 10, 9, .72); color: rgba(243, 236, 226, .9); font: 500 12px/1.3 system-ui, sans-serif; pointer-events: none; white-space: nowrap; transition: opacity .3s; }
+.sv-unfilmed { position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(11, 10, 9, .72); color: rgba(243, 236, 226, .9); font: 500 12px/1.3 system-ui, sans-serif; pointer-events: none; white-space: nowrap; opacity: 0; transition: opacity .3s ease-out; }
+.sv-unfilmed.is-visible { opacity: 1; }
 .sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 8px 14px; border-radius: 14px; /* it wraps to 2-3 lines: a full pill's round ends ran into them */ background: rgba(11, 10, 9, .6);
   color: rgba(243, 236, 226, .8); font: 400 12px/1.35 system-ui, sans-serif; pointer-events: none; transition: opacity .6s; text-align: center; max-width: calc(100% - 128px); }
 @media (max-width: 420px) { .sv-bar input[type=range] { width: 54px; } .sv-bar .sv-word { display: none; } }
@@ -117,7 +118,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // highest camera 8° over the head, 2026-12-08); the view says so instead of leaving it a mystery.
   const camEl = (view.cams || []).map(k => { const C = V([0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))).sub(T0), l = C.length(); return l > 0 ? Math.asin(Math.max(-1, Math.min(1, C.dot(U) / l))) : 0; });
   const elTop = camEl.length >= 8 ? Math.max(...camEl) + 0.26 : Infinity, elLow = camEl.length >= 8 ? Math.min(...camEl) - 0.26 : -Infinity;
-  const unfilmed = bar && camEl.length >= 8 ? Object.assign(document.createElement('div'), { className: 'sv-unfilmed', hidden: true }) : null;
+  const unfilmed = bar && camEl.length >= 8 ? Object.assign(document.createElement('div'), { className: 'sv-unfilmed' }) : null;
   if (unfilmed) { unfilmed.setAttribute('role', 'status'); stage.append(unfilmed); }
   // Sky cut (patchNearCut). No margin above the line: the blobs lie flat just above the cameras, seen edge-on.
   const sky = skyHeight(view);
@@ -141,7 +142,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     const eyeH = p.dot(U);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < sky ? -1e30 : eyeH); // eye below the sky line: nothing hidden
     eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(floorH);
-    if (unfilmed) { const up = st.el > elTop, down = st.el < elLow; unfilmed.hidden = !(up || down); if (up || down) unfilmed.textContent = up ? 'Not filmed from this high: the top may look thin' : 'Not filmed from this low'; }
+    if (unfilmed) { const up = st.el > elTop, down = st.el < elLow; unfilmed.classList.toggle('is-visible', up || down); if (up || down) unfilmed.textContent = up ? 'Not filmed from this high: the top may look thin' : 'Not filmed from this low'; }
   };
   // Shift the target in the camera's own right / up / forward directions (in units of the current distance).
   const shift = (dx, dy, dz) => {

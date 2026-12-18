@@ -291,7 +291,7 @@ export function windowed(cam, pts, size) {
 // Since 2026-12-05 a finer grid (260 cells, was 200) and 12 smoothing passes (was 8): fewer lumps, folds show. Depth read as
 // each pixel's opacity-weighted mean was steadier still, but sat behind the surface the face photo is matched to and tore
 // the user's face apart; left out.
-export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 512, smooth = 12, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
+export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, res = 260, views = 40, imgW = 512, smooth = 12, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
   // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
   // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
   // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
@@ -349,7 +349,13 @@ export function tsdfMesh(s, cams, { box = null, res = 260, views = 40, imgW = 51
     const Cs = cams.map(c => { const R = c.R, t = c.t; return [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])); });
     const cm = [0, 1, 2].map(a => Cs.reduce((acc, c) => acc + c[a], 0) / Cs.length);
     const cr = Math.max(1e-3, pct(Cs.map(c => Math.hypot(c[0] - cm[0], c[1] - cm[1], c[2] - cm[2])), 0.9));
-    const near = ids.filter(i => Math.hypot(s.pos[3 * i] - cm[0], s.pos[3 * i + 1] - cm[1], s.pos[3 * i + 2] - cm[2]) <= 2.5 * cr);
+    const u = up ? norm(up) : null;
+    const near = ids.filter(i => {
+      const px = s.pos[3 * i], py = s.pos[3 * i + 1], pz = s.pos[3 * i + 2];
+      if (Math.hypot(px - cm[0], py - cm[1], pz - cm[2]) > 3.5 * cr) return false;
+      if (u && floorPlane != null && px * u[0] + py * u[1] + pz * u[2] < floorPlane - 0.04 * cr) return false;
+      return true;
+    });
     if (near.length >= 200) sceneIds = near;
   }
   const solid = sceneIds.filter(i => s.alpha[i] > 0.3);

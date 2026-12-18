@@ -15,7 +15,7 @@ const PAGES = [
   { path: 'figurines', image: 'og-figurines.jpg', title: 'Custom 3D Figurines of Real People, From a Video | splatify', crumb: 'Figurines', more: ['figurine-from-a-photo', 'figurine-gift', '3d-print-yourself'], desc: 'Film someone for a minute with your phone and turn them into a full-colour 3D printed figurine. A true 3D scan made on your own device, seen before you pay.',
     h1: 'A figurine of someone you love, from a minute of video', html: `
     <p class="lede">Walk round them with your phone. splatify turns the video into a true 3D scan, and the scan into a full-colour figurine you can look at from every side before you pay.</p>
-    <figure><img src="/media/figurines.jpg" width="1600" height="974" alt="Three full-colour figurines of real people on round stands: a man in glasses and a blue hoodie, one in a camouflage hoodie with his hands in his pockets, and one in a grey hoodie with his arms out" fetchpriority="high"><figcaption>Figurine models of three real people, each made from a phone video. These are the models that get printed, not photos of finished prints.</figcaption></figure>
+    <figure><div class="fg-hero-wrap" id="fg-hero-wrap"><img class="fg-hero" src="/media/figurines.jpg?v=2" width="1600" height="974" alt="Three full-colour 15 cm figurines of real people without stands: a man in glasses and a blue hoodie, one in a camouflage hoodie with his hands in his pockets, and one in a grey hoodie with his arms out" fetchpriority="high"></div><figcaption>Figurine models of three real people at 15 cm, each made from a phone video. These are the models that get printed, not photos of finished prints.</figcaption></figure><script type="module">import { mountHeroTrio } from '/js/hero-trio.js?v=1'; const w = document.getElementById('fg-hero-wrap'); if (w) mountHeroTrio(w);</script>
     ${shop}
     <p><a class="btn big primary" href="/#/figurine">See how it works on your scan</a></p>
     <h2>How you get from a video to a figurine</h2>
@@ -133,12 +133,12 @@ ${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta 
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=24">
+<link rel="stylesheet" href="/css/app.css?v=31">
 <script type="module" src="/js/visit.js?v=1"></script>
 </head>
 <body data-view="doc">
 <header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>`;
-export const foot = `<footer class="foot"><nav aria-label="More about splatify">${FOOT.map(x => `<a href="/${x}">${PAGES.find(p => p.path === x).crumb}</a>`).join('')}</nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>`;
+export const foot = `<footer class="foot"><nav aria-label="More about splatify">${FOOT.map(x => `<a href="/${x}">${PAGES.find(p => p.path === x).crumb}</a>`).join('')}</nav></footer>`;
 
 export const pagesJs = `// Written by npm run pages: the pages visits are counted for (functions/api/visit.js)\nexport default ${JSON.stringify(PATHS)};\n`;
 export function files() {

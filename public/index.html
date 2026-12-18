@@ -25,11 +25,11 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=30">
+<link rel="stylesheet" href="/css/app.css?v=31">
 <link rel="stylesheet" href="/vendor/animate-4.1.1.min.css" media="print" onload="this.media='all'">
 <script src="/vendor/gsap-3.15.1.min.js" defer></script>
 <script src="/vendor/gsap-flip-3.15.1.min.js" defer></script>
-<script src="/js/app.js?v=96" type="module"></script>
+<script src="/js/app.js?v=97" type="module"></script>
 </head>
 <body data-view="home">
 <div class="aura" aria-hidden="true"><img id="aura-img" alt=""></div>
@@ -118,7 +118,7 @@
   <section id="pose-page" class="page" hidden></section>
   <section id="fig-page" class="page" hidden></section>
 </main>
-<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/guides">Guides</a><a href="/about">About</a></nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>
+<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/guides">Guides</a><a href="/about">About</a></nav></footer>
 
 <nav class="dock glass" id="dock">
   <button class="btn primary big" id="new-btn">
@@ -127,6 +127,9 @@
 </nav>
 
 <dialog id="new-sheet" class="sheet" aria-labelledby="new-title">
+  <label class="field field-title">
+    <input id="name" maxlength="60" autocomplete="off" placeholder="Splat 1" aria-label="Splat name" enterkeyhint="done">
+  </label>
   <div class="sheet-head">
     <h2 id="new-title">New splat</h2>
     <button class="icon-btn" data-close aria-label="Close">
@@ -141,7 +144,7 @@
       <label><input type="radio" name="what" value="room"><span>A room</span></label>
     </fieldset>
     <details class="tips-fold" id="tips-fold" open>
-    <summary>How to film it</summary>
+    <summary><span>How to film it</span><span class="tips-hint">Filming guide</span></summary>
     <ul class="tips">
       <li class="laps-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg><div><strong>Three slow laps around it</strong><p>First at eye level. Then with your arm up, the phone above your head (higher than the top of theirs), tilted down at it. Then low, near your waist, tilted up. Twice as slow as feels natural: the top of a head and under a chin only come out if a lap filmed them.</p>
         <!-- the three laps, drawn: a phone goes round each ring in turn (css: .laps) -->
@@ -183,14 +186,8 @@
         <span class="m-title">Render queue</span><span class="m-eta">later</span>
         <span class="m-note" id="where-queue-note">Send it now and make it later on a computer signed in to your account. Queue up several, then start them all there.</span></label>
     </fieldset>
-    <label class="toggle" id="isolate-row">
-      <input type="checkbox" id="isolate" role="switch">
-      <span class="toggle-text"><span class="m-title">Isolate the object</span>
-        <span class="m-note">Keeps only the thing you walked around: no floor, walls or things nearby. Best for one object on a floor or table.</span></span>
-      <span class="toggle-track" aria-hidden="true"><i></i></span>
-    </label>
     <fieldset class="method" id="versions">
-      <legend>Splat version <span class="legend-note" id="versions-where">times on this phone</span></legend>
+      <legend>Splat model <span class="legend-note" id="versions-where">times on this phone</span></legend>
       <label class="method-opt"><input type="radio" name="version" value="stamp">
         <span class="m-title">stamp</span><span class="m-eta" data-eta="stamp"></span>
         <span class="m-note" data-note="stamp"></span></label>
@@ -198,9 +195,11 @@
         <span class="m-title">chisel</span><span class="m-eta" data-eta="chisel"></span>
         <span class="m-note" data-note="chisel"></span></label>
     </fieldset>
-    <label class="field">
-      <span>Name</span>
-      <input id="name" maxlength="60" autocomplete="off" placeholder="Splat 1" enterkeyhint="done">
+    <label class="toggle" id="isolate-row">
+      <input type="checkbox" id="isolate" role="switch">
+      <span class="toggle-text"><span class="m-title">Isolate the object</span>
+        <span class="m-note">Keeps only the thing you walked around: no floor, walls or things nearby. Best for one object on a floor or table.</span></span>
+      <span class="toggle-track" aria-hidden="true"><i></i></span>
     </label>
     <p class="callout" id="phone-catch" hidden><strong>Made on this phone:</strong> less detail than on a computer, and a person's face can come out doubled, with a faint second face beside it. For people, choose Another device.</p>
     <p class="callout bad" id="no-gpu" hidden>This browser can't make splats. Open splatify in Chrome or Edge on this computer.</p>

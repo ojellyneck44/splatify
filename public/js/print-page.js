@@ -10,8 +10,8 @@ const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D a
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
-const fresh = () => new Worker(new URL('./mesh-worker.js?v=63', import.meta.url), { type: 'module' });
-const stop = (why = 'stopped') => { worker?.terminate(); worker = null; busy = false; turn++; const c = current; current = null; c?.rej(new Error(why)); };
+const fresh = () => new Worker(new URL('./mesh-worker.js?v=64', import.meta.url), { type: 'module' });
+const stop = (why = 'stopped') => { worker?.terminate(); worker = null; busy = false; window.__splatifyGenerating = false; turn++; const c = current; current = null; c?.rej(new Error(why)); };
 // Left the page: a model only being looked at is dropped (it went on, and was then sent to Otto for a price); a file asked for is finished.
 export const leaveModelPage = () => { if (current?.look) stop(); };
 
@@ -48,9 +48,9 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
   // one request at a time: the worker's reply is matched to the request in front of the queue
   const run = (msg, onProgress) => { const asked = turn, p = queue.then(() => new Promise((res, rej) => {
     if (asked !== turn) return rej(new Error('stopped')); // what it waited behind was stopped, and it with it
-    const unhold = hold(); busy = true; current = { look: msg.format === 'check', rej: e => { unhold(); rej(e); } };
+    const unhold = hold(); busy = true; window.__splatifyGenerating = true; current = { look: msg.format === 'check', rej: e => { unhold(); rej(e); } };
     worker ??= fresh(); worker.onerror = e => stop(e.message || 'this device ran out of room for it'); // it died: without this the page waited for ever
-    worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress); return; } busy = false; unhold(); current = null; data.error ? rej(new Error(data.error)) : res(data); };
+    worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress); return; } busy = false; window.__splatifyGenerating = false; unhold(); current = null; data.error ? rej(new Error(data.error)) : res(data); };
     worker.postMessage({ url, viewUrl, name: j.name, ...msg });
   })); queue = p.catch(() => {}); return p; };
   const save = (blob, file) => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
