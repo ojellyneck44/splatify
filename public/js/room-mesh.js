@@ -82,10 +82,7 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
     for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
       const X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h, box = Math.min(X - lo0[0], hi0[0] - X, Y - lo0[1], hi0[1] - Y, Z - lo0[2], hi0[2] - Z); // how deep in the block
       let f = tau, known = 0; const R3 = [X, Y, Z], into = Math.min(...[0, 1, 2].map(k => Math.min(R3[k] - ends[k][0], k === 1 ? Infinity : ends[k][1] - R3[k]))); // how far into the room, under 0 in its walls and floor
-      if (floorPlan) {
-        f = into <= 0 ? -into : -tau;
-        known = 1;
-      } else if (box > -h && into > -2 * h) { let w = 0;
+      if (box > -h && into > -2 * h) { let w = 0;
         for (const v of views) {
           const dx = X - v.c[0], dy = Y - v.c[1], dz = Z - v.c[2], z = v.M[0][2] * dx + v.M[1][2] * dy + v.M[2][2] * dz; if (z < 1e-3) continue;
           const u = v.fx * (v.M[0][0] * dx + v.M[1][0] * dy + v.M[2][0] * dz) / z + v.cx, q = v.fy * (v.M[0][1] * dx + v.M[1][1] * dy + v.M[2][1] * dz) / z + v.cy; if (u < 0 || q < 0 || u >= v.w || q >= v.h) continue;
@@ -107,6 +104,67 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
   joinUp({ field, NX, NY, NZ, h }, 1.2e-4 * field.length, 0, 0);
   // things stand on the floor: from the top down, a place no view saw is empty until something solid is met, and solid under it
   for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { let empty = true; for (let yi = NY - 1; yi >= 0; yi--) { const c = xi + yi * NX + zi * NXY; if (seen[c]) empty = field[c] <= 0 || lo[1] + yi * h > hi0[1]; else if (empty) field[c] = -Math.min(tau, room[c]); } }
+  if (floorPlan) {
+    // Architectural floor plan: keep only the flat floor slab and full-height vertical walls (columns solid through the upper
+    // 58%-88% band above couches/tables/islands, below the ceiling), cleaned & extruded straight vertically so interior walls,
+    // hallways, alcoves and doorway partitions show up crisply without furniture clutter.
+    const y0 = Math.max(0, Math.floor((ends[1][0] + 0.58 * (hi0[1] - ends[1][0]) - lo[1]) / h));
+    const y1 = Math.min(NY - 1, Math.ceil((ends[1][0] + 0.88 * (hi0[1] - ends[1][0]) - lo[1]) / h));
+    const band = Math.max(1, y1 - y0 + 1), wm = new Uint8Array(NX * NZ);
+    for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) {
+      let solid = 0, out = false;
+      for (let yi = y0; yi <= y1; yi++) { const c = xi + yi * NX + zi * NXY; if (room[c] <= 0) { out = true; break; } if (field[c] > 0) solid++; }
+      wm[xi + zi * NX] = (out || solid >= 0.6 * band) ? 1 : 0;
+    }
+    // 2D morphological clean (remove isolated 1-2 voxel ceiling/hanging noise, close 1-voxel wall gaps)
+    const morph = (src, need) => {
+      const dst = new Uint8Array(NX * NZ);
+      for (let zi = 1; zi < NZ - 1; zi++) for (let xi = 1; xi < NX - 1; xi++) {
+        let s = 0; for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) s += src[xi + dx + (zi + dz) * NX];
+        dst[xi + zi * NX] = s >= need ? 1 : 0;
+      }
+      for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) if (!xi || !zi || xi === NX - 1 || zi === NZ - 1) dst[xi + zi * NX] = src[xi + zi * NX];
+      return dst;
+    };
+    const cleaned = morph(morph(wm, 5), 4);
+    // Drop small isolated interior islands (e.g. ceiling-light / floating-haze poles) not touching the outer room boundary
+    const vis = new Uint8Array(NX * NZ), minArea = Math.max(25, Math.floor(0.005 * NX * NZ));
+    for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) {
+      const start = xi + zi * NX;
+      if (!cleaned[start] || vis[start]) continue;
+      const q = [start]; vis[start] = 1; let touches = false;
+      for (let i = 0; i < q.length; i++) {
+        const cur = q[i], cx = cur % NX, cz = (cur - cx) / NX;
+        if (cx <= 1 || cz <= 1 || cx >= NX - 2 || cz >= NZ - 2) touches = true;
+        for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = cx + dx, nz = cz + dz;
+          if (nx < 0 || nz < 0 || nx >= NX || nz >= NZ) continue;
+          const ni = nx + nz * NX;
+          if (cleaned[ni] && !vis[ni]) { vis[ni] = 1; q.push(ni); }
+        }
+      }
+      if (!touches && q.length < minArea) for (const idx of q) cleaned[idx] = 0;
+    }
+    // Smooth the 2D wall field so edges are straight & clean (CAD-like floorplan) instead of wavy/stair-stepped
+    let wf = Float32Array.from(cleaned, v => v ? tau : -tau);
+    for (let pass = 0; pass < 6; pass++) {
+      const next = wf.slice();
+      for (let zi = 1; zi < NZ - 1; zi++) for (let xi = 1; xi < NX - 1; xi++) {
+        const i = xi + zi * NX;
+        next[i] = 0.4 * wf[i] + 0.15 * (wf[i - 1] + wf[i + 1] + wf[i - NX] + wf[i + NX]);
+      }
+      wf = next;
+    }
+    for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) {
+      const X = lo[0] + xi * h, Z = lo[2] + zi * h, wv = wf[xi + zi * NX];
+      const boxXZ = Math.min(X - lo0[0], hi0[0] - X, Z - lo0[2], hi0[2] - Z);
+      for (let yi = 0; yi < NY; yi++) {
+        const Y = lo[1] + yi * h, box = Math.min(boxXZ, Y - lo0[1], hi0[1] - Y);
+        const f = Y <= ends[1][0] ? box : Math.min(box, wv);
+        field[xi + yi * NX + zi * NXY] = f;
+      }
+    }
+  }
   // what stands in the room, evened out: the depth of plain things wavers by a centimetre or two, which a print of one colour shows
   // as lumps. Not the walls and floor, which are exact; and what's only two or three cells thick (a table leg) keeps its core.
   if (even > 0) { const soft = field.slice(); blur3(soft, NX, NY, NZ, even); for (let c = 0; c < field.length; c++) { const w = Math.min(1, Math.max(0, room[c] / h - 1.5)); if (w > 0) field[c] += w * (Math.max(soft[c], field[c] - 1.1 * h) - field[c]); } }

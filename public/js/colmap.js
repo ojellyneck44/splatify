@@ -155,9 +155,9 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
     return ba;
   };
 
-  const p3p = (objPts, imgPts) => {
+  const p3p = (objPts, imgPts, need = minInl, maxMed = 2.5 / focal) => {
     const m = objPts.length;
-    if (m < minInl) return null;
+    if (m < need) return null;
     const brg = imgPts.map(([u, v]) => { const l = Math.hypot(u, v, 1); return [u / l, v / l, 1 / l]; });
     let bestPose = null, bestIn = 0, iters = 350;
     for (let it = 0; it < iters; it++) {
@@ -183,12 +183,12 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
     const inliers = [];
     const errs = [];
     for (let i = 0; i < m; i++) { const e = reprojError(ref.R, ref.t, objPts[i], imgPts[i]); if (e < thresh) { inliers.push(i); errs.push(e); } }
-    if (inliers.length < minInl) return null;
+    if (inliers.length < need) return null;
     errs.sort((a, b) => a - b);
-    return errs[errs.length >> 1] <= 2.5 / focal ? { R: ref.R, t: ref.t, inliers } : null;
+    return errs[errs.length >> 1] <= maxMed ? { R: ref.R, t: ref.t, inliers } : null;
   };
 
-  const growPnP = async () => { for (let round = 0; round < 80; round++) {
+  const growPnP = async (need = minInl, maxMed = 2.5 / focal) => { for (let round = 0; round < 80; round++) {
     let added = 0;
     const cands = [];
     for (let u = 0; u < n; u++) {
@@ -204,14 +204,14 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
         }
       }
       if (seen.size > maxSeen) maxSeen = seen.size;
-      if (seen.size >= minInl) cands.push({ u, seen });
+      if (seen.size >= need) cands.push({ u, seen });
     }
     if (!cands.length) break;
     cands.sort((a, b) => b.seen.size - a.seen.size);
     for (const { u, seen } of cands) {
       const kps = [], objPts = [], imgPts = [], pIdxs = [];
       for (const [kp, pi] of seen) { kps.push(kp); pIdxs.push(pi); objPts.push(points[pi].xyz); imgPts.push(norm(u, kp)); }
-      const pose = p3p(objPts, imgPts);
+      const pose = p3p(objPts, imgPts, need, maxMed);
       const cu = pose && camCenter(pose);
       if (!pose || !inBounds(cu) || !upOk(pose.R)) continue;
       images[u] = { name: images[u].name, registered: true, R: Float64Array.from(pose.R), t: [...pose.t] };
@@ -332,9 +332,10 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
           return [ex[0], ey[0], ez[0], ex[1], ey[1], ez[1], ex[2], ey[2], ez[2]];
         };
         const tr3 = R => [R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]];
-        let bestInl = 0, bestT = null;
-        const tol = 0.16 * initSpread;
-        for (let it = 0; it < 600; it++) {
+        let bestInl = 0, rawBest = 0, rawInfo = '', bestT = null;
+        const tol = 0.2 * initSpread;
+        const cSub = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
+        for (let it = 0; it < 2500; it++) {
           const i0 = (rng() * corr.length) | 0, i1 = (rng() * corr.length) | 0, i2 = (rng() * corr.length) | 0;
           if (i0 === i1 || i1 === i2 || i0 === i2) continue;
           const [s0, d0] = corr[i0], [s1, d1] = corr[i1], [s2, d2] = corr[i2];
@@ -349,18 +350,20 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
             const p = m3mulv(A, sp);
             if (Math.hypot(tA[0] + sc * p[0] - dp[0], tA[1] + sc * p[1] - dp[1], tA[2] + sc * p[2] - dp[2]) < tol) inl++;
           }
-          if (inl > bestInl && sc > 0.05 && sc < 20) {
-            let ok = 0, tot = 0;
-            const cSub = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
+          if (inl > rawBest) { rawBest = inl; }
+          if (inl > bestInl && sc > 1e-4 && sc < 1e4) {
+            let ok = 0, okU = 0, okB = 0, tot = 0;
             for (let si = 0; si < subIdx.length; si++) if (sub.images[si]?.registered) {
               tot++;
               const C = cSub(sub.images[si]), p = m3mulv(A, C), Co = [tA[0] + sc * p[0], tA[1] + sc * p[1], tA[2] + sc * p[2]];
-              if (upOk(m3mul(sub.images[si].R, tr3(A))) && inBounds(Co)) ok++;
+              const u = upOk(m3mul(sub.images[si].R, tr3(A))), b = inBounds(Co);
+              if (u) okU++; if (b) okB++; if (u && b) ok++;
             }
-            if (tot && ok >= 0.75 * tot) { bestInl = inl; bestT = { sc, A, tA }; }
+            if (tot && ok >= 0.6 * tot) { bestInl = inl; bestT = { sc, A, tA }; }
+            else if (inl >= rawBest) rawInfo = `sc=${sc.toFixed(3)} up=${okU}/${tot} bnd=${okB}/${tot}`;
           }
         }
-        log(`colmap: sub-recon bestInl ${bestInl}/${corr.length}`);
+        log(`colmap: sub-recon bestInl ${bestInl}/${corr.length}${!bestT && rawBest ? ` (raw ${rawBest} ${rawInfo})` : ''}`);
         if (bestT && (bestInl >= 55 || bestInl >= Math.max(15, Math.floor(0.14 * corr.length)))) {
           const { sc, A, tA } = bestT;
           const cSub = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
@@ -394,9 +397,17 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
   await growPnP();
   ba = await runBA(25);
   }
+  await growPnP(7, 2.0 / focal);
+  ba = await runBA(25);
+  const ranges = [];
+  for (let i = 0; i < n; ) {
+    if (!images[i].registered) { i++; continue; }
+    const s = i; while (i < n && images[i].registered) i++;
+    ranges.push(s === i - 1 ? `${s}` : `${s}-${i - 1}`);
+  }
   const finalReg = images.filter(i => i.registered).length;
-  if (ba) log(`colmap: room PnP grew ${startReg} -> ${finalReg} of ${n} cameras, ${points.length} pts (BA rms ${ba.rmsAfter.toFixed(2)} px)`);
-  else log(`colmap: room PnP grew ${startReg} -> ${finalReg} of ${n} cameras`);
+  if (ba) log(`colmap: room PnP grew ${startReg} -> ${finalReg} of ${n} cameras, ${points.length} pts (BA rms ${ba.rmsAfter.toFixed(2)} px) [${ranges.join(', ')}]`);
+  else log(`colmap: room PnP grew ${startReg} -> ${finalReg} of ${n} cameras [${ranges.join(', ')}]`);
   return { ...rc, images, points };
 }
 
