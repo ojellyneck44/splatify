@@ -432,30 +432,35 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
           }
         }
         if (shared.length < 2) continue;
-        // Choose the anchor rotation A = Rw^T * Rl that gives the tightest center fit across all shared anchors
+        // Multi-anchor RANSAC: try each anchor rotation A = Rw^T * Rl and each anchor-pair scale so outlier anchors don't poison the fit
+        const rotAgree = (R1, R2) => R1[0]*R2[0]+R1[1]*R2[1]+R1[2]*R2[2]+R1[3]*R2[3]+R1[4]*R2[4]+R1[5]*R2[5]+R1[6]*R2[6]+R1[7]*R2[7]+R1[8]*R2[8];
+        const posTol = 0.16 * initSpread;
         let best = null;
         for (const a0 of shared) {
-          const A = m3mul(tr3(a0.Rw), a0.Rl);
-          const scales = [];
+          const A = m3mul(tr3(a0.Rw), a0.Rl), At = tr3(A);
           for (let i = 0; i < shared.length; i++) for (let j = i + 1; j < shared.length; j++) {
             const dl = Math.hypot(shared[j].Cl[0] - shared[i].Cl[0], shared[j].Cl[1] - shared[i].Cl[1], shared[j].Cl[2] - shared[i].Cl[2]);
             const dw = Math.hypot(shared[j].Cw[0] - shared[i].Cw[0], shared[j].Cw[1] - shared[i].Cw[1], shared[j].Cw[2] - shared[i].Cw[2]);
-            if (dl > 1e-4 && dw > 1e-4) scales.push(dw / dl);
+            if (dl < 1e-4 || dw < 1e-4) continue;
+            const sc = dw / dl; if (!(sc > 1e-4 && sc < 1e4)) continue;
+            const p0 = m3mulv(A, shared[i].Cl), tA = [shared[i].Cw[0] - sc * p0[0], shared[i].Cw[1] - sc * p0[1], shared[i].Cw[2] - sc * p0[2]];
+            let inl = 0, errSum = 0;
+            for (const s of shared) {
+              const p = m3mulv(A, s.Cl), e = Math.hypot(tA[0] + sc * p[0] - s.Cw[0], tA[1] + sc * p[1] - s.Cw[1], tA[2] + sc * p[2] - s.Cw[2]);
+              if (e <= posTol && rotAgree(m3mul(s.Rl, At), s.Rw) >= 2.2) { inl++; errSum += e; }
+            }
+            if (!best || inl > best.inl || (inl === best.inl && errSum / Math.max(1, inl) < best.meanE)) {
+              best = { sc, A, tA, inl, meanE: errSum / Math.max(1, inl) };
+            }
           }
-          if (!scales.length) continue;
-          const sc = medOf2(scales); if (!(sc > 1e-4 && sc < 1e4)) continue;
-          const ts = shared.map(s => { const p = m3mulv(A, s.Cl); return [s.Cw[0] - sc * p[0], s.Cw[1] - sc * p[1], s.Cw[2] - sc * p[2]]; });
-          const tA = [0, 1, 2].map(k => medOf2(ts.map(t => t[k])));
-          const errs = shared.map(s => { const p = m3mulv(A, s.Cl); return Math.hypot(tA[0] + sc * p[0] - s.Cw[0], tA[1] + sc * p[1] - s.Cw[1], tA[2] + sc * p[2] - s.Cw[2]); });
-          const medE = medOf2(errs);
-          if (!best || medE < best.medE) best = { sc, A, tA, medE };
         }
-        if (!best || best.medE > 0.30 * initSpread) {
-          log(`colmap: gap ${gs}-${ge} skipped (${shared.length} anchors, medE ${best ? (best.medE / initSpread).toFixed(2) : 'na'})`);
+        const needInl = shared.length >= 3 ? 3 : 2;
+        if (!best || best.inl < needInl || (needInl === 2 && best.meanE > 0.12 * initSpread)) {
+          log(`colmap: gap ${gs}-${ge} skipped (${shared.length} anchors, inl ${best?.inl ?? 0}, err ${best ? (best.meanE / initSpread).toFixed(2) : 'na'})`);
           continue;
         }
         const { sc, A, tA } = best;
-        let gapAdded = 0;
+        const addedIdx = [];
         for (let li = 0; li < locIdx.length; li++) {
           const oi = locIdx[li];
           if (!gapSet.has(oi) || !sub.images[li]?.registered || images[oi].registered) continue;
@@ -465,11 +470,21 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
           if (!inBounds(Co) || !upOk(Ro)) continue;
           images[oi] = { name: images[oi].name, registered: true, R: Float64Array.from(Ro), t: to };
           for (const e of adj[oi]) if (images[e.other].registered) triangulatePair(oi, e.other, e);
-          gapAdded++;
+          addedIdx.push(oi);
         }
-        if (gapAdded) {
+        if (addedIdx.length) {
           await runBA(20);
-          log(`colmap: gap ${gs}-${ge} filled +${gapAdded}/${ge - gs + 1} (${shared.length} anchors, err ${(best.medE / initSpread).toFixed(2)})`);
+          const px4g = 4 / focal, cnt = new Int32Array(n);
+          for (const p of points) {
+            p.track = p.track.filter(([img, kp]) => images[img]?.registered && reprojError(images[img].R, images[img].t, p.xyz, norm(img, kp)) <= px4g);
+            if (p.track.length >= 2) for (const [img] of p.track) cnt[img]++;
+          }
+          let kept = 0;
+          for (const oi of addedIdx) {
+            if (cnt[oi] < 6) { images[oi].registered = false; images[oi].R = null; images[oi].t = null; }
+            else kept++;
+          }
+          if (kept) log(`colmap: gap ${gs}-${ge} filled +${kept}/${ge - gs + 1} (${best.inl}/${shared.length} anchors, err ${(best.meanE / initSpread).toFixed(2)})`);
         }
       } catch (e) { log(`colmap: gap ${gs}-${ge} error (${e.message})`); }
     }
