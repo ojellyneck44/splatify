@@ -71,7 +71,8 @@ export function roomPlanes(cams, points, err = null) {
     const vals = Q.map(q => q[a]).sort((p, r) => p - r);
     const cvals = CQ.map(c => c[a]).sort((p, r) => p - r);
     const qAt = side < 0 ? vals[Math.floor(0.05 * vals.length)] : vals[Math.floor(0.95 * vals.length)];
-    const cAt = side < 0 ? cvals[0] - 0.12 * size : cvals[cvals.length - 1] + 0.12 * size;
+    const cLo = cvals[Math.floor(0.05 * cvals.length)], cHi = cvals[Math.min(cvals.length - 1, Math.floor(0.95 * cvals.length))];
+    const cAt = side < 0 ? cLo - 0.12 * size : cHi + 0.12 * size;
     const at = side < 0 ? Math.max(qAt, cAt) : Math.min(qAt, cAt);
     if (Number.isFinite(at)) planes.push({ axis: a, side, at, n: 0, cells: 0 });
   }

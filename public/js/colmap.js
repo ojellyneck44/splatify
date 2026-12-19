@@ -105,7 +105,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, sif
   const centre = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
   const reg = rc.images.filter(im => im.registered), C = reg.map(centre);
   const med = a => [...a].sort((x, y) => x - y)[a.length >> 1], mid = [0, 1, 2].map(k => med(C.map(c => c[k])));
-  const dist = C.map(c => Math.hypot(c[0] - mid[0], c[1] - mid[1], c[2] - mid[2])), cut = (room ? 6.0 : 3) * med(dist);
+  const dist = C.map(c => Math.hypot(c[0] - mid[0], c[1] - mid[1], c[2] - mid[2])), cut = (room ? 4.0 : 3) * med(dist);
   const placed = reg.filter((_, i) => dist[i] <= cut);
   log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off)` : ''}, ${rc.points.length} points, ` +
     `${Object.entries(timings).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)} s`).join(', ')}`);
@@ -144,8 +144,8 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
   const initSpread = Math.max(0.5, medOf(initC.map(c => Math.hypot(c[0] - initMid[0], c[1] - initMid[1], c[2] - initMid[2]))));
   const upSum = [0, 1, 2].map(k => initRegs.reduce((s, im) => s - im.R[3 + k], 0));
   const upLen = Math.hypot(...upSum) || 1, initUp = upSum.map(v => v / upLen);
-  const maxCamDist = 18 * initSpread, maxVertDist = 4 * initSpread;
-  const upOk = R => -(R[3] * initUp[0] + R[4] * initUp[1] + R[5] * initUp[2]) >= 0.65;
+  const maxCamDist = 6 * initSpread, maxVertDist = 1.2 * initSpread;
+  const upOk = R => -(R[3] * initUp[0] + R[4] * initUp[1] + R[5] * initUp[2]) >= 0.82;
   const inBounds = cu => {
     const dv = [cu[0] - initMid[0], cu[1] - initMid[1], cu[2] - initMid[2]];
     const vert = Math.abs(dv[0] * initUp[0] + dv[1] * initUp[1] + dv[2] * initUp[2]);

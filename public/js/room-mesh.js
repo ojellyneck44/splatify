@@ -4,7 +4,7 @@
 // (inside a cabinet, behind a sofa) stays solid, which is how a print wants it, and the result is always one closed piece.
 // The walls come from the camera solve (js/room.js), since a splat's own depth of a plain wall is up to half a metre out.
 import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=17';
-import { wallSpots, standing, grids } from './room.js?v=13';
+import { wallSpots, standing, grids } from './room.js?v=14';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 const apart = (a, o, c) => Math.max(Math.abs(a[o] - c[0]), Math.abs(a[o + 1] - c[1]), Math.abs(a[o + 2] - c[2]));
