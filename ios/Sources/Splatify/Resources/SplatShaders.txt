@@ -206,7 +206,7 @@ inline void atomicAddFloat(device atomic_uint* addr, float val) {
 kernel void trainAccumulateGrad(
     device const TrainParam* params [[buffer(0)]],
     device atomic_uint* gradBuf [[buffer(1)]], // 10 floats per splat: dPos(3), dAlpha(1), dScale(3), dColor(3)
-    texture2d<float, access::read> targetImg [[buffer(2)]],
+    texture2d<float, access::read> targetImg [[texture(0)]],
     constant TrainFrameUniforms& u [[buffer(3)]],
     uint2 gid [[thread_position_in_grid]]
 ) {
