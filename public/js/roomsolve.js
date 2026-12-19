@@ -132,8 +132,9 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   for (let a = 0; a < n; a += LOOP_EVERY) for (let b = a + LOOP_GAP; b < n; b += LOOP_EVERY) if (!raw.has(a * n + b)) cand.push([a, b]);
   if (matcher && cand.length) {
     onProgress(0.66, `Looking for places seen twice (${cand.length} pairs)`);
-    // at most 1500 keypoints a frame (matching costs the square of how many): enough to tell a place seen twice
-    const pick = features.map(x => { const m = x.keypoints.length / 6, s = Math.max(1, Math.ceil(m / 1500)), ids = []; for (let k = 0; k < m; k += s) ids.push(k); return ids; });
+    // at most 1500 keypoints a frame (matching costs the square of how many): the largest, which both frames of a pair keep
+    // alike and which survive a change of viewpoint best. Every n-th kept a match only if both ends were picked, 1 in 10.
+    const pick = features.map(x => { const K = x.keypoints, m = K.length / 6, sc = k => Math.abs(K[6 * k + 2] * K[6 * k + 5] - K[6 * k + 3] * K[6 * k + 4]); return m <= 1500 ? [...Array(m).keys()] : [...Array(m).keys()].sort((a, b) => sc(b) - sc(a)).slice(0, 1500); });
     const sub = features.map((x, i) => { const d = new Uint8Array(128 * pick[i].length); pick[i].forEach((k, j) => d.set(x.descriptors.subarray(128 * k, 128 * k + 128), 128 * j)); return d; });
     // a screen at that size keeps about a tenth of a pair's matches, so the bar is low; what passes is matched again in full
     const pass = (await matcher.match(sub, cand)).filter(m => m.ia.length >= 8).sort((x, y) => y.ia.length - x.ia.length).slice(0, 400).map(m => [m.a, m.b]);
@@ -222,8 +223,12 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   }
   let plan = null; try { plan = floorPlan(seedMaps, P, { f, width, height, m3t, m3mulv }); if (plan) log(`room solve: floor plan ${plan.nx} x ${plan.nz} cells of ${plan.cell * 100} cm, room ${(plan.ceil - plan.floor).toFixed(2)} m high`); } catch (e) { log(`room solve: no floor plan (${e.message})`); }
   log(`room solve: ${points.length} points, ${seeds.length} seeds from depth, ${((performance.now() - t0) / 1000).toFixed(0)} s in all`);
+  // each frame's depth for training (k: its scale against the points triangulated in it; the model's metres drift frame to frame)
+  const ratios = Array.from({ length: n }, () => []);
+  for (const p of points) for (const [i, k] of p.track) { const z = P.R[i][6] * p.xyz[0] + P.R[i][7] * p.xyz[1] + P.R[i][8] * p.xyz[2] + P.T[i][2], d = depthAt(i, k); if (d > 0 && z > 0) ratios[i].push(z / d); }
+  const depthK = ratios.map(r => r.length >= 20 ? Math.min(1.4, Math.max(0.7, r.sort((a, b) => a - b)[r.length >> 1])) : 1);
   onProgress(0.9, 'Cameras placed');
-  return { camera: { focal: f, cx, cy, width, height }, images: files.map((file, i) => ({ name: file.name, R: P.R[i], t: P.T[i], registered: true })), points, seeds, plan, weak: [...weak] };
+  return { camera: { focal: f, cx, cy, width, height }, images: files.map((file, i) => ({ name: file.name, R: P.R[i], t: P.T[i], registered: true, depth: { ...D[i], k: depthK[i] } })), points, seeds, plan, weak: [...weak] };
 }
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

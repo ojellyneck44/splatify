@@ -95,7 +95,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
     if (rc.images.filter(i => i.registered).length < 0.45 * n) { const rRaw = await solve(matches, 0), rN = rRaw.images.filter(i => i.registered).length, cN = rc.images.filter(i => i.registered).length; if (rN > cN) { rc = rRaw; log(`colmap: unpruned pairs placed ${rN} of ${n} (kept over ${cN})`); } }
   } catch (e) { log(`colmap: pairs not thinned out (${e.message})`); rc = null; }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
-    const { roomSolve } = await import('./roomsolve.js?v=7'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
+    const { roomSolve } = await import('./roomsolve.js?v=8'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
     try { rc = await roomSolve(files, features, matches, { f: lens.f, width: b.width, height: b.height, matcher: m, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
     catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
   }
@@ -118,7 +118,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   const cams = parseCameras({ cameras: placed.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: [...im.t].map(v => v * k), fx: focal, fy: focal, cx, cy, width, height })) });
   // s: how far out a point may be, in the solve's units: a pixel's error over the widest angle it was seen from (js/room.js)
   const spread = p => { const v = p.track.map(([i]) => rc.images[i]).filter(im => im?.registered).map(im => { const C = centre(im), d = p.xyz.map((x, a) => x - C[a]), l = Math.hypot(...d); return { l, d: d.map(x => x / l) }; }); let c = 1, l = 0; for (let i = 0; i < v.length; i++) { l += v[i].l / v.length; for (let j = 0; j < i; j++) c = Math.min(c, v[i].d[0] * v[j].d[0] + v[i].d[1] * v[j].d[1] + v[i].d[2] * v[j].d[2]); } return l / focal / Math.max(1e-4, Math.sqrt(1 - Math.max(0, c) ** 2)) / Math.sqrt(Math.max(1, v.length / 2)); };
-  return { cams, points: rc.points.filter((_, i) => !one || one.keep[i]).map(p => ({ X: k === 1 ? p.xyz : [...p.xyz].map(v => v * k), rgb: p.color.map(c => c / 255), s: spread(p) * k })), seeds: rc.seeds?.map(p => ({ X: k === 1 ? p.X : p.X.map(v => v * k), rgb: p.rgb })), plan: rc.plan && { ...rc.plan, cell: rc.plan.cell * k, x0: rc.plan.x0 * k, z0: rc.plan.z0 * k, floor: rc.plan.floor * k, ceil: rc.plan.ceil * k }, placed, dropped: reg.length - placed.length, features, matches, rc };
+  return { cams, points: rc.points.filter((_, i) => !one || one.keep[i]).map(p => ({ X: k === 1 ? p.xyz : [...p.xyz].map(v => v * k), rgb: p.color.map(c => c / 255), s: spread(p) * k })), seeds: rc.seeds?.map(p => ({ X: k === 1 ? p.X : p.X.map(v => v * k), rgb: p.rgb })), depths: new Map(placed.filter(im => im.depth).map(im => [im.name, { ...im.depth, k: im.depth.k * k }])), plan: rc.plan && { ...rc.plan, cell: rc.plan.cell * k, x0: rc.plan.x0 * k, z0: rc.plan.z0 * k, floor: rc.plan.floor * k, ceil: rc.plan.ceil * k }, placed, dropped: reg.length - placed.length, features, matches, rc };
 }
 
 // Grow a fragmented GLOMAP room solve into the rest of the room using COLMAP's SIFT tracks + GPU matches via incremental
@@ -659,7 +659,7 @@ export async function colmapCameras(files, { kind = 'video', room = false, lens 
   const straight = bends ? await straightenAll(files, lens, keep) : files;
   onProgress(0.5, bends ? 'Straightened the frames' : 'Lens is straight enough');
   const second = await solveOnce(straight, { kind, room, lens, depth, sift, keep, log, onProgress: stageProgress(0.5, 1, 'Placing cameras', onProgress) });
-  return { files: straight, cams: second.cams, points: second.points, seeds: second.seeds, plan: second.plan, lens, placed: second.placed.length, dropped: second.dropped, solve: second };
+  return { files: straight, cams: second.cams, points: second.points, seeds: second.seeds, depths: second.depths, plan: second.plan, lens, placed: second.placed.length, dropped: second.dropped, solve: second };
 }
 
 // The whole camera route a computer runs for a video (js/phone.js), shared with the lab bench so the bench measures
@@ -752,5 +752,5 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
   const maxCrops = typeof crops === 'number' ? crops : 0;
   const hc = !room && crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X), { maxCrops }).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null;
   if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head; log(`head: ${hc.files.length} full-resolution head crops`); }
-  return { sel, files: train, cams, points: c.points, seeds: c.seeds, plan: c.plan, lens: c.lens, windows, head, placed: c.placed, moved };
+  return { sel, files: train, cams, points: c.points, seeds: c.seeds, depths: c.depths, plan: c.plan, lens: c.lens, windows, head, placed: c.placed, moved };
 }

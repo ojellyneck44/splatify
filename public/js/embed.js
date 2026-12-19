@@ -7,7 +7,7 @@ if (id) {
     e.currentTarget.remove(); say.hidden = false; say.textContent = 'Loading the 3D scan…';
     const failed = () => { say.hidden = false; say.innerHTML = `<span>This browser can’t show it here. <a href="/s/${id}" target="_blank" rel="noopener">Open it on splatify</a></span>`; };
     try {
-      const { mountViewer } = await import('./viewer.js?v=15');
+      const { mountViewer } = await import('./viewer.js?v=16');
       await mountViewer(el, { sogUrl: `/api/jobs/${id}/splat.${ext}`, filename: `splat.${ext}`, viewUrl: `/api/jobs/${id}/view.json`, video: false, onReady: () => { say.hidden = true; document.getElementById('em-thumb').remove(); }, onError: failed });
     } catch { failed(); }
   });

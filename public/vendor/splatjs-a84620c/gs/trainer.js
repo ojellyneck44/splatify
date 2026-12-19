@@ -125,7 +125,9 @@ export class GSTrainer {
     // set asks for it, and compiled out of the kernel entirely when 0.
     this.renderFeat = { camGrad: this.camGrads, stats: this.useStats, robust: !!this.opts.robustLoss,
       covW: this.opts.covW ?? 0, covSubjW: this.opts.covSubjW ?? 0,
-      randBg: !!this.opts.randomBg };
+      randBg: !!this.opts.randomBg,
+      // splatify: depth for rooms (opts.depthW, depthRange [lo, hi] in scene units); frames carry im.depth = { d, w, h, k }
+      ...(this.opts.depthW > 0 ? { depthW: this.opts.depthW, depthLo: this.opts.depthRange[0], depthHi: this.opts.depthRange[1] } : {}) };
     this.pipeRender = d.createComputePipeline({
       label: 'render', layout: 'auto',
       compute: { module: mk(makeRenderSrc(this.opts.eCut, this.opts.aMin, this.tileGrad, this.subgroupAgg, 0, 0.2, 2, this.dilate, this.opts.gradSpread ?? 1, this.opts.gradBatch ?? 16, this.opts.gradZeroSkip ?? false, this.opts.projVec ?? false, this.renderFeat), 'render'), entryPoint: 'main', constants: { FIXED: this.gradFixed } },
@@ -173,7 +175,7 @@ export class GSTrainer {
       // anisoReg default 0.005 (was 0.02): with SIFT-grade poses the needle
       // pathology is gone (camping p99 ratio 42:1) and the stronger pull
       // toward isotropy measurably blurs edges (-0.8dB holdout on train-84)
-      compute: { module: mk(makeChainSrc(this.opts.anisoReg ?? 0, this.shDeg, this.dcMode, this.opts.statMax ?? false, this.dilate, this.mipComp, false, this.camGrads, this.opts.needleReg ?? 0, this.opts.needleRatio ?? 3, this.opts.orientReg ?? 0, this.opts.flatReg ?? 0), 'chain'), entryPoint: 'main', constants: { FIXED: this.gradFixed } },
+      compute: { module: mk(makeChainSrc(this.opts.anisoReg ?? 0, this.shDeg, this.dcMode, this.opts.statMax ?? false, this.dilate, this.mipComp, false, this.camGrads, this.opts.needleReg ?? 0, this.opts.needleRatio ?? 3, this.opts.orientReg ?? 0, this.opts.flatReg ?? 0, this.opts.depthW > 0 && !this.subgroupAgg), 'chain'), entryPoint: 'main', constants: { FIXED: this.gradFixed } },
     });
     // opts.blobRatio: a hard bound on every splat's longest/shortest axis, applied after each Adam step
     this.pipeShape = this.opts.blobRatio > 1 ? d.createComputePipeline({ label: 'shape-clamp', layout: 'auto', compute: { module: mk(makeShapeClampSrc(this.opts.blobRatio), 'shape-clamp'), entryPoint: 'main' } }) : null;
@@ -192,7 +194,7 @@ export class GSTrainer {
       this.pipeVisCount = cp('vis-count', VIS_COUNT_SRC);
       this.pipeVisScan = cp('vis-scan', VIS_SCAN_SRC);
       this.pipeVisScatter = cp('vis-scatter', VIS_SCATTER_SRC);
-      this.pipeChainC = cp('chain-compact', makeChainSrc(this.opts.anisoReg ?? 0, this.shDeg, this.dcMode, this.opts.statMax ?? false, this.dilate, this.mipComp, true, this.camGrads, this.opts.needleReg ?? 0, this.opts.needleRatio ?? 3, this.opts.orientReg ?? 0, this.opts.flatReg ?? 0), { FIXED: this.gradFixed });
+      this.pipeChainC = cp('chain-compact', makeChainSrc(this.opts.anisoReg ?? 0, this.shDeg, this.dcMode, this.opts.statMax ?? false, this.dilate, this.mipComp, true, this.camGrads, this.opts.needleReg ?? 0, this.opts.needleRatio ?? 3, this.opts.orientReg ?? 0, this.opts.flatReg ?? 0, this.opts.depthW > 0 && !this.subgroupAgg), { FIXED: this.gradFixed });
       this.pipeAdamC = cp('adam-compact', makeAdamSrc('compact'));
       this.pipeAdamI = cp('adam-invisible', makeAdamSrc('invis'));
       if (this.shK) this.pipeSHAdamC = cp('sh-adam-compact', makeSHAdamSrc('compact'));
@@ -310,12 +312,19 @@ export class GSTrainer {
       const im = images[meta.imgIdx];
       const rgb = im.rgb, alpha = im.alpha;
       const np = meta.w * meta.h, disc = headDisc(meta);
+      // depth code in the alpha byte (opts.depthW): 1-254 log-spaced over depthRange, 255 none. The depth map is of the
+      // frame before undistortion: shortcut, phone lenses move it a few of its pixels at the corners at most.
+      const dm = this.opts.depthW > 0 && !alpha && !meta.crop ? im.depth : null, dr = dm && this.opts.depthRange, dl = dm && Math.log(dr[0]), ds = dm && Math.log(dr[1] / dr[0]) / 253;
       for (let p = 0; p < np; p++) {
         const r = rgb[p * 3];
         if (disc && ((p % meta.w) + 0.5 - disc.u) ** 2 + (Math.floor(p / meta.w) + 0.5 - disc.v) ** 2 < disc.r2) { targetData[meta.offset + p] = 0; nHead++; continue; }
         if (r < 0) { targetData[meta.offset + p] = 0; nInvalid++; continue; } // invalid sentinel
         // subject alpha in the top byte; 1 is the floor so 0 stays "invalid"
         let a = 255;
+        if (dm) {
+          const z = dm.d[Math.min(dm.h - 1, Math.floor((Math.floor(p / meta.w) + 0.5) * dm.h / meta.h)) * dm.w + Math.min(dm.w - 1, Math.floor(((p % meta.w) + 0.5) * dm.w / meta.w))] * dm.k;
+          if (z > 0) a = 1 + Math.max(0, Math.min(253, Math.round((Math.log(z) - dl) / ds)));
+        }
         if (alpha) {
           a = Math.max(1, alpha[p]);
           if (a <= 64) nEmpty++; else if (a < 191) nPartial++;

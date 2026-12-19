@@ -76,16 +76,30 @@ function patchNearCut(pc, device) {
   }
 }
 
-// A room opens where it was filmed from, not from outside it: the camera that stands furthest back looking across the walk's
-// middle, looking the way it looked, turning round a point a third of the room in front (orbiting a room from outside looked
-// at the unfilmed backs of its walls through a cloud of splats; room_living.mov, 2026-12-19). null without cameras.
+// A room opens where it was filmed from, not from outside it, looking the way that camera looked. With a floor plan
+// (view.shape.plan, js/roomsolve.js), the camera that looks level and furthest across open floor: the one that stood furthest
+// back facing the walk's middle opened room_living.mov in its blurriest corner, at the dining table's edge (2026-12-19).
+// It turns round a point just in front, so dragging is looking round from where the filming stood: orbiting a point
+// across the room swung the eye through places nobody filmed (a room is only sharp from near its cameras). null without cameras.
 export function roomStart(view) {
   const cams = view.cams || []; if (cams.length < 8) return null;
   const C = cams.map(k => [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))), M = [0, 1, 2].map(j => C.reduce((s, c) => s + c[j], 0) / C.length);
+  const F = i => [cams[i].R[6], cams[i].R[7], cams[i].R[8]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   let best = -Infinity, k = 0;
-  for (let i = Math.floor(0.1 * C.length); i < Math.ceil(0.9 * C.length); i++) { const d = M.map((m, j) => m - C[i][j]), l = Math.hypot(...d) || 1, F = [cams[i].R[6], cams[i].R[7], cams[i].R[8]], s = (F[0] * d[0] + F[1] * d[1] + F[2] * d[2]) / l * l; if (s > best) { best = s; k = i; } }
-  const dist = C.map(c => Math.hypot(c[0] - M[0], c[1] - M[1], c[2] - M[2])).sort((a, b) => a - b), r = Math.max(0.3, 0.35 * dist[dist.length >> 1] * 2), F = [cams[k].R[6], cams[k].R[7], cams[k].R[8]];
-  return { eye: C[k], target: C[k].map((c, j) => c + r * F[j]) };
+  const p = view.shape?.plan;
+  if (p?.open) {
+    const v = new Uint8Array(p.nx * p.nz); let o = 0, cur = 0; for (const r of p.open) { v.fill(cur, o, o + r); o += r; cur = 1 - cur; }
+    const at = (x, z) => { const X = Math.floor((x - p.x0) / p.cell), Z = Math.floor((z - p.z0) / p.cell); return X >= 0 && Z >= 0 && X < p.nx && Z < p.nz && v[X + Z * p.nx]; };
+    for (let i = 0; i < C.length; i++) {
+      const f = F(i), lv = dot(f, p.up); if (Math.abs(lv) > 0.35) continue; // looking at the floor or the ceiling
+      const h = [0, 1, 2].map(j => f[j] - lv * p.up[j]), l = Math.hypot(...h), da = dot(h, p.a) / l, db = dot(h, p.b) / l;
+      let x = dot(C[i], p.a), z = dot(C[i], p.b), L = 0; while (L < 15 && at(x, z)) { x += da * p.cell; z += db * p.cell; L += p.cell; }
+      if (L > best) { best = L; k = i; }
+    }
+  }
+  if (best <= 0) for (let i = Math.floor(0.1 * C.length); i < Math.ceil(0.9 * C.length); i++) { const d = M.map((m, j) => m - C[i][j]), s = dot(F(i), d); if (s > best) { best = s; k = i; } }
+  const dist = C.map(c => Math.hypot(c[0] - M[0], c[1] - M[1], c[2] - M[2])).sort((a, b) => a - b), r = Math.max(0.15, 0.1 * dist[dist.length >> 1]), f = F(k);
+  return { eye: C[k], target: C[k].map((c, j) => c + r * f[j]) };
 }
 
 // The walk's middle and radius (round the up axis) from the filming cameras, for the wall cut; null without cameras.
@@ -166,7 +180,8 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   let drive = null; // a function that sets the view itself each frame (the 360° video)
   const onUpdate = dt => {
     if (drive) { drive(); place(); return; }
-    if (st.auto) st.az += dt * st.speed;
+    if (st.auto && view.room) { st.ph = (st.ph || 0) + dt * st.speed; st.az = 0.45 * Math.sin(st.ph); } // a room sways round its filming place: a full turn shows the unfilmed side
+    else if (st.auto) st.az += dt * st.speed;
     else { st.az += st.vaz; st.el += st.vel; st.vaz *= 0.9; st.vel *= 0.9; }
     if (keys.size) {
       const k = c => keys.has(c), s = dt * 0.6 * (k('ShiftLeft') || k('ShiftRight') ? 2.5 : 1);

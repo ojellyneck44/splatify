@@ -84,6 +84,7 @@ const GHOST = () => { const v = globalThis.localStorage?.getItem('splatlet.ghost
 const MOVED = () => false;
 // any trainer option for a test run: localStorage splatlet.trainer = JSON, e.g. {"shDeg":1}
 const TRAINER = () => { try { return JSON.parse(globalThis.localStorage?.getItem('splatlet.trainer')) || {}; } catch { return {}; } };
+const DEPTHW = () => { const v = globalThis.localStorage?.getItem('splatlet.depthw'); return v != null && Number.isFinite(Number(v)) ? Number(v) : 0.2; };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 3; };
 // Frames a phone places the cameras from, by try (a computer too, after a crash: 2nd and 3rd): all 212 of Splat 5's (three laps) ran an iPhone out of memory three
 // times over (2026-12-09), where 189 had worked. Each try after a crash uses fewer, still spread over the whole walk.
@@ -139,7 +140,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=50'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=51'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -350,7 +351,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=50');
+          const { appCameras } = await import('./colmap.js?v=51');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
@@ -389,6 +390,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             if (room && !PHONE) { const cap = Math.floor(582 * 960 * 960 / (DIM * DIM)); if (files.length > cap) { const keep = evenly(files.length, cap), names = new Set(keep.map(i => files[i].name)); files = keep.map(i => files[i]); c.cams = c.cams.filter(k => names.has(k.name)); keepLog(`room: training on ${files.length} of the placed frames (${DIM} px)`); } }
             session = newSession();
             await session.load(files); check();
+            // rooms: each frame's depth (js/roomsolve.js) trains alongside its colours, so what floats in front of a wall seen from
+            // the filming places stops smearing across views from anywhere else (trainer depthW; splatlet.depthw to test, 0 = off)
+            if (c.depths?.size && DEPTHW() > 0) { let m = 0; for (const fr of session.frames) if ((fr.depth = c.depths.get(fr.name))) m++; const k = [...c.depths.values()].map(d => d.k).sort((a, b) => a - b)[c.depths.size >> 1]; session.opts.trainer = { ...session.opts.trainer, depthW: DEPTHW(), depthRange: [0.1 * k, 30 * k] }; keepLog(`room: depth trains in ${m} frames`); }
             recon = session.useKnownCameras(c.cams, { points: c.seeds?.length ? c.points.concat(c.seeds) : c.points }); // rooms: seeds from depth too (js/roomsolve.js)
           } else { keepLog(`COLMAP placed ${c.placed} of ${c.of}: placing them with Splat.js instead`); }
         } catch (e) {
