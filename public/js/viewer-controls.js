@@ -76,6 +76,18 @@ function patchNearCut(pc, device) {
   }
 }
 
+// A room opens where it was filmed from, not from outside it: the camera that stands furthest back looking across the walk's
+// middle, looking the way it looked, turning round a point a third of the room in front (orbiting a room from outside looked
+// at the unfilmed backs of its walls through a cloud of splats; room_living.mov, 2026-12-19). null without cameras.
+export function roomStart(view) {
+  const cams = view.cams || []; if (cams.length < 8) return null;
+  const C = cams.map(k => [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))), M = [0, 1, 2].map(j => C.reduce((s, c) => s + c[j], 0) / C.length);
+  let best = -Infinity, k = 0;
+  for (let i = Math.floor(0.1 * C.length); i < Math.ceil(0.9 * C.length); i++) { const d = M.map((m, j) => m - C[i][j]), l = Math.hypot(...d) || 1, F = [cams[i].R[6], cams[i].R[7], cams[i].R[8]], s = (F[0] * d[0] + F[1] * d[1] + F[2] * d[2]) / l * l; if (s > best) { best = s; k = i; } }
+  const dist = C.map(c => Math.hypot(c[0] - M[0], c[1] - M[1], c[2] - M[2])).sort((a, b) => a - b), r = Math.max(0.3, 0.35 * dist[dist.length >> 1] * 2), F = [cams[k].R[6], cams[k].R[7], cams[k].R[8]];
+  return { eye: C[k], target: C[k].map((c, j) => c + r * F[j]) };
+}
+
 // The walk's middle and radius (round the up axis) from the filming cameras, for the wall cut; null without cameras.
 export function walkRing(view, up = view.up) {
   const C = (view.cams || []).map(({ R, t }) => [0, 1, 2].map(i => -(R[i] * t[0] + R[3 + i] * t[1] + R[6 + i] * t[2])));
@@ -101,6 +113,7 @@ const store = (k, v) => { try { if (v === undefined) return localStorage.getItem
 // start: { az, el, zoom } to open at the same angle as another scan (zoom = distance / its start distance).
 export function mountControls(pc, app, cam, stage, view, { bar = true, help = true, start = null } = {}) {
   patchNearCut(pc, app.graphicsDevice);
+  if (view.room) Object.assign(view, roomStart(view) || {});
   if (bar && !document.getElementById('sv-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'sv-style', textContent: STYLE }));
   const V = a => new pc.Vec3(a[0], a[1], a[2]);
   const U = V(view.up).normalize(), T0 = V(view.target), toEye = V(view.eye).sub(T0), dist0 = Math.max(0.3, toEye.length());
@@ -118,7 +131,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // highest camera 8° over the head, 2026-12-08); the view says so instead of leaving it a mystery.
   const camEl = (view.cams || []).map(k => { const C = V([0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))).sub(T0), l = C.length(); return l > 0 ? Math.asin(Math.max(-1, Math.min(1, C.dot(U) / l))) : 0; });
   const elTop = camEl.length >= 8 ? Math.max(...camEl) + 0.26 : Infinity, elLow = camEl.length >= 8 ? Math.min(...camEl) - 0.26 : -Infinity;
-  const unfilmed = bar && camEl.length >= 8 ? Object.assign(document.createElement('div'), { className: 'sv-unfilmed' }) : null;
+  const unfilmed = bar && !view.room && camEl.length >= 8 ? Object.assign(document.createElement('div'), { className: 'sv-unfilmed' }) : null;
   if (unfilmed) { unfilmed.setAttribute('role', 'status'); stage.append(unfilmed); }
   // Sky cut (patchNearCut). No margin above the line: the blobs lie flat just above the cameras, seen edge-on.
   const sky = skyHeight(view);

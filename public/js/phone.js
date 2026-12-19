@@ -64,7 +64,7 @@ const learn = (key, value) => { const old = +localStorage.getItem(key); localSto
 // frames 85 s, 120 frames 284 s on an M5). Thinning to 120 first left a person's 22 s walk 34 frames, and COLMAP placed
 // 17 (2026-12-02); the Mac's walk was 57 of 150. COLMAP_MAX 150 since 2026-12-03 (was 80): with 240 frames picked the
 // walk had 79, and a cap of 80 would have cut the extra views of the face that lifted it 1.4 dB.
-export const COLMAP_PROBE = 60, COLMAP_MAX = 150, ROOM_COLMAP_MAX = 250; // a room has walls, ceiling and floor to cover, not one subject
+export const COLMAP_PROBE = 60, COLMAP_MAX = 150, ROOM_COLMAP_MAX = 900; // a room has walls, ceiling and floor to cover, not one subject
 // Phones find COLMAP's features at half size with 2 workers: Safari doesn't say how much memory it has, so colmap-wasm
 // took 8 GB and ran 5 workers on full 1600 px frames, a few hundred MB each, and the iPhone killed the tab (2026-12-03).
 export const PHONE_SIFT = { workers: 2, maxImageSize: 800 };
@@ -139,7 +139,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=41'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=50'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -350,14 +350,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=41');
+          const { appCameras } = await import('./colmap.js?v=50');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? 8 : true), depth: !PHONE, sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };
@@ -374,7 +374,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
               if (room) {
                 const { plantRoom, measureRoom, walled } = await import('./room.js?v=14'), how = localStorage.getItem('splatlet.stereo'); // 0: not measured, model: for the 3D model alone; for tests
                 const cloud = PHONE || how === '0' ? null : await measureRoom(files, c.cams, c.points, keepLog, p => set({ stage: 'cameras', progress: 0.24 + 0.01 * p, detail: `Measuring the room ${Math.round(100 * p)}%` })); check();
-                const o = await plantRoom(files, c.cams, c.points, keepLog, cloud); c.points = c.points.concat(o.add); colmapInfo.shape = o.shape; colmapInfo.walls = o.walls;
+                const o = await plantRoom(files, c.cams, c.points, keepLog, cloud); c.points = c.points.concat(o.add); colmapInfo.shape = o.shape && c.plan ? { ...o.shape, plan: c.plan } : o.shape; colmapInfo.walls = o.walls; // plan: the floor plan from depth (js/roomsolve.js)
                 if (cloud && o.shape) { const { writeCloud } = await import('./stereo.js?v=1'); colmapInfo.cloud = writeCloud(cloud); }
                 if (cloud && how !== 'model') { // the splat starts from them too, but for the bare walls: those are planted above, and what's measured on them is rough and left smudges
                   const W = o.walls && walled(...o.walls, c.cams), at = i => cloud.pos.subarray(3 * i, 3 * i + 3), on = []; for (let i = 0; i < cloud.pos.length / 3; i++) if (!W || !(W.near(...at(i)) || W.behind(...at(i)))) on.push(i);
@@ -384,13 +384,16 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
               else { const { plantGround } = await import('./floor.js?v=3'); c.points = c.points.concat(await plantGround(files, c.cams, c.points, keepLog)); }
             } catch (e) { keepLog(`ground not planted: ${e.message}`); }
             await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {});
+            // rooms train on at most the pixels 582 frames at 960 px come to: chisel's 1280 px over all of them lost the GPU at the start of
+            // training, twice (room_living.mov, 2026-12-19). The cameras were placed with all of them; training takes an even spread.
+            if (room && !PHONE) { const cap = Math.floor(582 * 960 * 960 / (DIM * DIM)); if (files.length > cap) { const keep = evenly(files.length, cap), names = new Set(keep.map(i => files[i].name)); files = keep.map(i => files[i]); c.cams = c.cams.filter(k => names.has(k.name)); keepLog(`room: training on ${files.length} of the placed frames (${DIM} px)`); } }
             session = newSession();
             await session.load(files); check();
-            recon = session.useKnownCameras(c.cams, { points: c.points });
+            recon = session.useKnownCameras(c.cams, { points: c.seeds?.length ? c.points.concat(c.seeds) : c.points }); // rooms: seeds from depth too (js/roomsolve.js)
           } else { keepLog(`COLMAP placed ${c.placed} of ${c.of}: placing them with Splat.js instead`); }
         } catch (e) {
           if (e.name === 'AbortError') throw e;
-          keepLog(`COLMAP failed (${e.message}): placing the cameras with Splat.js instead`);
+          keepLog(`COLMAP failed (${e.message}): placing the cameras with Splat.js instead`); window.__colmapFailed = e.stack || e.message; // for the dev harness (scripts/dev)
           colmapInfo = null; files = await getFiles(pick);
         }
       }
@@ -575,7 +578,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (box) view.box = { c: box.c, up: box.up, floor: box.floor, r: box.r, top: box.top };
       } catch (e) { keepLog(`subject box not saved: ${e.message}`); }
       try { // and the filming cameras (whole frames, at most 60), so a mesh can be fused from depth drawn from each of them
-        const fc = frameCams(), every = Math.max(1, Math.ceil(fc.length / (room ? 240 : 60))), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const fc = frameCams(), every = Math.max(1, Math.ceil(fc.length / (room ? 900 : 60))), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         view.cams = fc.filter((_, i) => i % every === 0).map(c => {
           const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh;
           return { R: Array.from(c.R, v => r5(v)), t: Array.from(c.t, v => r5(v)), f: r5(c.f), fy: r5(c.fy ?? c.f), cx: r5(c.cx ?? w / 2), cy: r5(c.cy ?? h / 2), w, h };

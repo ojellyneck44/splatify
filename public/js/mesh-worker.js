@@ -9,10 +9,10 @@ import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=7';
 import { ringCams, textureMesh } from './texture.js?v=30';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { modelBox } from './isolate.js?v=11';
-import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=13';
+import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=15';
 import { roomSpans } from './room.js?v=14';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest } from './room-print.js?v=9';
+import { cutRoomUp, piecesZip, fitTest } from './room-print.js?v=11';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -59,7 +59,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
     if (!made.has(key)) {
       if (asRoom) made.clear(); // keep only one room mesh in RAM so switching Floor Plan / Thicken never stalls the worker
       postMessage({ progress: 0.02 });
-      const cams = view.cams?.length >= 8 ? view.cams : view.target && view.eye ? ringCams(view) : null;
+      const all = view.cams?.length >= 8 ? view.cams : view.target && view.eye ? ringCams(view) : null, cams = all && asRoom && all.length > 240 ? Array.from({ length: 240 }, (_, i) => all[Math.round(i * (all.length - 1) / 239)]) : all; // rooms keep up to 900 cameras now (js/roomsolve.js): 240 views are plenty
       if (!cams) throw new Error('This splat has no cameras to make a model from');
       let box = null;
       if (scope === 'subject') {

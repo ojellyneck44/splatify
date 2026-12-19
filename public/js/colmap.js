@@ -45,32 +45,31 @@ export function straightKeypoints(kp, { width, height }, { f, k1 }) { // x, y, t
 // yield ~2x more keypoints (room_living.mov A/B: dining 822->1530 medKp, entrance 228->609 medKp, low-match pairs -43%).
 // Keypoint coordinates are unchanged; training frames remain untouched natural colour.
 async function boostForSift(file) {
+  // Local contrast (each pixel against its own neighbourhood, ~1/12 of the frame): plain walls in soft light gave SIFT a
+  // median 186 features a frame at COLMAP's threshold; the old global boost (contrast 1.42 and an unsharp mask) 662, this
+  // 1484, and neighbouring frames 120 checked matches instead of 76 (room_living.mov at 5 fps, OpenCV, 2026-12-19).
   const bmp = await createImageBitmap(file), w = bmp.width, h = bmp.height;
   const c = new OffscreenCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true });
-  g.filter = 'contrast(1.42) saturate(0.55)';
-  g.drawImage(bmp, 0, 0);
-  g.filter = 'none';
-  bmp.close();
-  // Fast 1-pass 3x3 unsharp on luminance only (enhances subtle wall texture & edges without breaking RGB)
-  const img = g.getImageData(0, 0, w, h), d = img.data, src = new Uint8ClampedArray(d);
-  const amt = 0.85, stride = w * 4;
-  for (let y = 1; y < h - 1; y++) {
-    let o = y * stride + 4;
-    for (let x = 1; x < w - 1; x++, o += 4) {
-      const blur = (src[o - 4 + 1] + src[o + 4 + 1] + src[o - stride + 1] + src[o + stride + 1]) * 0.25;
-      const diff = (src[o + 1] - blur) * amt;
-      d[o] = Math.max(0, Math.min(255, src[o] + diff));
-      d[o + 1] = Math.max(0, Math.min(255, src[o + 1] + diff));
-      d[o + 2] = Math.max(0, Math.min(255, src[o + 2] + diff));
-    }
+  g.drawImage(bmp, 0, 0); bmp.close();
+  const img = g.getImageData(0, 0, w, h), d = img.data, W = w + 1, S1 = new Float64Array(W * (h + 1)), S2 = new Float64Array(W * (h + 1));
+  for (let y = 0; y < h; y++) { let a = 0, b = 0; for (let x = 0; x < w; x++) { const o = 4 * (y * w + x), Y = 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2]; a += Y; b += Y * Y; S1[(y + 1) * W + x + 1] = S1[y * W + x + 1] + a; S2[(y + 1) * W + x + 1] = S2[y * W + x + 1] + b; } }
+  const r = Math.max(7, Math.floor(w / 24));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1), y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1), n = (x1 - x0) * (y1 - y0);
+    const m = (S1[y1 * W + x1] - S1[y0 * W + x1] - S1[y1 * W + x0] + S1[y0 * W + x0]) / n, v = (S2[y1 * W + x1] - S2[y0 * W + x1] - S2[y1 * W + x0] + S2[y0 * W + x0]) / n - m * m;
+    const o = 4 * (y * w + x), Y = 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2], q = Math.max(0, Math.min(255, 128 + 48 * (Y - m) / (Math.sqrt(Math.max(0, v)) + 3)));
+    d[o] = d[o + 1] = d[o + 2] = q;
   }
   g.putImageData(img, 0, 0);
-  return new File([await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 })], file.name, { type: 'image/jpeg' });
+  return new File([await c.convertToBlob({ type: 'image/jpeg', quality: 0.95 })], file.name, { type: 'image/jpeg' });
 }
 
-async function solveOnce(files, { kind = 'video', room = false, lens = null, sift = {}, keep = null, log = () => {}, onProgress = () => {} } = {}) {
+async function solveOnce(files, { kind = 'video', room = false, lens = null, depth = true, sift = {}, keep = null, log = () => {}, onProgress = () => {} } = {}) {
   const { defaultWorkers, extractFeatures, reconstruct, SiftMatcher, sequentialPairs, exhaustivePairs } = await import(COLMAP), { parseCameras } = await import(SPLATJS);
-  const n = files.length, pairs = kind === 'video' && !(room && n <= 260) ? sequentialPairs(n, { window: room ? 20 : 15, jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
+  // rooms placed by depth (js/roomsolve.js) use the 4 frames before each and their own search for places seen twice: a window of 6 is
+  // plenty, and matching 522 frames at 20 took 11 minutes
+  const byDepth = room && lens && depth && localStorage.getItem('splatlet.roomsolve') !== '0'; // depth: false on phones (js/phone.js)
+  const n = files.length, pairs = byDepth ? sequentialPairs(n, { window: 6, jumps: [16, 32, 64, 128], loop: true }) : kind === 'video' && !(room && n <= 260) ? sequentialPairs(n, { window: room ? 20 : 15, jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
   const at = [performance.now()], K = keep || keeper(), fresh = files.filter(f => !K.features.has(f));
   if (fresh.length) {
     let siftIn = fresh;
@@ -89,14 +88,19 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, sif
   // The pairs with nothing in common are left out first (js/prune.js), and a layout that explains too few of its matches is solved again from
   // another start: on a video with a weak link between its laps, 1 in 38 came out with the laps 19 degrees off each other (person.mov, 2026-12-14).
   const solve = (given, seed) => reconstruct(files.map(f => f.name), features, given, { seed, onLog: m => log(`colmap: ${m}`) }); let rc = null;
-  if (keep) try {
+  if (keep && !byDepth) try {
     const { pruneAll, explained } = await import('./prune.js?v=2'), score = (r, g) => ({ share: explained(r, features, g), n: r.images.filter(i => i.registered).length });
     const g = await pruneAll(features, matches, { loose: room }); rc = await solve(g, 0); const one = score(rc, g); log(`colmap: ${g.length} of ${matches.length} pairs have something in common; the layout explains ${(100 * one.share).toFixed(1)}% of their matches`);
     if (one.share < 0.94) { const h = await pruneAll(features, matches, { salt: 1, loose: room }), r2 = await solve(h, 1), two = score(r2, h), better = two.share * two.n > one.share * one.n; if (better) rc = r2; log(`colmap: solved again: ${two.n} placed, ${(100 * two.share).toFixed(1)}%; kept the ${better ? 'second' : 'first'}`); }
     if (rc.images.filter(i => i.registered).length < 0.45 * n) { const rRaw = await solve(matches, 0), rN = rRaw.images.filter(i => i.registered).length, cN = rc.images.filter(i => i.registered).length; if (rN > cN) { rc = rRaw; log(`colmap: unpruned pairs placed ${rN} of ${n} (kept over ${cN})`); } }
   } catch (e) { log(`colmap: pairs not thinned out (${e.message})`); rc = null; }
+  if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
+    const { roomSolve } = await import('./roomsolve.js?v=7'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
+    try { rc = await roomSolve(files, features, matches, { f: lens.f, width: b.width, height: b.height, matcher: m, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
+    catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
+  }
   rc ??= await solve(matches, 0);
-  if (room && rc.images.filter(i => i.registered).length >= 8 && rc.images.filter(i => i.registered).length < 0.85 * n) {
+  if (room && !rc.weak && rc.images.filter(i => i.registered).length >= 8 && rc.images.filter(i => i.registered).length < 0.85 * n) {
     rc = await expandRoom(rc, features, matches, log, !lens, reconstruct);
   }
   onProgress({ stage: 'mapping', done: 1, total: 1 }); at.push(performance.now());
@@ -114,7 +118,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, sif
   const cams = parseCameras({ cameras: placed.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: [...im.t].map(v => v * k), fx: focal, fy: focal, cx, cy, width, height })) });
   // s: how far out a point may be, in the solve's units: a pixel's error over the widest angle it was seen from (js/room.js)
   const spread = p => { const v = p.track.map(([i]) => rc.images[i]).filter(im => im?.registered).map(im => { const C = centre(im), d = p.xyz.map((x, a) => x - C[a]), l = Math.hypot(...d); return { l, d: d.map(x => x / l) }; }); let c = 1, l = 0; for (let i = 0; i < v.length; i++) { l += v[i].l / v.length; for (let j = 0; j < i; j++) c = Math.min(c, v[i].d[0] * v[j].d[0] + v[i].d[1] * v[j].d[1] + v[i].d[2] * v[j].d[2]); } return l / focal / Math.max(1e-4, Math.sqrt(1 - Math.max(0, c) ** 2)) / Math.sqrt(Math.max(1, v.length / 2)); };
-  return { cams, points: rc.points.filter((_, i) => !one || one.keep[i]).map(p => ({ X: k === 1 ? p.xyz : [...p.xyz].map(v => v * k), rgb: p.color.map(c => c / 255), s: spread(p) * k })), placed, dropped: reg.length - placed.length, features, matches, rc };
+  return { cams, points: rc.points.filter((_, i) => !one || one.keep[i]).map(p => ({ X: k === 1 ? p.xyz : [...p.xyz].map(v => v * k), rgb: p.color.map(c => c / 255), s: spread(p) * k })), seeds: rc.seeds?.map(p => ({ X: k === 1 ? p.X : p.X.map(v => v * k), rgb: p.rgb })), plan: rc.plan && { ...rc.plan, cell: rc.plan.cell * k, x0: rc.plan.x0 * k, z0: rc.plan.z0 * k, floor: rc.plan.floor * k, ceil: rc.plan.ceil * k }, placed, dropped: reg.length - placed.length, features, matches, rc };
 }
 
 // Grow a fragmented GLOMAP room solve into the rest of the room using COLMAP's SIFT tracks + GPU matches via incremental
@@ -639,12 +643,12 @@ export async function lensPass(files, { kind = 'video', room = false, sift, keep
 const stageProgress = (from, to, what, onProgress) => e => {
   const at = { features: [0, 0.45], matching: [0.45, 0.6], mapping: [0.6, 1] }[e.stage] || [0, 1];
   onProgress(from + (to - from) * (at[0] + (at[1] - at[0]) * (e.total ? e.done / e.total : 0)),
-    `${what}: ${e.stage === 'features' ? 'finding features' : e.stage === 'matching' ? 'matching frames' : 'placing cameras (a few minutes)'}${e.stage !== 'mapping' && e.total > 1 ? ` ${e.done} of ${e.total}` : ''}`, e.stage);
+    e.words || `${what}: ${e.stage === 'features' ? 'finding features' : e.stage === 'matching' ? 'matching frames' : 'placing cameras (a few minutes)'}${e.stage !== 'mapping' && e.total > 1 ? ` ${e.done} of ${e.total}` : ''}`, e.stage);
 };
 
 // Both passes. lens: one measured before (lensPass, or a run carried on), to skip the first. Returns { files (straightened when the
 // lens bends enough to matter), cams, points, lens, placed }. onProgress(fraction 0..1, words).
-export async function colmapCameras(files, { kind = 'video', room = false, lens = null, sift, keep, log = () => {}, onProgress = () => {} } = {}) {
+export async function colmapCameras(files, { kind = 'video', room = false, lens = null, depth = true, sift, keep, log = () => {}, onProgress = () => {} } = {}) {
   if (!lens) {
     const first = await lensPass(files, { kind, room, sift, keep, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
     const m = first.lens, ok = m && first.placed >= (room ? 0.35 : 0.5) * files.length && m.rms < (room ? 2.5 : 1.5) && m.k1 > -0.35 && m.k1 < 0.10;
@@ -654,8 +658,8 @@ export async function colmapCameras(files, { kind = 'video', room = false, lens 
   const bends = Math.abs(lens.k1) >= 0.005; // below this the corners move under a pixel: resampling would only soften
   const straight = bends ? await straightenAll(files, lens, keep) : files;
   onProgress(0.5, bends ? 'Straightened the frames' : 'Lens is straight enough');
-  const second = await solveOnce(straight, { kind, room, lens, sift, keep, log, onProgress: stageProgress(0.5, 1, 'Placing cameras', onProgress) });
-  return { files: straight, cams: second.cams, points: second.points, lens, placed: second.placed.length, dropped: second.dropped, solve: second };
+  const second = await solveOnce(straight, { kind, room, lens, depth, sift, keep, log, onProgress: stageProgress(0.5, 1, 'Placing cameras', onProgress) });
+  return { files: straight, cams: second.cams, points: second.points, seeds: second.seeds, plan: second.plan, lens, placed: second.placed.length, dropped: second.dropped, solve: second };
 }
 
 // The whole camera route a computer runs for a video (js/phone.js), shared with the lab bench so the bench measures
@@ -672,7 +676,7 @@ export async function colmapCameras(files, { kind = 'video', room = false, lens 
 // placed } or { placed, of } when too few were placed to use.
 async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
 
-export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, keep = [], crops = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
+export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, keep = [], crops = true, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
   const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=6');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
@@ -703,9 +707,12 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
   // 150-frame solve (~20k points) instead of overfitting k1 on 882 points or forcing phone k1 +0.03.
   const measured = first.lens;
   const strongProbe = measured && first.placed >= 0.75 * probeSel.length && first.points.length >= 2500 && measured.rms < 1.5 && measured.k1 > -0.35 && measured.k1 < 0.10;
-  const lens = lensGiven || (strongProbe ? measured : null);
+  // rooms: the probe's lens if it's at all usable, else a phone's main camera (26 mm equivalent: about 0.85 of the long side), so the
+  // room solver (js/roomsolve.js) runs at once instead of COLMAP's mapper on every frame first
+  const roomLens = room && depth && !strongProbe ? (measured && measured.rms < 3 && measured.k1 > -0.35 && measured.k1 < 0.10 ? measured : { f: 0.85 * await longSide(files[0]), k1: 0, rms: null }) : null;
+  const lens = lensGiven || (strongProbe ? measured : roomLens);
   if (!lensGiven && !strongProbe) log(`lens: probe ${measured ? `(${first.placed}/${probeSel.length} placed, ${first.points.length} pts, k1 ${measured.k1.toFixed(3)})` : '(none)'} is sparse; measuring on the full solve`);
-  let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, room, lens, sift, keep: keep1, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
+  let sel = choose(from, to), c = await colmapCameras(sel.map(i => files[i]), { kind, room, lens, depth, sift, keep: keep1, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
   // 3: only re-solve when the walk trims more than 10% of the frames and the solve wasn't fragmented (skipped for rooms)
   const w2 = !room && (!c.dropped || c.dropped < 0.1 * c.placed) ? walkOf(c, sel) : null;
   if (w2 && (w2[1] - w2[0] + 1) < 0.9 * (to - from + 1)) {
@@ -745,5 +752,5 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
   const maxCrops = typeof crops === 'number' ? crops : 0;
   const hc = !room && crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X), { maxCrops }).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null;
   if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head; log(`head: ${hc.files.length} full-resolution head crops`); }
-  return { sel, files: train, cams, points: c.points, lens: c.lens, windows, head, placed: c.placed, moved };
+  return { sel, files: train, cams, points: c.points, seeds: c.seeds, plan: c.plan, lens: c.lens, windows, head, placed: c.placed, moved };
 }
