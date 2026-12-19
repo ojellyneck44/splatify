@@ -49,10 +49,18 @@ export function roomPlanes(cams, points, err = null) {
       let most = 0; for (let j = Math.max(0, k - near); j < k + near && j < n; j++) most = Math.max(most, f[j]); if (f[k] < most) continue; // the strongest for 2 mm in each metre around
       const at = top - k * step, on = v.filter(p => Math.abs(p.h - at) < 2.5 * p.e); if (on.length >= 8 && f[k] >= 0.3) found.push({ k, at, on, cells: cellsOf(on), f: f[k] });
     }
-    const put = (on, cells) => { let W = 0, H = 0; for (const p of on) { const w = 1 / p.e ** 2; W += w; H += w * p.h; } planes.push({ axis: a, side, at: side * H / W, n: on.length, cells }); };
+    const camFar = Math.max(...CQ.map(c => side * c[a]));
+    const put = (on, cells) => {
+      let W = 0, H = 0; for (const p of on) { const w = 1 / p.e ** 2; W += w; H += w * p.h; }
+      const hAt = H / W;
+      // Reject interior planes that clip placed cameras or stray clusters far beyond the filmed room
+      if (hAt < camFar - 0.005 * size || hAt > camFar + 0.45 * size) return false;
+      planes.push({ axis: a, side, at: side * hAt, n: on.length, cells });
+      return true;
+    };
     // the outermost that's spread over the wall, isn't dwarfed by a sheet just further in (then it's that one's skirt, or strays), and ends the room
     const win = found.find(c => { const next = found.filter(q => q.at <= c.at && q.at > c.at - 0.022 * size); return c.cells >= 5 && c.f >= Math.max(0.25, 0.08 * Math.max(...next.map(q => q.f))) && c.on.length >= 0.035 * Math.max(...next.map(q => q.on.length)) && ends(c.at); });
-    if (win) { put(win.on, win.cells); continue; }
+    if (win && put(win.on, win.cells)) continue;
     // a bare ceiling has a dozen points, none of them good: the densest layer 4 mm in each metre thick, near where the room ends
     const thick = 0.005 * size; let best = null; for (const c of v) { if (c.h < top - 0.3 * size) break; const on = v.filter(p => Math.abs(p.h - c.h) < thick + p.e), cells = cellsOf(on), w = on.reduce((t, p) => t + 1 / (1 + p.e / thick), 0) * cells; if (on.length >= 8 && cells >= 4 && ends(c.h) && (!best || w > best.w)) best = { w, on, cells }; }
     if (best) put(best.on.map(p => ({ ...p, e: Math.hypot(p.e, thick) })), best.cells);

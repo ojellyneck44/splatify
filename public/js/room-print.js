@@ -2,7 +2,7 @@
 // For the mesh worker (js/mesh-worker.js). Sizes in millimetres of the print; mmPer: millimetres for one of the splat's units.
 import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=13';
 import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=6';
-import { roomSpans } from './room.js?v=12';
+import { roomSpans } from './room.js?v=13';
 import { FITS } from './room-joints.js?v=1';
 import { placeMesh, toStl, to3mfTextured, zipSmall } from './mesh.js?v=17';
 import { prepareForPrint, printCheck } from './print.js?v=6';

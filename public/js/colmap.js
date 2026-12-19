@@ -489,7 +489,8 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
           }
         }
         const needInl = shared.length >= 3 ? 3 : 2;
-        if (!best || best.inl < needInl || (needInl === 2 && best.meanE > 0.12 * initSpread)) {
+        const tightPair = best && best.inl === 2 && best.meanE <= 0.03 * initSpread;
+        if (!best || (!tightPair && best.inl < needInl) || (needInl === 2 && best.meanE > 0.12 * initSpread)) {
           log(`colmap: gap ${gs}-${ge} skipped (${shared.length} anchors, inl ${best?.inl ?? 0}, err ${best ? (best.meanE / initSpread).toFixed(2) : 'na'})`);
           continue;
         }
