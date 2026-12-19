@@ -294,7 +294,7 @@ dialog.sheet.closing::backdrop { opacity: 0; }
 .tips-fold[open] > summary::after { content: "−"; }
 .tips-fold.closing > summary::after { content: "+"; }
 .tips-fold[open] > summary { margin-bottom: var(--s3); }
-.field-title { margin-bottom: var(--s2); }
+.field-title { margin-bottom: var(--s4); }
 .tips { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s4); }
 .tips li { display: flex; gap: var(--s3); }
 .tips svg { color: var(--accent); margin-top: 1px; }

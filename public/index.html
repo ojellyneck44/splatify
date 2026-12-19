@@ -25,7 +25,7 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=31">
+<link rel="stylesheet" href="/css/app.css?v=32">
 <link rel="stylesheet" href="/vendor/animate-4.1.1.min.css" media="print" onload="this.media='all'">
 <script src="/vendor/gsap-3.15.1.min.js" defer></script>
 <script src="/vendor/gsap-flip-3.15.1.min.js" defer></script>
@@ -127,15 +127,15 @@
 </nav>
 
 <dialog id="new-sheet" class="sheet" aria-labelledby="new-title">
-  <label class="field field-title">
-    <input id="name" maxlength="60" autocomplete="off" placeholder="Splat 1" aria-label="Splat name" enterkeyhint="done">
-  </label>
   <div class="sheet-head">
     <h2 id="new-title">New splat</h2>
     <button class="icon-btn" data-close aria-label="Close">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
   </div>
+  <label class="field field-title">
+    <input id="name" maxlength="60" autocomplete="off" placeholder="Splat 1" aria-label="Splat name" enterkeyhint="done">
+  </label>
 
   <div id="pick" class="sheet-body">
     <fieldset class="what" id="what">
