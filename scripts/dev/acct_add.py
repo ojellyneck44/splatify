@@ -8,7 +8,8 @@ jid = sys.argv[1]
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 R2 = f'{ROOT}/.wrangler/state/v3/r2'
 PUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'put.sh')
-EMAIL = os.environ['ACCT_EMAIL']  # your account's email, set in the shell; never committed
+# your account's email: ACCT_EMAIL, or the first line of ~/.splatlet-acct (outside the repo; never committed)
+EMAIL = os.environ.get('ACCT_EMAIL') or open(os.path.expanduser('~/.splatlet-acct')).read().strip()
 db = sqlite3.connect(glob.glob(f'{R2}/miniflare-R2BucketObject/c538*.sqlite')[0])
 rows = db.execute("select key, blob_id from _mf_objects where key like ?", (f'jobs/{jid}/%',)).fetchall()
 files = {k: f'{R2}/splatlet/blobs/{b}' for k, b in rows if '/frames/' not in k and not k.endswith('log.txt')}

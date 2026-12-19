@@ -58,4 +58,6 @@ const log = await fetch(`http://localhost:8797/api/jobs/${id}/log.txt`).then(r =
 await grab(); const live = snap; writeFileSync(`apptest-${id}.log`, live.join('\n'));
 console.log(`\nRESULT ${JSON.stringify({ route: ROUTE, id, status: j.status, error: j.error, minutes: +((Date.now() - t0) / 60000).toFixed(1), mb: j.size ? +(j.size / 1048576).toFixed(1) : null, pick: j.pick, frames: j.frames, worker: j.worker, peakRendererMB: Math.round(peakR), peakAt: peakStage, peakAllMB: Math.round(peakAll) })}`);
 console.log((log || live.join('\n')).split('\n').filter(l => /colmap|lens|walk|head|placed|solve|frames|register|known|train|isolat|error|fail/i.test(l)).slice(-40).join('\n'));
+// every finished run goes to the owner's account (acct_add.py: ACCT_EMAIL or ~/.splatlet-acct; NOACCT=1 to skip)
+if (j.status === 'ready' && !process.env.NOACCT) try { console.log(execSync(`python3 ${new URL('acct_add.py', import.meta.url).pathname} ${id}`, { encoding: 'utf8' }).trim()); } catch (e) { console.log('account: not added', (e.stdout || e.message).slice(-300)); }
 clearInterval(hb); beat(0); chrome.kill(); process.exit(0);

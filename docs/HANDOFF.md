@@ -112,7 +112,7 @@ What carried over from Claude's setup, and what didn't:
    host to http://localhost:8797 for local jobs.
    - A good scan covers 12 of 12 slices of 30° around the subject.
 5. **Look by eye** at `http://localhost:8797/#/s/<jobid>`: turn it round, look from above and below, and check the face.
-6. **Put the finished run in the owner's account** (every test run, even bad ones):
+6. **Put the finished run in the owner's account** (every test run, even bad ones; since 2026-12-19 apptest.mjs and benchrun.mjs do it themselves when a run finishes, `NOACCT=1` to skip, if the email is in `~/.splatlet-acct` or `ACCT_EMAIL`):
    `ACCT_EMAIL=<owner's email> python3 scripts/dev/acct_add.py <jobid>`
    - It copies the local job to live R2 and adds it to the account list in D1. It must print `"account": "added"`.
    - Ask the owner for the email: it is deliberately not in the repo.
