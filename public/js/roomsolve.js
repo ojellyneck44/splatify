@@ -158,9 +158,24 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   for (const l of loops) E.push({ a: l.a, b: l.b, Rab: l.R, tab: l.t, wr: 33, wt: 12 });
   const P = { R: R.map(x => Float64Array.from(x)), T: T.map(x => [...x]) };
   const edgeRes = (e, Ra, ta, Rb, tb) => { const Rp = m3mul(Rb, m3t(Ra)), tp = sub(tb, m3mulv(Rp, ta)), w = so3Log(m3mul(m3t(e.Rab), Rp)); return [w[0] * e.wr, w[1] * e.wr, w[2] * e.wr, (tp[0] - e.tab[0]) * e.wt, (tp[1] - e.tab[1]) * e.wt, (tp[2] - e.tab[2]) * e.wt]; };
-  const terms = E.map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) }));
-  const g1 = solveGraph(P, terms, n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.7 + 0.1 * it / k, 'Taking out the drift'));
-  log(`room solve: pose graph ${g1.start.toFixed(0)} -> ${g1.end.toFixed(1)} (${E.length - (n - 1)} loops)`);
+  // Loops that the rest won't agree with are dropped and the graph solved again from the chain: a house has many doors and walls
+  // alike, and one wrong "seen twice" bends the whole path (house 2: 228 loops, cost left at 266,000; 2026-12-19). A loop is wrong
+  // when, solved with the others, it is still off by over 3x the loops' median and over 5° or 30 cm.
+  const chainE = E.slice(0, n - 1), R0 = P.R.map(x => Float64Array.from(x)), T0 = P.T.map(x => [...x]);
+  const loopOff = e => { const Rp = m3mul(P.R[e.b], m3t(P.R[e.a])), tp = sub(P.T[e.b], m3mulv(Rp, P.T[e.a])), w = so3Log(m3mul(m3t(e.Rab), Rp)); return [Math.hypot(...w) * 180 / Math.PI, Math.hypot(tp[0] - e.tab[0], tp[1] - e.tab[1], tp[2] - e.tab[2])]; };
+  let keptLoops = E.slice(n - 1), g1, dropped = 0;
+  for (let round = 0; round < 5; round++) {
+    P.R = R0.map(x => Float64Array.from(x)); P.T = T0.map(x => [...x]);
+    const terms = chainE.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) }));
+    g1 = solveGraph(P, terms, n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.7 + 0.1 * it / k, 'Taking out the drift'));
+    if (keptLoops.length < 3) break;
+    const off = keptLoops.map(loopOff), med = k => off.map(o => o[k]).sort((x, y) => x - y)[off.length >> 1], mr = med(0), mt = med(1);
+    const keep = keptLoops.filter((_, j) => !(off[j][0] > Math.max(5, 3 * mr) || off[j][1] > Math.max(0.3, 3 * mt)));
+    if (keep.length === keptLoops.length) break;
+    dropped += keptLoops.length - keep.length; keptLoops = keep;
+  }
+  const terms = chainE.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) }));
+  log(`room solve: pose graph ${g1.start.toFixed(0)} -> ${g1.end.toFixed(1)} (${keptLoops.length} loops${dropped ? `, ${dropped} dropped that the rest disagreed with` : ''})`);
 
   // 4b. walls run two ways (a "Manhattan" house): each frame's own walls, measured from its depth, give its heading; a frame the chain
   // turned wrong (a hallway walked once, never seen again to close a loop) is turned back to them. Frames more than 15° off either way

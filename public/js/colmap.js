@@ -95,7 +95,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
     if (rc.images.filter(i => i.registered).length < 0.45 * n) { const rRaw = await solve(matches, 0), rN = rRaw.images.filter(i => i.registered).length, cN = rc.images.filter(i => i.registered).length; if (rN > cN) { rc = rRaw; log(`colmap: unpruned pairs placed ${rN} of ${n} (kept over ${cN})`); } }
   } catch (e) { log(`colmap: pairs not thinned out (${e.message})`); rc = null; }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
-    const { roomSolve } = await import('./roomsolve.js?v=8'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
+    const { roomSolve } = await import('./roomsolve.js?v=9'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
     try { rc = await roomSolve(files, features, matches, { f: lens.f, width: b.width, height: b.height, matcher: m, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
     catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
   }

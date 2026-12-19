@@ -2,11 +2,11 @@
 const MAX_SIDE = 1600, QUALITY = 0.88;
 // max 240 since 2026-12-03 (was 150): a 59 s video with a 22 s walk-around kept 64 frames of the walk at 150 and 79
 // at 240, and the face went from 27.85 to 29.26 dB on the Mac's held-out frames (more views of a face, sharper face).
-export const LIMITS = { min: 20, max: 240, minSeconds: 6, maxSeconds: 180 };
+export const LIMITS = { min: 20, max: 240, minSeconds: 6, maxSeconds: 180, roomSeconds: 360 }; // a house walked round twice, then across, runs to 4-5 minutes
 // Rooms on computers: about 10 a second (2026-12-19). room_living.mov turns about one frame-width a second; placed by depth
 // (js/roomsolve.js), 10 a second against 5 took the splat from 20.0 to 23.0 dB on frames it never trained on, and the
 // camera's height from wandering 4.5 m to 1.6 m. 400 frames spaced by motion did no better than 5 a second (20.2 dB).
-export const ROOM_FRAMES = 840;
+export const ROOM_FRAMES = 1200; // was 840: a 4.7-minute house walk got one frame per 0.35 s and 29% of them lost the one before (2026-12-19)
 
 // About 2.5 frames a second, 30 to 150 in all: enough overlap for COLMAP, few enough to send fast on cellular.
 export const frameCount = seconds => Math.max(30, Math.min(LIMITS.max, Math.round(seconds * 2.5)));
@@ -18,7 +18,7 @@ function toJpeg(src, w, h) {
   return new Promise((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Could not read that frame.'))), 'image/jpeg', QUALITY));
 }
 
-export async function openVideo(file) {
+export async function openVideo(file, room = false) {
   const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto';
   v.src = URL.createObjectURL(file);
@@ -27,7 +27,8 @@ export async function openVideo(file) {
   try { await v.play(); v.pause(); } catch {}
   const d = v.duration;
   if (!isFinite(d) || d < LIMITS.minSeconds) throw new Error(`That video is ${Math.round(d || 0)} seconds. Film for at least 20 seconds, walking all the way around.`);
-  if (d > LIMITS.maxSeconds) throw new Error('That video is over 3 minutes. Trim it to the part where you walk around the subject.');
+  if (room && d > LIMITS.roomSeconds) throw new Error('That video is over 6 minutes. Trim it, or film the rooms one at a time.');
+  if (!room && d > LIMITS.maxSeconds) throw new Error('That video is over 3 minutes. Trim it to the part where you walk around the subject.');
   return { video: v, file, count: frameCount(d), duration: d, close: () => URL.revokeObjectURL(v.src) };
 }
 
@@ -92,7 +93,9 @@ async function framesLookBlank(frames) {
 // 80), so for a cap that matters the longest gap is stretched to fit the video: 33 s into 80 frames is one per 0.5 s.
 export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, seconds = 0, room = false) {
   const { extractSharpFrames } = await import(SPLATJS_VIDEO);
-  const maxGapSec = room ? 0.12 : Math.max(0.25, seconds * 1.2 / maxFrames); // rooms: at least 8 a second (ROOM_FRAMES)
+  // rooms: at least 8 a second (ROOM_FRAMES) where that fits; a longer room video stretches the gap to fit the cap, or every pick
+// is forced and the cap thins them blindly, every third frame whatever moved (a 4.7-minute walk, 2026-12-19)
+const maxGapSec = room ? Math.max(0.12, seconds * 1.1 / maxFrames) : Math.max(0.25, seconds * 1.2 / maxFrames);
   let blur = '';
   // Second motion-blur pass (deblur.js): a blurry pick is swapped for a sharp frame within 0.4 s, or dropped if it's badly smeared.
   const review = ({ frames, picks }) => { const d = deblurPicks(frames, picks, { minFrames: LIMITS.min, ...(room && { floor: 0 }) }); blur = `, blur: ${Math.round(d.before * 100)}% of picks, ${d.swapped} swapped, ${d.dropped} dropped`; return { picks: d.picks }; };

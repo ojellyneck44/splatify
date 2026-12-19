@@ -6,9 +6,9 @@ import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullS
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
 import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=12';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
-import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=11';
+import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=14';
 import { cameraSupported, openCamera } from './capture.js?v=6';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=84';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=85';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -567,7 +567,7 @@ async function start(files) {
     if (!PHONE && !here) throw new Error("This browser can't make splats. Open splatify in Chrome or Edge on this computer.");
     if (video) {
       label.textContent = 'Opening the video…';
-      opened = await openVideo(video); // checks the length before the slower scan
+      opened = await openVideo(video, isRoom()); // checks the length before the slower scan
       mark('picking', { seconds: Math.round(opened.duration), width: opened.video?.videoWidth, height: opened.video?.videoHeight });
       const seconds = opened.duration; opened.close(); opened = null;
       kind = 'video';
@@ -581,7 +581,7 @@ async function start(files) {
         if (e.message.startsWith('Only ')) throw e;
         // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
         console.warn('sharp frame picker failed, using even frames', e);
-        opened = await openVideo(video);
+        opened = await openVideo(video, isRoom());
         ({ count } = opened); frames = videoFrames(opened);
         how = `even, ${count} frames (sharp picker failed: ${e.message})`;
       }
