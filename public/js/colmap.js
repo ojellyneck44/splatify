@@ -68,7 +68,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   const { defaultWorkers, extractFeatures, reconstruct, SiftMatcher, sequentialPairs, exhaustivePairs } = await import(COLMAP), { parseCameras } = await import(SPLATJS);
   // rooms placed by depth (js/roomsolve.js) use the 4 frames before each and their own search for places seen twice: a window of 6 is
   // plenty, and matching 522 frames at 20 took 11 minutes
-  const byDepth = room && lens && depth && localStorage.getItem('splatlet.roomsolve') !== '0'; // depth: false on phones (js/phone.js)
+  let byDepth = room && lens && depth && localStorage.getItem('splatlet.roomsolve') !== '0'; // depth: false on phones (js/phone.js)
   const n = files.length, pairs = byDepth ? sequentialPairs(n, { window: 6, jumps: [16, 32, 64, 128], loop: true }) : kind === 'video' && !(room && n <= 260) ? sequentialPairs(n, { window: room ? 20 : 15, jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
   const at = [performance.now()], K = keep || keeper(), fresh = files.filter(f => !K.features.has(f));
   if (fresh.length) {
@@ -94,6 +94,11 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
     if (one.share < 0.94) { const h = await pruneAll(features, matches, { salt: 1, loose: room }), r2 = await solve(h, 1), two = score(r2, h), better = two.share * two.n > one.share * one.n; if (better) rc = r2; log(`colmap: solved again: ${two.n} placed, ${(100 * two.share).toFixed(1)}%; kept the ${better ? 'second' : 'first'}`); }
     if (rc.images.filter(i => i.registered).length < 0.45 * n) { const rRaw = await solve(matches, 0), rN = rRaw.images.filter(i => i.registered).length, cN = rc.images.filter(i => i.registered).length; if (rN > cN) { rc = rRaw; log(`colmap: unpruned pairs placed ${rN} of ${n} (kept over ${cN})`); } }
   } catch (e) { log(`colmap: pairs not thinned out (${e.message})`); rc = null; }
+  // A room COLMAP can place whole (a short loop round the middle, facing across it) keeps COLMAP's cameras: refined together, they
+  // hold a room together seen from anywhere, where the depth solve's chain did not (the same one-minute living-room loop: walkable
+  // as a person or object scan, broken into fragments by the depth solve, 2026-12-19). A long walk COLMAP breaks into pieces (house 2:
+  // 25 of them) is placed by depth instead.
+  if (byDepth) { const first = await solve(matches, 0), placed = first.images.filter(i => i.registered).length; log(`colmap: the mapper placed ${placed} of ${n}${placed >= 0.9 * n ? ': its cameras kept' : ': placing by depth instead'}`); if (placed >= 0.9 * n) { rc = first; byDepth = false; } }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
     const { roomSolve } = await import('./roomsolve.js?v=11'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
     try { rc = await roomSolve(files, features, matches, { f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }

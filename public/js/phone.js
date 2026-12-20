@@ -148,7 +148,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=55'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=56'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -359,7 +359,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=55');
+          const { appCameras } = await import('./colmap.js?v=56');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
@@ -688,7 +688,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const { filterPly } = await import('./isolate.js?v=10'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
         if (C.length >= 4) {
           const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(0.5, ...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));
-          const maxR2 = (2.0 * R) ** 2, camR2 = (0.05 * R) ** 2, hugeS = Math.log(0.06 * R), needleS = Math.log(0.015 * R);
+          // how far the room reaches: its solve points (98th percentile from the walk's middle). Filmed in a loop round the middle, the
+          // walk is a metre across and 2x its radius cut off the far walls, the blinds and the kitchen beyond (2026-12-19)
+          const pd = (recon?.points || []).map(q => Math.hypot(q.X[0] - m[0], q.X[1] - m[1], q.X[2] - m[2])).sort((a, b) => a - b), D = pd.length > 100 ? pd[Math.floor(0.98 * pd.length)] : 0, ref = Math.max(R, D / 2);
+          const maxR2 = Math.max(2.0 * R, 1.2 * D) ** 2, camR2 = (0.05 * R) ** 2, hugeS = Math.log(0.06 * ref), needleS = Math.log(0.015 * ref);
           const o = await filterPly(raw, (d, n, st, x, names) => {
             const s0 = names.indexOf('scale_0'), keep = new Uint8Array(n);
             for (let i = 0; i < n; i++) {

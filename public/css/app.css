@@ -414,7 +414,7 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .room-walk .rw-thing { fill: var(--ink-3); stroke: var(--line-strong); stroke-width: 1; }
 .room-walk .rw-path { fill: none; stroke: var(--line-strong); stroke-width: var(--hair); stroke-dasharray: 3 4; }
 /* the phone and its view: rides the path with its x axis along it, so +y (its view) points into the room (clockwise) */
-.room-walk .rw-phone { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; offset-path: path('M32 26h196a6 6 0 0 1 6 6v86a6 6 0 0 1-6 6H32a6 6 0 0 1-6-6V32a6 6 0 0 1 6-6z'); offset-rotate: auto; animation: room-walk 8s linear infinite; }
+.room-walk .rw-phone { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; offset-path: path('M130 45a30 30 0 1 1 0 60a30 30 0 1 1 0-60z'); offset-rotate: auto; animation: room-walk 8s linear infinite; }
 @keyframes room-walk { from { offset-distance: 0%; } to { offset-distance: 100%; } }
 @media (prefers-reduced-motion: reduce) { .room-walk .rw-phone { animation: none; offset-distance: 10%; } }
 

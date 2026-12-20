@@ -61,7 +61,7 @@ const PAGES = [
     <h2>Objects</h2>
     <p>The same three laps. Matt, textured things come out best. Glass, mirrors and shiny metal change as you move round them, so they come out blurry.</p>
     <p><a class="btn big primary" href="/">Start a scan</a></p>`, faq: [] },
-  { path: 'rooms', changed: '2026-12-19', title: 'Scan a Room With Your Phone and 3D Print It | splatify', crumb: 'Rooms', more: ['how-to-film', 'best-file-for-3d-printing', 'gaussian-splats'], desc: 'Film a room with your phone and get a 3D scan to look around in, plus a doll’s-house model to 3D print at any scale, in pieces that lock together without glue.',
+  { path: 'rooms', changed: '2026-12-20', title: 'Scan a Room With Your Phone and 3D Print It | splatify', crumb: 'Rooms', more: ['how-to-film', 'best-file-for-3d-printing', 'gaussian-splats'], desc: 'Film a room with your phone and get a 3D scan to look around in, plus a doll’s-house model to 3D print at any scale, in pieces that lock together without glue.',
     h1: 'Scan a room, then print it like a doll’s house', html: `
     <p class="lede">Walk the edge of the room with your phone. splatify makes a 3D scan to look around in, and a model with solid walls and an open top that’s ready to print.</p>
     <figure><img src="/media/room-model.jpg" width="1200" height="840" alt="A 3D model of a living room seen from above, with a blue sofa, a striped rug, a coffee table and a plant, its walls open at the top" fetchpriority="high"><figcaption>The printable model of one of our computer-made test rooms, cut into pieces: look for the thin lines in the walls.</figcaption></figure>
@@ -72,7 +72,7 @@ const PAGES = [
     <h2>How accurate is it?</h2>
     <p>In three computer-made test rooms, where the true shape is known exactly, the model’s surfaces were typically about 3 mm from the truth, and 9 in 10 places the camera saw were within 11 mm. A real room will vary with the light and the filming.</p>
     <h2>How to film a room</h2>
-    <ol><li>Walk slowly along the walls with the phone pointing across the room.</li><li>Go round three times: level, tilted up at the ceiling, tilted down at the floor.</li><li>Don’t stand in the middle and spin. The phone has to move to see depth. In a big open space, also walk one line through the middle.</li><li>Keep it steady: both hands, elbows against your sides, soft knees, and turn corners slowly. Up to 6 minutes is fine.</li><li>Indoors, film at 60 frames a second if your phone can (on an iPhone: Settings, Camera, Record Video). Each frame is exposed for half as long, so a shake blurs it half as much. Turn the lights on for the same reason.</li></ol>
+    <ol><li>One room per video. Walk slowly round the middle of the room, a big step from it (round a coffee table is ideal), with the phone pointing across the room, as if someone stood in the middle and you were filming them.</li><li>Go round twice: at chest height, then at knee height. About a minute.</li><li>Don’t stand still and spin, and don’t film a whole house in one walk: the phone has to move round each room to see depth, and one long walk can’t be put together precisely.</li><li>Keep it steady: both hands, elbows against your sides, soft knees.</li><li>Indoors, film at 60 frames a second if your phone can (on an iPhone: Settings, Camera, Record Video). Each frame is exposed for half as long, so a shake blurs it half as much. Turn the lights on for the same reason.</li></ol>
     <p>Make room scans on a computer, in Chrome or Edge: phones skip the step that measures the surfaces.</p>
     <p><a class="btn big primary" href="/">Scan a room</a></p>`, faq: [] },
   { path: 'gaussian-splats', title: 'What Is a Gaussian Splat? A Plain Explanation | splatify', crumb: 'What’s a splat?', group: 'Understanding splats', more: ['gaussian-splatting-vs-photogrammetry', 'open-gaussian-splat-ply', 'on-device'], desc: 'A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.',
@@ -133,7 +133,7 @@ ${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta 
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=32">
+<link rel="stylesheet" href="/css/app.css?v=33">
 <script type="module" src="/js/visit.js?v=1"></script>
 </head>
 <body data-view="doc">
