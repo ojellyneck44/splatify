@@ -349,6 +349,7 @@ async function run() {
   }
   Object.assign(R, {
     placedPct: Math.round(100 * R.registered / R.frames), splats: end.splats,
+    testPer: test ? test.frames.map(f => [s.frames?.[f.imgIdx]?.name, +f.psnr.toFixed(2)]) : null, // each held-out frame's score, to compare runs on a subset
     psnrTrain: +(last.psnrTrain ?? NaN).toFixed(2),
     psnrTest: test ? +test.psnr.toFixed(2) : null, testFrames: test ? test.frames.length : 0,
     worstTest: test ? +Math.min(...test.frames.map(f => f.psnr)).toFixed(2) : null,
