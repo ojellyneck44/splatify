@@ -145,9 +145,6 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const a = toEye.clone().sub(U.clone().mulScalar(toEye.dot(U))).normalize(), b = new pc.Vec3().cross(U, a).normalize();
   const el0 = Math.asin(Math.max(-1, Math.min(1, toEye.dot(U) / dist0)));
   const metre = roomMetre(view);
-  // a room's view stays within the heights it was filmed at, 30 cm either side: above or below them nothing was filmed and it
-  // breaks up (the owner's living-room loop, flown up with E, 2026-12-20)
-  const band = (() => { if (!metre || !(view.cams || []).length) return null; const u = new pc.Vec3(view.up[0], view.up[1], view.up[2]).normalize(), hs = view.cams.map(k => [0, 1, 2].reduce((a, j) => a + -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]) * [u.x, u.y, u.z][j], 0)); return [Math.min(...hs) - 0.3 * metre, Math.max(...hs) + 0.3 * metre]; })();
   const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: store('splatlet.orbit') !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? (view.room ? 0.05 : 0.35)) };
   const home = () => Object.assign(st, { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0 });
   if (start) Object.assign(st, { az: start.az, el: start.el, dist: dist0 * start.zoom });
@@ -162,10 +159,12 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const unfilmed = bar && !view.room && camEl.length >= 8 ? Object.assign(document.createElement('div'), { className: 'sv-unfilmed' }) : null;
   if (unfilmed) { unfilmed.setAttribute('role', 'status'); stage.append(unfilmed); }
   // Sky cut (patchNearCut). No margin above the line: the blobs lie flat just above the cameras, seen edge-on.
-  const sky = skyHeight(view);
+  // rooms: no sky or wall cut. Both were made for looking at a person from outside (the sky over a head, a wall between you and
+  // them); in a room the 'sky' is the ceiling and upper walls, which went black as soon as the eye rose above the filming (2026-12-20)
+  const sky = view.room ? null : skyHeight(view);
   const skyV = new Float32Array([U.x, U.y, U.z, sky ?? 1e30]), skyU = app.graphicsDevice.scope.resolve('sv_sky'), eyeU = app.graphicsDevice.scope.resolve('sv_eyeh');
   // Wall cut (patchNearCut): 10% outside the walk, so the walk's own edge and what's on it stay
-  const ring = walkRing(view), ringV = new Float32Array(ring ? [...ring.c, 1.1 * ring.r] : [0, 0, 0, 1e30]), ringU = app.graphicsDevice.scope.resolve('sv_ring'), eyePosU = app.graphicsDevice.scope.resolve('sv_eye'), eyeP = new Float32Array(3);
+  const ring = view.room ? null : walkRing(view), ringV = new Float32Array(ring ? [...ring.c, 1.1 * ring.r] : [0, 0, 0, 1e30]), ringU = app.graphicsDevice.scope.resolve('sv_ring'), eyePosU = app.graphicsDevice.scope.resolve('sv_eye'), eyeP = new Float32Array(3);
   const bx = view.box, floorH = bx?.floor != null && bx.top != null ? bx.c[0] * U.x + bx.c[1] * U.y + bx.c[2] * U.z + bx.floor + 0.1 * (bx.top - bx.floor) : -1e30, floorU = app.graphicsDevice.scope.resolve('sv_floor');
 
   const place = () => {
@@ -179,7 +178,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     const all = st.clear === 0; skyV[3] = all || sky == null ? 1e30 : sky; ringV[3] = all || !ring ? 1e30 : 1.1 * ring.r;
     // Clear view: nothing nearer the camera than this share of the way to the target is drawn (rooms keep a tiny clip so furniture isn't hidden when walking inside).
     cam.camera.nearClip = Math.max(dist0 / 300, Math.min(st.dist, dist0) * (view.room ? Math.min(st.clear, 0.12) : st.clear));
-    cam.camera.farClip = dist0 * 80;
+    cam.camera.farClip = metre ? 100 * metre : dist0 * 80; // a room's opening distance is a step: 80 of them cut off a big room's far end
     const eyeH = p.dot(U);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < sky ? -1e30 : eyeH); // eye below the sky line: nothing hidden
     eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(floorH);
@@ -206,7 +205,6 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     st.el = Math.max(minEl, Math.min(maxEl, st.el));
     const sink = st.T.clone().sub(T0).dot(U) + 0.25 * dist0; // panning and flying keep the orbit point from sinking far below the subject's middle
     if (sink < 0) st.T.add(U.clone().mulScalar(-sink));
-    if (band) { const h = st.T.dot(U), c = Math.min(band[1], Math.max(band[0], h)); if (c !== h) st.T.add(U.clone().mulScalar(c - h)); }
     place();
   };
   app.on('update', onUpdate); place();
