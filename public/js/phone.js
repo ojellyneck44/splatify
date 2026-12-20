@@ -148,7 +148,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=56'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=57'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -359,7 +359,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=56');
+          const { appCameras } = await import('./colmap.js?v=57');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
@@ -396,6 +396,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             // rooms train on at most the pixels 582 frames at 960 px come to: chisel's 1280 px over all of them lost the GPU at the start of
             // training, twice (room_living.mov, 2026-12-19). The cameras were placed with all of them; training takes the sharpest of each run of
             // neighbours: a phone held in two hands while walking shakes, and about a quarter of the frames were soft (house 2, 2026-12-19).
+            if (room && !PHONE) { const placedNames = new Set(c.cams.map(k => k.name)); files = files.filter(f => placedNames.has(f.name)); } // only frames with cameras (COLMAP may place an even share of them)
             if (room && !PHONE) { const cap = Math.floor(582 * 960 * 960 / (DIM * DIM)); if (files.length > cap) { const keep = await sharpestOf(files, cap), names = new Set(keep.map(i => files[i].name)); files = keep.map(i => files[i]); c.cams = c.cams.filter(k => names.has(k.name)); keepLog(`room: training on ${files.length} of the placed frames (${DIM} px)`); } }
             session = newSession();
             await session.load(files); check();

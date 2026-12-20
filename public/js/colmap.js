@@ -98,14 +98,22 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   // hold a room together seen from anywhere, where the depth solve's chain did not (the same one-minute living-room loop: walkable
   // as a person or object scan, broken into fragments by the depth solve, 2026-12-19). A long walk COLMAP breaks into pieces (house 2:
   // 25 of them) is placed by depth instead.
-  if (byDepth) { const first = await solve(matches, 0), placed = first.images.filter(i => i.registered).length; log(`colmap: the mapper placed ${placed} of ${n}${placed >= 0.9 * n ? ': its cameras kept' : ': placing by depth instead'}`); if (placed >= 0.9 * n) { rc = first; byDepth = false; } }
+  // At most 600 frames, evenly spread: COLMAP's mapper on all 1,082 frames of a 4-minute first-floor walk ran 15+ minutes and the
+  // tab went down (2026-12-20); training uses about 330 anyway. Neighbours within the match window stay matched.
+  if (byDepth) {
+    const step = Math.ceil(n / 600), sel = [...Array(n).keys()].filter(i => i % step === 0), pos = new Map(sel.map((i, k) => [i, k]));
+    const sub = step === 1 ? matches : matches.filter(m => pos.has(m.a) && pos.has(m.b)).map(m => ({ ...m, a: pos.get(m.a), b: pos.get(m.b) }));
+    const first = await reconstruct(sel.map(i => files[i].name), sel.map(i => features[i]), sub, { seed: 0, onLog: m => log(`colmap: ${m}`) }), placed = first.images.filter(i => i.registered).length;
+    log(`colmap: the mapper placed ${placed} of ${sel.length}${step > 1 ? ` (every ${step}${step === 2 ? 'nd' : step === 3 ? 'rd' : 'th'} of ${n} frames)` : ''}${placed >= 0.9 * sel.length ? ': its cameras kept' : ': placing by depth instead'}`);
+    if (placed >= 0.9 * sel.length) { rc = first; rc.subset = step > 1; byDepth = false; }
+  }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
     const { roomSolve } = await import('./roomsolve.js?v=11'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
     try { rc = await roomSolve(files, features, matches, { f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
     catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
   }
   rc ??= await solve(matches, 0);
-  if (room && !rc.weak && rc.images.filter(i => i.registered).length >= 8 && rc.images.filter(i => i.registered).length < 0.85 * n) {
+  if (room && !rc.weak && !rc.subset && rc.images.filter(i => i.registered).length >= 8 && rc.images.filter(i => i.registered).length < 0.85 * n) {
     rc = await expandRoom(rc, features, matches, log, !lens, reconstruct);
   }
   onProgress({ stage: 'mapping', done: 1, total: 1 }); at.push(performance.now());
