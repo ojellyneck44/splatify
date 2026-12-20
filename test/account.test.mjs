@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { cleanData } from '../functions/_lib/auth.js';
+import { cleanData, mergeData } from '../functions/_lib/auth.js';
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 globalThis.addEventListener ??= () => {}; // motion.js listens for taps
 const { mergeLists } = await import('../public/js/account.js');
@@ -30,4 +30,14 @@ test('a visit renews the session for 400 days, at most once a day', async () => 
   const c = await renewSession(env, req, { session_expires: now + 30 * DAY }); // a year without a visit, nearly
   assert.match(c, /Max-Age=34560000/);
   assert.ok(writes.at(-1)[0] > now + 399 * DAY);
+});
+
+test('a device saving a stale list keeps splats added elsewhere, and its removals still win', () => {
+  const stored = { splats: [{ id: id('a'), status: 'ready', createdAt: 1 }, { id: id('b'), status: 'ready', createdAt: 2 }], rooms: [], gone: [] };
+  const mine = { splats: [{ id: id('a'), status: 'ready', createdAt: 1, name: 'renamed' }, { id: id('c'), status: 'queued', createdAt: 3 }], rooms: [], gone: [id('d')] };
+  const m = mergeData(mine, stored);
+  assert.deepEqual(m.splats.map(j => j.id).sort(), [id('a'), id('b'), id('c')].sort()); // b, added on another device, survives
+  assert.equal(m.splats.find(j => j.id === id('a')).name, 'renamed');
+  const m2 = mergeData({ splats: [], rooms: [], gone: [id('b')] }, stored);
+  assert.deepEqual(m2.splats.map(j => j.id), [id('a')]); // removed on this device: gone everywhere
 });

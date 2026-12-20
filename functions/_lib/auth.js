@@ -300,8 +300,25 @@ export async function readData(env, user) {
   return row ? { ...JSON.parse(row.data), updatedAt: row.updated_at } : { splats: [], rooms: [], gone: [], updatedAt: 0 };
 }
 
+// A device's list merged into the stored one, as js/account.js mergeLists does on a device: every splat either has, minus the ones
+// removed on any device; the device's own entry wins for one both have, except that a finished status stays finished. Replacing
+// the list outright let a device that hadn't fetched lately wipe splats added since on another device or by the dev scripts
+// (a test scan vanished from the owner's account a minute after it was added, 2026-12-20).
+export function mergeData(mine, stored) {
+  const gone = [...new Set([...(stored.gone || []), ...(mine.gone || [])])].slice(-1000), out = new Set(gone), byId = new Map(), done = st => st === 'ready' || st === 'failed';
+  for (const j of [...(stored.splats || []), ...(mine.splats || [])]) {
+    if (out.has(j.id)) continue;
+    const old = byId.get(j.id);
+    byId.set(j.id, old && done(old.status) && !done(j.status) ? { ...j, status: old.status } : { ...old, ...j });
+  }
+  const splats = [...byId.values()].sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0)).slice(0, 1000);
+  const rooms = [...new Set([...(stored.rooms || []), ...(mine.rooms || [])])].filter(id => !out.has(id)).slice(-200);
+  return { splats, rooms, gone };
+}
+
 export async function writeData(env, user, input) {
-  const data = cleanData(input), updatedAt = Date.now();
-  await (await authDb(env)).prepare('INSERT OR REPLACE INTO user_data (user_id, data, updated_at) VALUES (?, ?, ?)').bind(user.id, JSON.stringify(data), updatedAt).run();
+  const db = await authDb(env), row = await db.prepare('SELECT data FROM user_data WHERE user_id = ?').bind(user.id).first();
+  const data = cleanData(row ? mergeData(cleanData(input), JSON.parse(row.data)) : input), updatedAt = Date.now();
+  await db.prepare('INSERT OR REPLACE INTO user_data (user_id, data, updated_at) VALUES (?, ?, ?)').bind(user.id, JSON.stringify(data), updatedAt).run();
   return { updatedAt };
 }
