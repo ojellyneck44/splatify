@@ -105,7 +105,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
     const sub = step === 1 ? matches : matches.filter(m => pos.has(m.a) && pos.has(m.b)).map(m => ({ ...m, a: pos.get(m.a), b: pos.get(m.b) }));
     const first = await reconstruct(sel.map(i => files[i].name), sel.map(i => features[i]), sub, { seed: 0, onLog: m => log(`colmap: ${m}`) }), placed = first.images.filter(i => i.registered).length;
     log(`colmap: the mapper placed ${placed} of ${sel.length}${step > 1 ? ` (every ${step}${step === 2 ? 'nd' : step === 3 ? 'rd' : 'th'} of ${n} frames)` : ''}${placed >= 0.9 * sel.length ? ': its cameras kept' : ': placing by depth instead'}`);
-    if (placed >= 0.9 * sel.length) { rc = first; rc.subset = step > 1; byDepth = false; }
+    if (placed >= 0.9 * sel.length) { rc = first; rc.subset = step > 1; byDepth = false; const k = dropStrayPieces(rc.images); if (k) log(`colmap: ${k} frames dropped: placed in short pieces the walk jumps into and out of`); }
   }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
     const { roomSolve } = await import('./roomsolve.js?v=11'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
@@ -608,6 +608,20 @@ function straightenGL(bmp, f, k1) {
   gl.uniform2f(uSize, W, H); gl.uniform1f(uF, f); gl.uniform1f(uK1, k1);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   return c;
+}
+
+// Frames of a walk placed in a short piece the path jumps into and out of: a camera path in filming order moves in small steps, and
+// where COLMAP tied a stretch of look-alike frames to the wrong place the path jumps there and back. The owner's first floor had the
+// Christmas-tree room twice, the copy smaller and tilted in the kitchen (2026-12-20). Splits the registered images (in filming order)
+// where a step is over 5x the median, and unregisters short pieces (below). In place; returns how many were dropped.
+export function dropStrayPieces(images) {
+  const reg = images.filter(im => im.registered); if (reg.length < 30) return 0;
+  const C = reg.map(im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2])));
+  const st = C.slice(1).map((c, i) => Math.hypot(c[0] - C[i][0], c[1] - C[i][1], c[2] - C[i][2])), med = [...st].sort((a, b) => a - b)[st.length >> 1];
+  const cuts = [0]; st.forEach((d, i) => { if (d > 5 * med) cuts.push(i + 1); }); cuts.push(reg.length);
+  let k = 0; // a piece with a jump at both ends: under 15%; at the start or the end of the walk: under 6% (and under 8 frames always)
+  for (let j = 0; j + 1 < cuts.length; j++) { const inner = j > 0 && j + 2 < cuts.length, small = Math.max(8, (inner ? 0.15 : 0.06) * reg.length); if (cuts[j + 1] - cuts[j] < small) for (let i = cuts[j]; i < cuts[j + 1]; i++) { reg[i].registered = false; k++; } }
+  return k;
 }
 
 // The room solve's inputs as downloads (splatlet.roomdump = 1, for scripts/dev/apptest.mjs DUMP=dir): kp.bin, m.bin, d.bin and

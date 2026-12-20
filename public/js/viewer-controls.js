@@ -106,6 +106,9 @@ export function roomStart(view) {
       if (L > best) { best = L; k = i; }
     }
   }
+  // no plan (a room COLMAP placed): the camera with the most others within a metre, looking level: where a loop was walked, the best
+  // filmed place. 'Furthest back, facing the middle' opened the owner's first floor sideways on the stairs, between rooms (2026-12-20)
+  if (best <= 0) { const m = roomMetre(view) || 1, up = view.up; for (let i = 0; i < C.length; i++) { const f = F(i), lv = Math.abs(dot(f, up)) / (Math.hypot(...up) || 1); if (lv > 0.35) continue; let c = 0; for (let j = 0; j < C.length; j++) if (Math.hypot(C[i][0] - C[j][0], C[i][1] - C[j][1], C[i][2] - C[j][2]) < m) c++; if (c > best) { best = c; k = i; } } }
   if (best <= 0) for (let i = Math.floor(0.1 * C.length); i < Math.ceil(0.9 * C.length); i++) { const d = M.map((m, j) => m - C[i][j]), s = dot(F(i), d); if (s > best) { best = s; k = i; } }
   const dist = C.map(c => Math.hypot(c[0] - M[0], c[1] - M[1], c[2] - M[2])).sort((a, b) => a - b), r = Math.max(0.15, 0.1 * dist[dist.length >> 1]), f = F(k);
   const back = 0.4 * (roomMetre(view) || 0); // a step back from where it was filmed: more of the room in view at the start
@@ -193,7 +196,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   let drive = null; // a function that sets the view itself each frame (the 360° video)
   const onUpdate = dt => {
     if (drive) { drive(); place(); return; }
-    if (st.auto && view.room) { st.ph = (st.ph || 0) + dt * st.speed; st.az = 0.45 * Math.sin(st.ph); } // a room sways round its filming place: a full turn shows the unfilmed side
+    if (st.auto && view.room) st.az += dt * st.speed * 0.6; // a room turns round in place (round a point a step ahead), from wherever the view is: the sway snapped back to straight ahead
     else if (st.auto) st.az += dt * st.speed;
     else { st.az += st.vaz; st.el += st.vel; st.vaz *= 0.9; st.vel *= 0.9; }
     if (keys.size) {
