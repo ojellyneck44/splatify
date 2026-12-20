@@ -105,7 +105,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
     const sub = step === 1 ? matches : matches.filter(m => pos.has(m.a) && pos.has(m.b)).map(m => ({ ...m, a: pos.get(m.a), b: pos.get(m.b) }));
     const first = await reconstruct(sel.map(i => files[i].name), sel.map(i => features[i]), sub, { seed: 0, onLog: m => log(`colmap: ${m}`) }), placed = first.images.filter(i => i.registered).length;
     log(`colmap: the mapper placed ${placed} of ${sel.length}${step > 1 ? ` (every ${step}${step === 2 ? 'nd' : step === 3 ? 'rd' : 'th'} of ${n} frames)` : ''}${placed >= 0.9 * sel.length ? ': its cameras kept' : ': placing by depth instead'}`);
-    if (placed >= 0.9 * sel.length) { rc = first; rc.subset = step > 1; byDepth = false; const k = dropStrayPieces(rc.images); if (k) log(`colmap: ${k} frames dropped: placed in short pieces the walk jumps into and out of`); }
+    if (placed >= 0.9 * sel.length) { rc = first; rc.subset = step > 1; byDepth = false; const k = dropStrayPieces(rc.images); if (k) log(`colmap: ${k} frames dropped: placed in short pieces the walk jumps into and out of`); if (localStorage.getItem('splatlet.roomdump') === '1') dumpBench(rc, sel.map(i => files[i])); }
   }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
     const { roomSolve } = await import('./roomsolve.js?v=11'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
@@ -622,6 +622,17 @@ export function dropStrayPieces(images) {
   let k = 0; // a piece with a jump at both ends: under 15%; at the start or the end of the walk: under 6% (and under 8 frames always)
   for (let j = 0; j + 1 < cuts.length; j++) { const inner = j > 0 && j + 2 < cuts.length, small = Math.max(8, (inner ? 0.15 : 0.06) * reg.length); if (cuts[j + 1] - cuts[j] < small) for (let i = cuts[j]; i < cuts[j + 1]; i++) { reg[i].registered = false; k++; } }
   return k;
+}
+
+// A room COLMAP placed, as a lab bench set (splatlet.roomdump = 1, apptest.mjs DUMP=dir): cameras.json (cameras and points, as
+// lab/bench.html known=1 reads them), list.txt and frames.bin (unpacked by scripts/dev/roomreplay.mjs or unpackframes below), so
+// its training can be tried other ways in minutes instead of an hour's app run.
+function dumpBench(rc, files) {
+  const save = (name, parts) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(parts)); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+  const { focal, cx, cy, width, height } = rc.camera, reg = rc.images.filter(im => im.registered), names = new Set(reg.map(im => im.name));
+  save('cameras.json', [JSON.stringify({ cameras: reg.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: Array.from(im.t), fx: focal, fy: focal, cx, cy, width, height })), points: rc.points.map(p => ({ X: Array.from(p.xyz), rgb: Array.from(p.color, c => c / 255) })) })]);
+  save('list.txt', [reg.map(im => im.name).join('\n') + '\n']);
+  save('frames.bin', files.filter(x => names.has(x.name)).flatMap(x => [new Int32Array([x.name.length]), new TextEncoder().encode(x.name), new Int32Array([x.size]), x]));
 }
 
 // The room solve's inputs as downloads (splatlet.roomdump = 1, for scripts/dev/apptest.mjs DUMP=dir): kp.bin, m.bin, d.bin and
