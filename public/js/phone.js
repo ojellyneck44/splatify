@@ -92,6 +92,23 @@ async function sharpestOf(files, n) {
   for (let k = 0; k < n; k++) { const lo = Math.floor(k * files.length / n), hi = Math.max(lo + 1, Math.floor((k + 1) * files.length / n)); let best = lo, bs = -1; for (let i = lo; i < hi; i++) { const v = await sharpness(files[i], w).catch(() => 0); if (v > bs) { bs = v; best = i; } } keep.push(best); }
   return keep;
 }
+// Metric depth (js/depth.js) for each file that has a camera, with k: its scale to the scene's units, from the points it sees (the
+// set's median ratio, each frame within 0.7-1.4x of it). Map(name -> { d, w, h, k }).
+async function sceneDepths(files, cams, points, onProgress = () => {}) {
+  const { loadDepth, estimateMetric } = await import('./depth.js?v=2'), model = await loadDepth('metric'), byName = new Map(cams.map(k => [k.name, k])), P = points.filter((_, i) => i % 5 === 0).map(p => p.X), out = new Map();
+  let i = 0;
+  for (const f of files) {
+    const c = byName.get(f.name); if (!c) continue;
+    const b = await createImageBitmap(f), r = await estimateMetric(model, b), W = b.width, H = b.height; b.close();
+    const R = c.R, t = c.t, fx = c.fx, fy = c.fy ?? fx, cx = c.cx ?? W / 2, cy = c.cy ?? H / 2, rat = [];
+    for (const X of P) { const z = R[6] * X[0] + R[7] * X[1] + R[8] * X[2] + t[2]; if (z <= 0) continue; const u = fx * (R[0] * X[0] + R[1] * X[1] + R[2] * X[2] + t[0]) / z + cx, v = fy * (R[3] * X[0] + R[4] * X[1] + R[5] * X[2] + t[1]) / z + cy; if (u < 0 || v < 0 || u >= W || v >= H) continue; const d = r.d[Math.floor(v * r.h / H) * r.w + Math.floor(u * r.w / W)]; if (d > 0) rat.push(z / d); }
+    rat.sort((a, b) => a - b); out.set(f.name, { d: r.d, w: r.w, h: r.h, k: rat.length >= 20 ? rat[rat.length >> 1] : 0 });
+    if (++i % 20 === 0) onProgress(i, files.length);
+  }
+  const ks = [...out.values()].map(x => x.k).filter(Boolean).sort((a, b) => a - b), G = ks.length ? ks[ks.length >> 1] : 1;
+  for (const x of out.values()) x.k = x.k ? G * Math.min(1.4, Math.max(0.7, x.k / G)) : G;
+  return out;
+}
 const DEPTHW = () => { const v = globalThis.localStorage?.getItem('splatlet.depthw'); return v != null && Number.isFinite(Number(v)) ? Number(v) : 0.2; };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 3; };
 // Frames a phone places the cameras from, by try (a computer too, after a crash: 2nd and 3rd): all 212 of Splat 5's (three laps) ran an iPhone out of memory three
@@ -402,6 +419,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             await session.load(files); check();
             // rooms: each frame's depth (js/roomsolve.js) trains alongside its colours, so what floats in front of a wall seen from
             // the filming places stops smearing across views from anywhere else (trainer depthW; splatlet.depthw to test, 0 = off)
+            // a room COLMAP placed has no depth from the room solve: each training frame's is measured now and scaled to the scene against
+            // the points seen in it. On the owner's first floor it kept plain floors crisp off the filming path (the kitchen tiles), 2026-12-20
+            if (room && !PHONE && !c.depths?.size && DEPTHW() > 0) try { c.depths = await sceneDepths(files, c.cams, c.points, (i, n) => set({ stage: 'cameras', progress: 0.25, detail: `Measuring depth ${i} of ${n}` })); keepLog(`room: depth measured for ${c.depths.size} frames`); } catch (e) { keepLog(`room depth: ${e.message}`); }
             if (c.depths?.size && DEPTHW() > 0) { let m = 0; for (const fr of session.frames) if ((fr.depth = c.depths.get(fr.name))) m++; const k = [...c.depths.values()].map(d => d.k).sort((a, b) => a - b)[c.depths.size >> 1]; session.opts.trainer = { ...session.opts.trainer, depthW: DEPTHW(), depthRange: [0.1 * k, 30 * k] }; keepLog(`room: depth trains in ${m} frames`); }
             recon = session.useKnownCameras(c.cams, { points: c.seeds?.length ? c.points.concat(c.seeds) : c.points }); // rooms: seeds from depth too (js/roomsolve.js)
           } else { keepLog(`COLMAP placed ${c.placed} of ${c.of}: placing them with Splat.js instead`); }
