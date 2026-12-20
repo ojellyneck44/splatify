@@ -17,6 +17,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const LIVE = join(homedir(), '.splattle', 'bench-live.json'); mkdirSync(join(homedir(), '.splattle'), { recursive: true });
 const beat = running => writeFileSync(LIVE, JSON.stringify({ running, index: 1, total: 1, at: Date.now() })); beat(1); const hb = setInterval(() => beat(1), 20_000);
 for (let i = 0; i < 50; i++) { await sleep(200); if (await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => 1).catch(() => 0)) break; }
+// DUMP=dir: the room solve's inputs and frames are saved there (splatlet.roomdump, js/colmap.js dumpRoom) for scripts/dev/roomreplay.mjs
+if (process.env.DUMP) { mkdirSync(process.env.DUMP, { recursive: true }); const v = await fetch(`http://127.0.0.1:${PORT}/json/version`).then(r => r.json()), bw = new WebSocket(v.webSocketDebuggerUrl); await new Promise(r => bw.addEventListener('open', r)); bw.send(JSON.stringify({ id: 1, method: 'Browser.setDownloadBehavior', params: { behavior: 'allow', downloadPath: process.env.DUMP } })); await sleep(300); }
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 async function tab(url, phone) {
   const t = await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: 'PUT' }).then(r => r.json());
@@ -40,6 +42,7 @@ if (process.env.HEADFREE) { await sender.js(`localStorage.setItem('splatlet.head
 if (process.env.GHOST != null) { await sender.js(`localStorage.setItem('splatlet.ghost', '${process.env.GHOST}')`); console.log('ghost', process.env.GHOST); }
 if (process.env.ROBUST != null) { await sender.js(`localStorage.setItem('splatlet.robust', '${process.env.ROBUST}')`); console.log('robust', process.env.ROBUST); }
 if (process.env.ROOM) { await sender.js(`const r = document.querySelector('input[name=what][value=room]'); r.checked = true; r.dispatchEvent(new Event('change'))`); console.log('room'); }
+if (process.env.DUMP) await sender.js(`localStorage.setItem('splatlet.roomdump', '1')`);
 for (const k of ['ONELAP', 'GROUND', 'ROOMSOLVE', 'DEPTHW']) if (process.env[k] != null) { await sender.js(`localStorage.setItem('splatlet.${k.toLowerCase()}', '${process.env[k]}')`); console.log(k, process.env[k]); }
 if (process.env.TRAINER) { await sender.js(`localStorage.setItem('splatlet.trainer', ${JSON.stringify(process.env.TRAINER)})`); console.log('trainer', process.env.TRAINER); }
 await sender.js(`document.getElementById('new-btn').click()`); await sleep(800);

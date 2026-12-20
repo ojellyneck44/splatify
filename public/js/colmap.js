@@ -95,8 +95,8 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
     if (rc.images.filter(i => i.registered).length < 0.45 * n) { const rRaw = await solve(matches, 0), rN = rRaw.images.filter(i => i.registered).length, cN = rc.images.filter(i => i.registered).length; if (rN > cN) { rc = rRaw; log(`colmap: unpruned pairs placed ${rN} of ${n} (kept over ${cN})`); } }
   } catch (e) { log(`colmap: pairs not thinned out (${e.message})`); rc = null; }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
-    const { roomSolve } = await import('./roomsolve.js?v=9'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
-    try { rc = await roomSolve(files, features, matches, { f: lens.f, width: b.width, height: b.height, matcher: m, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
+    const { roomSolve } = await import('./roomsolve.js?v=11'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
+    try { rc = await roomSolve(files, features, matches, { f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
     catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
   }
   rc ??= await solve(matches, 0);
@@ -595,6 +595,18 @@ function straightenGL(bmp, f, k1) {
   gl.uniform2f(uSize, W, H); gl.uniform1f(uF, f); gl.uniform1f(uK1, k1);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   return c;
+}
+
+// The room solve's inputs as downloads (splatlet.roomdump = 1, for scripts/dev/apptest.mjs DUMP=dir): kp.bin, m.bin, d.bin and
+// meta.json in scripts/dev/roomreplay.mjs's format, and the frames, so the solve can be replayed and trained in minutes.
+async function dumpRoom({ f, width, height, keypoints, matches, depth }, files) {
+  const save = (name, parts) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(parts)); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+  save('kp.bin', keypoints.flatMap(k => [new Int32Array([k.length / 6]), k]));
+  save('m.bin', matches.flatMap(m => [new Int32Array([m.a, m.b, m.ia.length]), Uint32Array.from(m.ia), Uint32Array.from(m.ib)]));
+  const { w, h } = depth[0], up = depth.map(({ d }) => { const o = new Float32Array(4 * w * h); for (let y = 0; y < 2 * h; y++) for (let x = 0; x < 2 * w; x++) o[y * 2 * w + x] = d[(y >> 1) * w + (x >> 1)]; return o; }); // twice the size: the solve halves it
+  save('d.bin', up);
+  save('meta.json', [JSON.stringify({ n: keypoints.length, w: width, h: height, f, dw: 2 * w, dh: 2 * h, names: files.map(x => x.name) })]);
+  save('frames.bin', files.flatMap(x => [new Int32Array([x.size]), x])); // one file: Chrome stops taking downloads after about 200
 }
 
 export async function straighten(file, { f, k1 }) {

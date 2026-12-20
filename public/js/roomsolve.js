@@ -14,12 +14,12 @@
 // Returns COLMAP's shape ({ camera, images, points }) so everything after works as before.
 const GEOM = '/vendor/splatjs-a84620c/sfm/geometry.js';
 
-const BACK = 4, LOOP_EVERY = 2, LOOP_GAP = 60, SEED_EVERY = 4;
+const BACK = 6, LOOP_EVERY = 2, LOOP_GAP = 60, SEED_EVERY = 4;
 
 // depthOf(i): { d (metres, w x h), w, h, rgb (RGBA at w x h) } for frame i; by default the metric model on files[i] (tests give their own).
 // geom: Splat.js's geometry module (tests import it from disk). Bundle adjustment on keyframes was tried and made no difference
 // on room_living.mov (23.06 -> 22.94 dB), so there's none.
-export async function roomSolve(files, features, matches, { f, width, height, matcher = null, depthOf = null, geom = null, log = () => {}, onProgress = () => {} }) {
+export async function roomSolve(files, features, matches, { f, width, height, matcher = null, depthOf = null, geom = null, dump = null, log = () => {}, onProgress = () => {} }) {
   const G = geom || await import(GEOM);
   const { ransacE, refinePose, triangulateN, so3Log, rodrigues, m3mul, m3t, m3mulv, jacobiEigen, makeRng, p3pBearings, reprojError } = G;
   // PnP by P3P (three points a hypothesis): Splat.js's pnpRansac builds each from six by DLT, which depth's noise defeats (on the same
@@ -101,9 +101,40 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     return rotationFit(bestIn.map(k => B1[k]), bestIn.map(k => B2[k])) || best;
   };
 
+  // Frame b's pose relative to a (X_b = R X_a + t) by lining up their depth maps: a's points carried into b, each pulled onto the plane
+  // of b's depth where it lands (point-to-plane, projective association, Huber), from R0, t0. Directions the depth can't tell (along one
+  // flat wall) are held near the start by damping. null when under half the points land on b's surface within 3% of their depth.
+  const icp = (a, b, R0, t0) => {
+    const A = D[a], B = D[b], w = A.w, h = A.h, fd = f * w / width, cxd = w / 2, cyd = h / 2, pts = [];
+    for (let y = 3; y < h; y += 6) for (let x = 3; x < w; x += 6) { const z = A.d[y * w + x]; if (z > 0.2 && z < 6) pts.push([(x + 0.5 - cxd) / fd * z, (y + 0.5 - cyd) / fd * z, z]); }
+    if (pts.length < 80) return null;
+    const bp = (x, y) => { const z = B.d[y * w + x]; return z > 0.2 ? [(x + 0.5 - cxd) / fd * z, (y + 0.5 - cyd) / fd * z, z] : null; };
+    let Rc = Float64Array.from(R0), tc = [...t0], good = 0, spread = 1;
+    for (let it = 0; it < 15; it++) {
+      const H = new Float64Array(36), g = new Float64Array(6), rel = []; let nIn = 0;
+      for (const p of pts) {
+        const q = m3mulv(Rc, p); q[0] += tc[0]; q[1] += tc[1]; q[2] += tc[2]; if (q[2] < 0.15) continue;
+        const u = Math.floor(fd * q[0] / q[2] + cxd), v = Math.floor(fd * q[1] / q[2] + cyd); if (u < 1 || v < 1 || u >= w - 1 || v >= h - 1) continue;
+        const c0 = bp(u, v), cx1 = bp(u + 1, v), cy1 = bp(u, v + 1); if (!c0 || !cx1 || !cy1) continue;
+        let nn = cross(sub(cx1, c0), sub(cy1, c0)); const ln = Math.hypot(...nn); if (ln < 1e-9) continue; nn = nn.map(x => x / ln);
+        const r = dot(nn, sub(q, c0)), lim = 0.03 * c0[2]; rel.push(Math.abs(r) / c0[2]); if (Math.abs(r) > 5 * lim) continue; nIn++;
+        const wgt = Math.abs(r) < lim ? 1 : lim / Math.abs(r), J = [...cross(q, nn), ...nn];
+        for (let i = 0; i < 6; i++) { g[i] += wgt * J[i] * r; for (let k = 0; k < 6; k++) H[6 * i + k] += wgt * J[i] * J[k]; }
+      }
+      if (nIn < 60) return null;
+      let tr = 0; for (let i = 0; i < 6; i++) tr += H[7 * i]; for (let i = 0; i < 6; i++) H[7 * i] += 1e-3 * tr / 6 + 1e-6;
+      const Hi = inv6(H); if (!Hi) return null;
+      const d = [0, 1, 2, 3, 4, 5].map(i => { let s2 = 0; for (let k = 0; k < 6; k++) s2 -= Hi[6 * i + k] * g[k]; return s2; });
+      const dR = rodrigues([d[0], d[1], d[2]]); Rc = m3mul(dR, Rc); const tt = m3mulv(dR, tc); tc = [tt[0] + d[3], tt[1] + d[4], tt[2] + d[5]];
+      rel.sort((x, y) => x - y); good = rel.filter(x => x < 0.03).length / pts.length; spread = rel[rel.length >> 1];
+      if (Math.hypot(...d) < 1e-5) break;
+    }
+    return good >= 0.5 && Math.hypot(...tc) < 0.6 ? { R: Rc, t: tc, good, spread } : null;
+  };
+
   // 2. the chain
   const R = new Array(n), T = new Array(n), weak = new Uint8Array(n); R[0] = G.I3(); T[0] = [0, 0, 0];
-  let fallbacks = 0; const why = { few: 0, pnp: 0, inliers: 0, step: 0 };
+  let fallbacks = 0, byDepth = 0; const why = { few: 0, pnp: 0, inliers: 0, step: 0 };
   for (let i = 1; i < n; i++) {
     const obj = [], img = [];
     for (let j = Math.max(0, i - BACK); j < i; j++) { const p = verify(j, i); if (!p) continue; const [kj, ki] = sides(p, j); for (let k = 0; k < kj.length; k++) { obj.push(lift(j, kj[k], R[j], T[j])); img.push(xn(i, ki[k])); } }
@@ -112,20 +143,21 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     else {
       const s = pnpRansac(obj, img, 3 / f, rng, 400);
       if (!s) why.pnp++;
-      else if (s.inliers.length < 30 || s.inliers.length < 0.3 * obj.length) why.inliers++;
+      else if (s.inliers.length < 20 || s.inliers.length < 0.2 * obj.length) why.inliers++;
       else {
         const { R: Ri, t: ti } = refinePose(s.R, s.t, s.inliers.map(k => obj[k]), s.inliers.map(k => img[k]), 10);
         const c = centre(Ri, ti), c0 = centre(R[i - 1], T[i - 1]), step = Math.hypot(c[0] - c0[0], c[1] - c0[1], c[2] - c0[2]);
         if (step < 0.6) { R[i] = Ri; T[i] = ti; ok = true; } else why.step++;
       }
     }
-    if (!ok) { // turning in place: the rotation from the bearings, the last place
-      const Rr = rotationOnly(i - 1, i); fallbacks++; weak[i] = 1;
-      R[i] = Rr ? m3mul(Rr, R[i - 1]) : Float64Array.from(R[i - 1]); T[i] = Rr ? m3mulv(Rr, T[i - 1]) : [...T[i - 1]];
+    if (!ok) { // too few features (a blank wall, a blur): the depth maps lined up (ICP), from the rotation the bearings give; else that rotation in place
+      const Rr = rotationOnly(i - 1, i), g = icp(i - 1, i, Rr || G.I3(), [0, 0, 0]); fallbacks++;
+      if (g) { R[i] = m3mul(g.R, R[i - 1]); T[i] = sub(m3mulv(g.R, T[i - 1]), [-g.t[0], -g.t[1], -g.t[2]]); weak[i] = 2; byDepth++; }
+      else { weak[i] = 1; R[i] = Rr ? m3mul(Rr, R[i - 1]) : Float64Array.from(R[i - 1]); T[i] = Rr ? m3mulv(Rr, T[i - 1]) : [...T[i - 1]]; }
     }
     if (i % 20 === 0) onProgress(0.4 + 0.25 * i / n, `Placing camera ${i} of ${n}`);
   }
-  log(`room solve: chain placed ${n} of ${n}, ${fallbacks} by turning alone (too few matches ${why.few}, no PnP ${why.pnp}, too few inliers ${why.inliers}, too far a step ${why.step})`);
+  log(`room solve: chain placed ${n} of ${n}, ${fallbacks - byDepth} by turning alone and ${byDepth} by lining up their depth (too few matches ${why.few}, no PnP ${why.pnp}, too few inliers ${why.inliers}, too far a step ${why.step})`);
 
   // 3. places seen again: every LOOP_EVERY-th frame against every other, LOOP_GAP or more apart, on the GPU matcher
   const loops = [], cand = [];
@@ -141,6 +173,9 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     if (pass.length) { onProgress(0.68, `Checking ${pass.length} places seen twice`); for (const m of await matcher.match(features.map(x => x.descriptors), pass)) if (m.ia.length >= 40) raw.set(m.a * n + m.b, m); }
     log(`room solve: ${cand.length} pairs screened for places seen twice, ${pass.length} matched in full`);
   }
+  // dump: the solve's inputs as they stand here (keypoints, every pair's matches with the places seen twice, half-size depth), for
+  // replaying it in Node in a minute (scripts/dev/roomreplay.mjs) instead of an hour's app run
+  if (dump) await dump({ f, width, height, keypoints: features.map(x => x.keypoints), matches: [...raw.values()].map(m => ({ a: m.a, b: m.b, ia: m.ia, ib: m.ib })), depth: D });
   for (const [key, m] of raw) {
     if (m.b - m.a < LOOP_GAP) continue;
     const p = verify(m.a, m.b); if (!p || p.ia.length < 30) continue;
@@ -154,7 +189,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   // 4. pose graph: the chain's steps (loose where it turned alone) and the loops; Levenberg-Marquardt, sparse 6x6 blocks,
   // solved by conjugate gradients
   const E = [];
-  for (let i = 1; i < n; i++) { const Rab = m3mul(R[i], m3t(R[i - 1])), tab = sub(T[i], m3mulv(Rab, T[i - 1])); E.push({ a: i - 1, b: i, Rab, tab, wr: weak[i] ? 2 : 50, wt: weak[i] ? 2 : 33 }); }
+  for (let i = 1; i < n; i++) { const Rab = m3mul(R[i], m3t(R[i - 1])), tab = sub(T[i], m3mulv(Rab, T[i - 1])); E.push({ a: i - 1, b: i, Rab, tab, wr: weak[i] === 1 ? 2 : weak[i] === 2 ? 25 : 50, wt: weak[i] === 1 ? 2 : weak[i] === 2 ? 12 : 33 }); }
   for (const l of loops) E.push({ a: l.a, b: l.b, Rab: l.R, tab: l.t, wr: 33, wt: 12 });
   const P = { R: R.map(x => Float64Array.from(x)), T: T.map(x => [...x]) };
   const edgeRes = (e, Ra, ta, Rb, tb) => { const Rp = m3mul(Rb, m3t(Ra)), tp = sub(tb, m3mulv(Rp, ta)), w = so3Log(m3mul(m3t(e.Rab), Rp)); return [w[0] * e.wr, w[1] * e.wr, w[2] * e.wr, (tp[0] - e.tab[0]) * e.wt, (tp[1] - e.tab[1]) * e.wt, (tp[2] - e.tab[2]) * e.wt]; };
@@ -241,7 +276,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   // each frame's depth for training (k: its scale against the points triangulated in it; the model's metres drift frame to frame)
   const ratios = Array.from({ length: n }, () => []);
   for (const p of points) for (const [i, k] of p.track) { const z = P.R[i][6] * p.xyz[0] + P.R[i][7] * p.xyz[1] + P.R[i][8] * p.xyz[2] + P.T[i][2], d = depthAt(i, k); if (d > 0 && z > 0) ratios[i].push(z / d); }
-  const depthK = ratios.map(r => r.length >= 20 ? Math.min(1.4, Math.max(0.7, r.sort((a, b) => a - b)[r.length >> 1])) : 1);
+  const depthK = ratios.map(() => 1); // per-frame scales from the (mostly two-frame) tracks made depth agree worse across frames: 9.4% -> 14.3% (house 2 replay, 2026-12-19)
   onProgress(0.9, 'Cameras placed');
   return { camera: { focal: f, cx, cy, width, height }, images: files.map((file, i) => ({ name: file.name, R: P.R[i], t: P.T[i], registered: true, depth: { ...D[i], k: depthK[i] } })), points, seeds, plan, weak: [...weak] };
 }
