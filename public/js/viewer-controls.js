@@ -145,6 +145,9 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const a = toEye.clone().sub(U.clone().mulScalar(toEye.dot(U))).normalize(), b = new pc.Vec3().cross(U, a).normalize();
   const el0 = Math.asin(Math.max(-1, Math.min(1, toEye.dot(U) / dist0)));
   const metre = roomMetre(view);
+  // a room's view stays within the heights it was filmed at, 30 cm either side: above or below them nothing was filmed and it
+  // breaks up (the owner's living-room loop, flown up with E, 2026-12-20)
+  const band = (() => { if (!metre || !(view.cams || []).length) return null; const u = new pc.Vec3(view.up[0], view.up[1], view.up[2]).normalize(), hs = view.cams.map(k => [0, 1, 2].reduce((a, j) => a + -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]) * [u.x, u.y, u.z][j], 0)); return [Math.min(...hs) - 0.3 * metre, Math.max(...hs) + 0.3 * metre]; })();
   const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: store('splatlet.orbit') !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? (view.room ? 0.05 : 0.35)) };
   const home = () => Object.assign(st, { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0 });
   if (start) Object.assign(st, { az: start.az, el: start.el, dist: dist0 * start.zoom });
@@ -203,6 +206,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     st.el = Math.max(minEl, Math.min(maxEl, st.el));
     const sink = st.T.clone().sub(T0).dot(U) + 0.25 * dist0; // panning and flying keep the orbit point from sinking far below the subject's middle
     if (sink < 0) st.T.add(U.clone().mulScalar(-sink));
+    if (band) { const h = st.T.dot(U), c = Math.min(band[1], Math.max(band[0], h)); if (c !== h) st.T.add(U.clone().mulScalar(c - h)); }
     place();
   };
   app.on('update', onUpdate); place();
