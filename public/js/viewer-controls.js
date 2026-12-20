@@ -81,6 +81,15 @@ function patchNearCut(pc, device) {
 // back facing the walk's middle opened room_living.mov in its blurriest corner, at the dining table's edge (2026-12-19).
 // It turns round a point just in front, so dragging is looking round from where the filming stood: orbiting a point
 // across the room swung the eye through places nobody filmed (a room is only sharp from near its cameras). null without cameras.
+// A room's metre in its own units: floor to ceiling is taken as 2.5 m (COLMAP's units are arbitrary); else the filming walk's
+// radius, about a metre round a room's middle. null for anything that isn't a room.
+export function roomMetre(view) {
+  if (!view.room) return null;
+  const pl = view.shape?.planes || [], lo = pl.find(p => p.axis === 1 && p.side < 0), hi = pl.find(p => p.axis === 1 && p.side > 0);
+  if (lo && hi && hi.at - lo.at > 0) return (hi.at - lo.at) / 2.5;
+  const ring = walkRing(view); return ring ? ring.r : 1;
+}
+
 export function roomStart(view) {
   const cams = view.cams || []; if (cams.length < 8) return null;
   const C = cams.map(k => [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))), M = [0, 1, 2].map(j => C.reduce((s, c) => s + c[j], 0) / C.length);
@@ -99,7 +108,8 @@ export function roomStart(view) {
   }
   if (best <= 0) for (let i = Math.floor(0.1 * C.length); i < Math.ceil(0.9 * C.length); i++) { const d = M.map((m, j) => m - C[i][j]), s = dot(F(i), d); if (s > best) { best = s; k = i; } }
   const dist = C.map(c => Math.hypot(c[0] - M[0], c[1] - M[1], c[2] - M[2])).sort((a, b) => a - b), r = Math.max(0.15, 0.1 * dist[dist.length >> 1]), f = F(k);
-  return { eye: C[k], target: C[k].map((c, j) => c + r * f[j]) };
+  const back = 0.4 * (roomMetre(view) || 0); // a step back from where it was filmed: more of the room in view at the start
+  return { eye: C[k].map((c, j) => c - back * f[j]), target: C[k].map((c, j) => c + r * f[j]) };
 }
 
 // The walk's middle and radius (round the up axis) from the filming cameras, for the wall cut; null without cameras.
@@ -134,6 +144,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // Orbit basis: a and b span the ground plane under "up".
   const a = toEye.clone().sub(U.clone().mulScalar(toEye.dot(U))).normalize(), b = new pc.Vec3().cross(U, a).normalize();
   const el0 = Math.asin(Math.max(-1, Math.min(1, toEye.dot(U) / dist0)));
+  const metre = roomMetre(view);
   const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: store('splatlet.orbit') !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? (view.room ? 0.05 : 0.35)) };
   const home = () => Object.assign(st, { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0 });
   if (start) Object.assign(st, { az: start.az, el: start.el, dist: dist0 * start.zoom });
@@ -184,7 +195,9 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     else if (st.auto) st.az += dt * st.speed;
     else { st.az += st.vaz; st.el += st.vel; st.vaz *= 0.9; st.vel *= 0.9; }
     if (keys.size) {
-      const k = c => keys.has(c), s = dt * 0.6 * (k('ShiftLeft') || k('ShiftRight') ? 2.5 : 1);
+      // a room: about a metre a second (2.5 with shift), as walking; anything else: a share of the distance to what it turns round.
+      // In a room that distance is a step in front, so the keys crept a few centimetres a second (2026-12-20)
+      const k = c => keys.has(c), s = dt * (metre ? metre / Math.max(1e-6, st.dist) : 0.6) * (k('ShiftLeft') || k('ShiftRight') ? 2.5 : 1);
       shift(((k('KeyD') || k('ArrowRight')) - (k('KeyA') || k('ArrowLeft'))) * s, ((k('KeyE')) - (k('KeyQ'))) * s, ((k('KeyW') || k('ArrowUp')) - (k('KeyS') || k('ArrowDown'))) * s);
     }
     st.el = Math.max(minEl, Math.min(maxEl, st.el));
