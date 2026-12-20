@@ -152,7 +152,7 @@ export function blur3(a, NX, NY, NZ, sigma) {
 }
 
 // Taubin smoothing (lambda then mu steps over each vertex's neighbours), in place.
-export function taubin({ positions: p, indices: t }, iters, lambda = 0.5, mu = -0.53) {
+export function taubin({ positions: p, indices: t }, iters, lambda = 0.5, mu = -0.53, wgt = null) { // wgt: per vertex, how much it moves (0..1)
   const n = p.length / 3, nb = Array.from({ length: n }, () => new Set());
   for (let k = 0; k < t.length; k += 3) for (let j = 0; j < 3; j++) { const a = t[k + j], b = t[k + (j + 1) % 3]; nb[a].add(b); nb[b].add(a); }
   const adj = nb.map(s => Int32Array.from(s)), d = new Float32Array(p.length);
@@ -163,7 +163,8 @@ export function taubin({ positions: p, indices: t }, iters, lambda = 0.5, mu = -
       let x = 0, y = 0, z = 0; for (const j of A) { x += p[3 * j]; y += p[3 * j + 1]; z += p[3 * j + 2]; }
       d[3 * i] = x / A.length - p[3 * i]; d[3 * i + 1] = y / A.length - p[3 * i + 1]; d[3 * i + 2] = z / A.length - p[3 * i + 2];
     }
-    for (let i = 0; i < p.length; i++) p[i] += f * d[i];
+    if (wgt) for (let i = 0; i < p.length; i++) p[i] += f * d[i] * wgt[(i / 3) | 0];
+    else for (let i = 0; i < p.length; i++) p[i] += f * d[i];
   }
 }
 
@@ -291,7 +292,7 @@ export function windowed(cam, pts, size) {
 // Since 2026-12-05 a finer grid (260 cells, was 200) and 12 smoothing passes (was 8): fewer lumps, folds show. Depth read as
 // each pixel's opacity-weighted mean was steadier still, but sat behind the surface the face photo is matched to and tore
 // the user's face apart; left out.
-export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, res = 260, views = 40, imgW = 512, smooth = 12, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
+export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, res = 260, views = 40, imgW = 512, smooth = 12, fine = null, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
   // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
   // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
   // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
@@ -429,7 +430,16 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, re
   const postReport = post ? post({ field, NX, NY, NZ, lo, h }) : null;
   const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]);
   const piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) });
-  if (smooth > 0) taubin(piece, smooth);
+  // fine: { top, passes }: the top `top` of the subject's height (a person's head and hood) gets only `passes` smoothing passes and
+  // the rest all `smooth`, blended over 4% of the height. On the whole body the finer grid made a camo print's colours into bumps
+  // (the splat's depth wobbles where a print changes colour), while the head needs it for hair (the user's figurine, 2026-12-19).
+  if (fine && up && smooth > fine.passes) {
+    taubin(piece, fine.passes);
+    const P2 = piece.positions, nv = P2.length / 3, H = new Float32Array(nv); for (let i = 0; i < nv; i++) H[i] = P2[3 * i] * up[0] + P2[3 * i + 1] * up[1] + P2[3 * i + 2] * up[2];
+    const sorted = Float32Array.from(H).sort(), lo2 = sorted[Math.floor(0.01 * nv)], hi2 = sorted[Math.floor(0.99 * nv)], cut = hi2 - fine.top * (hi2 - lo2), ramp = 0.04 * (hi2 - lo2);
+    const w = new Float32Array(nv); for (let i = 0; i < nv; i++) w[i] = Math.min(1, Math.max(0, (cut - H[i]) / ramp + 0.5));
+    taubin(piece, smooth - fine.passes, 0.5, -0.53, w);
+  } else if (smooth > 0) taubin(piece, smooth);
   if (postReport) piece.print = postReport;
   piece.cell = h; // the grid's spacing: how far the surface may sit from what a view drew (js/texture.js)
   piece.outward = windsOutward(piece, field, NX, NY, NZ, lo, h); // which way the triangles face, read off the grid itself
