@@ -43,13 +43,15 @@ if (process.env.GHOST != null) { await sender.js(`localStorage.setItem('splatlet
 if (process.env.ROBUST != null) { await sender.js(`localStorage.setItem('splatlet.robust', '${process.env.ROBUST}')`); console.log('robust', process.env.ROBUST); }
 if (process.env.ROOM) { await sender.js(`const r = document.querySelector('input[name=what][value=room]'); r.checked = true; r.dispatchEvent(new Event('change'))`); console.log('room'); }
 if (process.env.DUMP) await sender.js(`localStorage.setItem('splatlet.roomdump', '1')`);
-for (const k of ['ONELAP', 'GROUND', 'ROOMSOLVE', 'DEPTHW']) if (process.env[k] != null) { await sender.js(`localStorage.setItem('splatlet.${k.toLowerCase()}', '${process.env[k]}')`); console.log(k, process.env[k]); }
+for (const k of ['ONELAP', 'GROUND', 'ROOMSOLVE', 'DEPTHW', 'ROOMCAP']) if (process.env[k] != null) { await sender.js(`localStorage.setItem('splatlet.${k.toLowerCase()}', '${process.env[k]}')`); console.log(k, process.env[k]); }
 if (process.env.TRAINER) { await sender.js(`localStorage.setItem('splatlet.trainer', ${JSON.stringify(process.env.TRAINER)})`); console.log('trainer', process.env.TRAINER); }
+await sender.js(`localStorage.setItem('splatlet.guide', '1')`); // the newcomer's tour opens instead of the new-splat sheet on a profile with no splats
 await sender.js(`document.getElementById('new-btn').click()`); await sleep(800);
 if (ROUTE !== 'computer') await sender.js(`document.querySelector('input[name=where][value=${ROUTE === 'phone' ? 'here' : 'link'}]')?.click()`);
 await sender.js(`document.querySelector('input[name=version][value=${VERSION}]')?.click(); const n = document.getElementById('name'); if (n) n.value = ${JSON.stringify(NAME)};`);
 await pick(sender, VIDEO);
-let hash = ''; for (let i = 0; i < 180 && !hash.startsWith('#/s/'); i++) { await sleep(2000); hash = await sender.js('location.hash') || ''; }
+let hash = ''; for (let i = 0; i < 900 && !hash.startsWith('#/s/'); i++) // up to 30 min: a long room video's sharp-frame scan comes before the job
+  { await sleep(2000); hash = await sender.js('location.hash') || ''; }
 const id = hash.slice(4); if (!id) { console.log('never reached a splat page:', await sender.js("document.body.innerText.slice(0, 400)")); process.exit(1); }
 console.log('job', id);
 let maker = sender;

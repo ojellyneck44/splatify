@@ -2,7 +2,7 @@
 const MAX_SIDE = 1600, QUALITY = 0.88;
 // max 240 since 2026-12-03 (was 150): a 59 s video with a 22 s walk-around kept 64 frames of the walk at 150 and 79
 // at 240, and the face went from 27.85 to 29.26 dB on the Mac's held-out frames (more views of a face, sharper face).
-export const LIMITS = { min: 20, max: 240, minSeconds: 6, maxSeconds: 180, roomSeconds: 360 }; // a house walked round twice, then across, runs to 4-5 minutes
+export const LIMITS = { min: 20, max: 240, minSeconds: 6, maxSeconds: 180, roomSeconds: 480 }; // a house walked round twice, then across, runs to 4-5 minutes
 // Rooms on computers: about 10 a second (2026-12-19). room_living.mov turns about one frame-width a second; placed by depth
 // (js/roomsolve.js), 10 a second against 5 took the splat from 20.0 to 23.0 dB on frames it never trained on, and the
 // camera's height from wandering 4.5 m to 1.6 m. 400 frames spaced by motion did no better than 5 a second (20.2 dB).
@@ -27,7 +27,7 @@ export async function openVideo(file, room = false) {
   try { await v.play(); v.pause(); } catch {}
   const d = v.duration;
   if (!isFinite(d) || d < LIMITS.minSeconds) throw new Error(`That video is ${Math.round(d || 0)} seconds. Film for at least 20 seconds, walking all the way around.`);
-  if (room && d > LIMITS.roomSeconds) throw new Error('That video is over 6 minutes. Trim it, or film the rooms one at a time.');
+  if (room && d > LIMITS.roomSeconds) throw new Error('That video is over 8 minutes. Trim it, or film the rooms one at a time.');
   if (!room && d > LIMITS.maxSeconds) throw new Error('That video is over 3 minutes. Trim it to the part where you walk around the subject.');
   return { video: v, file, count: frameCount(d), duration: d, close: () => URL.revokeObjectURL(v.src) };
 }

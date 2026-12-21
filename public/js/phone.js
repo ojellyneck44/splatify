@@ -165,7 +165,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=59'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=61'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -376,7 +376,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=59');
+          const { appCameras } = await import('./colmap.js?v=61');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
@@ -398,7 +398,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             } catch (e) { keepLog(`moved: ${e.message}`); }
             if (!isolate && localStorage.getItem('splatlet.ground') !== '0') try { // bare ground planted (js/floor.js); splatlet.ground = 0 turns it off for tests
               if (room) {
-                const { plantRoom, measureRoom, walled } = await import('./room.js?v=14'), how = localStorage.getItem('splatlet.stereo'); // 0: not measured, model: for the 3D model alone; for tests
+                const { plantRoom, measureRoom, walled } = await import('./room.js?v=15'), how = localStorage.getItem('splatlet.stereo'); // 0: not measured, model: for the 3D model alone; for tests
                 const cloud = PHONE || how === '0' ? null : await measureRoom(files, c.cams, c.points, keepLog, p => set({ stage: 'cameras', progress: 0.24 + 0.01 * p, detail: `Measuring the room ${Math.round(100 * p)}%` })); check();
                 const o = await plantRoom(files, c.cams, c.points, keepLog, cloud); c.points = c.points.concat(o.add); colmapInfo.shape = o.shape && c.plan ? { ...o.shape, plan: c.plan } : o.shape; colmapInfo.walls = o.walls; // plan: the floor plan from depth (js/roomsolve.js)
                 if (cloud && o.shape) { const { writeCloud } = await import('./stereo.js?v=1'); colmapInfo.cloud = writeCloud(cloud); }
@@ -518,9 +518,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         } catch (e) { keepLog(`air: ${e.message}`); }
         // nor behind a room's bare walls or in carved free air between cameras and confirmed surfaces (js/room.js)
         if (room && session.trainer) try {
-          const { walled, roomFreeAir } = await import('./room.js?v=14');
+          const { walled, roomFreeAir } = await import('./room.js?v=15');
           const behind = colmapInfo?.walls ? walled(...colmapInfo.walls, frameCams()).behind : null;
-          air = roomFreeAir(frameCams(), solved.points, { behind });
+          if (localStorage.getItem('splatlet.air') === '0') air = behind; // for tests
+          else { air = roomFreeAir(frameCams(), recon.points, { behind }); if (air.cleared != null) keepLog(`room: ${air.cleared} of ${air.of} blocks of air kept clear`); } // recon.points, not plant()'s solved (only their places): solved.points threw, and nothing was cleared from 2026-12-18 to 12-20
           session.trainer.hullKill = air;
         } catch (e) { keepLog(`walls: ${e.message}`); }
       };

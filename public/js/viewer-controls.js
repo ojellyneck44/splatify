@@ -154,6 +154,8 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // The camera may orbit almost straight over and under the subject (89°: at 90° "up" is undefined). It was held to
   // the filming cameras' angles (unfilmed views smear: under the chin, the top of the head); the user wants the full range.
   const minEl = -1.55, maxEl = 1.55;
+  // a room's filming heights over the start, lowest and highest (the orbit point is the eye's height in a room, a step ahead)
+  const camH = view.room && metre && view.cams?.length ? (h => [Math.min(...h), Math.max(...h)])(view.cams.map(k => V([0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))).sub(T0).dot(U))) : null;
   // Past the filming: the highest and lowest the cameras went, as seen from the target. Looked at from well above them
   // (more than 15°) nothing filmed the top of the head, which comes out thin and the face doubled (the user's Splat 4,
   // highest camera 8° over the head, 2026-12-08); the view says so instead of leaving it a mystery.
@@ -206,8 +208,10 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
       shift(((k('KeyD') || k('ArrowRight')) - (k('KeyA') || k('ArrowLeft'))) * s, ((k('KeyE')) - (k('KeyQ'))) * s, ((k('KeyW') || k('ArrowUp')) - (k('KeyS') || k('ArrowDown'))) * s);
     }
     st.el = Math.max(minEl, Math.min(maxEl, st.el));
-    const sink = st.T.clone().sub(T0).dot(U) + 0.25 * dist0; // panning and flying keep the orbit point from sinking far below the subject's middle
-    if (sink < 0) st.T.add(U.clone().mulScalar(-sink));
+    const hgt = st.T.clone().sub(T0).dot(U);
+    if (camH) { // a room: from half a metre under the lowest camera (knee-height filming) to half a metre over the highest; it stopped 10 cm under the start
+      const lo = camH[0] - 0.5 * metre, hi = camH[1] + 0.5 * metre; if (hgt < lo) st.T.add(U.clone().mulScalar(lo - hgt)); else if (hgt > hi) st.T.add(U.clone().mulScalar(hi - hgt));
+    } else if (hgt + 0.25 * dist0 < 0) st.T.add(U.clone().mulScalar(-(hgt + 0.25 * dist0))); // panning and flying keep the orbit point from sinking far below the subject's middle
     place();
   };
   app.on('update', onUpdate); place();
