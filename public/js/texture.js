@@ -221,6 +221,9 @@ export function evenLight(pics, up, mid) {
     if (!q.C) continue;
     const d = sub(q.C, mid), k = Math.min(1.8, Math.exp(top - at(Math.atan2(dot(d, b), dot(d, a))))); if (k < 1.01) continue;
     for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = Math.min(1, q.rgb[i] * k);
+    // a face photo is matched to the splat's own drawing from its camera (textureMesh): lifted with it, or the face came out at the
+    // unlifted level inside lifted skin, a pink face on a pale neck with a jagged edge (the owner's figurine, 2026-12-21)
+    if (q.splatRgb) for (let i = 0; i < q.splatRgb.length; i++) q.splatRgb[i] = Math.min(1, q.splatRgb[i] * k);
   }
   return { gain: +Math.min(1.8, Math.exp(2 * amp)).toFixed(2), before: +Math.exp(2 * amp).toFixed(2) };
 }

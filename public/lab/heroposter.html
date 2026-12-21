@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Hero poster</title><meta name="robots" content="noindex">
+<style>/* ds-allow-hardcode: a dev-only lab page, never linked from the site */ html, body { margin: 0; background: #1c1916; } canvas { display: block; }</style></head>
+<body><canvas id="c"></canvas>
+<script type="module">
+// ?w=1600&h=974&m=url:x:yaw,url:x:yaw,...&cy=0.082&cz=0.42&ty=0.075: the figurine page's figures (js/hero-trio.js), still, drawn as it
+// draws them; window.poster = a JPEG data URL. For public/media/figurines.jpg and figurine-sides.jpg (scripts/dev/glbshots.mjs POSTER=).
+const pc = await import('https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/build/playcanvas.mjs');
+const q = new URLSearchParams(location.search), W = +q.get('w') || 1600, H = +q.get('h') || 974, canvas = document.getElementById('c'); canvas.width = W; canvas.height = H; canvas.style.width = `${W}px`; canvas.style.height = `${H}px`;
+const app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: true, preserveDrawingBuffer: true } }); app.setCanvasFillMode(pc.FILLMODE_NONE); app.setCanvasResolution(pc.RESOLUTION_FIXED, W, H); app.start();
+const cam = new pc.Entity(); cam.addComponent('camera', { clearColor: new pc.Color(0.11, 0.098, 0.086, 1), fov: +q.get('fov') || 26, nearClip: 0.01, farClip: 10 });
+cam.setPosition(0, +(q.get('cy') ?? 0.082), +(q.get('cz') ?? 0.42)); cam.lookAt(new pc.Vec3(0, +(q.get('ty') ?? 0.075), 0)); app.root.addChild(cam);
+for (const spec of q.get('m').split(',')) {
+  const [url, x, yaw] = spec.split(':'), asset = new pc.Asset(url, 'container', { url, filename: 'model.glb' });
+  await new Promise((ok, no) => { asset.once('load', ok); asset.once('error', no); app.assets.add(asset); app.assets.load(asset); });
+  const ent = asset.resource.instantiateRenderEntity(); app.root.addChild(ent);
+  for (const r of ent.findComponents('render')) for (const mi of r.meshInstances) { const m = mi.material, map = m.diffuseMap || m.emissiveMap; m.emissiveMap = map; m.emissive = new pc.Color(1, 1, 1); m.diffuseMap = null; m.diffuse = new pc.Color(0, 0, 0); m.useLighting = false; m.update(); }
+  ent.setPosition(+x, 0, 0); ent.setEulerAngles(0, +yaw, 0);
+}
+await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); app.render();
+window.poster = canvas.toDataURL('image/jpeg', 0.9);
+</script></body></html>

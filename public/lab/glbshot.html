@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>GLB shots</title><meta name="robots" content="noindex">
+<style>/* ds-allow-hardcode: a dev-only lab page, never linked from the site */ html, body { margin: 0; background: #1c1916; } canvas { display: block; width: 600px; height: 700px; }</style></head>
+<body><canvas id="c" width="600" height="700"></canvas>
+<script type="module">
+// ?glb=URL&yaws=0,60,...&h=height share to look at (0.5 the middle, 0.85 the head)&zoom=1: the model drawn unlit (as the figurine
+// page draws it) from each yaw; window.shots = [dataURL]. scripts/dev/glbshots.mjs puts them in one image.
+const pc = await import('https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/build/playcanvas.mjs');
+const q = new URLSearchParams(location.search), canvas = document.getElementById('c');
+const app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: true, preserveDrawingBuffer: true } }); app.setCanvasFillMode(pc.FILLMODE_NONE); app.setCanvasResolution(pc.RESOLUTION_FIXED, 600, 700); app.start();
+const asset = new pc.Asset('m', 'container', { url: q.get('glb'), filename: 'model.glb' });
+await new Promise((ok, no) => { asset.once('load', ok); asset.once('error', no); app.assets.add(asset); app.assets.load(asset); });
+const ent = asset.resource.instantiateRenderEntity(); app.root.addChild(ent);
+const box = new pc.BoundingBox(); let first = true;
+const mono = q.get('mono') === '1'; // mono=1: one grey, lit, as a one-colour print looks
+if (mono) { const l = new pc.Entity(); l.addComponent('light', { type: 'directional', intensity: 1.1 }); l.setEulerAngles(50, 30, 0); app.root.addChild(l); app.scene.ambientLight = new pc.Color(0.35, 0.35, 0.35); }
+const grey = new pc.StandardMaterial(); grey.diffuse = new pc.Color(0.8, 0.78, 0.74); grey.useLighting = true; grey.cull = pc.CULLFACE_NONE; grey.update();
+for (const r of ent.findComponents('render')) for (const mi of r.meshInstances) { if (first) { box.copy(mi.aabb); first = false; } else box.add(mi.aabb); if (mono) { mi.material = grey; continue; } const m = mi.material, map = m.diffuseMap || m.emissiveMap; if (map) { m.emissiveMap = map; m.emissive = new pc.Color(1, 1, 1); m.diffuseMap = null; m.diffuse = new pc.Color(0, 0, 0); m.useLighting = false; m.update(); } }
+const c = box.center, ext = box.halfExtents, H = +(q.get('h') ?? 0.5), zoom = +(q.get('zoom') || 1), size = Math.max(ext.x, ext.y, ext.z) / zoom;
+const at = new pc.Vec3(c.x, c.y - ext.y + 2 * ext.y * H, c.z);
+const cam = new pc.Entity(); cam.addComponent('camera', { clearColor: new pc.Color(0.11, 0.098, 0.086, 1), fov: 26, nearClip: size / 100, farClip: size * 100 }); app.root.addChild(cam);
+const shots = [];
+for (const yaw of (q.get('yaws') || '0,60,120,180,240,300').split(',').map(Number)) {
+  const a = yaw * Math.PI / 180, d = size * 2.6 / Math.tan(13 * Math.PI / 180) / 2;
+  const el = +(q.get('el') ?? 7) * Math.PI / 180; cam.setPosition(at.x + d * Math.cos(el) * Math.sin(a), at.y + d * Math.sin(el), at.z + d * Math.cos(el) * Math.cos(a)); cam.lookAt(at);
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); app.render(); shots.push(canvas.toDataURL('image/jpeg', 0.9));
+}
+window.shots = shots;
+</script></body></html>
