@@ -417,6 +417,32 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .room-walk .rw-phone { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; offset-path: path('M130 45a30 30 0 1 1 0 60a30 30 0 1 1 0-60z'); offset-rotate: auto; animation: room-walk 8s linear infinite; }
 @keyframes room-walk { from { offset-distance: 0%; } to { offset-distance: 100%; } }
 @media (prefers-reduced-motion: reduce) { .room-walk .rw-phone { animation: none; offset-distance: 10%; } }
+/* The loop from the side (index.html .room-heights): 12 s, lap 1 at chest height then lap 2 at knee height. Round the loop the
+   phone goes right to left in front, left to right behind; its view always points across the middle, so from the side it
+   points left at the right end, right at the left end, and at you (foreshortened to nothing) in between. */
+.tips svg.room-heights, .tips svg.room-spin { width: 100%; height: auto; max-width: 300px; margin-top: var(--s3); color: inherit; }
+.room-heights .rh-room { fill: none; stroke: var(--paper-3); stroke-width: var(--hair); }
+.room-heights .rh-lap { fill: none; stroke: var(--line-strong); stroke-width: var(--hair); stroke-dasharray: 3 4; animation: rh-lit 12s linear infinite; }
+.room-heights .rh-n { fill: var(--paper-3); font: 600 var(--t-xs) var(--font-mono); animation: rh-lit 12s linear infinite; }
+.room-heights .l2 { animation-delay: -6s; }
+.room-heights .rh-phone { fill: var(--accent); stroke: var(--accent-ink); stroke-width: 1; }
+.room-heights .rh-view { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1; }
+.room-heights .rh-level { animation: rh-level 12s steps(1, end) infinite; }
+.room-heights .rh-walk { animation: rh-walk 6s linear infinite; }
+.room-heights .rh-face { animation: rh-face 6s linear infinite; }
+@keyframes rh-level { 0% { transform: translateY(52px); } 50% { transform: translateY(86px); } }
+@keyframes rh-walk { 0%, 100% { transform: translateX(190px); } 25% { transform: translateX(130px); } 50% { transform: translateX(70px); } 75% { transform: translateX(130px); } }
+@keyframes rh-face { 0%, 100% { transform: scaleX(-1); } 25%, 75% { transform: scaleX(0.05); } 50% { transform: scaleX(1); } }
+@keyframes rh-lit { 0%, 49.9% { stroke: var(--accent); fill: var(--accent); } 50%, 100% { stroke: var(--line-strong); fill: var(--paper-3); } }
+.room-heights .rh-lap.l1, .room-heights .rh-lap.l2 { fill: none; }
+/* Walk, don't spin (index.html .room-spin): turning on one spot (crossed out) against walking a loop (ticked) */
+.room-spin .rs-spin { transform: translate(64px, 48px); }
+.room-spin .rw-phone-still { fill: var(--accent-soft); stroke: var(--paper-3); stroke-width: 1.5; animation: rs-turn 4s linear infinite; }
+.room-spin .rs-walk { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.5; offset-path: path('M196 28a20 20 0 1 1 0 40a20 20 0 1 1 0-40z'); offset-rotate: auto; animation: room-walk 6s linear infinite; }
+.room-spin .rs-no { fill: none; stroke: var(--signal); stroke-width: 2.5; stroke-linecap: round; }
+.room-spin .rs-yes { fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+@keyframes rs-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .room-heights .rh-level, .room-heights .rh-walk, .room-heights .rh-face, .room-heights .rh-lap, .room-heights .rh-n, .room-spin .rw-phone-still, .room-spin .rs-walk { animation: none; } .room-heights .rh-walk { transform: translate(70px, 52px); } .room-spin .rs-walk { offset-distance: 10%; } }
 
 /* Model export page (js/print-page.js) */
 /* The splat page's way to the Model export page: a row that leads somewhere, not another button (2026-12-06) */

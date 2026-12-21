@@ -27,6 +27,13 @@ const STYLE = `
 .sv-bar.busy label, .sv-bar.busy .sv-play, .sv-bar.busy .sv-reset { opacity: .35; }
 .sv-panel { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); display: grid; gap: 12px; width: min(280px, calc(100% - 20px)); box-sizing: border-box; padding: 14px; border-radius: 18px; background: rgba(11, 10, 9, .88); border: 1px solid rgba(243, 236, 226, .16); color: #f3ece2; font: 500 13px/1.3 system-ui, sans-serif; z-index: 3; }
 .sv-panel[hidden] { display: none; }
+.sv-panel .sv-orbit, .sv-panel .sv-fly { display: grid; gap: 12px; }
+.sv-panel .sv-stops { display: flex; gap: 6px; }
+.sv-panel .sv-stops button { all: unset; box-sizing: border-box; flex: 1; text-align: center; padding: 9px 10px; border-radius: 10px; border: 1px solid rgba(243, 236, 226, .2); cursor: pointer; }
+.sv-panel .sv-stops .sv-clear-stops { flex: 0 0 auto; }
+.sv-panel .sv-stops button:focus-visible { outline: 2px solid #c6f24e; outline-offset: 2px; }
+.sv-panel .sv-go:disabled { opacity: .45; cursor: default; }
+.sv-panel .sv-orbit[hidden], .sv-panel .sv-fly[hidden] { display: none; }
 .sv-panel fieldset { border: 0; margin: 0; padding: 0; display: flex; align-items: center; gap: 6px; }
 .sv-panel legend { float: left; margin-right: auto; padding: 0; }
 .sv-panel fieldset label { position: relative; min-width: 40px; height: 36px; display: grid; place-items: center; border-radius: 10px; border: 1px solid rgba(243, 236, 226, .2); cursor: pointer; }

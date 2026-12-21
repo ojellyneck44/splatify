@@ -25,11 +25,11 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=33">
+<link rel="stylesheet" href="/css/app.css?v=34">
 <link rel="stylesheet" href="/vendor/animate-4.1.1.min.css" media="print" onload="this.media='all'">
 <script src="/vendor/gsap-3.15.1.min.js" defer></script>
 <script src="/vendor/gsap-flip-3.15.1.min.js" defer></script>
-<script src="/js/app.js?v=150" type="module"></script>
+<script src="/js/app.js?v=151" type="module"></script>
 </head>
 <body data-view="home">
 <div class="aura" aria-hidden="true"><img id="aura-img" alt=""></div>
@@ -168,7 +168,21 @@
           <path class="rw-phone" d="M-5-4h10v8h-10z M-4 4l-14 40h36l-14-40z"/>
         </svg>
         <ol class="laps-key"><li><b>1</b> Chest height</li><li><b>2</b> Knee height</li></ol>
+        <!-- the same loop from the side: once round at chest height, then at knee height (css: .room-heights) -->
+        <svg class="room-heights" viewBox="0 0 260 120" role="img" aria-label="The same loop seen from the side: once round at chest height, then once round at knee height, the phone always facing across the room.">
+          <path class="rh-room" d="M10 10h240M10 112h240"/><rect class="rw-thing" x="196" y="84" width="46" height="28" rx="3"/><rect class="rw-thing" x="118" y="98" width="24" height="14" rx="2"/>
+          <path class="rh-lap l1" d="M70 52h120"/><path class="rh-lap l2" d="M70 86h120"/>
+          <text class="rh-n l1" x="22" y="56">1</text><text class="rh-n l2" x="22" y="90">2</text>
+          <g class="rh-level"><g class="rh-walk"><g class="rh-face"><path class="rh-view" d="M0 0l30-9v18z"/></g><rect class="rh-phone" x="-3" y="-6" width="6" height="12" rx="1.5"/></g></g>
+        </svg>
       </div></li>
+      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18c3-8 13-8 16 0"/><path d="M17 14l3 4-4 1"/></svg><div><strong>Walk, don't spin</strong><p>Depth comes from seeing each thing from two places. Turning on the spot shows it from one, and those frames can't be placed. Keep each part of the room in view for a few seconds, and finish where you started. Through a hallway or doorway, go slowly and point the phone at something with detail (a door frame, a picture, a shelf), not a plain wall: a blank stretch is where a walk comes apart.</p>
+        <svg class="room-spin" viewBox="0 0 260 96" role="img" aria-label="Two rooms from above. Left, crossed out: standing in one place and turning. Right, ticked: walking a loop.">
+          <rect class="rw-wall" x="6" y="6" width="116" height="84" rx="4"/><rect class="rw-wall" x="138" y="6" width="116" height="84" rx="4"/>
+          <g class="rs-spin"><path class="rw-phone-still" d="M-4-3h8v6h-8z M-3 3l-10 28h26l-10-28z"/></g>
+          <path class="rw-path" d="M196 28a20 20 0 1 1 0 40a20 20 0 1 1 0-40z"/><path class="rs-walk" d="M-4-3h8v6h-8z M-3 3l-10 28h26l-10-28z"/>
+          <path class="rs-no" d="M100 14l14 14M114 14l-14 14"/><path class="rs-yes" d="M228 22l6 6 12-12"/>
+        </svg></div></li>
       <li class="thing-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="3"/></svg><div><strong>Keep it in the middle</strong><p>Fill about half the frame, all of it in view the whole way round: a head cut off at the top stays missing. Don't zoom or switch lenses.</p></div></li>
       <li class="thing-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg><div><strong>It stays still, you move</strong><p>The subject must not move or turn, even a person: they stand still while you walk around them. Even light helps; shiny and see-through things come out blurry.</p></div></li>
       <li class="thing-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg><div><strong>Something behind it</strong><p>Not a plain wall: a blank wall gives splatify nothing to line up, and it comes out as haze round the subject. Furniture, shelves or a busy room work best.</p></div></li>

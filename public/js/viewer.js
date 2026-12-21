@@ -19,7 +19,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   const cam = new pc.Entity('camera');
   cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 60 });
   app.root.addChild(cam);
-  const { mountControls } = await import('./viewer-controls.js?v=17');
+  const { mountControls } = await import('./viewer-controls.js?v=18');
   const controls = mountControls(pc, app, cam, stage, view);
 
   // Drawn only while something changes, and never behind an open sheet: a still splat was drawn over and over, which kept a phone
@@ -58,10 +58,10 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     app.root.addChild(e); wake();
     onReady?.();
     if (!withVideo) return; // no film-making in a frame on someone else's page
-    const { orbitVideo, orbitButton } = await import('./orbit-video.js?v=2'), u = new pc.Vec3(...view.up).normalize(), T = controls.state.T;
+    const { orbitVideo, flyVideo, orbitButton } = await import('./orbit-video.js?v=3'), u = new pc.Vec3(...view.up).normalize(), T = controls.state.T, st = controls.state;
     const pivot = () => (view.room ? [T.x, T.y, T.z] : view.box?.c || view.target); // round the subject; a room has none, so round what you're looking at
     if (dead) return;
-    video = orbitButton({ bar: controls.bar, before: controls.bar.querySelector('.sv-reset'), name, say, make: o => orbitVideo({ pc, app, controls, canvas, stage, pivot: pivot(), up: [u.x, u.y, u.z], ...o }) });
+    video = orbitButton({ bar: controls.bar, before: controls.bar.querySelector('.sv-reset'), name, say, view: () => ({ T: [st.T.x, st.T.y, st.T.z], az: st.az, el: st.el, dist: st.dist }), make: o => (o.kind === 'fly' ? flyVideo({ pc, app, controls, canvas, stage, ...o }) : orbitVideo({ pc, app, controls, canvas, stage, pivot: pivot(), up: [u.x, u.y, u.z], ...o })) });
   });
   app.assets.add(asset);
   app.assets.load(asset);
