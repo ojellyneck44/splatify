@@ -1,7 +1,7 @@
 // Accounts (functions/_lib/auth.js): sign in with an emailed code, Google or GitHub, and the list of your splats is
 // kept with your account as well as on this device, so it shows up on every device you sign in on. The list is merged:
 // every splat on any of your devices, minus the ones you removed (`gone`) on any of them.
-import { openSheet, closeSheet } from './motion.js?v=2';
+import { openSheet, closeSheet } from './motion.js?v=8';
 
 const LIST = 'splatlet.v1', ROOMS = 'splatlet.rooms', GONE = 'splatlet.gone', SIGNED = 'splatlet.account', CARD_HIDDEN = 'splatlet.syncCard';
 const read = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };

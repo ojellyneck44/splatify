@@ -1,0 +1,307 @@
+#include <metal_stdlib>
+#include <metal_simdgroup>
+using namespace metal;
+
+struct SplatGPU {
+    packed_float3 pos;
+    float alpha;
+    packed_float3 scale;
+    float _pad0;
+    float4 rot; // (w, x, y, z)
+    packed_float3 color;
+    float _pad1;
+};
+
+struct SortEntry {
+    uint key;
+    uint index;
+};
+
+struct RenderUniforms {
+    float4x4 viewMatrix;   // world -> camera (OpenCV: +x right, +y down, +z forward)
+    float4 focal;          // fx, fy, cx, cy
+    float2 viewport;       // width, height
+    float nearClip;
+    float farClip;
+    uint splatCount;
+    uint padCount;
+    float4 svSky;          // xyz = up, w = skyHeight (1e9 if none)
+    float4 svRing;         // xyz = walkRing center, w = walkRing radius (0 if none)
+    float4 svEye;          // xyz = eye pos, w = dot(eye, up)
+    float4 svEyePlanar;    // xyz = planar eye offset from ring center, w = svFloor
+};
+
+struct DrawArgs {
+    uint vertexCount;
+    uint instanceCount;
+    uint vertexStart;
+    uint baseInstance;
+};
+
+struct SplatQuadOut {
+    float4 position [[position]];
+    float2 offset;
+    float3 conic;
+    float4 colorAlpha;
+    float depth;
+};
+
+struct TsdfFragOut {
+    float4 color [[color(0)]];
+    float4 depth [[color(1)]];
+};
+
+// 1. Frustum + near/far cull + compact visible splats into sortBufA with 16-bit log-depth key
+kernel void computeDepthKeys(
+    device const SplatGPU* splats [[buffer(0)]],
+    device SortEntry* entries [[buffer(1)]],
+    device atomic_uint* visCount [[buffer(2)]],
+    constant RenderUniforms& u [[buffer(3)]],
+    uint tid [[thread_position_in_grid]]
+) {
+    if (tid >= u.splatCount) return;
+    SplatGPU g = splats[tid];
+    if (g.alpha <= 0.004f) return;
+
+    float3 p = float3(g.pos);
+    // Exact sky cut + wall cut from public/js/viewer-controls.js
+    float svH = dot(p, u.svSky.xyz);
+    if (svH > u.svSky.w && svH < u.svEye.w) return;
+    if (u.svRing.w > 0.0f && svH > u.svEyePlanar.w) {
+        float3 svQ = p - u.svRing.xyz;
+        float3 svP = svQ - dot(svQ, u.svSky.xyz) * u.svSky.xyz;
+        float svR = length(svP);
+        if (svR > u.svRing.w && dot(svP, u.svEyePlanar.xyz) > svR * svR) return;
+    }
+
+    float4 cam = u.viewMatrix * float4(p, 1.0f);
+    if (cam.z <= u.nearClip || cam.z >= u.farClip) return;
+
+    // Conservative frustum cull (large margin so giant sky Gaussians never get culled near edges)
+    float fx = u.focal.x, fy = u.focal.y, cx = u.focal.z, cy = u.focal.w;
+    float px = fx * cam.x / cam.z + cx;
+    float py = fy * cam.y / cam.z + cy;
+    float margin = 4096.0f;
+    if (px < -margin || px > u.viewport.x + margin || py < -margin || py > u.viewport.y + margin) return;
+
+    float logDen = max(1e-4f, log2(max(2.0f, u.farClip / max(1e-5f, u.nearClip))));
+    float logZ = log2(max(1e-5f, cam.z / max(1e-5f, u.nearClip))) / logDen;
+    uint qz = uint(clamp(1.0f - logZ, 0.0f, 1.0f) * 65535.0f);
+
+    uint dst = atomic_fetch_add_explicit(visCount, 1u, memory_order_relaxed);
+    entries[dst] = SortEntry{ qz, tid };
+}
+
+// 2. 4-bit (16-bin) GPU Radix Sort: Histogram -> Prefix Sum -> Scatter
+kernel void radixHistogram(
+    device const SortEntry* src [[buffer(0)]],
+    device uint* groupHist [[buffer(1)]],
+    device const uint* visCount [[buffer(2)]],
+    constant uint& shift [[buffer(3)]],
+    uint tid [[thread_position_in_grid]],
+    uint lid [[thread_position_in_threadgroup]],
+    uint gid [[threadgroup_position_in_grid]]
+) {
+    threadgroup atomic_uint localHist[16];
+    if (lid < 16) atomic_store_explicit(&localHist[lid], 0u, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint n = visCount[0];
+    if (tid < n) {
+        uint bin = (src[tid].key >> shift) & 0xFu;
+        atomic_fetch_add_explicit(&localHist[bin], 1u, memory_order_relaxed);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (lid < 16) {
+        groupHist[gid * 16 + lid] = atomic_load_explicit(&localHist[lid], memory_order_relaxed);
+    }
+}
+
+kernel void radixPrefixSum(
+    device uint* groupHist [[buffer(0)]],
+    device const uint* visCount [[buffer(1)]],
+    device DrawArgs* drawArgs [[buffer(2)]],
+    uint lid [[thread_position_in_threadgroup]]
+) {
+    threadgroup uint binTotals[16];
+    threadgroup uint binBase[16];
+
+    uint n = visCount[0];
+    uint numGroups = (n + 255u) / 256u;
+
+    uint sum = 0;
+    for (uint g = 0; g < numGroups; g++) {
+        sum += groupHist[g * 16 + lid];
+    }
+    binTotals[lid] = sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (lid == 0) {
+        uint acc = 0;
+        for (uint b = 0; b < 16; b++) {
+            binBase[b] = acc;
+            acc += binTotals[b];
+        }
+        drawArgs[0].vertexCount = 6u;
+        drawArgs[0].instanceCount = n;
+        drawArgs[0].vertexStart = 0u;
+        drawArgs[0].baseInstance = 0u;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint running = binBase[lid];
+    for (uint g = 0; g < numGroups; g++) {
+        uint c = groupHist[g * 16 + lid];
+        groupHist[g * 16 + lid] = running;
+        running += c;
+    }
+}
+
+kernel void radixScatter(
+    device const SortEntry* src [[buffer(0)]],
+    device SortEntry* dst [[buffer(1)]],
+    device const uint* groupHist [[buffer(2)]],
+    device const uint* visCount [[buffer(3)]],
+    constant uint& shift [[buffer(4)]],
+    uint tid [[thread_position_in_grid]],
+    uint lid [[thread_position_in_threadgroup]],
+    uint gid [[threadgroup_position_in_grid]],
+    uint sgId [[simdgroup_index_in_threadgroup]],
+    uint laneId [[thread_index_in_simdgroup]]
+) {
+    threadgroup uint sgCounts[8 * 16];
+    uint n = visCount[0];
+    bool active = (tid < n);
+    uint myBin = active ? ((src[tid].key >> shift) & 0xFu) : 16u;
+    uint mySgRank = 0;
+
+    for (uint b = 0; b < 16; b++) {
+        uint match = (active && myBin == b) ? 1u : 0u;
+        uint sgRank = simd_prefix_exclusive_sum(match);
+        uint sgTotal = simd_sum(match);
+        if (myBin == b) mySgRank = sgRank;
+        if (laneId == 0) sgCounts[sgId * 16 + b] = sgTotal;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (lid < 16) {
+        uint acc = 0;
+        for (uint s = 0; s < 8; s++) {
+            uint c = sgCounts[s * 16 + lid];
+            sgCounts[s * 16 + lid] = acc;
+            acc += c;
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (!active) return;
+    uint localRank = sgCounts[sgId * 16 + myBin] + mySgRank;
+    uint outIdx = groupHist[gid * 16 + myBin] + localRank;
+    dst[outIdx] = src[tid];
+}
+
+inline float3x3 quatToMat(float4 q) {
+    float w = q.x, x = q.y, y = q.z, z = q.w;
+    return float3x3(
+        float3(1.0f - 2.0f*(y*y + z*z), 2.0f*(x*y + w*z),         2.0f*(x*z - w*y)),
+        float3(2.0f*(x*y - w*z),         1.0f - 2.0f*(x*x + z*z), 2.0f*(y*z + w*x)),
+        float3(2.0f*(x*z + w*y),         2.0f*(y*z - w*x),         1.0f - 2.0f*(x*x + y*y))
+    );
+}
+
+vertex SplatQuadOut splatVertex(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    device const SplatGPU* splats [[buffer(0)]],
+    device const SortEntry* sorted [[buffer(1)]],
+    constant RenderUniforms& u [[buffer(2)]]
+) {
+    SplatQuadOut out;
+    out.position = float4(2.0f, 2.0f, 2.0f, 1.0f);
+    out.offset = float2(0.0f);
+    out.conic = float3(0.0f);
+    out.colorAlpha = float4(0.0f);
+
+    SortEntry entry = sorted[iid];
+    if (entry.index >= u.splatCount) return out;
+
+    SplatGPU g = splats[entry.index];
+    float4 pCam = u.viewMatrix * float4(float3(g.pos), 1.0f);
+    if (pCam.z <= u.nearClip || pCam.z >= u.farClip) return out;
+
+    float3 s = float3(g.scale);
+    float3x3 R = quatToMat(g.rot);
+    float3x3 RS = float3x3(R[0] * s.x, R[1] * s.y, R[2] * s.z);
+    float3x3 Sigma3D = RS * transpose(RS);
+
+    float3x3 W = float3x3(u.viewMatrix[0].xyz, u.viewMatrix[1].xyz, u.viewMatrix[2].xyz);
+    float invZ = 1.0f / pCam.z;
+    float invZ2 = invZ * invZ;
+    float fx = u.focal.x, fy = u.focal.y, cx = u.focal.z, cy = u.focal.w;
+
+    float3x3 J = float3x3(
+        float3(fx * invZ, 0.0f, 0.0f),
+        float3(0.0f, fy * invZ, 0.0f),
+        float3(-fx * pCam.x * invZ2, -fy * pCam.y * invZ2, 0.0f)
+    );
+    float3x3 T = J * W;
+    float3x3 cov = T * Sigma3D * transpose(T);
+    float a = cov[0][0] + 0.3f;
+    float b = cov[0][1];
+    float c = cov[1][1] + 0.3f;
+    if (!isfinite(a) || !isfinite(b) || !isfinite(c) || a > 1e12f || c > 1e12f) return out;
+    float det = a * c - b * b;
+    if (!isfinite(det) || det <= 1e-6f) return out;
+
+    float invDet = 1.0f / det;
+    float3 conic = float3(c * invDet, -b * invDet, a * invDet);
+
+    // 3.5-sigma analytical 2D ellipse bounds; cull giant screen-spanning haze floaters
+    float kSigma = 3.5f;
+    float maxQuad = max(u.viewport.x, u.viewport.y) * 0.55f;
+    float rx = ceil(kSigma * sqrt(max(0.1f, a)));
+    float ry = ceil(kSigma * sqrt(max(0.1f, c)));
+    if (rx > maxQuad || ry > maxQuad) return out;
+
+    float2 centerPx = float2(fx * pCam.x * invZ + cx, fy * pCam.y * invZ + cy);
+    if (centerPx.x + rx < 0.0f || centerPx.x - rx > u.viewport.x ||
+        centerPx.y + ry < 0.0f || centerPx.y - ry > u.viewport.y) return out;
+
+    const float2 corners[6] = {
+        float2(-1.0f, -1.0f), float2(1.0f, -1.0f), float2(-1.0f, 1.0f),
+        float2(-1.0f,  1.0f), float2(1.0f, -1.0f), float2(1.0f,  1.0f)
+    };
+    float2 q = corners[vid] * float2(rx, ry);
+    float2 px = centerPx + q;
+    float2 ndc = float2((px.x / u.viewport.x) * 2.0f - 1.0f, 1.0f - (px.y / u.viewport.y) * 2.0f);
+    out.position = float4(ndc, 0.0f, 1.0f);
+    out.offset = q;
+    out.conic = conic;
+    out.colorAlpha = float4(float3(g.color), g.alpha);
+    out.depth = pCam.z;
+    return out;
+}
+
+fragment float4 splatFragment(SplatQuadOut in [[stage_in]]) {
+    float power = -0.5f * (in.conic.x * in.offset.x * in.offset.x +
+                           2.0f * in.conic.y * in.offset.x * in.offset.y +
+                           in.conic.z * in.offset.y * in.offset.y);
+    if (power > 0.0f) power = 0.0f;
+    float a = min(0.99f, in.colorAlpha.a * exp(power));
+    if (a < (1.0f / 255.0f)) discard_fragment();
+    return float4(in.colorAlpha.rgb * a, a);
+}
+
+fragment TsdfFragOut tsdfFragment(SplatQuadOut in [[stage_in]]) {
+    float power = -0.5f * (in.conic.x * in.offset.x * in.offset.x +
+                           2.0f * in.conic.y * in.offset.x * in.offset.y +
+                           in.conic.z * in.offset.y * in.offset.y);
+    if (power > 0.0f) power = 0.0f;
+    float a = min(0.99f, in.colorAlpha.a * exp(power));
+    if (a < (1.0f / 255.0f)) discard_fragment();
+    TsdfFragOut res;
+    res.color = float4(in.colorAlpha.rgb * a, a);
+    res.depth = float4(in.depth * a, 0.0f, 0.0f, a);
+    return res;
+}

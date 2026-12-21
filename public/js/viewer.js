@@ -9,8 +9,8 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   const app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: false, alpha: false } });
   app.setCanvasFillMode(pc.FILLMODE_NONE);
   app.setCanvasResolution(pc.RESOLUTION_AUTO);
-  app.graphicsDevice.maxPixelRatio = Math.min(devicePixelRatio, 2);
-  const fit = () => app.resizeCanvas(stage.clientWidth, stage.clientHeight);
+  const dev = app.graphicsDevice, sharp = Math.min(devicePixelRatio, 2); dev.maxPixelRatio = sharp;
+  const fit = () => { app.resizeCanvas(stage.clientWidth, stage.clientHeight); app.renderNextFrame = true; }; // resizing clears the canvas, so it's drawn even when nothing else is
   const ro = new ResizeObserver(fit); ro.observe(stage); fit();
   app.start();
 
@@ -19,24 +19,52 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   const cam = new pc.Entity('camera');
   cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 60 });
   app.root.addChild(cam);
-  const { mountControls } = await import('./viewer-controls.js?v=8');
+  const { mountControls } = await import('./viewer-controls.js?v=17');
   const controls = mountControls(pc, app, cam, stage, view);
+
+  // Drawn only while something changes, and never behind an open sheet: a still splat was drawn over and over, which kept a phone
+  // too busy to answer a tap (and warm). Its splats are sorted for a new view a little after it's drawn, so a few more draws follow.
+  let last = [], since = 0, frames = 0, seen = 0, dead = false;
+  const wake = () => { since = performance.now(); frames = 0; };
+  const idle = () => {
+    const covered = !!document.querySelector('dialog[open]'), now = [...cam.getWorldTransform().data, cam.camera.nearClip, controls.state.clear], d = controls.state.dist;
+    const t = performance.now(); if (t - seen > 1000) wake(); seen = t; // back from another tab or app, which can lose what was drawn
+    app.timeScale = covered ? 0 : 1;
+    if (covered) { app.autoRender = false; wake(); return; }
+    if (now.some((v, i) => !(Math.abs(v - last[i]) < (i > 11 ? 1e-4 * d : 1e-4))) || controls.bar.classList.contains('busy') || stage.style.clipPath) { last = now; wake(); } // clipPath: going in or out of full screen, which iPhone Safari doesn't show over a canvas that isn't being drawn (it froze, then jumped)
+    app.autoRender = performance.now() - since < 1500 || ++frames < 8;
+  };
+  app.on('update', idle);
+  // A phone that can't keep up draws at fewer pixels while the view moves, and sharp again once it stops. Full screen on a phone is
+  // about twice the pixels of the card: frames there took so long that a tap on the way out waited seconds (the user, 2026-12-14).
+  let moving = sharp, slow = 0, fast = 0, still = false;
+  const ratio = r => { if (dev.maxPixelRatio !== r) { dev.maxPixelRatio = r; fit(); } };
+  app.on('frameupdate', ms => {
+    if (controls.bar?.classList.contains('busy')) return; // the 360° video sets its own size
+    if (!app.autoRender) { if (!still) { still = true; ratio(sharp); } return; }
+    if (still) { still = false; ratio(moving); slow = fast = 0; return; }
+    if (ms > 1000) return; // back from elsewhere, not slow
+    if (ms > 45) { fast = 0; if (++slow >= 5 && moving > 1) { moving = Math.max(1, moving * 0.75); slow = 0; ratio(moving); } }
+    else if (ms < 22) { slow = 0; if (++fast >= 120 && moving < sharp) { moving = Math.min(sharp, moving / 0.75); fast = 0; ratio(moving); } }
+  });
 
   const asset = new pc.Asset('splat', 'gsplat', { url: sogUrl, filename });
   asset.on('error', err => onError?.(err));
   let video = null;
   asset.ready(async () => {
+    if (dead) return;
     const e = new pc.Entity('splat');
     e.addComponent('gsplat', { asset });
-    app.root.addChild(e);
+    app.root.addChild(e); wake();
     onReady?.();
     if (!withVideo) return; // no film-making in a frame on someone else's page
     const { orbitVideo, orbitButton } = await import('./orbit-video.js?v=2'), u = new pc.Vec3(...view.up).normalize(), T = controls.state.T;
     const pivot = () => (view.room ? [T.x, T.y, T.z] : view.box?.c || view.target); // round the subject; a room has none, so round what you're looking at
+    if (dead) return;
     video = orbitButton({ bar: controls.bar, before: controls.bar.querySelector('.sv-reset'), name, say, make: o => orbitVideo({ pc, app, controls, canvas, stage, pivot: pivot(), up: [u.x, u.y, u.z], ...o }) });
   });
   app.assets.add(asset);
   app.assets.load(asset);
 
-  return { destroy: () => { video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
+  return { app, destroy: () => { dead = true; video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
 }

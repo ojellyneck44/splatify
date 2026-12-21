@@ -36,10 +36,13 @@ const STYLE = `
 .sv-panel small { color: rgba(243, 236, 226, .7); font: inherit; font-size: 12px; }
 .sv-panel .sv-go { all: unset; box-sizing: border-box; text-align: center; padding: 11px; border-radius: 999px; background: #c6f24e; color: #1e2a00; font-weight: 650; cursor: pointer; }
 .sv-panel .sv-go:focus-visible { outline: 2px solid #f3ece2; outline-offset: 2px; }
-.sv-unfilmed { position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(11, 10, 9, .72); color: rgba(243, 236, 226, .9); font: 500 12px/1.3 system-ui, sans-serif; pointer-events: none; white-space: nowrap; transition: opacity .3s; }
-.sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 6px 10px; border-radius: 999px; background: rgba(11, 10, 9, .6);
+.sv-unfilmed { position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); padding: 6px 12px; border-radius: 999px; background: rgba(11, 10, 9, .72); color: rgba(243, 236, 226, .9); font: 500 12px/1.3 system-ui, sans-serif; pointer-events: none; white-space: nowrap; opacity: 0; transition: opacity .3s ease-out; }
+.sv-unfilmed.is-visible { opacity: 1; }
+.sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 8px 14px; border-radius: 14px; /* it wraps to 2-3 lines: a full pill's round ends ran into them */ background: rgba(11, 10, 9, .6);
   color: rgba(243, 236, 226, .8); font: 400 12px/1.35 system-ui, sans-serif; pointer-events: none; transition: opacity .6s; text-align: center; max-width: calc(100% - 128px); }
 @media (max-width: 420px) { .sv-bar input[type=range] { width: 54px; } .sv-bar .sv-word { display: none; } }
+/* fingers: 44 px to hit, the same 32 px to see (they were the only controls under 44) */
+@media (pointer: coarse) { .sv-bar button { position: relative; } .sv-bar button::after { content: ""; position: absolute; inset: -6px; } .sv-bar input[type=range] { height: 44px; margin: -8px 0; } }
 `; // ds-allow-hardcode: this module also runs on the scans page, which doesn't share the app's design tokens
 const ICONS = {
   play: '<svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></svg>',
@@ -73,6 +76,45 @@ function patchNearCut(pc, device) {
   }
 }
 
+// A room opens where it was filmed from, not from outside it, looking the way that camera looked. With a floor plan
+// (view.shape.plan, js/roomsolve.js), the camera that looks level and furthest across open floor: the one that stood furthest
+// back facing the walk's middle opened room_living.mov in its blurriest corner, at the dining table's edge (2026-12-19).
+// It turns round a point just in front, so dragging is looking round from where the filming stood: orbiting a point
+// across the room swung the eye through places nobody filmed (a room is only sharp from near its cameras). null without cameras.
+// A room's metre in its own units: floor to ceiling is taken as 2.5 m (COLMAP's units are arbitrary); else the filming walk's
+// radius, about a metre round a room's middle. null for anything that isn't a room.
+export function roomMetre(view) {
+  if (!view.room) return null;
+  const pl = view.shape?.planes || [], lo = pl.find(p => p.axis === 1 && p.side < 0), hi = pl.find(p => p.axis === 1 && p.side > 0);
+  if (lo && hi && hi.at - lo.at > 0) return (hi.at - lo.at) / 2.5;
+  const ring = walkRing(view); return ring ? ring.r : 1;
+}
+
+export function roomStart(view) {
+  const cams = view.cams || []; if (cams.length < 8) return null;
+  const C = cams.map(k => [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))), M = [0, 1, 2].map(j => C.reduce((s, c) => s + c[j], 0) / C.length);
+  const F = i => [cams[i].R[6], cams[i].R[7], cams[i].R[8]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  let best = -Infinity, k = 0;
+  const p = view.shape?.plan;
+  if (p?.open) {
+    const v = new Uint8Array(p.nx * p.nz); let o = 0, cur = 0; for (const r of p.open) { v.fill(cur, o, o + r); o += r; cur = 1 - cur; }
+    const at = (x, z) => { const X = Math.floor((x - p.x0) / p.cell), Z = Math.floor((z - p.z0) / p.cell); return X >= 0 && Z >= 0 && X < p.nx && Z < p.nz && v[X + Z * p.nx]; };
+    for (let i = 0; i < C.length; i++) {
+      const f = F(i), lv = dot(f, p.up); if (Math.abs(lv) > 0.35) continue; // looking at the floor or the ceiling
+      const h = [0, 1, 2].map(j => f[j] - lv * p.up[j]), l = Math.hypot(...h), da = dot(h, p.a) / l, db = dot(h, p.b) / l;
+      let x = dot(C[i], p.a), z = dot(C[i], p.b), L = 0; while (L < 15 && at(x, z)) { x += da * p.cell; z += db * p.cell; L += p.cell; }
+      if (L > best) { best = L; k = i; }
+    }
+  }
+  // no plan (a room COLMAP placed): the camera with the most others within a metre, looking level: where a loop was walked, the best
+  // filmed place. 'Furthest back, facing the middle' opened the owner's first floor sideways on the stairs, between rooms (2026-12-20)
+  if (best <= 0) { const m = roomMetre(view) || 1, up = view.up; for (let i = 0; i < C.length; i++) { const f = F(i), lv = Math.abs(dot(f, up)) / (Math.hypot(...up) || 1); if (lv > 0.35) continue; let c = 0; for (let j = 0; j < C.length; j++) if (Math.hypot(C[i][0] - C[j][0], C[i][1] - C[j][1], C[i][2] - C[j][2]) < m) c++; if (c > best) { best = c; k = i; } } }
+  if (best <= 0) for (let i = Math.floor(0.1 * C.length); i < Math.ceil(0.9 * C.length); i++) { const d = M.map((m, j) => m - C[i][j]), s = dot(F(i), d); if (s > best) { best = s; k = i; } }
+  const dist = C.map(c => Math.hypot(c[0] - M[0], c[1] - M[1], c[2] - M[2])).sort((a, b) => a - b), r = Math.max(0.15, 0.1 * dist[dist.length >> 1]), f = F(k);
+  const back = 0.4 * (roomMetre(view) || 0); // a step back from where it was filmed: more of the room in view at the start
+  return { eye: C[k].map((c, j) => c - back * f[j]), target: C[k].map((c, j) => c + r * f[j]) };
+}
+
 // The walk's middle and radius (round the up axis) from the filming cameras, for the wall cut; null without cameras.
 export function walkRing(view, up = view.up) {
   const C = (view.cams || []).map(({ R, t }) => [0, 1, 2].map(i => -(R[i] * t[0] + R[3 + i] * t[1] + R[6 + i] * t[2])));
@@ -98,30 +140,36 @@ const store = (k, v) => { try { if (v === undefined) return localStorage.getItem
 // start: { az, el, zoom } to open at the same angle as another scan (zoom = distance / its start distance).
 export function mountControls(pc, app, cam, stage, view, { bar = true, help = true, start = null } = {}) {
   patchNearCut(pc, app.graphicsDevice);
+  if (view.room) Object.assign(view, roomStart(view) || {});
   if (bar && !document.getElementById('sv-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'sv-style', textContent: STYLE }));
   const V = a => new pc.Vec3(a[0], a[1], a[2]);
   const U = V(view.up).normalize(), T0 = V(view.target), toEye = V(view.eye).sub(T0), dist0 = Math.max(0.3, toEye.length());
   // Orbit basis: a and b span the ground plane under "up".
   const a = toEye.clone().sub(U.clone().mulScalar(toEye.dot(U))).normalize(), b = new pc.Vec3().cross(U, a).normalize();
   const el0 = Math.asin(Math.max(-1, Math.min(1, toEye.dot(U) / dist0)));
+  const metre = roomMetre(view);
   const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: store('splatlet.orbit') !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? (view.room ? 0.05 : 0.35)) };
   const home = () => Object.assign(st, { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0 });
   if (start) Object.assign(st, { az: start.az, el: start.el, dist: dist0 * start.zoom });
   // The camera may orbit almost straight over and under the subject (89°: at 90° "up" is undefined). It was held to
   // the filming cameras' angles (unfilmed views smear: under the chin, the top of the head); the user wants the full range.
   const minEl = -1.55, maxEl = 1.55;
+  // a room's filming heights over the start, lowest and highest (the orbit point is the eye's height in a room, a step ahead)
+  const camH = view.room && metre && view.cams?.length ? (h => [Math.min(...h), Math.max(...h)])(view.cams.map(k => V([0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))).sub(T0).dot(U))) : null;
   // Past the filming: the highest and lowest the cameras went, as seen from the target. Looked at from well above them
   // (more than 15°) nothing filmed the top of the head, which comes out thin and the face doubled (the user's Splat 4,
   // highest camera 8° over the head, 2026-12-08); the view says so instead of leaving it a mystery.
   const camEl = (view.cams || []).map(k => { const C = V([0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))).sub(T0), l = C.length(); return l > 0 ? Math.asin(Math.max(-1, Math.min(1, C.dot(U) / l))) : 0; });
   const elTop = camEl.length >= 8 ? Math.max(...camEl) + 0.26 : Infinity, elLow = camEl.length >= 8 ? Math.min(...camEl) - 0.26 : -Infinity;
-  const unfilmed = bar && camEl.length >= 8 ? Object.assign(document.createElement('div'), { className: 'sv-unfilmed', hidden: true }) : null;
+  const unfilmed = bar && !view.room && camEl.length >= 8 ? Object.assign(document.createElement('div'), { className: 'sv-unfilmed' }) : null;
   if (unfilmed) { unfilmed.setAttribute('role', 'status'); stage.append(unfilmed); }
   // Sky cut (patchNearCut). No margin above the line: the blobs lie flat just above the cameras, seen edge-on.
-  const sky = skyHeight(view);
+  // rooms: no sky or wall cut. Both were made for looking at a person from outside (the sky over a head, a wall between you and
+  // them); in a room the 'sky' is the ceiling and upper walls, which went black as soon as the eye rose above the filming (2026-12-20)
+  const sky = view.room ? null : skyHeight(view);
   const skyV = new Float32Array([U.x, U.y, U.z, sky ?? 1e30]), skyU = app.graphicsDevice.scope.resolve('sv_sky'), eyeU = app.graphicsDevice.scope.resolve('sv_eyeh');
   // Wall cut (patchNearCut): 10% outside the walk, so the walk's own edge and what's on it stay
-  const ring = walkRing(view), ringV = new Float32Array(ring ? [...ring.c, 1.1 * ring.r] : [0, 0, 0, 1e30]), ringU = app.graphicsDevice.scope.resolve('sv_ring'), eyePosU = app.graphicsDevice.scope.resolve('sv_eye'), eyeP = new Float32Array(3);
+  const ring = view.room ? null : walkRing(view), ringV = new Float32Array(ring ? [...ring.c, 1.1 * ring.r] : [0, 0, 0, 1e30]), ringU = app.graphicsDevice.scope.resolve('sv_ring'), eyePosU = app.graphicsDevice.scope.resolve('sv_eye'), eyeP = new Float32Array(3);
   const bx = view.box, floorH = bx?.floor != null && bx.top != null ? bx.c[0] * U.x + bx.c[1] * U.y + bx.c[2] * U.z + bx.floor + 0.1 * (bx.top - bx.floor) : -1e30, floorU = app.graphicsDevice.scope.resolve('sv_floor');
 
   const place = () => {
@@ -135,11 +183,11 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     const all = st.clear === 0; skyV[3] = all || sky == null ? 1e30 : sky; ringV[3] = all || !ring ? 1e30 : 1.1 * ring.r;
     // Clear view: nothing nearer the camera than this share of the way to the target is drawn (rooms keep a tiny clip so furniture isn't hidden when walking inside).
     cam.camera.nearClip = Math.max(dist0 / 300, Math.min(st.dist, dist0) * (view.room ? Math.min(st.clear, 0.12) : st.clear));
-    cam.camera.farClip = dist0 * 80;
+    cam.camera.farClip = metre ? 100 * metre : dist0 * 80; // a room's opening distance is a step: 80 of them cut off a big room's far end
     const eyeH = p.dot(U);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < sky ? -1e30 : eyeH); // eye below the sky line: nothing hidden
     eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(floorH);
-    if (unfilmed) { const up = st.el > elTop, down = st.el < elLow; unfilmed.hidden = !(up || down); if (up || down) unfilmed.textContent = up ? 'Not filmed from this high: the top may look thin' : 'Not filmed from this low'; }
+    if (unfilmed) { const up = st.el > elTop, down = st.el < elLow; unfilmed.classList.toggle('is-visible', up || down); if (up || down) unfilmed.textContent = up ? 'Not filmed from this high: the top may look thin' : 'Not filmed from this low'; }
   };
   // Shift the target in the camera's own right / up / forward directions (in units of the current distance).
   const shift = (dx, dy, dz) => {
@@ -150,15 +198,20 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   let drive = null; // a function that sets the view itself each frame (the 360° video)
   const onUpdate = dt => {
     if (drive) { drive(); place(); return; }
-    if (st.auto) st.az += dt * st.speed;
+    if (st.auto && view.room) st.az += dt * st.speed * 0.6; // a room turns round in place (round a point a step ahead), from wherever the view is: the sway snapped back to straight ahead
+    else if (st.auto) st.az += dt * st.speed;
     else { st.az += st.vaz; st.el += st.vel; st.vaz *= 0.9; st.vel *= 0.9; }
     if (keys.size) {
-      const k = c => keys.has(c), s = dt * 0.6 * (k('ShiftLeft') || k('ShiftRight') ? 2.5 : 1);
+      // a room: about a metre a second (2.5 with shift), as walking; anything else: a share of the distance to what it turns round.
+      // In a room that distance is a step in front, so the keys crept a few centimetres a second (2026-12-20)
+      const k = c => keys.has(c), s = dt * (metre ? metre / Math.max(1e-6, st.dist) : 0.6) * (k('ShiftLeft') || k('ShiftRight') ? 2.5 : 1);
       shift(((k('KeyD') || k('ArrowRight')) - (k('KeyA') || k('ArrowLeft'))) * s, ((k('KeyE')) - (k('KeyQ'))) * s, ((k('KeyW') || k('ArrowUp')) - (k('KeyS') || k('ArrowDown'))) * s);
     }
     st.el = Math.max(minEl, Math.min(maxEl, st.el));
-    const sink = st.T.clone().sub(T0).dot(U) + 0.25 * dist0; // panning and flying keep the orbit point from sinking far below the subject's middle
-    if (sink < 0) st.T.add(U.clone().mulScalar(-sink));
+    const hgt = st.T.clone().sub(T0).dot(U);
+    if (camH) { // a room: from half a metre under the lowest camera (knee-height filming) to half a metre over the highest; it stopped 10 cm under the start
+      const lo = camH[0] - 0.5 * metre, hi = camH[1] + 0.5 * metre; if (hgt < lo) st.T.add(U.clone().mulScalar(lo - hgt)); else if (hgt > hi) st.T.add(U.clone().mulScalar(hi - hgt));
+    } else if (hgt + 0.25 * dist0 < 0) st.T.add(U.clone().mulScalar(-(hgt + 0.25 * dist0))); // panning and flying keep the orbit point from sinking far below the subject's middle
     place();
   };
   app.on('update', onUpdate); place();

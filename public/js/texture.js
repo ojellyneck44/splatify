@@ -195,6 +195,36 @@ function blur1(src, w, h, s) {
 // { uv (2 per triangle corner, 0..1 from the image's top left), atlas { w, h, rgba }, colors (per vertex, from the
 // texture) } for a mesh { positions, indices, colors } (the splat's own units). cams: where to draw it from (filming
 // cameras or ringCams). size: pixels on each picture's long side; atlasSize: the texture's side.
+// Lighting evened round the subject: filmed outdoors, the side towards the sun is bright and the other in shade, and the
+// texture kept it (the user's figurine came back with light blue jeans in front and dark grey behind: the model's back was 40%
+// darker, and a colour printer darkens mid-tones further, 2026-12-19). Each picture's brightness where it shows the subject,
+// against where round the subject it looks from, is fitted with a smooth curve (log brightness = c0 + c1 cos + c2 sin of the
+// direction): what one side has more of is the light, not the clothes. Pictures from the darker side are lifted to the
+// brightest side's level (at most 1.8x); a difference under 15% is left alone. In place; returns { gain, before } or null.
+export function evenLight(pics, up, mid) {
+  const u = norm(up), a = norm(cross(u, Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), b = cross(u, a), rows = [];
+  for (const q of pics) {
+    if (!q.C || !q.depth) continue;
+    const L = []; for (let i = 0; i < q.depth.length; i++) if (q.depth[i] > 0 && q.depth[i] < Infinity) L.push(0.299 * q.rgb[3 * i] + 0.587 * q.rgb[3 * i + 1] + 0.114 * q.rgb[3 * i + 2]);
+    if (L.length < 200) continue;
+    L.sort((x, y) => x - y); const d = sub(q.C, mid), th = Math.atan2(dot(d, b), dot(d, a));
+    rows.push({ q, th, y: Math.log(Math.max(0.02, L[L.length >> 1])) });
+  }
+  if (rows.length < 6) return null;
+  const M = new Float64Array(9), g = new Float64Array(3);
+  for (const r of rows) { const f = [1, Math.cos(r.th), Math.sin(r.th)]; for (let i = 0; i < 3; i++) { g[i] += f[i] * r.y; for (let j = 0; j < 3; j++) M[3 * i + j] += f[i] * f[j]; } }
+  const det3 = m => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]), D = det3(M); if (Math.abs(D) < 1e-9) return null;
+  const c = [0, 1, 2].map(k => { const m = Float64Array.from(M); for (let i = 0; i < 3; i++) m[3 * i + k] = g[i]; return det3(m) / D; }), amp = Math.hypot(c[1], c[2]);
+  if (amp < Math.log(1.15) / 2) return null; // the brightest and darkest sides within 15%
+  const at = th => c[0] + c[1] * Math.cos(th) + c[2] * Math.sin(th), top = c[0] + amp;
+  for (const q of pics) {
+    if (!q.C) continue;
+    const d = sub(q.C, mid), k = Math.min(1.8, Math.exp(top - at(Math.atan2(dot(d, b), dot(d, a))))); if (k < 1.01) continue;
+    for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = Math.min(1, q.rgb[i] * k);
+  }
+  return { gain: +Math.min(1.8, Math.exp(2 * amp)).toFixed(2), before: +Math.exp(2 * amp).toFixed(2) };
+}
+
 export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, pics: given = null, picsOnly = false, /* a room's pieces share the pictures drawn for the whole */ smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
   // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
@@ -246,6 +276,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     onProgress(0.75 * (k + 1) / both.length); return { ...v, ...r };
   });
   if (picsOnly) return pics;
+  const lit = !given && !plain && up ? evenLight(pics, up, [0, 1, 2].map(a => (lo[a] + hi[a]) / 2)) : null;
 
   // each triangle: its normal (made to point out of the mesh), and how well each picture sees it (projected area x how
   // face-on, 0 when hidden or facing away)
@@ -655,5 +686,5 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     colors[3 * v] = rgba[o] / 255; colors[3 * v + 1] = rgba[o + 1] / 255; colors[3 * v + 2] = rgba[o + 2] / 255;
   }
   onProgress(1);
-  return { uv, atlas: { w: A, h: A, rgba }, colors, ...(debug ? { pics } : {}), views: pics.map(q => ({ name: q.name, photo: !!q.photo, extra: !!q.extra, face: !!q.face, matched: q.matched })), stats: { views: pics.length, patches: list.length, unseen: unseen.length, scale: +sc.toFixed(3), matched: pics.filter(q => q.matched != null).map(q => +q.matched.toFixed(2)), photoShare: +(label.filter(k => k >= 0 && pics[k].photo).length / Math.max(1, label.filter(k => k >= 0).length)).toFixed(2) }, label, outward: mesh.outward != null ? mesh.outward : out >= 0 };
+  return { uv, atlas: { w: A, h: A, rgba }, colors, ...(debug ? { pics } : {}), views: pics.map(q => ({ name: q.name, photo: !!q.photo, extra: !!q.extra, face: !!q.face, matched: q.matched })), stats: { ...(lit ? { evenLight: lit } : {}), views: pics.length, patches: list.length, unseen: unseen.length, scale: +sc.toFixed(3), matched: pics.filter(q => q.matched != null).map(q => +q.matched.toFixed(2)), photoShare: +(label.filter(k => k >= 0 && pics[k].photo).length / Math.max(1, label.filter(k => k >= 0).length)).toFixed(2) }, label, outward: mesh.outward != null ? mesh.outward : out >= 0 };
 }

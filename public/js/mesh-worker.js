@@ -4,15 +4,15 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=17';
-import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=6';
-import { ringCams, textureMesh } from './texture.js?v=30';
+import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=19';
+import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=7';
+import { ringCams, textureMesh } from './texture.js?v=31';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { modelBox } from './isolate.js?v=11';
-import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=7';
-import { roomSpans } from './room.js?v=5';
+import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=16';
+import { roomSpans } from './room.js?v=15';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest } from './room-print.js?v=9';
+import { cutRoomUp, piecesZip, fitTest } from './room-print.js?v=13';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -57,8 +57,9 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       return;
     }
     if (!made.has(key)) {
+      if (asRoom) made.clear(); // keep only one room mesh in RAM so switching Floor Plan / Thicken never stalls the worker
       postMessage({ progress: 0.02 });
-      const cams = view.cams?.length >= 8 ? view.cams : view.target && view.eye ? ringCams(view) : null;
+      const all = view.cams?.length >= 8 ? view.cams : view.target && view.eye ? ringCams(view) : null, cams = all && asRoom && all.length > 240 ? Array.from({ length: 240 }, (_, i) => all[Math.round(i * (all.length - 1) / 239)]) : all; // rooms keep up to 900 cameras now (js/roomsolve.js): 240 views are plenty
       if (!cams) throw new Error('This splat has no cameras to make a model from');
       let box = null;
       if (scope === 'subject') {
@@ -71,9 +72,9 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         let maps = mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) }));
         // the size chosen is the longest side; walls and floor 2.5 mm thick on the print
         const spans = roomSpans(view.shape), high = spans[1], long = Math.max(...spans);
-        mesh = roomMesh(maps, view.shape, { res: 240, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + 0.1 * p }) });
+        mesh = roomMesh(maps, view.shape, { res: 180, floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + 0.1 * p }) });
         const ground = view.shape.planes.find(p => p.axis === 1 && p.side < 0); if (ground) box = { c: [0, 0, 0], up: view.shape.ax[1], floor: ground.at }; // for its real height
-      } else mesh = tsdfMesh(s, cams, { box, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => mapsCache.set(mapKey, m), ...(print ? { res: 200, post: g => prepareForPrint(g, view.up || [0, -1, 0], { ...print, keepTop: view.faces?.length ? 0.18 : 0 }) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
+      } else mesh = tsdfMesh(s, cams, { box, up: view.box?.up || view.up || [0, -1, 0], floorPlane: view.box?.plane ?? null, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => mapsCache.set(mapKey, m), res: 300, smooth: 12, ...(view.faces?.length ? { fine: { top: 0.2, passes: 5 } } : {}), /* a person's head and hood get 5 smoothing passes, the rest 12: 12 everywhere made the hair one blob and melted the hood into the back, 5 everywhere made a camo print bumpy (the user's figurine, 2026-12-19) */ ...(print ? { post: g => prepareForPrint(g, view.box?.up || view.up || [0, -1, 0], { ...print, keepTop: view.faces?.length ? 0.18 : 0 }) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
       // a person's face: the face model (public/models/face) fitted to the head and its detail drawn on (js/face.js)
       if (scope === 'subject') try {
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
@@ -89,15 +90,53 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       // head, and without one both poses painted every photo twice, a little apart (a shoe, 2026-12-06)
       let photos = null, tcams = cams, size = 1024;
       if (scope === 'subject' && view.bodies?.length >= 4) try { photos = await bodyPhotos(url, view.bodies); tcams = view.bodies.flatMap(b => (b.hR && mesh.face ? [{ ...b, name: b.file, part: 'body' }, { ...b, R: b.hR, t: b.ht, name: b.file, part: 'head' }] : [{ ...b, name: b.file }])); size = Math.min(2048, Math.max(...view.bodies.map(b => Math.max(b.w, b.h)))); } catch { photos = null; tcams = cams; size = 1024; }
-      if (asRoom) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
-      const tex = textureMesh(s, mesh, tcams, { pics: asRoom ? splat.pics.pics : null, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
-      const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
-      c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
-      const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
-      made.set(key, { mesh: { ...mesh, colors: tex.colors, outward: tex.outward }, tex, jpeg, box, photo: mesh.face && view.faces?.length ? !!face : null });
-      postMessage({ progress: 0.96 });
+      if (asRoom && print?.floorPlan) {
+        // Architectural Floor Plan: skip slow camera projection and shade vertices by surface normal + height using a tiny 256×1 ramp
+        // (readable crisp walls/floor even in unlit GLB viewers like macOS Preview, ~3× faster than camera texture baking)
+        const p = mesh.positions, tri = mesh.indices, nv = p.length / 3, nx = new Float32Array(nv), ny = new Float32Array(nv), nz = new Float32Array(nv);
+        for (let i = 0; i < tri.length; i += 3) {
+          const a = tri[i] * 3, b = tri[i + 1] * 3, c = tri[i + 2] * 3;
+          const e1x = p[b] - p[a], e1y = p[b + 1] - p[a + 1], e1z = p[b + 2] - p[a + 2];
+          const e2x = p[c] - p[a], e2y = p[c + 1] - p[a + 1], e2z = p[c + 2] - p[a + 2];
+          const fx = e1y * e2z - e1z * e2y, fy = e1z * e2x - e1x * e2z, fz = e1x * e2y - e1y * e2x;
+          for (const k of [tri[i], tri[i + 1], tri[i + 2]]) { nx[k] += fx; ny[k] += fy; nz[k] += fz; }
+        }
+        const up = view.shape.ax[1], rgt = view.shape.ax[0], fwd = view.shape.ax[2];
+        const hVals = new Float32Array(nv); let hMin = Infinity, hMax = -Infinity;
+        for (let i = 0; i < nv; i++) { const hv = p[3 * i] * up[0] + p[3 * i + 1] * up[1] + p[3 * i + 2] * up[2]; hVals[i] = hv; if (hv < hMin) hMin = hv; if (hv > hMax) hMax = hv; }
+        const hSpan = Math.max(1e-5, hMax - hMin);
+        const uv = new Float32Array(tri.length * 2), vShade = new Float32Array(nv), colors = new Uint8Array(nv * 3);
+        const lx = 0.52 * rgt[0] + 0.72 * up[0] + 0.45 * fwd[0], ly = 0.52 * rgt[1] + 0.72 * up[1] + 0.45 * fwd[1], lz = 0.52 * rgt[2] + 0.72 * up[2] + 0.45 * fwd[2];
+        for (let i = 0; i < nv; i++) {
+          const l = Math.hypot(nx[i], ny[i], nz[i]) || 1, ux = nx[i] / l, uy = ny[i] / l, uz = nz[i] / l;
+          const upDot = ux * up[0] + uy * up[1] + uz * up[2];
+          const lit = 0.5 + 0.5 * (ux * lx + uy * ly + uz * lz);
+          const ht = (hVals[i] - hMin) / hSpan;
+          const shade = Math.max(0.05, Math.min(0.95, 0.22 + 0.48 * lit + 0.22 * ht + (upDot > 0.7 ? 0.12 : 0)));
+          vShade[i] = shade;
+          const g = Math.round(60 + 185 * shade);
+          colors[3 * i] = g; colors[3 * i + 1] = g + 2; colors[3 * i + 2] = Math.min(255, g + 5);
+        }
+        for (let i = 0; i < tri.length; i++) { uv[2 * i] = vShade[tri[i]]; uv[2 * i + 1] = 0.5; }
+        const c = new OffscreenCanvas(256, 16), g = c.getContext('2d');
+        const grad = g.createLinearGradient(0, 0, 256, 0);
+        grad.addColorStop(0, '#3e4248'); grad.addColorStop(0.5, '#9ea5ad'); grad.addColorStop(1, '#f0f2f4');
+        g.fillStyle = grad; g.fillRect(0, 0, 256, 16);
+        const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.94 })).arrayBuffer());
+        made.set(key, { mesh: { ...mesh, colors, outward: true }, tex: { uv, colors, outward: true, atlas: { w: 256, h: 16 } }, jpeg, box, photo: null });
+        postMessage({ progress: 0.96 });
+      } else {
+        if (asRoom) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
+        const tex = textureMesh(s, mesh, tcams, { pics: asRoom ? splat.pics.pics : null, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
+        const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
+        c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
+        const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
+        if (tex.atlas.w <= 4096) tex.atlas = { w: tex.atlas.w, h: tex.atlas.h }; // free 67 MB raw RGBA buffer once JPEG is encoded
+        made.set(key, { mesh: { ...mesh, colors: tex.colors, outward: tex.outward }, tex, jpeg, box, photo: mesh.face && view.faces?.length ? !!face : null });
+        postMessage({ progress: 0.96 });
+      }
     }
-    const { mesh, tex, jpeg, box, photo } = made.get(key), up = asRoom ? view.shape.ax[1] : view.up || [0, -1, 0], along = asRoom ? view.shape.ax[0] : null;
+    const { mesh, tex, jpeg, box, photo } = made.get(key), up = asRoom ? view.shape.ax[1] : view.box?.up || view.up || [0, -1, 0], along = asRoom ? view.shape.ax[0] : null;
     let blob;
     if (print) { // ready to print: Z up, millimetres, at the chosen height; the check and the estimate with every reply
       let heightMm = print.sizeMm; if (asRoom) { const at = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: true, heightMm: 1 }).positions, lo = [9, 9, 9], hi = [-9, -9, -9]; for (let i = 0; i < at.length; i++) { lo[i % 3] = Math.min(lo[i % 3], at[i]); hi[i % 3] = Math.max(hi[i % 3], at[i]); } heightMm /= Math.max(...hi.map((v, k) => v - lo[k])); } // a room's size is its longest side
@@ -110,6 +149,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       const printJpeg = format === '3mf' || format === 'glb' ? await jpegAtMost(tex, 4096, jpeg) : jpeg;
       if (format === '3mf') blob = await to3mfTextured(placed, tex.uv, printJpeg, name, zipSmall);
       else if (format === 'stl') blob = toStl(placed, name);
+      else if (format === 'obj') blob = toObj(placed, name);
       else if (format === 'glb') blob = toGlb(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: false, heightMm: heightMm / 1000, mmPer: mmPer && mmPer / 1000 }), tex.uv, printJpeg, name);
       if (format === 'check' && !asRoom) check.pose = poseCheck(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: 1000 }).positions);
       postMessage({ blob, check });

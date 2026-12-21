@@ -274,7 +274,24 @@ async function run() {
   }
   await s.load(frames); mark('decoded');
   let recon;
-  if (KNOWN) { const j = await fetch(`_bench/${IMAGES}/cameras.json`).then(r => r.json()); recon = s.useKnownCameras(parseCameras(j), { points: j.points }); }
+  if (KNOWN) { const j = await fetch(`_bench/${IMAGES}/cameras.json`).then(r => r.json()); recon = s.useKnownCameras(parseCameras(j), { points: j.points });
+    if (q.has('depthw')) { // depth in training (rooms): each frame's metric depth, its scale against the set's points seen in it
+      const { loadDepth, estimateMetric } = await import('/js/depth.js'), model = await loadDepth('metric'), byName = new Map(j.cameras.map(c => [c.image, c])), P = j.points.filter((_, i) => i % 7 === 0).map(p => p.X);
+      for (let i = 0; i < s.frames.length; i++) {
+        const fr = s.frames[i], c = byName.get(fr.name); if (!c) continue;
+        const b = await createImageBitmap(frames[i]), r = await estimateMetric(model, b); b.close();
+        const Rm = c.R_w2c_rowmajor, t = c.t_w2c, rat = [];
+        for (const X of P) { const z = Rm[6] * X[0] + Rm[7] * X[1] + Rm[8] * X[2] + t[2]; if (z < 0.1) continue; const u = c.fx * (Rm[0] * X[0] + Rm[1] * X[1] + Rm[2] * X[2] + t[0]) / z + c.cx, v = c.fy * (Rm[3] * X[0] + Rm[4] * X[1] + Rm[5] * X[2] + t[1]) / z + c.cy; if (u < 0 || v < 0 || u >= c.width || v >= c.height) continue; const d = r.d[Math.floor(v * r.h / c.height) * r.w + Math.floor(u * r.w / c.width)]; if (d > 0) rat.push(z / d); }
+        rat.sort((x, y) => x - y); fr.depth = { d: r.d, w: r.w, h: r.h, k: rat.length >= 20 ? rat[rat.length >> 1] : 0 };
+        if (i % 50 === 0) say(`depth ${i} of ${s.frames.length}`);
+      }
+      // the set's own scale first (COLMAP's units are arbitrary), each frame then within 0.7-1.4x of it
+      const G = (ks0 => ks0.length ? ks0[ks0.length >> 1] : 1)(s.frames.map(f => f.depth?.k).filter(Boolean).sort((a, b) => a - b));
+      for (const f of s.frames) if (f.depth) f.depth.k = f.depth.k ? G * Math.min(1.4, Math.max(0.7, f.depth.k / G)) : G;
+      log(`· depth: the set's scale ${G.toFixed(3)} per metre`);
+      { const ks = s.frames.map(f => f.depth?.k).filter(Boolean).sort((a, b) => a - b); log(`· depth scale per frame: 10% ${ks[ks.length / 10 | 0]?.toFixed(2)}, median ${ks[ks.length >> 1]?.toFixed(2)}, 90% ${ks[ks.length * 0.9 | 0]?.toFixed(2)}; at the limits ${ks.filter(k => k <= 0.7 || k >= 1.4).length} of ${ks.length}`); }
+      s.opts.trainer = { ...s.opts.trainer, depthW: +q.get('depthw'), depthRange: [0.1 * G, 30 * G] }; R.depthW = +q.get('depthw');
+    } }
   else if (SOLVER === 'colmap' || APPFLOW) recon = s.useKnownCameras(pre.cams, { points: pre.points });
   else recon = await s.solve(focalPrior(s));
   mark('solved');
@@ -332,6 +349,7 @@ async function run() {
   }
   Object.assign(R, {
     placedPct: Math.round(100 * R.registered / R.frames), splats: end.splats,
+    testPer: test ? test.frames.map(f => [s.frames?.[f.imgIdx]?.name, +f.psnr.toFixed(2)]) : null, // each held-out frame's score, to compare runs on a subset
     psnrTrain: +(last.psnrTrain ?? NaN).toFixed(2),
     psnrTest: test ? +test.psnr.toFixed(2) : null, testFrames: test ? test.frames.length : 0,
     worstTest: test ? +Math.min(...test.frames.map(f => f.psnr)).toFixed(2) : null,

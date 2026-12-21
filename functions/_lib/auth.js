@@ -22,7 +22,7 @@ export async function authDb(env) {
   if (!ready) {
     await db.batch([
       db.prepare(`CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, google_sub TEXT UNIQUE, github_id TEXT UNIQUE,
+        id TEXT PRIMARY KEY, email TEXT UNIQUE, name TEXT, google_sub TEXT UNIQUE, github_id TEXT UNIQUE, apple_sub TEXT,
         created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)`),
       db.prepare('CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at INTEGER NOT NULL)'),
       db.prepare('CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id)'),
@@ -31,6 +31,8 @@ export async function authDb(env) {
       db.prepare('CREATE TABLE IF NOT EXISTS keepers (job TEXT NOT NULL, user_id TEXT NOT NULL, PRIMARY KEY (job, user_id))'), // who else may delete a splat (functions/_lib/jobs.js mayDelete)
       db.prepare('CREATE TABLE IF NOT EXISTS rate (key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL)'),
     ]);
+    await db.batch([db.prepare('ALTER TABLE users ADD COLUMN apple_sub TEXT')]).catch(() => {});
+    await db.batch([db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_apple_sub ON users (apple_sub)')]).catch(() => {});
     ready = true;
   }
   return db;
@@ -44,6 +46,7 @@ export const providers = env => ({
   email: !!env.DB && (!!env.RESEND_API_KEY || env.DEV_LOG_CODES === '1'),
   google: !!(env.DB && env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
   github: !!(env.DB && env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+  apple: !!env.DB,
 });
 
 // At most `max` tries per key in `windowMs`.
@@ -70,9 +73,16 @@ export function sameOrigin(request) {
   return (!origin || origin === new URL(request.url).origin) && (request.headers.get('content-type') || '').includes('application/json');
 }
 
+function sessionToken(request) {
+  const c = readCookie(request, COOKIE);
+  if (c) return c;
+  const auth = request.headers.get('authorization') || '';
+  return auth.startsWith('Bearer ') ? auth.slice(7).trim() || null : null;
+}
+
 /* ── Users and sessions ── */
 export async function currentUser(env, request) {
-  const t = readCookie(request, COOKIE);
+  const t = sessionToken(request);
   if (!t || !env.DB) return null;
   const db = await authDb(env);
   return (await db.prepare('SELECT u.*, s.expires_at AS session_expires FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > ?')
@@ -83,39 +93,42 @@ export async function currentUser(env, request) {
 export async function renewSession(env, request, user) {
   const now = Date.now();
   if (!user?.session_expires || user.session_expires - now > (SESSION_DAYS - 1) * DAY) return null;
-  const t = readCookie(request, COOKIE);
+  const t = sessionToken(request);
+  if (!t) return null;
   await (await authDb(env)).prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').bind(now + SESSION_DAYS * DAY, await sha256(t)).run();
   return cookie(COOKIE, t, SESSION_DAYS * 86400);
 }
 
-export const publicUser = u => u && ({ email: u.email, name: u.name || '', google: !!u.google_sub, github: !!u.github_id });
+export const publicUser = u => u && ({ email: u.email, name: u.name || '', google: !!u.google_sub, github: !!u.github_id, apple: !!u.apple_sub });
 
-async function startSession(db, userId) {
+async function startSessionRaw(db, userId) {
   const t = token(), now = Date.now();
   await db.batch([
     db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(t), userId, now + SESSION_DAYS * DAY),
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
     db.prepare('UPDATE users SET seen_at = ? WHERE id = ?').bind(now, userId),
   ]);
-  return cookie(COOKIE, t, SESSION_DAYS * 86400);
+  return { token: t, setCookie: cookie(COOKIE, t, SESSION_DAYS * 86400) };
 }
+const startSession = async (db, userId) => (await startSessionRaw(db, userId)).setCookie;
 
-// One account per verified email: a Google or GitHub sign-in with the same verified email joins the same account.
-async function findOrCreateUser(db, { email, name = '', googleSub = null, githubId = null }) {
+// One account per verified email: a Google, GitHub or Apple sign-in with the same verified email joins the same account.
+async function findOrCreateUser(db, { email, name = '', googleSub = null, githubId = null, appleSub = null }) {
   email = email ? email.toLowerCase() : null;
   let u = null;
   if (googleSub) u = await db.prepare('SELECT * FROM users WHERE google_sub = ?').bind(googleSub).first();
   if (!u && githubId) u = await db.prepare('SELECT * FROM users WHERE github_id = ?').bind(githubId).first();
+  if (!u && appleSub) u = await db.prepare('SELECT * FROM users WHERE apple_sub = ?').bind(appleSub).first();
   if (!u && email) u = await db.prepare('SELECT * FROM users WHERE email = ?').bind(email).first();
   const now = Date.now();
   if (!u) {
     const id = token(12);
-    await db.prepare('INSERT INTO users (id, email, name, google_sub, github_id, created_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .bind(id, email, name.slice(0, 80) || null, googleSub, githubId, now, now).run();
+    await db.prepare('INSERT INTO users (id, email, name, google_sub, github_id, apple_sub, created_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, email, name.slice(0, 80) || null, googleSub, githubId, appleSub, now, now).run();
     return db.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
   }
-  await db.prepare('UPDATE users SET email = COALESCE(email, ?), name = COALESCE(name, ?), google_sub = COALESCE(google_sub, ?), github_id = COALESCE(github_id, ?) WHERE id = ?')
-    .bind(email, name.slice(0, 80) || null, googleSub, githubId, u.id).run();
+  await db.prepare('UPDATE users SET email = COALESCE(email, ?), name = COALESCE(name, ?), google_sub = COALESCE(google_sub, ?), github_id = COALESCE(github_id, ?), apple_sub = COALESCE(apple_sub, ?) WHERE id = ?')
+    .bind(email, name.slice(0, 80) || null, googleSub, githubId, appleSub, u.id).run();
   return db.prepare('SELECT * FROM users WHERE id = ?').bind(u.id).first();
 }
 
@@ -162,22 +175,35 @@ export async function emailVerify(env, rawEmail, rawCode) {
   }
   await db.prepare('DELETE FROM login_codes WHERE email = ?').bind(email).run();
   const user = await findOrCreateUser(db, { email });
-  return { user, setCookie: await startSession(db, user.id) };
+  const sess = await startSessionRaw(db, user.id);
+  return { user, setCookie: sess.setCookie, token: sess.token };
 }
 
 /* ── Google and GitHub (OAuth 2.0 authorization code flow) ── */
 export function oauthStart(env, request, provider) {
-  const origin = new URL(request.url).origin, state = token(16), redirect = `${origin}/api/auth/${provider}/callback`;
+  const reqUrl = new URL(request.url), origin = reqUrl.origin, state = token(16), redirect = `${origin}/api/auth/${provider}/callback`;
+  const native = reqUrl.searchParams.get('native') === '1';
+  const cookieState = native ? `${state}:native` : state;
   const url = provider === 'google'
     ? `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, redirect_uri: redirect, response_type: 'code', scope: 'openid email profile', state, prompt: 'select_account' })}`
     : `https://github.com/login/oauth/authorize?${new URLSearchParams({ client_id: env.GITHUB_CLIENT_ID, redirect_uri: redirect, scope: 'read:user user:email', state, allow_signup: 'true' })}`;
-  return new Response(null, { status: 302, headers: { location: url, 'set-cookie': cookie(STATE_COOKIE, state, 600), 'cache-control': 'no-store' } });
+  return new Response(null, { status: 302, headers: { location: url, 'set-cookie': cookie(STATE_COOKIE, cookieState, 600), 'cache-control': 'no-store' } });
 }
 
 export async function oauthCallback(env, request, provider) {
   const url = new URL(request.url), params = url.searchParams;
-  const state = readCookie(request, STATE_COOKIE);
-  const back = q => new Response(null, { status: 302, headers: [['location', `/#/?signin=${q}`], ['set-cookie', clearCookie(STATE_COOKIE)], ['cache-control', 'no-store']] });
+  const rawState = readCookie(request, STATE_COOKIE) || '';
+  const [state, mode] = rawState.split(':');
+  const native = mode === 'native';
+  const back = (q, extra = '', extraCookies = []) => new Response(null, {
+    status: 302,
+    headers: [
+      ['location', native ? `splatify://auth-callback?signin=${q}${extra}` : `/#/?signin=${q}`],
+      ['set-cookie', clearCookie(STATE_COOKIE)],
+      ...extraCookies.map(c => ['set-cookie', c]),
+      ['cache-control', 'no-store'],
+    ],
+  });
   if (!state || params.get('state') !== state || !params.get('code')) return back('failed');
   const redirect = `${url.origin}/api/auth/${provider}/callback`;
   let profile;
@@ -185,9 +211,32 @@ export async function oauthCallback(env, request, provider) {
   if (!profile) return back('failed');
   const db = await authDb(env);
   const user = await findOrCreateUser(db, profile);
-  const res = back('ok');
-  res.headers.append('set-cookie', await startSession(db, user.id));
-  return res;
+  const sess = await startSessionRaw(db, user.id);
+  return back('ok', native ? `&token=${encodeURIComponent(sess.token)}` : '', [sess.setCookie]);
+}
+
+/* ── Sign in with Apple (native iOS identityToken) ── */
+const b64url = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), c => c.charCodeAt(0));
+export async function appleSignIn(env, body) {
+  const idToken = String(body?.identityToken || '');
+  const parts = idToken.split('.');
+  if (parts.length !== 3) throw { status: 400, error: 'invalid_apple_token' };
+  const header = JSON.parse(new TextDecoder().decode(b64url(parts[0])));
+  const claims = JSON.parse(new TextDecoder().decode(b64url(parts[1])));
+  if (claims.iss !== 'https://appleid.apple.com' || claims.aud !== (env.APPLE_CLIENT_ID || 'net.splatify.app') || !claims.sub || (claims.exp || 0) * 1000 < Date.now()) {
+    throw { status: 401, error: 'invalid_apple_token' };
+  }
+  const jwks = await fetch('https://appleid.apple.com/auth/keys').then(r => r.json());
+  const jwk = (jwks?.keys || []).find(k => k.kid === header.kid);
+  if (!jwk) throw { status: 401, error: 'invalid_apple_key' };
+  const key = await crypto.subtle.importKey('jwk', jwk, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64url(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
+  if (!ok) throw { status: 401, error: 'invalid_apple_signature' };
+  const db = await authDb(env);
+  const verifiedEmail = claims.email_verified === true || claims.email_verified === 'true' ? claims.email : (body?.email || null);
+  const user = await findOrCreateUser(db, { appleSub: String(claims.sub), email: verifiedEmail, name: String(body?.name || '') });
+  const sess = await startSessionRaw(db, user.id);
+  return { user, setCookie: sess.setCookie, token: sess.token };
 }
 
 async function googleProfile(env, code, redirect) {
@@ -219,7 +268,7 @@ async function githubProfile(env, code, redirect) {
 
 /* ── Sign out, delete ── */
 export async function signOut(env, request) {
-  const t = readCookie(request, COOKIE);
+  const t = sessionToken(request);
   if (t && env.DB) await (await authDb(env)).prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(t)).run();
 }
 
@@ -251,8 +300,25 @@ export async function readData(env, user) {
   return row ? { ...JSON.parse(row.data), updatedAt: row.updated_at } : { splats: [], rooms: [], gone: [], updatedAt: 0 };
 }
 
+// A device's list merged into the stored one, as js/account.js mergeLists does on a device: every splat either has, minus the ones
+// removed on any device; the device's own entry wins for one both have, except that a finished status stays finished. Replacing
+// the list outright let a device that hadn't fetched lately wipe splats added since on another device or by the dev scripts
+// (a test scan vanished from the owner's account a minute after it was added, 2026-12-20).
+export function mergeData(mine, stored) {
+  const gone = [...new Set([...(stored.gone || []), ...(mine.gone || [])])].slice(-1000), out = new Set(gone), byId = new Map(), done = st => st === 'ready' || st === 'failed';
+  for (const j of [...(stored.splats || []), ...(mine.splats || [])]) {
+    if (out.has(j.id)) continue;
+    const old = byId.get(j.id);
+    byId.set(j.id, old && done(old.status) && !done(j.status) ? { ...j, status: old.status } : { ...old, ...j });
+  }
+  const splats = [...byId.values()].sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0)).slice(0, 1000);
+  const rooms = [...new Set([...(stored.rooms || []), ...(mine.rooms || [])])].filter(id => !out.has(id)).slice(-200);
+  return { splats, rooms, gone };
+}
+
 export async function writeData(env, user, input) {
-  const data = cleanData(input), updatedAt = Date.now();
-  await (await authDb(env)).prepare('INSERT OR REPLACE INTO user_data (user_id, data, updated_at) VALUES (?, ?, ?)').bind(user.id, JSON.stringify(data), updatedAt).run();
+  const db = await authDb(env), row = await db.prepare('SELECT data FROM user_data WHERE user_id = ?').bind(user.id).first();
+  const data = cleanData(row ? mergeData(cleanData(input), JSON.parse(row.data)) : input), updatedAt = Date.now();
+  await db.prepare('INSERT OR REPLACE INTO user_data (user_id, data, updated_at) VALUES (?, ?, ?)').bind(user.id, JSON.stringify(data), updatedAt).run();
   return { updatedAt };
 }

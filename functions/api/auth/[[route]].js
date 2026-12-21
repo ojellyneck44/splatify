@@ -5,7 +5,7 @@
 //   GET  /api/auth/google | github              → provider sign-in; …/callback comes back here, then to /#/?signin=ok|failed
 //   GET  /api/auth/data, PUT /api/auth/data     → the signed-in person's list of splats
 //   POST /api/auth/logout, POST /api/auth/delete
-import { providers, currentUser, renewSession, publicUser, emailStart, emailVerify, oauthStart, oauthCallback, signOut, deleteAccount, sameOrigin, clearCookie, readData, writeData } from '../../_lib/auth.js';
+import { providers, currentUser, renewSession, publicUser, emailStart, emailVerify, oauthStart, oauthCallback, appleSignIn, signOut, deleteAccount, sameOrigin, clearCookie, readData, writeData } from '../../_lib/auth.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const withCookie = (res, c) => { res.headers.append('set-cookie', c); return res; };
@@ -37,8 +37,12 @@ export async function onRequest({ request, env, params }) {
     }
     if (route === 'email/start') return json(await emailStart(env, body.email, request.headers.get('cf-connecting-ip') || 'unknown'));
     if (route === 'email/verify') {
-      const { user, setCookie } = await emailVerify(env, body.email, body.code);
-      return withCookie(json({ user: publicUser(user) }), setCookie);
+      const { user, setCookie, token } = await emailVerify(env, body.email, body.code);
+      return withCookie(json({ user: publicUser(user), token }), setCookie);
+    }
+    if (route === 'apple') {
+      const { user, setCookie, token } = await appleSignIn(env, body);
+      return withCookie(json({ user: publicUser(user), token }), setCookie);
     }
     if (route === 'logout') { await signOut(env, request); return withCookie(json({ ok: true }), clearCookie()); }
     if (route === 'delete') {

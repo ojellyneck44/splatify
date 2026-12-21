@@ -1,0 +1,6 @@
+version: 1
+bundleID: net.splatify.app
+product: Splatify
+infoPath: App-Info.plist
+iconPath: Resources/AppIcon.png
+entitlementsPath: Splatify.entitlements

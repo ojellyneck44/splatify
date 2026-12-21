@@ -64,7 +64,7 @@ const learn = (key, value) => { const old = +localStorage.getItem(key); localSto
 // frames 85 s, 120 frames 284 s on an M5). Thinning to 120 first left a person's 22 s walk 34 frames, and COLMAP placed
 // 17 (2026-12-02); the Mac's walk was 57 of 150. COLMAP_MAX 150 since 2026-12-03 (was 80): with 240 frames picked the
 // walk had 79, and a cap of 80 would have cut the extra views of the face that lifted it 1.4 dB.
-export const COLMAP_PROBE = 60, COLMAP_MAX = 150, ROOM_COLMAP_MAX = 200; // a room has walls, ceiling and floor to cover, not one subject
+export const COLMAP_PROBE = 60, COLMAP_MAX = 150, ROOM_COLMAP_MAX = 1250; // a room has walls, ceiling and floor to cover, not one subject
 // Phones find COLMAP's features at half size with 2 workers: Safari doesn't say how much memory it has, so colmap-wasm
 // took 8 GB and ran 5 workers on full 1600 px frames, a few hundred MB each, and the iPhone killed the tab (2026-12-03).
 export const PHONE_SIFT = { workers: 2, maxImageSize: 800 };
@@ -84,6 +84,32 @@ const GHOST = () => { const v = globalThis.localStorage?.getItem('splatlet.ghost
 const MOVED = () => false;
 // any trainer option for a test run: localStorage splatlet.trainer = JSON, e.g. {"shDeg":1}
 const TRAINER = () => { try { return JSON.parse(globalThis.localStorage?.getItem('splatlet.trainer')) || {}; } catch { return {}; } };
+// One frame from each of n even runs of neighbours: the sharpest (head.js sharpness over the whole frame); neighbours see much the same,
+// so the sharpest is the least shaken, not the busiest.
+async function sharpestOf(files, n) {
+  const { sharpness } = await import('./head.js?v=8'), b = await createImageBitmap(files[0]), w = { x0: 0, y0: 0, w: b.width, h: b.height }; b.close();
+  const keep = [];
+  for (let k = 0; k < n; k++) { const lo = Math.floor(k * files.length / n), hi = Math.max(lo + 1, Math.floor((k + 1) * files.length / n)); let best = lo, bs = -1; for (let i = lo; i < hi; i++) { const v = await sharpness(files[i], w).catch(() => 0); if (v > bs) { bs = v; best = i; } } keep.push(best); }
+  return keep;
+}
+// Metric depth (js/depth.js) for each file that has a camera, with k: its scale to the scene's units, from the points it sees (the
+// set's median ratio, each frame within 0.7-1.4x of it). Map(name -> { d, w, h, k }).
+async function sceneDepths(files, cams, points, onProgress = () => {}) {
+  const { loadDepth, estimateMetric } = await import('./depth.js?v=2'), model = await loadDepth('metric'), byName = new Map(cams.map(k => [k.name, k])), P = points.filter((_, i) => i % 5 === 0).map(p => p.X), out = new Map();
+  let i = 0;
+  for (const f of files) {
+    const c = byName.get(f.name); if (!c) continue;
+    const b = await createImageBitmap(f), r = await estimateMetric(model, b), W = b.width, H = b.height; b.close();
+    const R = c.R, t = c.t, fx = c.fx, fy = c.fy ?? fx, cx = c.cx ?? W / 2, cy = c.cy ?? H / 2, rat = [];
+    for (const X of P) { const z = R[6] * X[0] + R[7] * X[1] + R[8] * X[2] + t[2]; if (z <= 0) continue; const u = fx * (R[0] * X[0] + R[1] * X[1] + R[2] * X[2] + t[0]) / z + cx, v = fy * (R[3] * X[0] + R[4] * X[1] + R[5] * X[2] + t[1]) / z + cy; if (u < 0 || v < 0 || u >= W || v >= H) continue; const d = r.d[Math.floor(v * r.h / H) * r.w + Math.floor(u * r.w / W)]; if (d > 0) rat.push(z / d); }
+    rat.sort((a, b) => a - b); out.set(f.name, { d: r.d, w: r.w, h: r.h, k: rat.length >= 20 ? rat[rat.length >> 1] : 0 });
+    if (++i % 20 === 0) onProgress(i, files.length);
+  }
+  const ks = [...out.values()].map(x => x.k).filter(Boolean).sort((a, b) => a - b), G = ks.length ? ks[ks.length >> 1] : 1;
+  for (const x of out.values()) x.k = x.k ? G * Math.min(1.4, Math.max(0.7, x.k / G)) : G;
+  return out;
+}
+const DEPTHW = () => { const v = globalThis.localStorage?.getItem('splatlet.depthw'); return v != null && Number.isFinite(Number(v)) ? Number(v) : 0.2; };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 3; };
 // Frames a phone places the cameras from, by try (a computer too, after a crash: 2nd and 3rd): all 212 of Splat 5's (three laps) ran an iPhone out of memory three
 // times over (2026-12-09), where 189 had worked. Each try after a crash uses fewer, still spread over the whole walk.
@@ -110,7 +136,6 @@ export class Friendly extends Error {}
 
 // A run in progress, kept on the phone (IndexedDB) so closing splatify costs minutes, not the run: the solved cameras
 // (no second solve) and the trained splats every CHECKPOINT_STEPS. Before 2026-11-30 a closed app meant a whole new run. Keyed by job id; `tag` throws away a run made with other settings.
-// shortcut: a run for a splat deleted before it finished stays until the browser clears it; prune by job list if it matters.
 const CHECKPOINT_STEPS = 1500;
 const idb = (mode, f) => new Promise((res, rej) => {
   const o = indexedDB.open('splattle', 1); // the app's old name (before splatify), kept: the old domain reads it to see if a run is unfinished (index.html)
@@ -126,6 +151,8 @@ export const runs = {
   get: id => idb('readonly', s => s.get(id)).catch(() => null),
   put: (id, v) => idb('readwrite', s => s.put(v, id)).catch(e => console.warn('could not keep the run', e)),
   delete: id => idb('readwrite', s => s.delete(id)).catch(() => {}),
+  // the ones nobody will carry on: each can be hundreds of MB. statusOf(id): the splat's status, 'gone', or null when it can't be told
+  prune: async statusOf => { for (const id of await idb('readonly', s => s.getAllKeys()).catch(() => [])) if (/^(gone|ready|failed)$/.test(await statusOf(id).catch(() => null))) await runs.delete(id); },
 };
 
 // Where an iPhone video's camera solve starts. A video has no focal length in it, and Splat.js's search picked 1.20x the
@@ -138,7 +165,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=14'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=61'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -154,12 +181,13 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   const estimate = phoneMinutes(version) * 60;
   let tSolve = 0, lastIps = 0, from = null; // from: first step and time this session trained, for the phone's real speed
   const ctrl = { id, state: { stage: 'cameras', progress: 0, detail: 'Starting' }, live: null, stopped: false };
-  let session = null, wake = null, lastSent = 0, sending = null;
+  let session = null, wake = null, lastSent = 0, sending = null, quiet = false; // quiet: tell this page, not the server
   ctrl.debugSession = () => session; // for testing GPU loss from the console
   let onEnd = () => {}, onLost = () => {}, onIter = () => {};
   // Splat.js's own log (which frames failed to line up, and why), kept to upload with a failure.
   const logLines = [`device: ${navigator.userAgent}`, `job: ${count} frames${frames ? ' (just sent)' : ' (fetched back)'}`];
-  const keepLog = m => { logLines.push(String(m).slice(0, 400)); if (logLines.length > 600) logLines.splice(2, logLines.length - 600); };
+  const t0 = Date.now(), keepLog = m => { const s = Math.round((Date.now() - t0) / 1000); logLines.push(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} ${String(m).slice(0, 400)}`); // when, to see where the minutes go
+    if (logLines.length > 600) logLines.splice(2, logLines.length - 600); };
   ctrl.log = logLines; // readable while it runs (tests, the console)
   // The splat was deleted, or the server gave it to someone else. With the GPU gone, finish() would wait on a readback
   // that never comes, so the run is just ended.
@@ -173,7 +201,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
     Object.assign(ctrl.state, s);
     onState(ctrl.state, ctrl);
     const now = Date.now();
-    if ((force || now - lastSent > 8000) && !sending) {
+    if (!quiet && (force || now - lastSent > 8000) && !sending) {
       lastSent = now;
       const { stage, progress, eta, detail } = ctrl.state;
       sending = api('progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stage, progress, eta, detail }) })
@@ -212,9 +240,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           set({ detail: `Getting the frames back 0 of ${indices.length}` }, true);
           await Promise.all(Array.from({ length: 4 }, async () => {
             while (next < indices.length) {
-              const k = next++, r = await fetch(`/api/jobs/${id}/frames/${indices[k]}`);
-              if (!r.ok) throw new Friendly('The frames for this splat are gone. Delete it and send the video again.');
-              blobs[k] = await r.blob();
+              const k = next++;
+              for (let a = 1; ; a++) { // only a 404 means they're gone: one failed answer out of 200 used to end the splat for good
+                const r = await fetch(`/api/jobs/${id}/frames/${indices[k]}`).catch(() => null), b = r?.ok ? await r.blob().catch(() => null) : null;
+                if (b) { blobs[k] = b; break; }
+                if (r?.status === 404) throw new Friendly('The frames for this splat are gone. Delete it and send the video again.');
+                if (a >= 5) throw new Error('The connection dropped while getting the frames back.'); // tried again next time
+                await new Promise(res => setTimeout(res, 800 * a)); check();
+              }
               set({ progress: 0.03 * ++got / indices.length, detail: `Getting the frames back ${got} of ${indices.length}` });
             }
           }));
@@ -271,8 +304,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // expComp: each frame's brightness learnt alongside the splat (Splat.js's exposure compensation, made to work
           // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
           // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: room ? Math.max(V.maxSplats, 1200000) : V.maxSplats, capMult: 8 }), excludeBlurry: kind === 'video' && !room, // a plain ceiling or wall is no blur
-            needleReg: 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}), ...TRAINER() },
+          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 } : { maxSplats: room ? 2 * V.maxSplats : V.maxSplats, /* rooms: a whole house, twice each version's own budget (stamp 1.2M, chisel 1.8M) */ capMult: 8 /* rooms too at degree 3 (was 1): glass, tiles and a fridge reflect; first-floor bench 22.69-22.88 -> 23.19 dB held out, file 22 -> 56 MB (2026-12-20) */ }), excludeBlurry: kind === 'video' && !room, // a plain ceiling or wall is no blur
+            needleReg: room ? 0.025 : 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : room ? { robustLoss: 3.0, robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}), ...TRAINER() },
         });
         ses.on('log', keepLog);
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });
@@ -314,7 +347,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         for (let attempt = 1; ; attempt++) {
           session = newSession();
           let r = null;
-          try { check(); await session.load(files); check(); r = await session.solve(focalFor(session, kind)); }
+          try { check(); await session.load(files); check(); r = await session.solve({ ...focalFor(session, kind), ...(room ? { pairMinInliersAdj: 15 } : {}) }); }
           catch (e) { if (e.name === 'AbortError' || !session.deviceLost) throw e; }
           check();
           if (r) return r;
@@ -343,14 +376,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=14');
+          const { appCameras } = await import('./colmap.js?v=61');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? ROOM_COLMAP_MAX : cap), crops: room ? false : (PHONE ? 8 : true), sift: lean ? PHONE_SIFT : {}, log, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? 8 : true), depth: !PHONE, sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };
@@ -365,9 +398,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             } catch (e) { keepLog(`moved: ${e.message}`); }
             if (!isolate && localStorage.getItem('splatlet.ground') !== '0') try { // bare ground planted (js/floor.js); splatlet.ground = 0 turns it off for tests
               if (room) {
-                const { plantRoom, measureRoom, walled } = await import('./room.js?v=5'), how = localStorage.getItem('splatlet.stereo'); // 0: not measured, model: for the 3D model alone; for tests
+                const { plantRoom, measureRoom, walled } = await import('./room.js?v=15'), how = localStorage.getItem('splatlet.stereo'); // 0: not measured, model: for the 3D model alone; for tests
                 const cloud = PHONE || how === '0' ? null : await measureRoom(files, c.cams, c.points, keepLog, p => set({ stage: 'cameras', progress: 0.24 + 0.01 * p, detail: `Measuring the room ${Math.round(100 * p)}%` })); check();
-                const o = await plantRoom(files, c.cams, c.points, keepLog, cloud); c.points = c.points.concat(o.add); colmapInfo.shape = o.shape; colmapInfo.walls = o.walls;
+                const o = await plantRoom(files, c.cams, c.points, keepLog, cloud); c.points = c.points.concat(o.add); colmapInfo.shape = o.shape && c.plan ? { ...o.shape, plan: c.plan } : o.shape; colmapInfo.walls = o.walls; // plan: the floor plan from depth (js/roomsolve.js)
                 if (cloud && o.shape) { const { writeCloud } = await import('./stereo.js?v=1'); colmapInfo.cloud = writeCloud(cloud); }
                 if (cloud && how !== 'model') { // the splat starts from them too, but for the bare walls: those are planted above, and what's measured on them is rough and left smudges
                   const W = o.walls && walled(...o.walls, c.cams), at = i => cloud.pos.subarray(3 * i, 3 * i + 3), on = []; for (let i = 0; i < cloud.pos.length / 3; i++) if (!W || !(W.near(...at(i)) || W.behind(...at(i)))) on.push(i);
@@ -377,13 +410,24 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
               else { const { plantGround } = await import('./floor.js?v=3'); c.points = c.points.concat(await plantGround(files, c.cams, c.points, keepLog)); }
             } catch (e) { keepLog(`ground not planted: ${e.message}`); }
             await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {});
+            // rooms train on at most the pixels 582 frames at 960 px come to: chisel's 1280 px over all of them lost the GPU at the start of
+            // training, twice (room_living.mov, 2026-12-19). The cameras were placed with all of them; training takes the sharpest of each run of
+            // neighbours: a phone held in two hands while walking shakes, and about a quarter of the frames were soft (house 2, 2026-12-19).
+            if (room && !PHONE) { const placedNames = new Set(c.cams.map(k => k.name)); files = files.filter(f => placedNames.has(f.name)); } // only frames with cameras (COLMAP may place an even share of them)
+            if (room && !PHONE) { const cap = Math.floor(582 * 960 * 960 / (DIM * DIM)); if (files.length > cap) { const keep = await sharpestOf(files, cap), names = new Set(keep.map(i => files[i].name)); files = keep.map(i => files[i]); c.cams = c.cams.filter(k => names.has(k.name)); keepLog(`room: training on ${files.length} of the placed frames (${DIM} px)`); } }
             session = newSession();
             await session.load(files); check();
-            recon = session.useKnownCameras(c.cams, { points: c.points });
+            // rooms: each frame's depth (js/roomsolve.js) trains alongside its colours, so what floats in front of a wall seen from
+            // the filming places stops smearing across views from anywhere else (trainer depthW; splatlet.depthw to test, 0 = off)
+            // a room COLMAP placed has no depth from the room solve: each training frame's is measured now and scaled to the scene against
+            // the points seen in it. On the owner's first floor it kept plain floors crisp off the filming path (the kitchen tiles), 2026-12-20
+            if (room && !PHONE && !c.depths?.size && DEPTHW() > 0) try { c.depths = await sceneDepths(files, c.cams, c.points, (i, n) => set({ stage: 'cameras', progress: 0.25, detail: `Measuring depth ${i} of ${n}` })); keepLog(`room: depth measured for ${c.depths.size} frames`); } catch (e) { keepLog(`room depth: ${e.message}`); }
+            if (c.depths?.size && DEPTHW() > 0) { let m = 0; for (const fr of session.frames) if ((fr.depth = c.depths.get(fr.name))) m++; const k = [...c.depths.values()].map(d => d.k).sort((a, b) => a - b)[c.depths.size >> 1]; session.opts.trainer = { ...session.opts.trainer, depthW: DEPTHW(), depthRange: [0.1 * k, 30 * k] }; keepLog(`room: depth trains in ${m} frames`); }
+            recon = session.useKnownCameras(c.cams, { points: c.seeds?.length ? c.points.concat(c.seeds) : c.points }); // rooms: seeds from depth too (js/roomsolve.js)
           } else { keepLog(`COLMAP placed ${c.placed} of ${c.of}: placing them with Splat.js instead`); }
         } catch (e) {
           if (e.name === 'AbortError') throw e;
-          keepLog(`COLMAP failed (${e.message}): placing the cameras with Splat.js instead`);
+          keepLog(`COLMAP failed (${e.message}): placing the cameras with Splat.js instead`); window.__colmapFailed = e.stack || e.message; // for the dev harness (scripts/dev)
           colmapInfo = null; files = await getFiles(pick);
         }
       }
@@ -416,7 +460,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       }
       const placed = recon?.cams?.length ?? 0;
       // Below half, the splat is a smear from the views that did line up (30 of 74 on a person, 2026-11-30).
-      if (placed < Math.max(12, files.length * 0.5))
+      if (placed < Math.max(12, files.length * (room ? 0.35 : 0.5)))
         throw new Friendly(`Only ${placed} of ${files.length} frames lined up, too few for a clean splat. The subject has to stay completely still while you walk all the way around it, slowly, at the same distance. If it moved or turned, or you went in close and back out, the frames don't line up. For a person: they stand still and you do the walking.`);
       set({ detail: `${placed} of ${files.length} frames placed` }, true);
       const solved = kept?.recon || { ...recon }; // seed() swaps recon.points for a filtered copy; this keeps the solve's
@@ -472,8 +516,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
           const { emptyAir } = await import('./air.js?v=2'); air = emptyAir(frameCams(), solved, { outlines }); if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
         } catch (e) { keepLog(`air: ${e.message}`); }
-        // nor behind a room's bare walls, where no camera sees: clouds there hid the room from outside (js/room.js)
-        if (room && colmapInfo?.walls && session.trainer) try { const { walled } = await import('./room.js?v=5'); air = walled(...colmapInfo.walls, frameCams()).behind; session.trainer.hullKill = air; } catch (e) { keepLog(`walls: ${e.message}`); }
+        // nor behind a room's bare walls or in carved free air between cameras and confirmed surfaces (js/room.js)
+        if (room && session.trainer) try {
+          const { walled, roomFreeAir } = await import('./room.js?v=15');
+          const behind = colmapInfo?.walls ? walled(...colmapInfo.walls, frameCams()).behind : null;
+          if (localStorage.getItem('splatlet.air') === '0') air = behind; // for tests
+          else { air = roomFreeAir(frameCams(), recon.points, { behind }); if (air.cleared != null) keepLog(`room: ${air.cleared} of ${air.of} blocks of air kept clear`); } // recon.points, not plant()'s solved (only their places): solved.points threw, and nothing was cleared from 2026-12-18 to 12-20
+          session.trainer.hullKill = air;
+        } catch (e) { keepLog(`walls: ${e.message}`); }
       };
       await plant(); check();
       // Balance training steps evenly around the 360° orbit so sparse back-walk angles get as much background detail
@@ -556,14 +606,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       set({ stage: 'packing', progress: 0.9, eta: 15, detail: 'Packing it to view on a phone' }, true);
       const fc0 = frameCams();
       const view = cameraView(fc0.length >= 4 ? fc0 : metas);
-      if (room) { view.room = true; if (colmapInfo?.shape) view.shape = colmapInfo.shape; if (colmapInfo?.cloud) view.cloud = 'points.bin'; } // its walls and best points, for its 3D model (js/room.js)
+      if (room) { view.room = true; if (colmapInfo?.shape) { view.shape = colmapInfo.shape; if (colmapInfo.shape.ax?.[1]) view.up = colmapInfo.shape.ax[1]; } if (colmapInfo?.cloud) view.cloud = 'points.bin'; } // its walls and best points, for its 3D model (js/room.js)
       // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
       try {
         const { isolationBox } = await import('./isolate.js?v=10'), box = isoBox || isolationBox(fc0, recon.points.map(p => p.X));
         if (box) view.box = { c: box.c, up: box.up, floor: box.floor, r: box.r, top: box.top };
       } catch (e) { keepLog(`subject box not saved: ${e.message}`); }
       try { // and the filming cameras (whole frames, at most 60), so a mesh can be fused from depth drawn from each of them
-        const fc = frameCams(), every = Math.max(1, Math.ceil(fc.length / 60)), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const fc = frameCams(), every = Math.max(1, Math.ceil(fc.length / (room ? 1250 : 60))), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         view.cams = fc.filter((_, i) => i % every === 0).map(c => {
           const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh;
           return { R: Array.from(c.R, v => r5(v)), t: Array.from(c.t, v => r5(v)), f: r5(c.f), fy: r5(c.fy ?? c.f), cx: r5(c.cx ?? w / 2), cy: r5(c.cy ?? h / 2), w, h };
@@ -641,7 +691,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           keepLog(`kept ${bodies.length} body photos`);
         }
       } catch (e) { keepLog(`body photos not kept: ${e.message}`); }
-      const { compressPlyBlob } = await import('./ply-compress.js?v=3');
+      const { compressPlyBlob } = await import('./ply-compress.js?v=4');
       let raw = await session.exportPlyBlob();
       if (isolate) { // only the filmed object: no floor, walls or things around it (js/isolate.js)
         const { isolationBox, looseBox, isolatePly } = await import('./isolate.js?v=10'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
@@ -656,27 +706,53 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const o = await dropStrays(raw, m, R); if (o.kept < o.of && o.kept >= 0.75 * o.of) { raw = o.blob; keepLog(`dropped ${o.of - o.kept} stray splats far from the scene`); }
         }
       } catch (e) { keepLog(`strays not dropped: ${e.message}`); }
+      else try { // room: drop spiky needles, translucent haze, foreground clouds, lens-hugging floaters, and far strays
+        const { filterPly } = await import('./isolate.js?v=10'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
+        if (C.length >= 4) {
+          const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(0.5, ...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));
+          // how far the room reaches: its solve points (98th percentile from the walk's middle). Filmed in a loop round the middle, the
+          // walk is a metre across and 2x its radius cut off the far walls, the blinds and the kitchen beyond (2026-12-19)
+          const pd = (recon?.points || []).map(q => Math.hypot(q.X[0] - m[0], q.X[1] - m[1], q.X[2] - m[2])).sort((a, b) => a - b), D = pd.length > 100 ? pd[Math.floor(0.98 * pd.length)] : 0, ref = Math.max(R, D / 2);
+          const maxR2 = Math.max(2.0 * R, 1.2 * D) ** 2, camR2 = (0.05 * R) ** 2, hugeS = Math.log(0.06 * ref), needleS = Math.log(0.015 * ref);
+          const o = await filterPly(raw, (d, n, st, x, names) => {
+            const s0 = names.indexOf('scale_0'), keep = new Uint8Array(n);
+            for (let i = 0; i < n; i++) {
+              const p = i * st, px = d[p + x], py = d[p + x + 1], pz = d[p + x + 2];
+              if ((px - m[0]) ** 2 + (py - m[1]) ** 2 + (pz - m[2]) ** 2 > maxR2) continue;
+              if (s0 >= 0) {
+                const a = d[p + s0], b = d[p + s0 + 1], c = d[p + s0 + 2], ms = Math.max(a, b, c), mn = Math.min(a, b, c);
+                if (ms > hugeS) continue;
+                if (ms > needleS && ms - mn > 2.4) continue; // drop extreme spiky needles (ratio > ~11x)
+              }
+              let nearCam = false;
+              for (let k = 0; k < C.length; k++) { const c = C[k]; if ((px - c[0]) ** 2 + (py - c[1]) ** 2 + (pz - c[2]) ** 2 < camR2) { nearCam = true; break; } }
+              if (!nearCam) keep[i] = 1;
+            }
+            return keep;
+          });
+          if (o.kept < o.of && o.kept >= 50000) { raw = o.blob; keepLog(`room cleanup: kept ${o.kept} of ${o.of} (dropped ${o.of - o.kept} floaters/needles/fog)`); }
+          else keepLog(`room cleanup skipped: kept ${o.kept} of ${o.of}`);
+        }
+      } catch (e) { keepLog(`room cleanup: ${e.message}`); }
       if (air) try { // what drifted over the subject after the last clear-out
         const { filterPly } = await import('./isolate.js?v=10'), o = await filterPly(raw, (d, n, st, x) => { const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = air(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; return keep; });
         if (o.kept < o.of) { raw = o.blob; keepLog(`air: ${o.of - o.kept} splats ${room ? 'behind the walls' : 'over the subject'} dropped`); }
       } catch (e) { keepLog(`air: ${e.message}`); }
       const ply = await compressPlyBlob(raw);
-      set({ progress: 0.94, detail: `Uploading ${(ply.size / 1048576).toFixed(1)} MB` }, true);
-      const put = async (path, body, type) => {
-        for (let a = 0; ; a++) {
-          const r = await api(path, { method: 'PUT', body, headers: { 'content-type': type } }).catch(() => null);
-          if (r?.ok) return;
-          if (r && r.status < 500) throw new Error((await r.json().catch(() => ({}))).error || 'The splat was refused.');
-          if (a >= 3) throw new Error('The connection dropped while uploading the splat.'); // not Friendly: the run is kept, and the next visit carries on from its last checkpoint
-          await new Promise(res => setTimeout(res, 1500 * (a + 1)));
-        }
-      };
+      // Training can run away to numbers that aren't numbers, and the packing leaves those splats out: an empty scan was once saved as finished
+      if (ply.n < 500 || ply.n < 0.5 * ply.of) { keepLog(`only ${ply.n} of ${ply.of} splats have sound numbers`); throw new Friendly('This one came out empty: the cameras were placed wrong, so there was nothing to build on. Try the same video again, or film it again, slower and all the way round.'); }
+      const MB = n => (n / 1048576).toFixed(1); set({ progress: 0.94, detail: `Uploading ${MB(ply.size)} MB` }, true);
+      const { sendSure } = await import('./send.js?v=1'), put = (path, body, type, onProgress) => sendSure(`/api/jobs/${id}/${path}`, body, { type, headers: { 'x-phone-token': token }, onProgress },
+        { done: async () => path === 'splat.ply' && (await fetch(`/api/jobs/${id}`).then(r => r.json())).status === 'ready' });
+      // How far the splat itself has got: it keeps the watchdog from taking a slow upload for a stuck one, and the server from taking this
+      // device for gone. The server isn't told near the end: a late word could land after the file and undo its "ready".
+      const up0 = performance.now(), sent = (n, of) => { const left = (performance.now() - up0) / 1000 * (of - n) / Math.max(1, n); quiet = left < 15; set({ progress: 0.94 + 0.05 * n / of, eta: Math.ceil(left), detail: `Uploading ${MB(n)} of ${MB(of)} MB` }); };
       for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
       if (view.cloud) await put(view.cloud, colmapInfo.cloud, 'application/octet-stream').catch(e => { delete view.cloud; keepLog(`measured surfaces not kept: ${e.message}`); });
       await put('view.json', JSON.stringify(view), 'application/json');
       await put('log.txt', logLines.join('\n').slice(-60000), 'text/plain').catch(() => {}); // kept with good runs too, for working out a rough one (Splat 5's remake, 2026-12-10)
       if (PHONE && lastIps && !localStorage.getItem('splatlet.iters')) learn(`splatlet.speed.${DIM}`, lastIps); // this phone's training speed at this size
-      await put('splat.ply', ply, 'application/octet-stream');
+      await sending; quiet = true; await put('splat.ply', ply, 'application/octet-stream', sent);
       set({ stage: 'ready', progress: 1, eta: 0, detail: 'Ready' });
       runs.delete(id);
     } catch (e) {
@@ -710,9 +786,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // computer took 5 minutes there on the user's friend Hank (2026-12-08), and a phone takes longer, so 3x the limit
       if ((stillFor += past) < STALL * (/a few minutes/.test(ctrl.state.detail || '') ? 3 : 1)) return;
       clearInterval(tick); clearInterval(pulse);
-      const at = ctrl.state.detail || ctrl.state.stage;
-      keepLog(`watchdog: no progress for ${Math.round(STALL / 6e3) / 10} minutes on screen, at "${at}"`);
-      const e = new Friendly(`This ${PHONE ? 'phone' : 'computer'} stopped making progress (stuck at “${at}” for ${Math.round(STALL / 6e3) / 10} minutes), probably out of memory${inAppBrowser ? ` in ${inAppBrowser}'s built-in browser` : ''}. Try again${PHONE ? ' in Safari or Chrome, or make it on a computer instead (Another device or Render queue)' : ''}.`);
+      const at = ctrl.state.detail || ctrl.state.stage, mins = Math.round(stillFor / 6e3) / 10;
+      keepLog(`watchdog: no progress for ${mins} minutes on screen, at "${at}"`);
+      const e = new Friendly(`This ${PHONE ? 'phone' : 'computer'} stopped making progress (stuck at “${at}” for ${Math.round(mins)} minutes), probably out of memory${inAppBrowser ? ` in ${inAppBrowser}'s built-in browser` : ''}. Try again${PHONE ? ' in Safari or Chrome, or make it on a computer instead (Another device or Render queue)' : ''}.`);
       ctrl.stopped = true; ctrl.state.error = e.message; runs.delete(id);
       await api('progress', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 'failed', error: e.message, log: logLines.join('\n') }) }).catch(() => {});
       document.removeEventListener('visibilitychange', onVis); removeEventListener('beforeunload', onLeave);

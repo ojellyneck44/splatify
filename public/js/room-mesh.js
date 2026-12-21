@@ -4,15 +4,24 @@
 // (inside a cabinet, behind a sofa) stays solid, which is how a print wants it, and the result is always one closed piece.
 // The walls come from the camera solve (js/room.js), since a splat's own depth of a plain wall is up to half a metre out.
 import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=17';
-import { wallSpots, standing, grids } from './room.js?v=5';
+import { wallSpots, standing, grids } from './room.js?v=15';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+// the solve's floor plan (js/roomsolve.js floorPlan): at(P) whether world point P stands in its open space, and the corners of that space
+function openOf(p) {
+  const v = new Uint8Array(p.nx * p.nz); let o = 0, cur = 0; for (const r of p.open) { v.fill(cur, o, o + r); o += r; cur = 1 - cur; }
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity; for (let i = 0; i < v.length; i++) if (v[i]) { const x = i % p.nx, z = (i - x) / p.nx; x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  const pt = (x, z) => [0, 1, 2].map(k => p.a[k] * (p.x0 + x * p.cell) + p.b[k] * (p.z0 + z * p.cell) + p.up[k] * p.floor), m = 6;
+  return { at: P => { const x = Math.floor((dot(P, p.a) - p.x0) / p.cell), z = Math.floor((dot(P, p.b) - p.z0) / p.cell); return x < 0 || z < 0 || x >= p.nx || z >= p.nz ? 0 : v[x + z * p.nx]; },
+    corners: [pt(x0 - m, z0 - m), pt(x1 + m, z0 - m), pt(x0 - m, z1 + m), pt(x1 + m, z1 + m)] };
+}
 
 const apart = (a, o, c) => Math.max(Math.abs(a[o] - c[0]), Math.abs(a[o + 1] - c[1]), Math.abs(a[o + 2] - c[2]));
 // Each filming camera's drawing of the splat, at most `size` pixels on its long side.
 export function roomViews(s, cams, { size = 640, onProgress = () => {} } = {}) {
-  const ids = []; for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02) ids.push(i);
+  const ids = []; for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.35) ids.push(i);
   const cov = covariances(s, ids);
-  return cams.map((c, n) => { const k = size / Math.max(c.w, c.h), w = Math.round(c.w * k), m = renderView(s, ids, cov, { R: c.R, t: c.t, f: c.f * k, fy: (c.fy ?? c.f) * k, cx: c.cx * k, cy: c.cy * k, w, h: c.h * k }, w, { opaque: 0.5, maxRad: size / 3 }); onProgress((n + 1) / cams.length); return m; });
+  return cams.map((c, n) => { const k = size / Math.max(c.w, c.h), w = Math.round(c.w * k), m = renderView(s, ids, cov, { R: c.R, t: c.t, f: c.f * k, fy: (c.fy ?? c.f) * k, cx: c.cx * k, cy: c.cy * k, w, h: c.h * k }, w, { opaque: 0.5, maxRad: size / 14 }); onProgress((n + 1) / cams.length); return m; });
 }
 
 // A view's depth with the places measured by matching frames (js/stereo.js, x y z ...) put in: each covers the pixels about it, the nearest
@@ -47,7 +56,7 @@ export function spread({ w, h, rgb }, known, guess, { tie = 0.0005, edge = 0.05,
 
 // shape: { ax, planes, size, points: [x, y, z, err, ...], cloud? } (view.json `shape`; cloud: { pos, cell }, js/stereo.js, points.bin). res: cells along the longest side. wall: the
 // walls' and floor's thickness, as a share of the room's height. Returns { positions, colors, indices, cell, outward, room }.
-export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even = 1.3, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
+export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even = 1.3, floorPlan = false, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
   let { cloud } = shape; const { ax, planes, size } = shape, n = shape.points.length / 4, pts = Array.from({ length: n }, (_, i) => shape.points.slice(4 * i, 4 * i + 3)), err = Array.from({ length: n }, (_, i) => shape.points[4 * i + 3]);
   const guesses = [], { spots, ends, cell } = wallSpots(shape, pts, err, maps, { near: guesses }), at = (a, b) => planes.findIndex(p => p.axis === a && p.side === b);
   // the confirmed bare places, looked up by plane and cell
@@ -61,7 +70,8 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
   }
   // 1. each view's depth, with the wall's own where the view shows bare wall
   const views = maps.map(m => {
-    const C = [0, 1, 2].map(a => -(m.R[a] * m.t[0] + m.R[3 + a] * m.t[1] + m.R[6 + a] * m.t[2])), c = ax.map(a => dot(a, C)), M = ax.map(a => [dot(m.R.slice(0, 3), a), dot(m.R.slice(3, 6), a), dot(m.R.slice(6, 9), a)]), depth = cloud ? measured(m, cloud, size) : m.depth.slice(), sure = new Uint8Array(depth.length); // M: camera direction -> room's
+    const C = [0, 1, 2].map(a => -(m.R[a] * m.t[0] + m.R[3 + a] * m.t[1] + m.R[6 + a] * m.t[2])), c = ax.map(a => dot(a, C)), M = ax.map(a => [dot(m.R.slice(0, 3), a), dot(m.R.slice(3, 6), a), dot(m.R.slice(6, 9), a)]), depth = m.depth.slice(), sure = new Uint8Array(depth.length); // M: camera direction -> room's
+    if (cloud) { const md = measured(m, cloud, size); for (let o = 0; o < depth.length; o++) if (md[o] > 0) depth[o] = md[o]; }
     const b = m.w / 24, near = new Float32Array(24 * Math.ceil(m.h / b)).fill(Infinity); for (let i = 0; i < n; i++) { if (err[i] > 0.008 * size) continue; const X = pts[i], z = m.R[6] * X[0] + m.R[7] * X[1] + m.R[8] * X[2] + m.t[2]; if (z <= 0) continue; const u = Math.floor((m.fx * (m.R[0] * X[0] + m.R[1] * X[1] + m.R[2] * X[2] + m.t[0]) / z + m.cx) / b), v = Math.floor((m.fy * (m.R[3] * X[0] + m.R[4] * X[1] + m.R[5] * X[2] + m.t[1]) / z + m.cy) / b); if (u >= 0 && u < 24 && v >= 0 && 24 * v + u < near.length) near[24 * v + u] = Math.min(near[24 * v + u], z); }
     for (let y = 0; y < m.h; y++) for (let x = 0; x < m.w; x++) {
       const d = [(x + 0.5 - m.cx) / m.fx, (y + 0.5 - m.cy) / m.fy, 1], r = M.map(q => q[0] * d[0] + q[1] * d[1] + q[2]); let z = Infinity, k = -1;
@@ -74,6 +84,12 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
     return { ...m, depth, sure, c, M };
   });
   onProgress(0.2);
+  // a floor plan reaches past the six planes' box to every place filmed from (and a margin to see from there): the planes of a whole house
+  // walk often stand inside it, and the plan was cut off straight where they did
+  // With the solve's own plan (js/roomsolve.js floorPlan, made from depth, so walls the splat sees through still stop it), the box covers it.
+  const plan = floorPlan && shape.plan ? openOf(shape.plan) : null;
+  if (plan) for (const a of [0, 2]) { const c = plan.corners.map(p => dot(ax[a], p)); ends[a] = [Math.min(ends[a][0], Math.min(...c)), Math.max(ends[a][1], Math.max(...c))]; }
+  else if (floorPlan) for (const a of [0, 2]) { const c = views.map(v => v.c[a]); ends[a] = [Math.min(ends[a][0], Math.min(...c) - 0.15 * size), Math.max(ends[a][1], Math.max(...c) + 0.15 * size)]; }
   // 2. the block, along the room's own directions, and how far each place in it is from the surface the views saw
   const T = wall * (ends[1][1] - ends[1][0]), lo0 = [ends[0][0] - T, ends[1][0] - T, ends[2][0] - T], top = ends[1][1] - 0.028 * size, // below the ceiling by enough that none of it hangs on at the rim
      hi0 = [ends[0][1] + T, top, ends[2][1] + T], h = Math.max(...hi0.map((v, a) => v - lo0[a])) / res, lo = lo0.map(v => v - 2.5 * h), [NX, NY, NZ] = hi0.map((v, a) => Math.ceil((v - lo[a]) / h) + 3), NXY = NX * NY, tau = 3 * h, deep = Math.max(tau, 0.02 * size), vote = new Float32Array(views.length), field = new Float32Array(NXY * NZ), seen = new Uint8Array(NXY * NZ), room = new Float32Array(NXY * NZ);
@@ -99,8 +115,63 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
     }
     onProgress(0.2 + 0.6 * (zi + 1) / NZ);
   }
+  // strip isolated mid-air floater blobs before extruding things down to the floor (otherwise a floating cloud becomes a floor-to-ceiling pillar)
+  joinUp({ field, NX, NY, NZ, h }, 1.2e-4 * field.length, 0, 0);
   // things stand on the floor: from the top down, a place no view saw is empty until something solid is met, and solid under it
   for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { let empty = true; for (let yi = NY - 1; yi >= 0; yi--) { const c = xi + yi * NX + zi * NXY; if (seen[c]) empty = field[c] <= 0 || lo[1] + yi * h > hi0[1]; else if (empty) field[c] = -Math.min(tau, room[c]); } }
+  if (floorPlan) {
+    // Architectural floor plan: keep only the flat floor slab and full-height vertical walls (columns solid through the upper
+    // 58%-88% band above couches/tables/islands, below the ceiling), cleaned & extruded straight vertically so interior walls,
+    // hallways, alcoves and doorway partitions show up crisply without furniture clutter.
+    // The house's own shape (2026-12-19): the open space the cameras looked through, at waist to head height (above tables and
+    // sofas, under the ceiling), carved top-down from every view's depth; where those looks end is wall. The plan is the open
+    // space reachable from where the filming walked, and its walls a band round it. (It was solid wherever the six planes'
+    // box had no wall seen, so an open-plan house printed as a rectangle.)
+    const yLo = ends[1][0] + 0.3 * (hi0[1] - ends[1][0]), yHi = ends[1][0] + 0.85 * (hi0[1] - ends[1][0]), NXZ = NX * NZ, free = new Float32Array(NXZ), hit = new Float32Array(NXZ);
+    const cellOf = (X, Z) => { const xi = Math.floor((X - lo[0]) / h), zi = Math.floor((Z - lo[2]) / h); return xi < 0 || zi < 0 || xi >= NX || zi >= NZ ? -1 : xi + zi * NX; }, starts = [];
+    if (!plan) for (const v of views) {
+      const c0 = cellOf(v.c[0], v.c[2]); if (c0 >= 0) starts.push(c0);
+      const step = Math.max(2, Math.round(v.w / 90));
+      for (let y = 0; y < v.h; y += step) for (let x = 0; x < v.w; x += step) {
+        const z = v.depth[y * v.w + x]; if (!z) continue;
+        const d = [(x + 0.5 - v.cx) / v.fx, (y + 0.5 - v.cy) / v.fy, 1], P = v.M.map((q, a) => v.c[a] + z * (q[0] * d[0] + q[1] * d[1] + q[2]));
+        if (P[1] < yLo || P[1] > yHi) continue;
+        const c1 = cellOf(P[0], P[2]); if (c1 < 0) continue; hit[c1]++;
+        const x0 = (v.c[0] - lo[0]) / h, z0 = (v.c[2] - lo[2]) / h, x1 = (P[0] - lo[0]) / h, z1 = (P[2] - lo[2]) / h, m = Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(z1 - z0)));
+        for (let k = 0; k < m - 1; k++) { const c = cellOf(lo[0] + (x0 + (x1 - x0) * k / m) * h, lo[2] + (z0 + (z1 - z0) * k / m) * h); if (c >= 0) free[c]++; }
+      }
+    }
+    const isWall = c => hit[c] >= 3 && hit[c] > 0.6 * free[c], open = new Uint8Array(NXZ), q = [];
+    if (plan) { const yF = ends[1][0] + 0.5 * h; for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { const X = lo[0] + (xi + 0.5) * h, Z = lo[2] + (zi + 0.5) * h, P = [0, 1, 2].map(k => ax[0][k] * X + ax[1][k] * yF + ax[2][k] * Z); open[xi + zi * NX] = plan.at(P); } }
+    else {
+    for (const c of starts) if (!open[c]) { open[c] = 1; q.push(c); }
+    for (let i = 0; i < q.length; i++) { const c = q[i], xi = c % NX, zi = (c - xi) / NX; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const x = xi + dx, z = zi + dz; if (x < 0 || z < 0 || x >= NX || z >= NZ) continue; const o = x + z * NX; if (!open[o] && free[o] >= 2 && !isWall(o)) { open[o] = 1; q.push(o); } } }
+    }
+    const grow = (src, r) => { let a = src; for (let k = 0; k < r; k++) { const b = a.slice(); for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { const c = xi + zi * NX; if (a[c]) continue; if ((xi && a[c - 1]) || (xi < NX - 1 && a[c + 1]) || (zi && a[c - NX]) || (zi < NZ - 1 && a[c + NX])) b[c] = 1; } a = b; } return a; };
+    const shrink = (src, r) => grow(src.map(v => 1 - v), r).map(v => 1 - v);
+    const room2 = shrink(grow(open, 2), 2), Tc = Math.max(3, Math.round(T / h)), foot = grow(room2, Tc);
+    const cleaned = foot.map((v, c) => (v && !room2[c] ? 1 : 0)); // walls: the band round the open space
+    var footprint = foot;
+    // Smooth the 2D wall field so edges are straight & clean (CAD-like floorplan) instead of wavy/stair-stepped
+    let wf = Float32Array.from(cleaned, v => v ? tau : -tau);
+    for (let pass = 0; pass < 2; pass++) {
+      const next = wf.slice();
+      for (let zi = 1; zi < NZ - 1; zi++) for (let xi = 1; xi < NX - 1; xi++) {
+        const i = xi + zi * NX;
+        next[i] = 0.4 * wf[i] + 0.15 * (wf[i - 1] + wf[i + 1] + wf[i - NX] + wf[i + NX]);
+      }
+      wf = next;
+    }
+    for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) {
+      const X = lo[0] + xi * h, Z = lo[2] + zi * h, wv = wf[xi + zi * NX];
+      const boxXZ = Math.min(X - lo0[0], hi0[0] - X, Z - lo0[2], hi0[2] - Z);
+      for (let yi = 0; yi < NY; yi++) {
+        const Y = lo[1] + yi * h, box = Math.min(boxXZ, Y - lo0[1], hi0[1] - Y);
+        const f = Y <= ends[1][0] ? Math.min(box, footprint[xi + zi * NX] ? tau : -tau) : Math.min(box, wv);
+        field[xi + yi * NX + zi * NXY] = f;
+      }
+    }
+  }
   // what stands in the room, evened out: the depth of plain things wavers by a centimetre or two, which a print of one colour shows
   // as lumps. Not the walls and floor, which are exact; and what's only two or three cells thick (a table leg) keeps its core.
   if (even > 0) { const soft = field.slice(); blur3(soft, NX, NY, NZ, even); for (let c = 0; c < field.length; c++) { const w = Math.min(1, Math.max(0, room[c] / h - 1.5)); if (w > 0) field[c] += w * (Math.max(soft[c], field[c] - 1.1 * h) - field[c]); } }

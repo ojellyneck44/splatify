@@ -7,7 +7,7 @@ const esc = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, 
 const shop = SHOP_OPEN ? '' : '<p class="callout"><strong>Ordering isn’t open yet.</strong> You can make the scan now, for free, and see how the figurine would look.</p>';
 
 // Who the terms are with and whose law they go by: the owner's to fill in. Until then those places are marked, and the pages say they're drafts.
-export const LEGAL = { who: '', state: '', dated: 'December 14, 2026' };
+export const LEGAL = { who: 'Stevie McLane', state: 'Texas', dated: 'December 21, 2026' };
 const gap = (v, what) => v || `<mark>[${what}]</mark>`, who = gap(LEGAL.who, 'your legal name or business name'), state = gap(LEGAL.state, 'your state');
 export const DRAFT = !LEGAL.who || !LEGAL.state;
 const dated = `${DRAFT ? '<p class="callout warn"><strong>Draft.</strong> Not in force yet. Highlighted places need filling in.</p>' : ''}<p class="fine">Last changed ${LEGAL.dated}</p>`;
@@ -20,7 +20,7 @@ const PAGES = [
   { path: 'figurines', image: 'og-figurines.jpg', title: 'Custom 3D Figurines of Real People, From a Video | splatify', crumb: 'Figurines', more: ['figurine-from-a-photo', 'figurine-gift', '3d-print-yourself'], desc: 'Film someone for a minute with your phone and turn them into a full-colour 3D printed figurine. A true 3D scan made on your own device, seen before you pay.',
     h1: 'A figurine of someone you love, from a minute of video', html: `
     <p class="lede">Walk round them with your phone. splatify turns the video into a true 3D scan, and the scan into a full-colour figurine you can look at from every side before you pay.</p>
-    <figure><img src="/media/figurines.jpg" width="1600" height="974" alt="Three full-colour figurines of real people on round stands: a man in glasses and a blue hoodie, one in a camouflage hoodie with his hands in his pockets, and one in a grey hoodie with his arms out" fetchpriority="high"><figcaption>Figurine models of three real people, each made from a phone video. These are the models that get printed, not photos of finished prints.</figcaption></figure>
+    <figure><div class="fg-hero-wrap" id="fg-hero-wrap"><img class="fg-hero" src="/media/figurines.jpg?v=2" width="1600" height="974" alt="Three full-colour 15 cm figurines of real people without stands: a man in glasses and a blue hoodie, one in a camouflage hoodie with his hands in his pockets, and one in a grey hoodie with his arms out" fetchpriority="high"></div><figcaption>Figurine models of three real people at 15 cm, each made from a phone video. These are the models that get printed, not photos of finished prints.</figcaption></figure><script type="module">import { mountHeroTrio } from '/js/hero-trio.js?v=1'; const w = document.getElementById('fg-hero-wrap'); if (w) mountHeroTrio(w);</script>
     ${shop}
     <p><a class="btn big primary" href="/#/figurine">See how it works on your scan</a></p>
     <h2>How you get from a video to a figurine</h2>
@@ -66,7 +66,7 @@ const PAGES = [
     <h2>Objects</h2>
     <p>The same three laps. Matt, textured things come out best. Glass, mirrors and shiny metal change as you move round them, so they come out blurry.</p>
     <p><a class="btn big primary" href="/">Start a scan</a></p>`, faq: [] },
-  { path: 'rooms', title: 'Scan a Room With Your Phone and 3D Print It | splatify', crumb: 'Rooms', more: ['how-to-film', 'best-file-for-3d-printing', 'gaussian-splats'], desc: 'Film a room with your phone and get a 3D scan to look around in, plus a doll’s-house model to 3D print at any scale, in pieces that lock together without glue.',
+  { path: 'rooms', changed: '2026-12-20', title: 'Scan a Room With Your Phone and 3D Print It | splatify', crumb: 'Rooms', more: ['how-to-film', 'best-file-for-3d-printing', 'gaussian-splats'], desc: 'Film a room with your phone and get a 3D scan to look around in, plus a doll’s-house model to 3D print at any scale, in pieces that lock together without glue.',
     h1: 'Scan a room, then print it like a doll’s house', html: `
     <p class="lede">Walk the edge of the room with your phone. splatify makes a 3D scan to look around in, and a model with solid walls and an open top that’s ready to print.</p>
     <figure><img src="/media/room-model.jpg" width="1200" height="840" alt="A 3D model of a living room seen from above, with a blue sofa, a striped rug, a coffee table and a plant, its walls open at the top" fetchpriority="high"><figcaption>The printable model of one of our computer-made test rooms, cut into pieces: look for the thin lines in the walls.</figcaption></figure>
@@ -77,7 +77,7 @@ const PAGES = [
     <h2>How accurate is it?</h2>
     <p>In three computer-made test rooms, where the true shape is known exactly, the model’s surfaces were typically about 3 mm from the truth, and 9 in 10 places the camera saw were within 11 mm. A real room will vary with the light and the filming.</p>
     <h2>How to film a room</h2>
-    <ol><li>Walk slowly along the walls with the phone pointing across the room.</li><li>Go round three times: level, tilted up at the ceiling, tilted down at the floor.</li><li>Don’t stand in the middle and spin. The phone has to move to see depth.</li></ol>
+    <ol><li>One room per video. Walk slowly round the middle of the room, a big step from it (round a coffee table is ideal), with the phone pointing across the room, as if someone stood in the middle and you were filming them.</li><li>Go round twice: at chest height, then at knee height. About a minute.</li><li>At the end, sweep the phone slowly down over the floor where you walked. The laps never point at your own feet, so without it that patch of floor is only seen from across the room and comes out as dark smudges when you look down.</li><li>Don’t stand still and spin, and don’t film a whole house in one walk: the phone has to move round each room to see depth, and one long walk can’t be put together precisely.</li><li>Keep it steady: both hands, elbows against your sides, soft knees.</li><li>Indoors, film at 60 frames a second if your phone can (on an iPhone: Settings, Camera, Record Video). Each frame is exposed for half as long, so a shake blurs it half as much. Turn the lights on for the same reason.</li></ol>
     <p>Make room scans on a computer, in Chrome or Edge: phones skip the step that measures the surfaces.</p>
     <p><a class="btn big primary" href="/">Scan a room</a></p>`, faq: [] },
   { path: 'gaussian-splats', title: 'What Is a Gaussian Splat? A Plain Explanation | splatify', crumb: 'What’s a splat?', group: 'Understanding splats', more: ['gaussian-splatting-vs-photogrammetry', 'open-gaussian-splat-ply', 'on-device'], desc: 'A Gaussian splat is a 3D picture made of soft coloured blobs, learnt from ordinary photos or video. What it is, how it’s made, and when to use a 3D model instead.',
@@ -214,12 +214,12 @@ ${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta 
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=24">
+<link rel="stylesheet" href="/css/app.css?v=33">
 <script type="module" src="/js/visit.js?v=1"></script>
 </head>
 <body data-view="doc">
 <header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>`;
-export const foot = `<footer class="foot"><nav aria-label="More about splatify">${FOOT.map(x => `<a href="/${x}">${PAGES.find(p => p.path === x).crumb}</a>`).join('')}</nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>`;
+export const foot = `<footer class="foot"><nav aria-label="More about splatify">${FOOT.map(x => `<a href="/${x}">${PAGES.find(p => p.path === x).crumb}</a>`).join('')}</nav></footer>`;
 
 export const pagesJs = `// Written by npm run pages: the pages visits are counted for (functions/api/visit.js)\nexport default ${JSON.stringify(PATHS)};\n`;
 export function files() {

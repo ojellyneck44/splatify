@@ -5,7 +5,7 @@
 // so indoors (where the phone otherwise uses the whole 1/30 s) a moving camera smears each frame half as far, and the
 // frame picker has twice as many frames to choose the sharpest from.
 import { hold } from './wake.js?v=3';
-import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge, SECTORS, lapOf } from './capture-analysis.js?v=3';
+import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge, SECTORS, lapOf } from './capture-analysis.js?v=4';
 
 const $ = id => document.getElementById(id);
 const MAX_SECONDS = 180, TICK_MS = 100, AW = 96; // analysis image width

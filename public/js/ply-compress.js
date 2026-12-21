@@ -106,10 +106,10 @@ export function compressPly({ n: n0, props, data }) {
     + 'end_header\n';
   const parts = [new TextEncoder().encode(header), chunkData, verts];
   if (K) parts.push(sh);
-  return { n, chunks, parts };
+  return { n, of: n0, chunks, parts };
 }
 
 export async function compressPlyBlob(blob) {
-  const { parts } = compressPly(readPly(await blob.arrayBuffer()));
-  return new Blob(parts, { type: 'application/octet-stream' });
+  const { parts, n, of } = compressPly(readPly(await blob.arrayBuffer()));
+  return Object.assign(new Blob(parts, { type: 'application/octet-stream' }), { n, of }); // how many of them had sound numbers
 }

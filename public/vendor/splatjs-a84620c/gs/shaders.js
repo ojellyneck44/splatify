@@ -617,10 +617,20 @@ const makeRenderSrcRaw = (E = DEFAULT_E_CUT, A = DEFAULT_A_MIN, tileGrad = false
   // their photometric target — original-3DGS random_background. See the loss.
   randBg = !!feat.randBg,
   emptyAware = cov || randBg,
-  NS = useStats ? 13 : 10) =>
+  // depthW (splatify, rooms): the target's alpha byte carries a depth code (1-254, log-spaced over
+  // [depthLo, depthHi]; 255 = no depth), and the expected depth sum T a z is pulled to it. Gradient to
+  // opacity and the 2D footprint only, not to z itself (shortcut: enough to clear what floats in front of a
+  // wall, which is the off-camera smear; a z gradient would also pull surfaces onto the depth). Fused kernel only.
+  depthW = mode === 0 ? (feat.depthW ?? 0) : 0,
+  dep = depthW > 0,
+  depZ = dep && !subgroups, // the gradient to each splat's depth, in gradP slot 14 (the chain pass adds it to the position)
+  NS = depZ ? 15 : useStats ? 13 : 10) =>
   (subgroups ? 'enable subgroups;\n' : '') + CAM_STRUCT + cutConsts(E, A, 1.0, D) + /* wgsl */ `
 ${cov ? `const COVW: f32 = ${covW};
 const COVS: f32 = ${covS};` : ''}
+${dep ? `const DEPW: f32 = ${depthW};
+const DLO: f32 = ${Math.log(feat.depthLo)};
+const DSTEP: f32 = ${Math.log(feat.depthHi / feat.depthLo) / 253};` : ''}
 @group(0) @binding(1) var<storage, read> proj: array<f32>;
 @group(0) @binding(2) var<storage, read> tileStart: array<u32>;
 @group(0) @binding(3) var<storage, read> entries: array<u32>;
@@ -751,6 +761,7 @@ ${mode >= 2 ? /* wgsl */ `
   // ---- forward: sorted front-to-back alpha compositing ----
   var T = 1.0;
   var Crgb = vec3f(0.0);
+${dep ? '  var Dz = 0.0; // expected depth, T a z summed' : ''}
   var end = segS; // one past the last processed entry
 ` + (tileGrad ? '  if (pxOk) {' : '  {') + /* wgsl */ `
   for (var k = segS; k < segE; k++) {
@@ -772,6 +783,7 @@ ${mode >= 2 ? /* wgsl */ `
     let alpha = min(0.99, araw);
     if (alpha < A_MIN) { continue; }
     Crgb += T * alpha * vec3f(proj[b + 8u], proj[b + 9u], proj[b + 10u]);
+${dep ? '    Dz += T * alpha * proj[b + 2u];' : ''}
     T *= 1.0 - alpha;
     if (T < 1e-4) { break; }
   }
@@ -795,6 +807,7 @@ ${tileGrad ? '  var lossOk = pxOk;' : '  var lossOk = true;'}
   var gC = vec3f(0.0);
   var perr = 0.0; // this pixel's Charbonnier loss, for the error-mass accumulators
 ${cov ? '  var gO = 0.0; // dL/dO, where O = 1 - T is accumulated coverage' : ''}
+${dep ? '  var gD = 0.0; // dL/dD\n  var zt = 0.0; // the target depth' : ''}
 ` + (mode === 3 ? /* wgsl */ `
   if (lossOk) {
     // SSAA: per-1x-pixel gradient from the downsample-loss pass, spread
@@ -836,6 +849,12 @@ ${emptyAware ? /* wgsl */ `      // Soft composite: alpha * photo + (1 - alpha) 
       // partial pixel - hair, a finger's edge - is asked to be partial.
       let ta = unpack4x8unorm(packed);
       let tcol = mix(gain * bg + vec3f(cam.misc2.w), ta.rgb, ta.a);` : /* wgsl */ `      let tcol = unpack4x8unorm(packed).rgb;`}
+${dep ? /* wgsl */ `      if (tcode < 255u) {
+        // D' = Dz + T zt (the target behind whatever is uncovered), so err = Dz - (1 - T) zt; relative smooth L1
+        zt = exp(DLO + f32(tcode - 1u) * DSTEP);
+        let er = (Dz - (1.0 - T) * zt) / zt;
+        gD = DEPW * er / (sqrt(er * er + 0.0025) * zt);
+      }` : ''}
       let err = (gain * C + vec3f(cam.misc2.w)) - tcol;
       // Charbonnier (smooth L1); gC = dL/dC up to a constant
       const DELTA = 0.03;
@@ -883,6 +902,7 @@ ${camGrad ? `      let ci8 = u32(cam.misc2.y) * 8u;
     if (nv > 0.0 && f32(atomicLoad(&wgErr)) / 4096.0 > cam.misc3.y * nv) {
       gC = vec3f(0.0);
       perr = 0.0;
+${dep ? '      gD = 0.0;' : ''}
     }
   }
 ` : '') + (mode === 1 ? /* wgsl */ `
@@ -905,6 +925,7 @@ ${tileGrad ? /* wgsl */ `
 ` : '  let endMax = end;'}
   var S = bg * T;
   var Ta = T;
+${dep ? '  var SD = zt * T; // depth behind each splat, the target standing in for what is uncovered' : ''}
 ${K > 1 ? /* wgsl */ `
   // batched flush: K splats share one zero/flush barrier pair (the original
   // 3DGS backward pays one barrier per 256 splats; ours paid two per splat).
@@ -956,6 +977,8 @@ ${tileGrad ? '    if (lossOk && kk <= end) {' : '    {'}
     let gcv = gC * (alpha * Tb);
     var galpha = dot(gC, c * Tb - S / (1.0 - alpha));
 ${cov ? '    galpha += gO * (T / (1.0 - alpha)); // dO/da_k = prod_{j!=k}(1-a_j)' : ''}
+${dep ? '    let zi = proj[b + 2u];\n    galpha += gD * (zi * Tb - SD / (1.0 - alpha));\n    SD += zi * alpha * Tb;' : ''}
+${depZ ? (tileGrad ? '    atomAdd(14u, gD * alpha * Tb); // dD/dz_i = T_i a_i' : '    atomAdd(b + 14u, gD * alpha * Tb);') : ''}
     if (araw > 0.99) { galpha = 0.0; } // alpha clamped: no gradient through it
 
     let ga = galpha * araw;
@@ -1066,7 +1089,7 @@ export const makeRenderSrc = (E, A, tileGrad, subgroups, mode, ssimW, ssaa, D, s
   return pvec ? projVec(s) : s;
 };
 
-export const makeChainSrc = (AREG = 0.02, shDeg = 0, dc = 'sigmoid', statMax = false, D = 0.3, C = true, compact = false, camGrad = true, NREG = 0, NRATIO = 3, OREG = 0, FREG = 0) => CAM_STRUCT + /* wgsl */ `
+export const makeChainSrc = (AREG = 0.02, shDeg = 0, dc = 'sigmoid', statMax = false, D = 0.3, C = true, compact = false, camGrad = true, NREG = 0, NRATIO = 3, OREG = 0, FREG = 0, depZ = false) => CAM_STRUCT + /* wgsl */ `
 const AREG = ${AREG.toExponential()};
 const FREG = ${FREG.toExponential()};
 const OREG = ${OREG.toExponential()};
@@ -1237,6 +1260,7 @@ ${shDeg > 0 ? /* wgsl */ `
          + dJ12 * (2.0 * fy * g.cy * iz * iz * iz);
 
   // ---- mean path ----
+${depZ ? '  dpc.z += f32(atomicExchange(&gradP[b + 14u], 0)) / FIXED; // depth loss (render slot 14)' : ''}
   dpc.x += gp[0] * fx * iz;
   dpc.y += gp[1] * fy * iz;
   dpc.z += -(fx * gp[0] * g.pc.x + fy * gp[1] * g.pc.y) * iz * iz;

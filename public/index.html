@@ -25,11 +25,11 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=24">
+<link rel="stylesheet" href="/css/app.css?v=33">
 <link rel="stylesheet" href="/vendor/animate-4.1.1.min.css" media="print" onload="this.media='all'">
 <script src="/vendor/gsap-3.15.1.min.js" defer></script>
 <script src="/vendor/gsap-flip-3.15.1.min.js" defer></script>
-<script src="/js/app.js?v=65" type="module"></script>
+<script src="/js/app.js?v=149" type="module"></script>
 </head>
 <body data-view="home">
 <div class="aura" aria-hidden="true"><img id="aura-img" alt=""></div>
@@ -98,7 +98,7 @@
       <button class="btn ghost" id="select-btn" type="button">Select</button>
       <!-- takes Select's place while selecting, Cancel exactly where Select was -->
       <div class="select-bar" id="select-bar" hidden>
-        <span id="select-count" aria-live="polite">Tap splats to select them</span>
+        <span id="select-count" aria-live="polite">Select splats</span>
         <button class="btn danger" id="select-del" type="button" disabled>Delete</button>
         <button class="btn ghost" id="select-cancel" type="button">Cancel</button>
       </div>
@@ -118,7 +118,7 @@
   <section id="pose-page" class="page" hidden></section>
   <section id="fig-page" class="page" hidden></section>
 </main>
-<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/guides">Guides</a><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms and refunds</a><a href="/contact">Contact</a></nav><p class="fine">splatify turns phone videos into 3D scans, trained on your own device.</p></footer>
+<footer class="foot"><nav aria-label="More about splatify"><a href="/figurines">Figurines</a><a href="/on-device">How it works</a><a href="/how-to-film">How to film</a><a href="/rooms">Rooms</a><a href="/guides">Guides</a><a href="/about">About</a><a href="/privacy">Privacy</a><a href="/terms">Terms and refunds</a><a href="/contact">Contact</a></nav></footer>
 
 <nav class="dock glass" id="dock">
   <button class="btn primary big" id="new-btn">
@@ -133,6 +133,9 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
   </div>
+  <label class="field field-title">
+    <input id="name" maxlength="60" autocomplete="off" placeholder="Splat 1" aria-label="Splat name" enterkeyhint="done">
+  </label>
 
   <div id="pick" class="sheet-body">
     <fieldset class="what" id="what">
@@ -141,7 +144,7 @@
       <label><input type="radio" name="what" value="room"><span>A room</span></label>
     </fieldset>
     <details class="tips-fold" id="tips-fold" open>
-    <summary>How to film it</summary>
+    <summary><span>How to film it</span><span class="tips-hint">Filming guide</span></summary>
     <ul class="tips">
       <li class="laps-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/></svg><div><strong>Three slow laps around it</strong><p>First at eye level. Then with your arm up, the phone above your head (higher than the top of theirs), tilted down at it. Then low, near your waist, tilted up. Twice as slow as feels natural: the top of a head and under a chin only come out if a lap filmed them.</p>
         <!-- the three laps, drawn: a phone goes round each ring in turn (css: .laps) -->
@@ -156,15 +159,15 @@
         </svg>
         <ol class="laps-key"><li><b>1</b> Eye level</li><li><b>2</b> Arm up, tilted down</li><li><b>3</b> Low, tilted up</li></ol>
       </div></li>
-      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 7h4M7 7v4"/></svg><div><strong>Walk the edge of the room, facing in</strong><p>Slowly, close to the walls, the phone pointing across the room. Go round three times: at eye level, then tilted up at the ceiling, then tilted down at the floor. Don't stand in the middle and spin: each spot needs to be seen from more than one place. Even light helps (lights on, curtains open), and nobody moving through it; mirrors, windows and screens come out blurry.</p>
-        <!-- a room from above: the phone walks its edge, its view pointing in (css: .room-walk) -->
-        <svg class="room-walk" viewBox="0 0 260 150" role="img" aria-label="A room seen from above: the phone walks along the walls with its view pointing into the room.">
+      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 7h4M7 7v4"/></svg><div><strong>Circle the middle of the room, facing across it</strong><p>Walk slowly round the middle of the room, a big step from it (round a coffee table is ideal), the phone pointing across the room as if someone stood in the middle and you were filming them. Go round twice: at chest height, then at knee height. About a minute. At the end, sweep the phone slowly down over the floor where you walked: it's the one place the laps never point at. One room per video: a whole house in one walk can't be put together precisely. Keep it steady: both hands, elbows against your sides, soft knees. Indoors, film at 60 fps if your phone can (iPhone: Settings, Camera, Record Video): each frame is exposed half as long, so a shake blurs it half as much. Even light helps (lights on, curtains open), and nobody moving through it; mirrors, windows and screens come out blurry.</p>
+        <!-- a room from above: the phone circles the middle, its view pointing across the room (css: .room-walk) -->
+        <svg class="room-walk" viewBox="0 0 260 150" role="img" aria-label="A room seen from above: the phone circles a table in the middle, its view pointing across the room.">
           <rect class="rw-wall" x="10" y="6" width="240" height="138" rx="4"/>
-          <rect class="rw-thing" x="40" y="26" width="46" height="26" rx="3"/><rect class="rw-thing" x="170" y="96" width="56" height="30" rx="3"/><circle class="rw-thing" cx="140" cy="64" r="14"/>
-          <path class="rw-path" d="M32 26h196a6 6 0 0 1 6 6v86a6 6 0 0 1-6 6H32a6 6 0 0 1-6-6V32a6 6 0 0 1 6-6z"/>
+          <rect class="rw-thing" x="22" y="14" width="56" height="22" rx="3"/><rect class="rw-thing" x="186" y="108" width="52" height="26" rx="3"/><circle class="rw-thing" cx="130" cy="75" r="11"/>
+          <path class="rw-path" d="M130 45a30 30 0 1 1 0 60a30 30 0 1 1 0-60z"/>
           <path class="rw-phone" d="M-5-4h10v8h-10z M-4 4l-14 40h36l-14-40z"/>
         </svg>
-        <ol class="laps-key"><li><b>1</b> Eye level</li><li><b>2</b> Tilted up</li><li><b>3</b> Tilted down</li></ol>
+        <ol class="laps-key"><li><b>1</b> Chest height</li><li><b>2</b> Knee height</li></ol>
       </div></li>
       <li class="thing-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="3"/></svg><div><strong>Keep it in the middle</strong><p>Fill about half the frame, all of it in view the whole way round: a head cut off at the top stays missing. Don't zoom or switch lenses.</p></div></li>
       <li class="thing-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg><div><strong>It stays still, you move</strong><p>The subject must not move or turn, even a person: they stand still while you walk around them. Even light helps; shiny and see-through things come out blurry.</p></div></li>
@@ -183,14 +186,8 @@
         <span class="m-title">Render queue</span><span class="m-eta">later</span>
         <span class="m-note" id="where-queue-note">Send it now and make it later on a computer signed in to your account. Queue up several, then start them all there.</span></label>
     </fieldset>
-    <label class="toggle" id="isolate-row">
-      <input type="checkbox" id="isolate" role="switch">
-      <span class="toggle-text"><span class="m-title">Isolate the object</span>
-        <span class="m-note">Keeps only the thing you walked around: no floor, walls or things nearby. Best for one object on a floor or table.</span></span>
-      <span class="toggle-track" aria-hidden="true"><i></i></span>
-    </label>
     <fieldset class="method" id="versions">
-      <legend>Splat version <span class="legend-note" id="versions-where">times on this phone</span></legend>
+      <legend>Splat model <span class="legend-note" id="versions-where">times on this phone</span></legend>
       <label class="method-opt"><input type="radio" name="version" value="stamp">
         <span class="m-title">stamp</span><span class="m-eta" data-eta="stamp"></span>
         <span class="m-note" data-note="stamp"></span></label>
@@ -198,9 +195,11 @@
         <span class="m-title">chisel</span><span class="m-eta" data-eta="chisel"></span>
         <span class="m-note" data-note="chisel"></span></label>
     </fieldset>
-    <label class="field">
-      <span>Name</span>
-      <input id="name" maxlength="60" autocomplete="off" placeholder="Splat 1" enterkeyhint="done">
+    <label class="toggle" id="isolate-row">
+      <input type="checkbox" id="isolate" role="switch">
+      <span class="toggle-text"><span class="m-title">Isolate the object</span>
+        <span class="m-note">Keeps only the thing you walked around: no floor, walls or things nearby. Best for one object on a floor or table.</span></span>
+      <span class="toggle-track" aria-hidden="true"><i></i></span>
     </label>
     <p class="callout" id="phone-catch" hidden><strong>Made on this phone:</strong> less detail than on a computer, and a person's face can come out doubled, with a faint second face beside it. For people, choose Another device.</p>
     <p class="callout bad" id="no-gpu" hidden>This browser can't make splats. Open splatify in Chrome or Edge on this computer.</p>

@@ -7,17 +7,26 @@ const ORT_VER = '1.31.1', ORT = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${
 export const DEPTH_MODEL = '/models/depth-anything-v2-small-q4f16.onnx';
 const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225], SHORT = 518; // the model's own preprocessing; sides a multiple of 14
 
-let loading = null;
+// 'metric': Depth Anything V2 Metric Indoor Small (Apache-2.0), exported to ONNX with 4-bit weights (MatMulNBits, median
+// 1.3% from full precision): distances in metres for rooms (js/roomsolve.js). In two pieces: Pages serves files under 25 MB.
+export const METRIC_MODEL = ['/models/da2-metric-indoor-small-q4.onnx.0', '/models/da2-metric-indoor-small-q4.onnx.1'];
+const loading = new Map();
+const fetchBytes = async urls => { const parts = await Promise.all([].concat(urls).map(u => fetch(u).then(r => { if (!r.ok) throw new Error(`depth model ${r.status}`); return r.arrayBuffer(); }))), out = new Uint8Array(parts.reduce((s, p) => s + p.byteLength, 0)); let o = 0; for (const p of parts) { out.set(new Uint8Array(p), o); o += p.byteLength; } return out; };
 export function loadDepth(url = DEPTH_MODEL) {
-  return (loading ??= (async () => {
+  if (url === 'metric') url = METRIC_MODEL;
+  const key = [].concat(url).join();
+  if (!loading.has(key)) loading.set(key, (async () => {
     const ort = await import(`${ORT}ort.webgpu.min.mjs`);
     ort.env.wasm.wasmPaths = ORT;
-    const bytes = new Uint8Array(await fetch(url).then(r => { if (!r.ok) throw new Error(`depth model ${r.status}`); return r.arrayBuffer(); }));
+    const bytes = await fetchBytes(url);
     const session = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu', 'wasm'] });
     return { ort, session, input: session.inputNames[0], output: session.outputNames[0] };
-  })().catch(e => { loading = null; throw e; }));
+  })().catch(e => { loading.delete(key); throw e; }));
+  return loading.get(key);
 }
 
+// The metric model's output is metres, through the same steps.
+export const estimateMetric = (...a) => estimateDepth(...a);
 // Relative inverse depth for one image: { d (Float32, w x h), w, h } at the model's size (short side 518).
 export async function estimateDepth(model, bmp) {
   const { ort, session, input, output } = model, k = SHORT / Math.min(bmp.width, bmp.height);

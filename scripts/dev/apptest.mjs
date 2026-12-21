@@ -17,6 +17,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const LIVE = join(homedir(), '.splattle', 'bench-live.json'); mkdirSync(join(homedir(), '.splattle'), { recursive: true });
 const beat = running => writeFileSync(LIVE, JSON.stringify({ running, index: 1, total: 1, at: Date.now() })); beat(1); const hb = setInterval(() => beat(1), 20_000);
 for (let i = 0; i < 50; i++) { await sleep(200); if (await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => 1).catch(() => 0)) break; }
+// DUMP=dir: the room solve's inputs and frames are saved there (splatlet.roomdump, js/colmap.js dumpRoom) for scripts/dev/roomreplay.mjs
+if (process.env.DUMP) { mkdirSync(process.env.DUMP, { recursive: true }); const v = await fetch(`http://127.0.0.1:${PORT}/json/version`).then(r => r.json()), bw = new WebSocket(v.webSocketDebuggerUrl); await new Promise(r => bw.addEventListener('open', r)); bw.send(JSON.stringify({ id: 1, method: 'Browser.setDownloadBehavior', params: { behavior: 'allow', downloadPath: process.env.DUMP } })); await sleep(300); }
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 async function tab(url, phone) {
   const t = await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method: 'PUT' }).then(r => r.json());
@@ -40,13 +42,16 @@ if (process.env.HEADFREE) { await sender.js(`localStorage.setItem('splatlet.head
 if (process.env.GHOST != null) { await sender.js(`localStorage.setItem('splatlet.ghost', '${process.env.GHOST}')`); console.log('ghost', process.env.GHOST); }
 if (process.env.ROBUST != null) { await sender.js(`localStorage.setItem('splatlet.robust', '${process.env.ROBUST}')`); console.log('robust', process.env.ROBUST); }
 if (process.env.ROOM) { await sender.js(`const r = document.querySelector('input[name=what][value=room]'); r.checked = true; r.dispatchEvent(new Event('change'))`); console.log('room'); }
-for (const k of ['ONELAP', 'GROUND']) if (process.env[k] != null) { await sender.js(`localStorage.setItem('splatlet.${k.toLowerCase()}', '${process.env[k]}')`); console.log(k, process.env[k]); }
+if (process.env.DUMP) await sender.js(`localStorage.setItem('splatlet.roomdump', '1')`);
+for (const k of ['ONELAP', 'GROUND', 'ROOMSOLVE', 'DEPTHW', 'ROOMCAP']) if (process.env[k] != null) { await sender.js(`localStorage.setItem('splatlet.${k.toLowerCase()}', '${process.env[k]}')`); console.log(k, process.env[k]); }
 if (process.env.TRAINER) { await sender.js(`localStorage.setItem('splatlet.trainer', ${JSON.stringify(process.env.TRAINER)})`); console.log('trainer', process.env.TRAINER); }
+await sender.js(`localStorage.setItem('splatlet.guide', '1')`); // the newcomer's tour opens instead of the new-splat sheet on a profile with no splats
 await sender.js(`document.getElementById('new-btn').click()`); await sleep(800);
 if (ROUTE !== 'computer') await sender.js(`document.querySelector('input[name=where][value=${ROUTE === 'phone' ? 'here' : 'link'}]')?.click()`);
 await sender.js(`document.querySelector('input[name=version][value=${VERSION}]')?.click(); const n = document.getElementById('name'); if (n) n.value = ${JSON.stringify(NAME)};`);
 await pick(sender, VIDEO);
-let hash = ''; for (let i = 0; i < 180 && !hash.startsWith('#/s/'); i++) { await sleep(2000); hash = await sender.js('location.hash') || ''; }
+let hash = ''; for (let i = 0; i < 900 && !hash.startsWith('#/s/'); i++) // up to 30 min: a long room video's sharp-frame scan comes before the job
+  { await sleep(2000); hash = await sender.js('location.hash') || ''; }
 const id = hash.slice(4); if (!id) { console.log('never reached a splat page:', await sender.js("document.body.innerText.slice(0, 400)")); process.exit(1); }
 console.log('job', id);
 let maker = sender;
@@ -58,4 +63,6 @@ const log = await fetch(`http://localhost:8797/api/jobs/${id}/log.txt`).then(r =
 await grab(); const live = snap; writeFileSync(`apptest-${id}.log`, live.join('\n'));
 console.log(`\nRESULT ${JSON.stringify({ route: ROUTE, id, status: j.status, error: j.error, minutes: +((Date.now() - t0) / 60000).toFixed(1), mb: j.size ? +(j.size / 1048576).toFixed(1) : null, pick: j.pick, frames: j.frames, worker: j.worker, peakRendererMB: Math.round(peakR), peakAt: peakStage, peakAllMB: Math.round(peakAll) })}`);
 console.log((log || live.join('\n')).split('\n').filter(l => /colmap|lens|walk|head|placed|solve|frames|register|known|train|isolat|error|fail/i.test(l)).slice(-40).join('\n'));
+// every finished run goes to the owner's account (acct_add.py: ACCT_EMAIL or ~/.splatlet-acct; NOACCT=1 to skip)
+if (j.status === 'ready' && !process.env.NOACCT) try { console.log(execSync(`python3 ${new URL('acct_add.py', import.meta.url).pathname} ${id}`, { encoding: 'utf8' }).trim()); } catch (e) { console.log('account: not added', (e.stdout || e.message).slice(-300)); }
 clearInterval(hb); beat(0); chrome.kill(); process.exit(0);

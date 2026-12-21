@@ -144,7 +144,7 @@ export class Judge {
     else if ((r.turn ?? 0) > L.turnFast || r.slide > L.slideFast) a = { level: 'bad', key: 'fast', text: 'Slow down.' };
     else if (r.edge > 20 && r.center < L.closeRatio * r.edge) a = { level: 'warn', key: 'close', text: 'Too close to focus. Step back a little.' };
     else if (this.peakSharp > 20 && r.sharp < L.blurry * this.peakSharp) a = { level: 'warn', key: 'blurry', text: 'Blurry. Slow down and hold steady.' };
-    else if (r.turn != null && secs > L.stillAfter && this.around < L.still) a = { level: 'warn', key: 'still', text: this.room ? 'Walk along the walls, facing into the room.' : 'Walk around it. The phone has barely turned.' };
+    else if (r.turn != null && secs > L.stillAfter && this.around < L.still) a = { level: 'warn', key: 'still', text: this.room ? 'Walk round the middle of the room, facing across it.' : 'Walk around it. The phone has barely turned.' };
     else if (r.turn != null && this.around >= L.fullCircle && this.gaps.length) a = { level: 'warn', key: 'gaps', text: 'Full circle. Walk back over the amber part of the ring.' };
     // three laps: eye level, high tilted down, low tilted up. A walk round at head height leaves the top of a head and
     // under a chin unfilmed, and they came out a mess seen from above or below (the user, 2026-12-05)

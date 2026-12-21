@@ -1,14 +1,14 @@
 // Local imports carry ?v=2, which the deploy script (scripts/deploy-lab.mjs) swaps for the commit: splatify.net's Cloudflare
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=2'; // first: the move from splattle.com (js/move.js)
-import { visit, count } from './visit.js?v=1';
-import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim } from './motion.js?v=3';
+import { visit, count as tally } from './visit.js?v=1'; // not `count`: start() has its own, and calling that ended every scan as it was sent (2026-12-14)
+import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullScreen, fold } from './motion.js?v=8';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=3';
-import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=7';
+import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=12';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
-import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS } from './frames.js?v=9';
-import { cameraSupported, openCamera } from './capture.js?v=6';
-import { canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=42';
+import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=15';
+import { cameraSupported, openCamera } from './capture.js?v=7';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=98';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -174,7 +174,7 @@ function makeHere(job, token, frames = null) {
   paintMac();
   claimNow.delete(job.id);
   const r = running;
-  return r.promise.then(() => { count('made'); toast(`${job.name} is ready`); })
+  return r.promise.then(() => { tally('made'); toast(`${job.name} is ready`); })
     .catch(e => {
       tried.add(job.id);
       if (e.name !== 'AbortError') { console.warn('making the splat failed', e); toast(r.state.error ? `${job.name} didn't work` : `${job.name} stopped. It'll try again next time.`); }
@@ -331,12 +331,10 @@ $('rows').addEventListener('toggle', e => {
   if (d.dataset.was === String(d.open)) return; // just drawn this way (a new <details open> fires toggle too), not opened by hand
   d.dataset.was = String(d.open);
   localStorage.setItem(FOLDS, JSON.stringify({ ...folds(), [d.dataset.day]: d.open }));
-  if (d.open) anim(d.querySelectorAll('.day-rows > li'), { opacity: 0, y: -10, scale: 0.98 }, { opacity: 1, y: 0, scale: 1, duration: 0.3, stagger: 0.025 });
 }, true);
-$('tips-fold')?.addEventListener('toggle', e => {
-  const d = e.currentTarget;
-  if (d.open) anim(d.querySelectorAll('.tips-body > *'), { opacity: 0, y: -8 }, { opacity: 1, y: 0, duration: 0.28, stagger: 0.03 });
-});
+// both grow and shrink instead of jumping (motion.js fold)
+$('rows').addEventListener('click', e => { const s = e.target.closest('details[data-day] > summary'); if (s) fold(s.parentElement, e); });
+$('tips-fold')?.querySelector(':scope > summary').addEventListener('click', e => fold(e.currentTarget.parentElement, e));
 // Search by name, and Select for deleting several at once (the audit, 2026-12-06: 221 splats and no way through them).
 const query = () => $('find').value.trim().toLowerCase();
 const picked = new Set();
@@ -351,6 +349,7 @@ function drawRows(rows, html, list) {
   drawn = { ids, rows: now };
 }
 function renderHome(animate) {
+  mainHeading();
   const all = mine(), q = query(), list = q ? all.filter(j => (j.name || '').toLowerCase().includes(q)) : all;
   document.body.classList.toggle('has-splats', all.length > 0);
   $('list-head').hidden = !all.length;
@@ -369,11 +368,12 @@ function renderHome(animate) {
 $('find').addEventListener('input', () => renderHome());
 function paintPicked() {
   const n = picked.size;
-  $('select-count').textContent = n ? `${n} selected` : 'Tap splats to select them';
+  $('select-count').textContent = n ? `${n} selected` : 'Select splats';
   $('select-del').disabled = !n; $('select-del').textContent = n ? `Delete ${n}` : 'Delete';
 }
 function selecting(on) {
-  document.body.classList.toggle('selecting', on); $('select-bar').hidden = !on; $('select-btn').hidden = on || mine().length < 6;
+  // the list glides to where it goes (the search field leaves): it jumped 36 px in one frame (audit, 2026-12-15)
+  flip($('rows'), () => { document.body.classList.toggle('selecting', on); $('select-bar').hidden = !on; $('select-btn').hidden = on || mine().length < 6; }, { absolute: false, duration: 0.28, ease: 'power2.out' });
   if (on) {
     anim(document.querySelectorAll('#rows .pick'), { x: -20, opacity: 0, scale: 0.6 }, { x: 0, opacity: 1, scale: 1, duration: 0.3, stagger: 0.02, ease: 'back.out(1.6)' });
     anim($('select-bar'), { x: 16, opacity: 0 }, { x: 0, opacity: 1, duration: 0.32 });
@@ -414,7 +414,8 @@ const NOTES = {
 };
 function paintVersions() {
   const where = chosenWhere(), onPhone = where === 'here' && PHONE, v = chosenVersion();
-  const minutes = k => (onPhone ? phoneMinutes(k) : computerMinutes(k));
+  const roomFactor = isRoom() ? 1.6 : 1;
+  const minutes = k => Math.round((onPhone ? phoneMinutes(k) : computerMinutes(k)) * roomFactor);
   const hereOpt = document.querySelector('input[name=where][value=here]');
   hereOpt.disabled = !here;
   $('where').hidden = !PHONE; // a computer makes its own
@@ -424,15 +425,18 @@ function paintVersions() {
   $('where-here-note').textContent = !here ? (inAppBrowser ? `${inAppBrowser}'s built-in browser can't make splats. Open splatify in Safari or Chrome to make them on this phone.` : "This browser can't make splats itself (it needs WebGPU).")
     : PHONE ? "Nothing leaves your phone but the frames. The catch: less detail than a computer, and faces on people can come out doubled (only computers take close-ups of the head). Keep splatify open with the screen on while it works: it gets warm and uses battery."
     : 'Keep splatify open while it works.';
-  $('where-here-eta').textContent = here ? `${PHONE ? phoneMinutes(v) : computerMinutes(v)} min` : '';
-  $('where-link-eta').textContent = `${computerMinutes(v)} min`;
+  $('where-here-eta').textContent = here ? `${Math.round((PHONE ? phoneMinutes(v) : computerMinutes(v)) * roomFactor)} min` : '';
+  $('where-link-eta').textContent = `${Math.round(computerMinutes(v) * roomFactor)} min`;
   document.querySelector(`input[name=where][value=${where}]`).checked = true;
   $('phone-catch').hidden = !(onPhone && here && !isRoom()); // the phone's downsides, next to the buttons (the user, 2026-12-06)
   // the render queue is for accounts (the user, 2026-12-07: a reason to sign in)
   const qIn = document.querySelector('input[name=where][value=queue]'); qIn.disabled = !accountUser();
-  $('where-queue-note').innerHTML = accountUser() ? 'Send it now and make it later on a computer signed in to your account. Queue up several, then start them all there.'
-    : 'For accounts: queue up videos here, then make them all on a computer. <button type="button" class="linkish" id="where-queue-signin">Sign in</button>';
-  $('where-queue-signin')?.addEventListener('click', e => { e.preventDefault(); $('account-btn').click(); });
+  $('where-queue-note').textContent = accountUser() ? 'Send it now and make it later on a computer signed in to your account. Queue up several, then start them all there.'
+    : 'For accounts: queue up videos here, then make them all on a computer.';
+  // its Sign in sits under the option, not inside its label: there it made the whole option one long control, and a tap near it chose the option (audit, 2026-12-15)
+  let si = $('where-queue-signin'); const opt = $('where-queue-note').closest('label');
+  if (!si && opt) { si = Object.assign(document.createElement('button'), { type: 'button', className: 'linkish where-signin', id: 'where-queue-signin', textContent: 'Sign in to use the render queue' }); si.addEventListener('click', () => $('account-btn').click()); opt.after(si); }
+  if (si) si.hidden = !!accountUser();
   $('versions-where').textContent = onPhone ? 'times on this phone' : PHONE ? 'times on a recent computer' : 'times on a recent computer like this one';
   for (const el of document.querySelectorAll('[data-eta]')) el.textContent = `About ${minutes(el.dataset.eta)} min`;
   for (const el of document.querySelectorAll('[data-note]')) el.textContent = NOTES[onPhone ? 'phone' : 'computer'][el.dataset.note];
@@ -455,6 +459,8 @@ document.querySelectorAll('input[name=version]').forEach(r => r.addEventListener
 $('hero-new').addEventListener('click', () => $('new-btn').click()); // the dashboard's own New splat (wide screens hide the dock)
 // Wide screens: once the rail's New splat has scrolled away, the floating one comes back (css: .hero-off)
 new IntersectionObserver(([e]) => document.body.classList.toggle('hero-off', !e.isIntersecting)).observe($('hero-new'));
+// with splats the hero (and its h1) is hidden: then "Your splats" is the page's main heading
+const mainHeading = () => { const h = !!mine().length; $('list-title').setAttribute('aria-level', h ? '1' : '2'); };
 $('new-btn').addEventListener('click', () => newScan()); $('how-open').addEventListener('click', () => showGuide());
 function openNew() {
   paintVersions();
@@ -561,7 +567,7 @@ async function start(files) {
     if (!PHONE && !here) throw new Error("This browser can't make splats. Open splatify in Chrome or Edge on this computer.");
     if (video) {
       label.textContent = 'Opening the video…';
-      opened = await openVideo(video); // checks the length before the slower scan
+      opened = await openVideo(video, isRoom()); // checks the length before the slower scan
       mark('picking', { seconds: Math.round(opened.duration), width: opened.video?.videoWidth, height: opened.video?.videoHeight });
       const seconds = opened.duration; opened.close(); opened = null;
       kind = 'video';
@@ -570,12 +576,12 @@ async function start(files) {
           if (ctrl.signal.aborted) return;
           label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
           setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
-        }, PHONE ? 150 : LIMITS.max, seconds, isRoom())); // phones 150 (240 kept all of them in memory and Safari killed the tab twice in a row, 2026-12-03); computers 240
+        }, PHONE ? 150 : (isRoom() ? ROOM_FRAMES : LIMITS.max), seconds, isRoom())); // phones 150 (240 kept all of them in memory and Safari killed the tab twice in a row, 2026-12-03); computers 240, rooms ROOM_FRAMES
       } catch (e) {
         if (e.message.startsWith('Only ')) throw e;
         // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
         console.warn('sharp frame picker failed, using even frames', e);
-        opened = await openVideo(video);
+        opened = await openVideo(video, isRoom());
         ({ count } = opened); frames = videoFrames(opened);
         how = `even, ${count} frames (sharp picker failed: ${e.message})`;
       }
@@ -614,7 +620,7 @@ async function start(files) {
     opened?.close();
     const done = await api(`jobs/${job.id}/submit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: local }), signal: ctrl.signal });
     remember({ ...job, status: done.status, prefer: done.prefer });
-    count('start');
+    tally('start');
     if (video) await keepVideo(job.id, video);
     // the video itself to your account, in the background (not for a remake: that one is kept already)
     if (video && !remakeOf && accountUser() && keepVideos()) { queueUpload(job.id, name); setTimeout(uploads, 500); }
@@ -648,8 +654,8 @@ async function putFrame(id, i, blob, signal) {
     try {
       const r = await fetch(`/api/jobs/${id}/frames/${i}`, { method: 'PUT', body: blob, headers: { 'content-type': 'image/jpeg' }, signal });
       if (r.ok) return;
-      if (r.status < 500 && r.status !== 429) throw new Error((await r.json().catch(() => ({}))).error || 'A frame was refused.');
-    } catch (e) { if (e.name === 'AbortError' || attempt >= 3) throw e.name === 'AbortError' ? e : new Error('The connection dropped while sending. Check your signal and try again.'); }
+      if (r.status < 500 && r.status !== 429) throw Object.assign(new Error((await r.json().catch(() => ({}))).error || 'A frame was refused.'), { refused: true });
+    } catch (e) { if (e.refused) throw e; /* trying again won't help, and its reason was lost */ if (e.name === 'AbortError' || attempt >= 3) throw e.name === 'AbortError' ? e : new Error('The connection dropped while sending. Check your signal and try again.'); }
     await new Promise(r => setTimeout(r, 800 * (attempt + 1)));
   }
 }
@@ -668,6 +674,11 @@ async function showSplat(id, fromRect) {
   const page = $('splat');
   if (shownId !== id) { viewer?.destroy(); viewer = null; page.innerHTML = ''; page.dataset.state = ''; } // a new splat draws from scratch (left 'ready', going from one ready splat to another showed a blank page)
   shownId = id;
+  // a finished splat this device has seen is drawn at once from what it knows, and checked with the server after: the page waited
+  // for the server with nothing on screen, then went black (audit, 2026-12-15)
+  const known = mine().find(j => j.id === id);
+  let early = false;
+  if (known?.status === 'ready' && known.frames != null && known.format && !page.dataset.state) /* its file's kind too, or the viewer asks for the wrong one */ { renderSplat(page, known); if (fromRect !== undefined) openFrom(page, fromRect); early = true; }
   let job;
   try { job = await api(`jobs/${id}`); }
   catch (e) {
@@ -679,21 +690,27 @@ async function showSplat(id, fromRect) {
       return;
     }
     if (e.status === 404) forget(id);
+    viewer?.destroy(); viewer = null; page.dataset.state = '';
     page.innerHTML = `<div class="pass"><h1>Splat not found</h1><p class="muted">${esc(e.message)}</p><a class="btn big" href="#/">Back to your splats</a></div>`;
     return;
   }
+  if (shownId !== id) return; // left meanwhile
   if (running?.id === id && job.status === 'processing') Object.assign(job, running.state, { status: 'processing' }); // this tab is ahead of the server
   if (mine().some(j => j.id === id)) remember({ ...job });
   paintMac();
   renderSplat(page, job);
-  if (fromRect !== undefined) openFrom(page, fromRect);
+  if (fromRect !== undefined && !early) openFrom(page, fromRect);
   clearTimeout(poll);
   if (!final(job.status) && job.status !== 'uploading') poll = setTimeout(() => location.hash === `#/s/${id}` && showSplat(id), job.status === 'processing' ? 4000 : 10000);
 }
 
 function renderSplat(page, j) {
   const aura = $('aura-img');
-  if (aura.dataset.id !== j.id) { aura.classList.remove('on'); aura.onload = () => aura.classList.add('on'); aura.src = `/api/jobs/${j.id}/thumb.jpg`; aura.dataset.id = j.id; }
+  if (aura.dataset.id !== j.id) { // blurred once here, by drawing it tiny and letting it be stretched: Safari blurring it live (60 px) cost an iPhone most of a second each time it came back into view
+    aura.classList.remove('on'); aura.dataset.id = j.id; const id = j.id, im = new Image();
+    im.onload = () => { if (aura.dataset.id !== id) return; const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = 24; c.height = Math.max(1, Math.round(24 * im.height / im.width)); x.filter = 'saturate(1.4)'; x.drawImage(im, 0, 0, c.width, c.height); aura.onload = () => aura.classList.add('on'); aura.src = c.toDataURL(); };
+    im.src = `/api/jobs/${j.id}/thumb.jpg`;
+  }
   const date = new Date(j.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const head = `<div class="pass-head"><img class="thumb" src="/api/jobs/${j.id}/thumb.jpg" alt="" onerror="this.removeAttribute('src')">
     <div><h1>${esc(j.name)}</h1><p class="meta">${date} · ${j.frames} frames${j.method ? ` · ${j.method}` : ''}${j.keepFrames ? ' · frames kept for testing' : ''}${j.size ? ` · ${(j.size / 1048576).toFixed(1)} MB` : ''}</p></div></div>`;
@@ -712,7 +729,6 @@ function renderSplat(page, j) {
         <button class="btn big primary" id="share">${ICON.share}Share link</button>
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
       </div>
-      ${!entry(j.id) || isSaved(j.id) ? '' : '<button class="btn ghost wide" id="embed" type="button">Put it on your website</button>'}
       ${ext(j) === 'ply' && !j.room && !roomIds().includes(j.id) ? `<a class="nav-row fig-only" href="#/s/${j.id}/figurine"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 10h6l-1 7h-4zM6 21h12"/></svg></span><span class="nav-text"><b>Get it as a figurine</b><span>See it first, then have it printed and mailed to you</span></span>${ICON.chev}</a>` : ''}
       ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or files for 3D apps and AR</span></span>${ICON.chev}</a>` : ''}
       <p class="fine" id="coverage-note" hidden></p>
@@ -836,10 +852,14 @@ function swapOwn(j) { // replace the button in place, keeping its width class
 // Splat 4: 8°, Hank 15°, 2026-12-08). Said under the splat, with how to film it, for old splats too (view.json's cameras).
 async function coverageNote(j) {
   const v = await fetch(`/api/jobs/${j.id}/view.json`).then(r => (r.ok ? r.json() : null)).catch(() => null), { coverage } = await import('./coverage.js?v=1'), el = $('coverage-note'), hi = coverage(v)?.top ?? 90;
-  if (!el || hi >= 20) return;
+  if (!el || hi >= 20 || v?.room) return; // a room has no top to film; this is about a person's head
   el.textContent = `Nothing filmed the top from above (the highest view was ${Math.max(0, Math.round(hi))}° over it), so seen from high up it looks thin, and a face can look doubled. Next time, on the second lap hold the phone above your head, tilted down at the top.`;
   el.hidden = false;
 }
+// A second tap on the way out of full screen lands on the account button, right under it: not meant for it
+let leftFull = -Infinity;
+if (/[?&]diag\b/.test(location.search)) import('./diag.js?v=5').then(d => d.startDiag(() => viewer?.app)); // ?diag: tap and frame timings on screen
+addEventListener('click', e => { if (e.timeStamp - leftFull < 600 && !$('stage')?.contains(e.target)) { e.preventDefault(); e.stopPropagation(); } }, true);
 async function wireReady(j) {
   coverageNote(j);
   const stage = $('stage');
@@ -855,19 +875,39 @@ async function wireReady(j) {
     const code = `<iframe src="https://splatify.net/embed/${j.id}" title="${esc(j.name)}, a 3D scan" width="100%" height="480" style="border:0;border-radius:12px" loading="lazy"></iframe>\n<p><a href="https://splatify.net/?ref=embed">Made with splatify</a></p>`;
     try { await navigator.clipboard.writeText(code); toast('Code copied. Paste it into your page’s HTML.'); } catch { toast('Couldn’t copy the code here. Try another browser.'); }
   });
-  $('fs').addEventListener('click', () => {
+  let moving = false, byFinger = -Infinity, downOn = false;
+  // Acted on as the finger lifts, not on the click after it: on the owner's iPhone taps on this button often never became a click
+  // (?diag, 2026-12-14). The click still works for a mouse and the keyboard, but not twice for one tap.
+  $('fs').addEventListener('pointerdown', e => { downOn = e.pointerType !== 'mouse'; });
+  $('fs').addEventListener('pointerup', e => { if (!downOn || e.pointerType === 'mouse') return; downOn = false; byFinger = performance.now(); toggleFull(); });
+  $('fs').addEventListener('pointercancel', () => { downOn = false; });
+  $('fs').addEventListener('click', () => { if (performance.now() - byFinger > 800) toggleFull(); });
+  function toggleFull() {
+    if (moving) return; moving = true;
     const full = !stage.classList.contains('full');
-    flip(stage, () => { stage.classList.toggle('full', full); document.body.style.overflow = full ? 'hidden' : ''; }, { absolute: false, duration: 0.45 });
+    // Laid out at its new size at once and its edges cut into place (motion.js): growing it made the 3D canvas anew on every frame,
+    // seconds on a phone, and the taps meanwhile went to whatever lay under the button.
+    if (!full) leftFull = Infinity;
+    fullScreen(stage, full, () => {
+      const on = !stage.classList.contains('full');
+      // its place in the page is held while it's full screen: the page under it moved up and back (layout shift 0.33 in, 0.56 out)
+      if (on && !stage._hold) { const r = stage.getBoundingClientRect(), cs = getComputedStyle(stage); stage._hold = Object.assign(document.createElement('div'), { className: 'stage-hold' }); Object.assign(stage._hold.style, { height: `${r.height}px`, gridColumn: cs.gridColumn, gridRow: cs.gridRow }); stage.before(stage._hold); }
+      if (!on) { stage._hold?.remove(); stage._hold = null; }
+      stage.classList.toggle('full', on); document.body.style.overflow = on ? 'hidden' : '';
+    }, () => {
+      moving = false; if (!full) requestAnimationFrame(() => requestAnimationFrame(() => { leftFull = performance.now(); })); // counted from when it's back on screen
+    });
     $('fs').innerHTML = full ? ICON.shrink : ICON.expand;
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
-  });
+  }
   try {
-    const { mountViewer } = await import('./viewer.js?v=9');
-    viewer = await mountViewer(stage, {
-      sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}`, filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
+    const { mountViewer } = await import('./viewer.js?v=21');
+    const v = await mountViewer(stage, {
+      sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
       onError: () => { const l = $('stage-loading'); if (l) l.textContent = "This splat couldn't be shown here. Download it and open it in SuperSplat instead."; },
     });
+    if (stage.isConnected && shownId === j.id) viewer = v; else v.destroy(); // left while it loaded: it went on drawing behind the next page
   } catch {
     const l = $('stage-loading'); if (l) l.textContent = "3D view isn't available in this browser. Download the splat to open it elsewhere.";
   }
@@ -936,15 +976,17 @@ function route() {
   const hand = location.hash.match(/^#\/make\/([\w-]{22})\/([\w-]+)$/);
   if (hand) { takeOver(hand[1], hand[2]); return; }
   const m = location.hash.match(/^#\/s\/([\w-]{22})$/), mp = location.hash.match(/^#\/s\/([\w-]{22})\/model$/), mpose = location.hash.match(/^#\/s\/([\w-]{22})\/pose$/);
+  if (!m) document.body.style.overflow = ''; // left from full screen
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=47').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
   if (fg) { // figurines by post (js/figurine.js)
     viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
-    document.body.dataset.view = 'fig'; document.body.style.overflow = '';
+    document.body.dataset.view = 'fig';
     $('home').hidden = true; $('splat').hidden = true; $('back').hidden = false;
     scrollTo(0, 0); showFigPage(fg[1]);
   } else if (mpose) { // the Pose page (js/pose-page.js)
@@ -967,7 +1009,6 @@ function route() {
     document.body.dataset.view = 'home';
     $('aura-img').classList.remove('on'); $('aura-img').dataset.id = '';
     $('home').hidden = false; $('splat').hidden = true; $('back').hidden = true;
-    document.body.style.overflow = '';
     renderHome(was !== 'home' || !was);
     refreshRows();
   }
@@ -977,37 +1018,47 @@ $('back').addEventListener('click', () => { const fig = location.hash.match(/^#\
 let leaveFig = null;
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=4'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=18'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
-  if (path === 'figurine') return f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showGuide() });
+  if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<div class="pass"><h1 class="mp-title">${j ? 'Not ready yet' : 'That scan is gone'}</h1><p class="muted">${j ? 'You can see the figurine once the scan is finished.' : 'It was deleted, or the link is wrong.'}</p><a class="btn big" href="${j ? `#/s/${id}` : '#/figurine'}">${j ? 'See how it’s doing' : 'Figurines'}</a></div>`; return; }
   leaveFig = f.renderFigurine(page, j, { room: !!j.room || roomIds().includes(id) });
 }
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
-const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=1'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
-const figShop = () => import('./figurine.js?v=4').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=7'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
+const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=7'); openFilmingGuide(); };
+const figShop = () => import('./figurine.js?v=18').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
 async function showPosePage(id) {
-  const page = $('pose-page'); page.innerHTML = '<p class="muted">Loading…</p>';
-  const j = await api(`jobs/${id}`).catch(() => null);
+  const page = $('pose-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
+  const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return; // left meanwhile
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderPosePage } = await import('./pose-page.js?v=8');
-  renderPosePage(page, j, { toast });
+  const { renderPosePage } = await import('./pose-page.js?v=16');
+  if (location.hash === hash) renderPosePage(page, j, { toast });
 }
 async function showModelPage(id) {
-  const page = $('model-page'); page.innerHTML = '<p class="muted">Loading…</p>';
-  const j = await api(`jobs/${id}`).catch(() => null);
+  const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
+  const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=28');
+  const { renderModelPage } = await import('./print-page.js?v=47');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
-  renderModelPage(page, j, { toast, room, whole });
+  if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });
 }
-addEventListener('hashchange', route);
+let lastHash = location.hash;
+addEventListener('beforeunload', e => { if (window.__splatifyGenerating) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('hashchange', () => {
+  if (window.__splatifyGenerating && location.hash !== lastHash) {
+    if (!confirm('A 3D model is still being made. Are you sure you want to leave?')) { history.pushState(null, '', lastHash); return; }
+    window.__splatifyGenerating = false;
+  }
+  lastHash = location.hash;
+  route();
+});
 
 // ── Add to Home Screen (after Taglet and Any Day Now) ──
 // On a phone in the browser rather than the Home Screen app, a sheet explains how to add splatify, each time it's
@@ -1016,13 +1067,14 @@ addEventListener('hashchange', route);
 const isAndroid = /android/i.test(navigator.userAgent);
 const isIOS = !isAndroid && (/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)); // iPads say MacIntel
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-const installDlg = $('install-sheet');
+const installDlg = $('install-sheet'), ASKED = 'splatlet.installAsked';
 let installEvent = null;
 addEventListener('beforeinstallprompt', e => { if (!isAndroid) return; e.preventDefault(); installEvent = e; $('install-btn').hidden = false; });
 addEventListener('appinstalled', () => { installEvent = null; if (installDlg.open) closeSheet(installDlg); });
 $('install-btn').addEventListener('click', async () => { if (!installEvent) return; installEvent.prompt(); await installEvent.userChoice.catch(() => {}); installEvent = null; closeSheet(installDlg); });
 installDlg.addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === installDlg) closeSheet(installDlg); });
 function installPrompt() {
+  if (Date.now() - (+localStorage.getItem(ASKED) || 0) < 7 * 864e5) return; // once a week at most: every visit was too often (audit, 2026-12-15)
   if (standalone || !(isIOS || isAndroid) || document.body.dataset.view !== 'home' || document.querySelector('dialog[open]') || !mine().length || running) return; // only at home, and once there's a splat to keep: over an order or before the tour it was one thing too many
   const share = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
   $('install-steps').innerHTML = isIOS
@@ -1033,8 +1085,11 @@ function installPrompt() {
        <li><span>Choose <b>Add to Home screen</b> or <b>Install app</b>.</span></li>
        <li><span>Open splatify from your home screen.</span></li>`;
   $('install-btn').hidden = !installEvent;
+  localStorage.setItem(ASKED, String(Date.now()));
   openSheet(installDlg);
 }
+// what's kept to carry a run on goes once its splat is finished or gone (js/phone.js)
+setTimeout(() => runs.prune(async id => { const r = await fetch(`/api/jobs/${id}`); return r.status === 404 ? 'gone' : r.ok ? (await r.json()).status : null; }), 8000);
 setTimeout(installPrompt, 1200); // after the home screen has settled in
 
 visit(location.hash.startsWith('#/s/') ? 'scan' : 'home'); route(); offerFigurines();
