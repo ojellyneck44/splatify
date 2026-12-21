@@ -8,7 +8,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=15';
 import { cameraSupported, openCamera } from './capture.js?v=7';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=100';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=101';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -417,7 +417,8 @@ const NOTES = {
 };
 function paintVersions() {
   const where = chosenWhere(), onPhone = where === 'here' && PHONE, v = chosenVersion();
-  const roomFactor = isRoom() ? 1.6 : 1;
+  // a room against a person: on a computer a whole floor took 55 minutes at 20,000 steps and trains twice as long since 2026-12-21; phones as before
+  const roomOn = phone => (isRoom() ? (phone ? 1.6 : 3.5) : 1), roomFactor = roomOn(onPhone);
   const minutes = k => Math.round((onPhone ? phoneMinutes(k) : computerMinutes(k)) * roomFactor);
   const hereOpt = document.querySelector('input[name=where][value=here]');
   hereOpt.disabled = !here;
@@ -428,8 +429,8 @@ function paintVersions() {
   $('where-here-note').textContent = !here ? (inAppBrowser ? `${inAppBrowser}'s built-in browser can't make splats. Open splatify in Safari or Chrome to make them on this phone.` : "This browser can't make splats itself (it needs WebGPU).")
     : PHONE ? "Nothing leaves your phone but the frames. The catch: less detail than a computer, and faces on people can come out doubled (only computers take close-ups of the head). Keep splatify open with the screen on while it works: it gets warm and uses battery."
     : 'Keep splatify open while it works.';
-  $('where-here-eta').textContent = here ? `${Math.round((PHONE ? phoneMinutes(v) : computerMinutes(v)) * roomFactor)} min` : '';
-  $('where-link-eta').textContent = `${Math.round(computerMinutes(v) * roomFactor)} min`;
+  $('where-here-eta').textContent = here ? `${Math.round((PHONE ? phoneMinutes(v) : computerMinutes(v)) * roomOn(PHONE))} min` : '';
+  $('where-link-eta').textContent = `${Math.round(computerMinutes(v) * roomOn(false))} min`;
   document.querySelector(`input[name=where][value=${where}]`).checked = true;
   $('phone-catch').hidden = !(onPhone && here && !isRoom()); // the phone's downsides, next to the buttons (the user, 2026-12-06)
   // the render queue is for accounts (the user, 2026-12-07: a reason to sign in)

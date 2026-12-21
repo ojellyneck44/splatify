@@ -177,7 +177,8 @@ const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k
 // onState gets { stage, progress, eta, detail, live } as it goes; `live` is the element showing the splat as it trains.
 export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', isolate = false, room = false, tries = 1, onState = () => {} }) {
   const V = (PHONE ? VERSIONS : COMPUTER)[versionHere(version)] || (PHONE ? VERSIONS : COMPUTER)[DEFAULT_VERSION];
-  const ITERS = +localStorage.getItem('splatlet.iters') || V.iters, DIM = V.dim;
+  // rooms on a computer train twice as long: a whole first floor scored 24.41 dB on held-out frames at 40,000 steps against 23.19 at 20,000 (2026-12-21)
+  const ITERS = +localStorage.getItem('splatlet.iters') || (room && !PHONE ? 2 * V.iters : V.iters), DIM = V.dim;
   const estimate = phoneMinutes(version) * 60;
   let tSolve = 0, lastIps = 0, from = null; // from: first step and time this session trained, for the phone's real speed
   const ctrl = { id, state: { stage: 'cameras', progress: 0, detail: 'Starting' }, live: null, stopped: false };
