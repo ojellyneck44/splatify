@@ -2,7 +2,7 @@
 // the site map; test/pages.test.mjs checks they're up to date. The app itself is one page (public/index.html), and its #/ links are invisible to
 // search engines, so whatever should be found has to be here. Only say what's true today.
 import { writeFileSync } from 'node:fs'; import { fileURLToPath } from 'node:url'; import { GUIDES } from './guides.mjs';
-export const SITE = 'https://splatify.net', SHOP_OPEN = false; // SHOP_OPEN: true once figurines can be ordered (docs/figurines.md)
+export const SITE = 'https://splatify.net', SHOP_OPEN = true; // SHOP_OPEN: true once figurines can be ordered (docs/figurines.md)
 const esc = s => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'), qa = list => list.map(([q, a]) => `<h3>${q}</h3><p>${a}</p>`).join('\n');
 const shop = SHOP_OPEN ? '' : '<p class="callout"><strong>Ordering isn’t open yet.</strong> You can make the scan now, for free, and see how the figurine would look.</p>';
 

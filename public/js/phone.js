@@ -520,7 +520,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (room && session.trainer) try {
           const { walled, roomFreeAir } = await import('./room.js?v=15');
           const behind = colmapInfo?.walls ? walled(...colmapInfo.walls, frameCams()).behind : null;
-          if (localStorage.getItem('splatlet.air') === '0') air = behind; // for tests
+          if (localStorage.getItem('splatlet.air') !== '1') air = null; // opt-in (splatlet.air = 1) until checked on a real room: from 12-18 to now nothing was cleared in rooms
           else { air = roomFreeAir(frameCams(), recon.points, { behind }); if (air.cleared != null) keepLog(`room: ${air.cleared} of ${air.of} blocks of air kept clear`); } // recon.points, not plant()'s solved (only their places): solved.points threw, and nothing was cleared from 2026-12-18 to 12-20
           session.trainer.hullKill = air;
         } catch (e) { keepLog(`walls: ${e.message}`); }

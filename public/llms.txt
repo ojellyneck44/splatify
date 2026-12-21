@@ -4,7 +4,7 @@
 
 The video's chosen frames pass through splatify's storage so a run can resume or move to another device, and are deleted once the splat is made, except for a few photos of the subject kept with the splat for its 3D model. Finished splats are stored so they can be shared by link. splatify is not related to Splatify-Anything or SplatCapture Studio.
 
-Full-colour printed figurines of scanned people are planned; ordering is not open yet.
+Full-colour printed figurines can be ordered from a scan, shipped in the United States.
 
 ## Pages
 
