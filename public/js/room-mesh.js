@@ -56,7 +56,7 @@ export function spread({ w, h, rgb }, known, guess, { tie = 0.0005, edge = 0.05,
 
 // shape: { ax, planes, size, points: [x, y, z, err, ...], cloud? } (view.json `shape`; cloud: { pos, cell }, js/stereo.js, points.bin). res: cells along the longest side. wall: the
 // walls' and floor's thickness, as a share of the room's height. Returns { positions, colors, indices, cell, outward, room }.
-export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even = 1.3, floorPlan = false, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
+export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even = 1.3, floorPlan = false, massing = false, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
   let { cloud } = shape; const { ax, planes, size } = shape, n = shape.points.length / 4, pts = Array.from({ length: n }, (_, i) => shape.points.slice(4 * i, 4 * i + 3)), err = Array.from({ length: n }, (_, i) => shape.points[4 * i + 3]);
   const guesses = [], { spots, ends, cell } = wallSpots(shape, pts, err, maps, { near: guesses }), at = (a, b) => planes.findIndex(p => p.axis === a && p.side === b);
   // the confirmed bare places, looked up by plane and cell
@@ -119,6 +119,23 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
   joinUp({ field, NX, NY, NZ, h }, 1.2e-4 * field.length, 0, 0);
   // things stand on the floor: from the top down, a place no view saw is empty until something solid is met, and solid under it
   for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { let empty = true; for (let yi = NY - 1; yi >= 0; yi--) { const c = xi + yi * NX + zi * NXY; if (seen[c]) empty = field[c] <= 0 || lo[1] + yi * h > hi0[1]; else if (empty) field[c] = -Math.min(tau, room[c]); } }
+  // Massing (2026-12-21): what stands in the room as solid blocks on the floor, for a one-colour print. Carved from the views, a sofa
+  // or a cabinet came out as a thin shell with holes and spikes (the owner's living-room loop): each column inside the walls instead
+  // takes the top of what stands there (up to three quarters of the room's height), a 5x5 median of those tops (no spikes), nothing
+  // under 4 cm or smaller than ~0.04 m² of floor, and is solid from the floor to it. Walls and floor stay as carved.
+  if (massing && !floorPlan) {
+    const floorY = ends[1][0], roomH = hi0[1] - floorY, yMax = floorY + 0.75 * roomH, NXZ = NX * NZ, top = new Float32Array(NXZ), inside = new Uint8Array(NXZ);
+    for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) {
+      const c2 = xi + zi * NX, mid = xi + Math.min(NY - 1, Math.max(0, Math.round((floorY + 0.5 * roomH - lo[1]) / h))) * NX + zi * NXY; if (!(room[mid] > 2 * h)) continue; inside[c2] = 1;
+      for (let yi = Math.min(NY - 1, Math.floor((yMax - lo[1]) / h)); yi >= 0; yi--) { const Y = lo[1] + yi * h; if (Y <= floorY) break; if (field[xi + yi * NX + zi * NXY] > 0) { top[c2] = Y - floorY; break; } }
+    }
+    let med = top; const win = [];
+    for (let pass = 0; pass < (massing.passes ?? 2); pass++) { const src = med, out = new Float32Array(NXZ); for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { const c2 = xi + zi * NX; if (!inside[c2]) continue; win.length = 0; for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const x = xi + dx, z = zi + dz; if (x >= 0 && z >= 0 && x < NX && z < NZ && inside[x + z * NX]) win.push(src[x + z * NX]); } win.sort((a, b) => a - b); out[c2] = win[win.length >> 1]; } med = out; }
+    const least = 0.04 * roomH / 2.5, keep2 = new Uint8Array(NXZ), seen2 = new Uint8Array(NXZ), minCells = Math.max(4, Math.round(0.04 * (roomH / 2.5) ** 2 / (h * h)));
+    for (let i = 0; i < NXZ; i++) { if (seen2[i] || med[i] < least) continue; const q = [i]; seen2[i] = 1; for (let k = 0; k < q.length; k++) { const c2 = q[k], x = c2 % NX, z = (c2 - x) / NX; for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, zz = z + dz; if (xx < 0 || zz < 0 || xx >= NX || zz >= NZ) continue; const o = xx + zz * NX; if (!seen2[o] && med[o] >= least) { seen2[o] = 1; q.push(o); } } } if (q.length >= minCells) for (const c2 of q) keep2[c2] = 1; }
+    for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { const c2 = xi + zi * NX; if (!inside[c2]) continue; const t = keep2[c2] ? med[c2] : 0;
+      for (let yi = 0; yi < NY; yi++) { const Y = lo[1] + yi * h; if (Y <= floorY + 0.5 * h) continue; const c = xi + yi * NX + zi * NXY; if (room[c] <= 0) continue; field[c] = Math.max(-tau, Math.min(tau, floorY + t - Y)); } }
+  }
   if (floorPlan) {
     // Architectural floor plan: keep only the flat floor slab and full-height vertical walls (columns solid through the upper
     // 58%-88% band above couches/tables/islands, below the ceiling), cleaned & extruded straight vertically so interior walls,
