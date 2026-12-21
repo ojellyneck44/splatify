@@ -5,6 +5,7 @@
 // The walls come from the camera solve (js/room.js), since a splat's own depth of a plain wall is up to half a metre out.
 import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=17';
 import { wallSpots, standing, grids } from './room.js?v=15';
+import { straighten } from './roomsolve.js?v=13';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 // the solve's floor plan (js/roomsolve.js floorPlan): at(P) whether world point P stands in its open space, and the corners of that space
@@ -166,7 +167,11 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
     }
     const grow = (src, r) => { let a = src; for (let k = 0; k < r; k++) { const b = a.slice(); for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { const c = xi + zi * NX; if (a[c]) continue; if ((xi && a[c - 1]) || (xi < NX - 1 && a[c + 1]) || (zi && a[c - NX]) || (zi < NZ - 1 && a[c + NX])) b[c] = 1; } a = b; } return a; };
     const shrink = (src, r) => grow(src.map(v => 1 - v), r).map(v => 1 - v);
-    const room2 = shrink(grow(open, 2), 2), Tc = Math.max(3, Math.round(T / h)), foot = grow(room2, Tc);
+    let room2 = shrink(grow(open, 2), 2); const Tc = Math.max(4, Math.round(T / h));
+    // straight walls (2026-12-21): the open space's outline traced, simplified and snapped to the room's two directions, as the depth
+    // solve's own plans are (roomsolve.js straighten); a whole floor COLMAP placed printed with jagged, ragged walls
+    if (!plan) { const st = straighten(room2, NX, NZ, Math.max(1.5, 0.3 * ((ends[1][1] - ends[1][0]) / 2.5) / h) /* 30 cm (12 left it zigzagging), floor to ceiling taken as 2.5 m */, 45); /* every edge square: slanted ones left gaps in the wall band */ if (st) room2 = st; }
+    const foot = grow(room2, Tc);
     const cleaned = foot.map((v, c) => (v && !room2[c] ? 1 : 0)); // walls: the band round the open space
     var footprint = foot;
     // Smooth the 2D wall field so edges are straight & clean (CAD-like floorplan) instead of wavy/stair-stepped

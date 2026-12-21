@@ -111,7 +111,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
     // the stretches COLMAP can place, in chunks, for the depth solve to join (splatlet.pieces = 0: without, for tests)
     let pieces = null;
     if (n > 300 && localStorage.getItem('splatlet.pieces') === '1') try { /* opt-in: on house 1 (IMG_1658) the joined cameras agreed with depth better (9.4% / 19.3% vs 11.8% / 26.6%) but trained to 15.4 dB held out */ pieces = await roomPieces(n, features, matches, reconstruct, { names: files.map(x => x.name), f: lens.f, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: 0.3 * p, total: 1, words: w }) }); } catch (e) { log(`colmap: no pieces (${e.message})`); }
-    const { roomSolve } = await import('./roomsolve.js?v=12'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
+    const { roomSolve } = await import('./roomsolve.js?v=13'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
     try { rc = await roomSolve(files, features, matches, { pieces, f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
     catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
   }

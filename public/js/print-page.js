@@ -10,7 +10,7 @@ const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D a
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
-const fresh = () => new Worker(new URL('./mesh-worker.js?v=78', import.meta.url), { type: 'module' });
+const fresh = () => new Worker(new URL('./mesh-worker.js?v=79', import.meta.url), { type: 'module' });
 const stop = (why = 'stopped') => { worker?.terminate(); worker = null; busy = false; window.__splatifyGenerating = false; turn++; const c = current; current = null; c?.rej(new Error(why)); };
 // Left the page: a model only being looked at is dropped (it went on, and was then sent to Otto for a price); a file asked for is finished.
 export const leaveModelPage = () => { if (current?.look) stop(); };

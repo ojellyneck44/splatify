@@ -379,7 +379,7 @@ export function floorPlan(maps, P, { f, width, height, m3t, m3mulv }) {
 
 // Walls drawn straight: the open space's outline traced, simplified to a polygon (Douglas-Peucker, eps cells), and every edge within 20° of
 // the grid (which lies along the walls) put exactly on it, edges meeting at corners; then filled again. null when there's no outline.
-export function straighten(open, nx, nz, eps) {
+export function straighten(open, nx, nz, eps, snapDeg = 20) { // snapDeg 45: every edge along x or z (a square-cornered house)
   // the largest open piece and its outline, traced round its edge (Moore neighbours), as cell corners
   const seen = new Uint8Array(open.length); let best = null;
   for (let o = 0; o < open.length; o++) { if (!open[o] || seen[o]) continue; const q = [o]; seen[o] = 1; for (let i = 0; i < q.length; i++) { const c = q[i], x = c % nx; for (const d of [-1, 1, -nx, nx]) { const r = c + d; if (r < 0 || r >= open.length || (d === -1 && x === 0) || (d === 1 && x === nx - 1)) continue; if (open[r] && !seen[r]) { seen[r] = 1; q.push(r); } } } if (!best || q.length > best.length) best = q; }
@@ -401,7 +401,7 @@ export function straighten(open, nx, nz, eps) {
   const dp = (a, b, out) => { let m = -1, k = -1; const [ax, az] = pts[a], [bx, bz] = pts[b], L = Math.hypot(bx - ax, bz - az) || 1; for (let i = a + 1; i < b; i++) { const e = Math.abs((bx - ax) * (az - pts[i][1]) - (ax - pts[i][0]) * (bz - az)) / L; if (e > m) { m = e; k = i; } } if (m > eps) { dp(a, k, out); dp(k, b, out); } else out.push(b); };
   const half = pts.length >> 1, poly = [0]; dp(0, half, poly); dp(half, pts.length - 1, poly); const P = [...new Set(poly)].map(i => pts[i]);
   // snap: each edge along x or z when within 20°, as a line; corners where consecutive lines cross
-  const E = P.map((p, i) => { const q = P[(i + 1) % P.length], dx = q[0] - p[0], dz = q[1] - p[1], ang = Math.abs(Math.atan2(dz, dx)) % Math.PI, t = Math.tan(20 * Math.PI / 180); return Math.abs(dz) <= t * Math.abs(dx) ? { k: 'h', v: (p[1] + q[1]) / 2, p, q } : Math.abs(dx) <= t * Math.abs(dz) ? { k: 'v', v: (p[0] + q[0]) / 2, p, q } : { k: 'o', p, q, ang }; });
+  const E = P.map((p, i) => { const q = P[(i + 1) % P.length], dx = q[0] - p[0], dz = q[1] - p[1], ang = Math.abs(Math.atan2(dz, dx)) % Math.PI, t = Math.tan(Math.min(45, snapDeg) * Math.PI / 180) + (snapDeg >= 45 ? 1e-9 : 0); return Math.abs(dz) <= t * Math.abs(dx) ? { k: 'h', v: (p[1] + q[1]) / 2, p, q } : Math.abs(dx) <= t * Math.abs(dz) ? { k: 'v', v: (p[0] + q[0]) / 2, p, q } : { k: 'o', p, q, ang }; });
   const V = [];
   for (let i = 0; i < E.length; i++) {
     const e = E[i], f = E[(i + 1) % E.length];
