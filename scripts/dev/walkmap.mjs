@@ -3,7 +3,8 @@
 // Shows a room video's passes (chest, knee, high) and stray pieces. Cameras in view.json are in filming order.
 import { writeFileSync } from 'node:fs';
 const [JOB, OUT, HOST = 'http://localhost:8797'] = process.argv.slice(2);
-const view = await fetch(`${HOST}/api/jobs/${JOB}/view.json`).then(r => r.json());
+// JOB may instead be a cameras.json (roomreplay.mjs, a bench folder): up is then against the cameras' average down
+const view = JOB.endsWith('.json') ? (j => { const cams = j.cameras.map(c => ({ R: c.R_w2c_rowmajor, t: c.t_w2c })), d = [3, 4, 5].map(k => cams.reduce((s, c) => s + c.R[k], 0)); return { cams, up: d.map(x => -x) }; })(JSON.parse((await import('node:fs')).readFileSync(JOB))) : await fetch(`${HOST}/api/jobs/${JOB}/view.json`).then(r => r.json());
 const up = view.up.map(v => v / Math.hypot(...view.up)), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const C = view.cams.map(k => [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2])));
 const a = Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], e1 = (v => v.map(x => x / Math.hypot(...v)))([a[1] * up[2] - a[2] * up[1], a[2] * up[0] - a[0] * up[2], a[0] * up[1] - a[1] * up[0]]);

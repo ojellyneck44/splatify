@@ -16,7 +16,7 @@ const db = readFileSync(join(DIR, 'd.bin')), per = meta.dw * meta.dh, rgb = new 
 const depth = i => new Float32Array(db.buffer, db.byteOffset + 4 * per * i, per);
 const depthOf = async i => ({ d: depth(i).slice(), w: meta.dw, h: meta.dh, rgb });
 const names = meta.names || Array.from({ length: meta.n }, (_, i) => `${String(i + 1).padStart(4, '0')}.jpg`), f = process.env.F ? +process.env.F * Math.max(meta.w, meta.h) : meta.f ?? 0.845 * Math.max(meta.w, meta.h); // F=0.9: the focal length as a share of the long side, to test the lens
-const t0 = Date.now(), r = await roomSolve(names.map(name => ({ name })), features, matches, { f, width: meta.w, height: meta.h, depthOf, geom, log: m => console.log(m) });
+const t0 = Date.now(), r = await roomSolve(names.map(name => ({ name })), features, matches, { f, width: meta.w, height: meta.h, depthOf, geom, pieces: process.env.PIECES ? JSON.parse(readFileSync(process.env.PIECES)) : null, log: m => console.log(m) }); // PIECES=file: COLMAP's pieces (scripts/dev/pieces.mjs)
 console.log(`solved in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
 
 // depth agreement (half-size maps, as the solve uses them)

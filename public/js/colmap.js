@@ -108,8 +108,11 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
     if (placed >= 0.9 * sel.length) { rc = first; rc.subset = step > 1; byDepth = false; const k = dropStrayPieces(rc.images); if (k) log(`colmap: ${k} frames dropped: placed in short pieces the walk jumps into and out of`); if (localStorage.getItem('splatlet.roomdump') === '1') dumpBench(rc, sel.map(i => files[i])); }
   }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
-    const { roomSolve } = await import('./roomsolve.js?v=11'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
-    try { rc = await roomSolve(files, features, matches, { f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
+    // the stretches COLMAP can place, in chunks, for the depth solve to join (splatlet.pieces = 0: without, for tests)
+    let pieces = null;
+    if (n > 300 && localStorage.getItem('splatlet.pieces') === '1') try { /* opt-in: on house 1 (IMG_1658) the joined cameras agreed with depth better (9.4% / 19.3% vs 11.8% / 26.6%) but trained to 15.4 dB held out */ pieces = await roomPieces(n, features, matches, reconstruct, { names: files.map(x => x.name), f: lens.f, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: 0.3 * p, total: 1, words: w }) }); } catch (e) { log(`colmap: no pieces (${e.message})`); }
+    const { roomSolve } = await import('./roomsolve.js?v=12'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
+    try { rc = await roomSolve(files, features, matches, { pieces, f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
     catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
   }
   rc ??= await solve(matches, 0);
@@ -614,6 +617,43 @@ function straightenGL(bmp, f, k1) {
 // where COLMAP tied a stretch of look-alike frames to the wrong place the path jumps there and back. The owner's first floor had the
 // Christmas-tree room twice, the copy smaller and tilted in the kitchen (2026-12-20). Splits the registered images (in filming order)
 // where a step is over 5x the median, and unregisters short pieces (below). In place; returns how many were dropped.
+// A long room walk in pieces COLMAP can place (2026-12-21): its mapper on overlapping chunks of consecutive frames, each chunk's
+// largest piece kept. On all frames at once a 7-minute walk ran the tab out of memory, and every 2nd frame (0.8 s apart, too far
+// for fast orbits) placed 67 of 566; desktop COLMAP on the same video still split it at a plain hallway. The pieces go to the
+// depth solve (js/roomsolve.js), which joins them with its chain across what none of them placed. Returns [{ frames, R, t }], frames
+// as indices into the whole walk, R and t in that piece's own frame and scale; pieces under `least` frames are dropped.
+// f: the lens (focal, pixels) measured for the whole video. COLMAP's mapper estimates its own in each chunk, and on the owner's house
+// walk its turns came out 2-3° per 3 frames off the depth chain's (a lens 20% off bends a loop by as much): each piece is refitted with
+// f held (bundle adjustment, Splat.js) before it's used.
+export async function roomPieces(n, features, matches, reconstruct, { names = null, f = null, chunk = 240, stride = 200, least = 20, log = () => {}, onProgress = () => {} } = {}) {
+  const { bundleAdjust } = f ? await import(BA) : {};
+  const pieces = [];
+  for (let s = 0; s < n; s += stride) {
+    const e = Math.min(n, s + chunk); if (e - s < least) break;
+    const sub = matches.filter(m => m.a >= s && m.a < e && m.b >= s && m.b < e).map(m => ({ ...m, a: m.a - s, b: m.b - s }));
+    onProgress(s / n, `Placing frames ${s + 1} to ${e} of ${n}`);
+    try {
+      const r = await reconstruct(Array.from({ length: e - s }, (_, i) => names?.[s + i] ?? `f${s + i}`), features.slice(s, e), sub, { seed: 0, onLog: () => {} });
+      const reg = r.images.map((im, i) => [im, i]).filter(([im]) => im.registered);
+      let note = '';
+      if (f && reg.length >= least) { // refit with the measured lens: cameras and points, every track's keypoints
+        const ci = new Map(reg.map(([, i], k) => [i, k])), cams = reg.map(([im]) => ({ R: Array.from(im.R), t: [...im.t] })), pts = [], obs = [];
+        const kept = []; for (const p of r.points) { const tr = p.track.filter(([i]) => ci.has(i)); if (tr.length < 2) continue; const pi = pts.length; pts.push([...p.xyz]); kept.push(p); for (const [i, k] of tr) { const K = features[s + i].keypoints; obs.push({ ci: ci.get(i), pi, u: K[6 * k], v: K[6 * k + 1] }); } }
+        if (pts.length >= 50) { await bundleAdjust({ cams, points: pts, obs, f, cx: features[s].width / 2, cy: features[s].height / 2 }, { refineDistortion: false, refineK2: false, refineF: false, maxIters: 40 }); reg.forEach(([im], k) => { im.R = Float64Array.from(cams[k].R); im.t = [...cams[k].t]; }); kept.forEach((p, j) => { p.xyz = [...pts[j]]; }); note = `, refitted to the lens (COLMAP's ${(r.camera.focal / f).toFixed(2)}x)`; }
+      }
+      log(`colmap: frames ${s + 1}-${e}: ${reg.length} of ${e - s} placed in one piece${note}`);
+      // depths: how far its points stand in front of the cameras that saw them [frame, keypoint, z], at most 4000, so the depth solve
+      // can scale the piece to metres against its depth maps (scaling against the depth chain's steps put one piece 2-4x out)
+      const at = new Map(reg.map(([im, i]) => [i, im])), depths = [];
+      for (const p of r.points) for (const [i, k] of p.track) { const im = at.get(i); if (!im) continue; const z = im.R[6] * p.xyz[0] + im.R[7] * p.xyz[1] + im.R[8] * p.xyz[2] + im.t[2]; if (z > 0) depths.push([s + i, k, z]); }
+      const every = Math.max(1, Math.ceil(depths.length / 4000));
+      if (reg.length >= least) pieces.push({ frames: reg.map(([, i]) => s + i), R: reg.map(([im]) => Array.from(im.R)), t: reg.map(([im]) => [...im.t]), depths: depths.filter((_, j) => j % every === 0) });
+    } catch (err) { log(`colmap: frames ${s + 1}-${e}: ${err.message}`); }
+    if (e === n) break;
+  }
+  return pieces;
+}
+
 export function dropStrayPieces(images) {
   const reg = images.filter(im => im.registered); if (reg.length < 30) return 0;
   const C = reg.map(im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2])));
