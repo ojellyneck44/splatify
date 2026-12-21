@@ -651,12 +651,23 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
         let dd = 0; for (let c = 0; c < 3; c++) { let pa = 0, pb = 0; for (let j = -4; j <= 4; j += 4) for (let i = -4; i <= 4; i += 4) { const k = 3 * (Math.min(q.h - 1, Math.max(0, y0 + j)) * q.w + Math.min(q.w - 1, Math.max(0, x0 + i))) + c; pa += q.rgb[k]; pb += q.splatRgb[k]; } dd += ((pa - pb) / 9) ** 2; }
         const keep = squarely ? 1 : Math.min(1, Math.max(0, (0.3 - Math.sqrt(dd)) / 0.12)); if (!(keep > 0)) continue;
         const o = 4 * (y * A + x), ww = w * keep;
-        lay.push(o, ww); for (let c = 0; c < 3; c++) { const j0 = i0 + c, j1 = j0 + 3 * q.w; lay.push((q.rgb[j0] * (1 - fx) + q.rgb[j0 + 3] * fx) * (1 - fy) + (q.rgb[j1] * (1 - fx) + q.rgb[j1 + 3] * fx) * fy); }
+        lay.push(o, ww); for (let c = 0; c < 3; c++) { const j0 = i0 + c, j1 = j0 + 3 * q.w; lay.push((q.rgb[j0] * (1 - fx) + q.rgb[j0 + 3] * fx) * (1 - fy) + (q.rgb[j1] * (1 - fx) + q.rgb[j1 + 3] * fx) * fy); } lay.push(f);
       }
     }
-    for (let k = 0; k < lay.length; k += 5) {
-      const o = lay[k], ww = lay[k + 1];
-      for (let c = 0; c < 3; c++) rgba[o + c] = rgba[o + c] * (1 - ww) + 255 * lay[k + 2 + c] * ww;
+    // the photo's tone matched to the skin it's laid over, place by place (2026-12-21): per triangle, what the other views painted
+    // there against the photo, that ratio spread smoothly over the head (each triangle the mean of its neighbours', 150 rounds:
+    // several centimetres, so only the tone moves, not the eyes or the mouth), and the photo's colour scaled by it. One gain for the
+    // whole photo (it was matched to the splat's drawing from its own camera) left Gabe's face (a phone scan, outdoors) lighter than
+    // his cheeks and ears, with a line down each cheek where the fitted face meets the head. Per channel, 0.7-1.45.
+    const S = 6, rb = new Float32Array(3 * nt), rp = new Float32Array(3 * nt), has = new Uint8Array(nt);
+    for (let k = 0; k < lay.length; k += S) { const o = lay[k], f = lay[k + 5]; has[f] = 1; for (let c = 0; c < 3; c++) { rb[3 * f + c] += rgba[o + c] / 255; rp[3 * f + c] += lay[k + 2 + c]; } }
+    let ratio = new Float32Array(3 * nt), known = new Uint8Array(nt);
+    for (let f = 0; f < nt; f++) if (has[f] && rp[3 * f] + rp[3 * f + 1] + rp[3 * f + 2] > 0.05) { known[f] = 1; for (let c = 0; c < 3; c++) ratio[3 * f + c] = Math.min(1.45, Math.max(0.7, rp[3 * f + c] > 1e-4 ? rb[3 * f + c] / rp[3 * f + c] : 1)); }
+    const near = []; for (let f = 0; f < nt; f++) if (has[f]) near.push(f);
+    for (let it = 0; it < 150; it++) { const next = ratio.slice(); for (const f of near) { let n = known[f] ? 1 : 0; const acc = known[f] ? [ratio[3 * f], ratio[3 * f + 1], ratio[3 * f + 2]] : [0, 0, 0]; for (let j = 0; j < 3; j++) { const g = nb[3 * f + j]; if (g >= 0 && known[g]) { n++; for (let c = 0; c < 3; c++) acc[c] += ratio[3 * g + c]; } } if (n) { for (let c = 0; c < 3; c++) next[3 * f + c] = acc[c] / n; known[f] = 1; } } ratio = next; }
+    for (let k = 0; k < lay.length; k += S) {
+      const o = lay[k], ww = lay[k + 1], f = lay[k + 5];
+      for (let c = 0; c < 3; c++) rgba[o + c] = rgba[o + c] * (1 - ww) + 255 * Math.min(1, lay[k + 2 + c] * (known[f] ? ratio[3 * f + c] : 1)) * ww;
     }
   }
   // triangles no picture sees (under a shoe, inside an armpit, between the legs): a small cell each, of the colour of the

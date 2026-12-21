@@ -6,7 +6,7 @@ import { roomSpans } from './room.js?v=15';
 import { FITS } from './room-joints.js?v=1';
 import { placeMesh, toStl, to3mfTextured, zipSmall } from './mesh.js?v=17';
 import { prepareForPrint, printCheck } from './print.js?v=6';
-import { textureMesh } from './texture.js?v=32';
+import { textureMesh } from './texture.js?v=33';
 
 // looser or tighter than usual: what the fit test piece is for (clearance on each face of a joint, mm)
 export const jointOf = ({ material = 'filament', fit = 0 }) => { const J = FITS[material] || FITS.filament; return { ...J, gap: Math.max(0.02, J.gap + fit * (material === 'resin' ? 0.03 : 0.05)) }; };
