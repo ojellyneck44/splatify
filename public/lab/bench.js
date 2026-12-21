@@ -332,7 +332,11 @@ async function run() {
     window.benchResult = R; $('result').textContent = JSON.stringify(R, null, 1);
     say(`Scored: ${R.psnrTest} dB on ${R.testFrames} held-out frames`, 'ok'); s.dispose(); return;
   }
-  await s.seed();
+  // noise=1: noise infill under a room's floor (js/noise.js), as the app does for rooms
+  let noise = null;
+  if (q.get('noise') === '1') { const { floorNoise } = await import('../js/noise.js?v=1'); noise = floorNoise(s.recon.cams, s.recon.points); say(noise ? noise.note : 'noise: no floor and ceiling found'); }
+  await s.seed(noise ? { appendGaussians: { ...noise, note: 'noise under the floor' } } : {});
+  if (noise) { const { attachNoise } = await import('../js/noise.js?v=1'); attachNoise(s.trainer, s._appendedSeed.from, noise.data, { horizon: ITERS }); }
   const metas = s.trainer.camMeta, canvas = document.createElement('canvas');
   canvas.width = metas[0].w; canvas.height = metas[0].h;
   $('stage').prepend(canvas); s.view.attach(canvas);
