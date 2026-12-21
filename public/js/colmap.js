@@ -766,11 +766,15 @@ export async function colmapCameras(files, { kind = 'video', room = false, lens 
 // placed } or { placed, of } when too few were placed to use.
 async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
 
-export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, keep = [], crops = true, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
+export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, eyeFirst = false, keep = [], crops = true, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
   const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=6');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
-  const choose = (from, to) => [...new Set([...evenly(to - from + 1, max).map(i => from + i), ...[...must].filter(i => i >= from && i <= to)])].sort((a, b) => a - b);
+  // eyeFirst (a phone, 2026-12-21): half the frames from the walk's first third, the eye-level lap the guide asks for first (the face), a
+  // quarter from each of the others. A phone trains on ~70 frames (iOS closes the tab above ~80); spread evenly over three laps, each
+  // side of a person got a third of the views it had with one lap, and phone-made faces came out as mush (Gabe, 2026-12-21).
+  const spread = (from, to) => { const n = to - from + 1; if (!eyeFirst || n <= max || n < 30) return evenly(n, max).map(i => from + i); const a = Math.floor(n / 3), k1 = Math.round(max / 2), k2 = Math.round((max - k1) / 2); return [...evenly(a, k1).map(i => from + i), ...evenly(a, k2).map(i => from + a + i), ...evenly(n - 2 * a, max - k1 - k2).map(i => from + 2 * a + i)]; };
+  const choose = (from, to) => [...new Set([...spread(from, to), ...[...must].filter(i => i >= from && i <= to)])].sort((a, b) => a - b);
   const walkOf = (c, sel) => { // [from, to] in `files`, or null
     if (kind !== 'video' || c.cams.length < 12) return null;
     const idx = new Map(sel.map(i => [files[i].name, i]));
