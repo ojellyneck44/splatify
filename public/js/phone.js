@@ -165,7 +165,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=63'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=64'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -177,8 +177,9 @@ const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k
 // onState gets { stage, progress, eta, detail, live } as it goes; `live` is the element showing the splat as it trains.
 export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', isolate = false, room = false, tries = 1, onState = () => {} }) {
   const V = (PHONE ? VERSIONS : COMPUTER)[versionHere(version)] || (PHONE ? VERSIONS : COMPUTER)[DEFAULT_VERSION];
-  // rooms on a computer train twice as long: a whole first floor scored 24.41 dB on held-out frames at 40,000 steps against 23.19 at 20,000 (2026-12-21)
-  const ITERS = +localStorage.getItem('splatlet.iters') || (room && !PHONE ? 2 * V.iters : V.iters), DIM = V.dim;
+  // rooms on a computer train three times as long: a whole first floor scored 23.19 dB on held-out frames at 20,000 steps, 24.41 at
+  // 40,000, 25.18 at 60,000 and 25.22 at 80,000 (2026-12-21): 60,000 is where more stops paying
+  const ITERS = +localStorage.getItem('splatlet.iters') || (room && !PHONE ? 3 * V.iters : V.iters), DIM = V.dim;
   const estimate = phoneMinutes(version) * 60;
   let tSolve = 0, lastIps = 0, from = null; // from: first step and time this session trained, for the phone's real speed
   const ctrl = { id, state: { stage: 'cameras', progress: 0, detail: 'Starting' }, live: null, stopped: false };
@@ -377,7 +378,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=63');
+          const { appCameras } = await import('./colmap.js?v=64');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };

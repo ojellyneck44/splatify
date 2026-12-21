@@ -8,7 +8,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=15';
 import { cameraSupported, openCamera } from './capture.js?v=7';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=102';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=104';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -417,8 +417,8 @@ const NOTES = {
 };
 function paintVersions() {
   const where = chosenWhere(), onPhone = where === 'here' && PHONE, v = chosenVersion();
-  // a room against a person: on a computer a whole floor took 55 minutes at 20,000 steps and trains twice as long since 2026-12-21; phones as before
-  const roomOn = phone => (isRoom() ? (phone ? 1.6 : 3.5) : 1), roomFactor = roomOn(onPhone);
+  // a room against a person: on a computer a whole floor took 55 minutes at 20,000 steps and trains three times as long since 2026-12-21; phones as before
+  const roomOn = phone => (isRoom() ? (phone ? 1.6 : 4.5) : 1), roomFactor = roomOn(onPhone);
   const minutes = k => Math.round((onPhone ? phoneMinutes(k) : computerMinutes(k)) * roomFactor);
   const hereOpt = document.querySelector('input[name=where][value=here]');
   hereOpt.disabled = !here;
