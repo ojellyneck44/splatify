@@ -8,7 +8,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=17';
 import { cameraSupported, openCamera } from './capture.js?v=8';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=123';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=124';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);

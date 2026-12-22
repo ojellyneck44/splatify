@@ -277,6 +277,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // Computers solve with COLMAP (js/colmap.js): the frames are straightened for the lens it measured, and full-
       // resolution head crops join them (js/head.js). A run carried on rebuilds the same frames from what was kept.
       let colmapInfo = kept?.colmap || null, headForTrain = kept?.head || null;
+      // The subject's box (js/isolate.js isolationBox) from the solve's own points: the planted ground (js/floor.js) outnumbered them
+      // five to one on the owner's iPhone (19,106 planted, 3,985 solved), the box's middle landed on the pavement behind him, and his
+      // 3D model came out a disc of ground priced at $135 (Splat 23, 2026-12-22)
+      const subjectPoints = () => colmapInfo?.real || recon.points.map(p => p.X);
       if (colmapInfo) files = await prepared(files, colmapInfo);
       // Leaving the app (a text, a call) takes the GPU from the tab on iOS. Nothing is lost that can't be rebuilt: the
       // frames and the solved cameras live on the CPU. So training pauses while the app is in the background, and
@@ -403,7 +407,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, eyeFirst: PHONE && !room, onePass: IOS && !room, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? 8 : true), depth: !PHONE, sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
-            colmapInfo = { lens: c.lens, windows: c.windows };
+            colmapInfo = { lens: c.lens, windows: c.windows, real: c.points.map(p => p.X) }; // real: the solve's own points, before any ground is planted (subjectPoints)
             headForTrain = c.head ? { C: c.head.C, r: c.head.r } : null;
             files = c.files;
             // a subject that moved between laps is learnt from its best lap alone (js/moved.js); splatlet.onelap = 1 or 0 decides for tests
@@ -493,10 +497,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // the cameras of whole frames (head crops are cameras too, with their principal point moved off the frame's middle)
       const frameCams = () => recon.cams.filter(c => !/-head\.jpg$/.test(session?.frames?.[c.imgIdx]?.name || ''));
       const plant = async () => {
-        const solved = recon.points.map(p => p.X);
+        const solved = subjectPoints();
         if (isolate) {
           const { isolationBox, looseBox, maskFrames, boxAlphas } = await import('./isolate.js?v=10');
-          isoBox ??= isolationBox(frameCams(), recon.points.map(p => p.X));
+          isoBox ??= isolationBox(frameCams(), subjectPoints());
           let cutouts = null;
           // Each frame also has the object cut out (js/cutout.js, U2-Net-p, 4.6 MB): what's behind it inside the box goes too.
           // Phones as well since the model got small (BiRefNet-lite was 115 MB); if it fails, the box's outline stays.
@@ -515,7 +519,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           if (isoBox && cutouts) cutDone = true, keepLog(`isolate: masked ${maskFrames(session.frames, recon.cams, isoBox, { cutouts })} frames with cut-outs`);
         }
         if (colmapInfo?.lap) try {
-          const { isolationBox, boxAlphas } = await import('./isolate.js?v=10'), { leaveOut } = await import('./moved.js?v=1'), box = isolationBox(frameCams(), recon.points.map(p => p.X)), lap = new Set(colmapInfo.lap), base = n => n.replace(/-head(?=\.\w+$)/, '');
+          const { isolationBox, boxAlphas } = await import('./isolate.js?v=10'), { leaveOut } = await import('./moved.js?v=1'), box = isolationBox(frameCams(), subjectPoints()), lap = new Set(colmapInfo.lap), base = n => n.replace(/-head(?=\.\w+$)/, '');
           if (box) keepLog(`moved: the subject left out of ${leaveOut(session.frames, recon.cams, boxAlphas(session.frames, recon.cams, box), n => lap.has(n) || lap.has(base(n)), headForTrain)} frames`);
         } catch (e) { keepLog(`moved: ${e.message}`); }
         // the subject's outline in some frames, for the air over it; before seeding, which lets go of the frames' pictures
@@ -628,7 +632,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (room) { view.room = true; if (colmapInfo?.shape) { view.shape = colmapInfo.shape; if (colmapInfo.shape.ax?.[1]) view.up = colmapInfo.shape.ax[1]; } if (colmapInfo?.cloud) view.cloud = 'points.bin'; } // its walls and best points, for its 3D model (js/room.js)
       // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
       try {
-        const { isolationBox } = await import('./isolate.js?v=10'), box = isoBox || isolationBox(fc0, recon.points.map(p => p.X));
+        const { isolationBox } = await import('./isolate.js?v=10'), box = isoBox || isolationBox(fc0, subjectPoints());
         if (box) view.box = { c: box.c, up: box.up, floor: box.floor, r: box.r, top: box.top };
       } catch (e) { keepLog(`subject box not saved: ${e.message}`); }
       try { // and the filming cameras (whole frames, at most 60), so a mesh can be fused from depth drawn from each of them
@@ -651,7 +655,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=9'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
-        const head = fc.length >= 8 ? headSphere(fc, recon.points.map(p => p.X)) : null;
+        const head = fc.length >= 8 ? headSphere(fc, subjectPoints()) : null;
         // how far the head turned against the body while filming: each head crop's pose as training left it against its
         // frame's (degrees). A head that kept moving comes out soft however it's trained (the user's friend Hank looked
         // around and up through a minute of filming, 2026-12-08); saved with the view so the page can say why
@@ -713,7 +717,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const { compressPlyBlob } = await import('./ply-compress.js?v=4');
       let raw = await session.exportPlyBlob();
       if (isolate) { // only the filmed object: no floor, walls or things around it (js/isolate.js)
-        const { isolationBox, looseBox, isolatePly } = await import('./isolate.js?v=10'), box = isoBox || isolationBox(frameCams(), recon.points.map(p => p.X));
+        const { isolationBox, looseBox, isolatePly } = await import('./isolate.js?v=10'), box = isoBox || isolationBox(frameCams(), subjectPoints());
         if (box) { const o = await isolatePly(raw, cutDone ? looseBox(box) : box); raw = o.blob; keepLog(`isolated the object: kept ${o.kept} of ${o.of} splats`); }
         else keepLog('isolation: too little to find the object by, so the whole scene is kept');
       }
