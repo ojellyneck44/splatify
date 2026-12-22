@@ -81,7 +81,21 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   }
   const features = files.map(f => K.features.get(f)); at.push(performance.now());
   const key = ([a, b]) => `${K.ids.get(files[a])}-${K.ids.get(files[b])}`, unmatched = pairs.filter(p => !K.matches.has(key(p)));
-  if (unmatched.length) { const m = await SiftMatcher.create(); try { (await m.match(features.map(f => f.descriptors), unmatched, { onProgress: (done, total) => onProgress({ stage: 'matching', done, total }) })).forEach(x => K.matches.set(key([x.a, x.b]), { ia: x.ia, ib: x.ib })); } finally { m.destroy(); } }
+  if (unmatched.length) {
+    // iOS Safari drops the GPU device when one command runs long: on the owner's iPhone (Safari 27.2, 2026-12-21) a run failed in
+    // matching with "map async was not successful" and fell back to a solve that lost the tab. iPhones and iPads match 8 pairs a
+    // command, not 48; a stretch that still fails gets a fresh matcher and goes again 2 pairs at a time.
+    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), D = features.map(f => f.descriptors), step = ios ? 64 : unmatched.length;
+    let m = await SiftMatcher.create();
+    try {
+      for (let s = 0; s < unmatched.length; s += step) {
+        const part = unmatched.slice(s, s + step), prog = (done, total) => onProgress({ stage: 'matching', done: s + done * part.length / total, total: unmatched.length });
+        let got; try { got = await m.match(D, part, { batch: ios ? 8 : 48, onProgress: prog }); }
+        catch (e) { log(`colmap: matching pairs ${s}-${s + part.length} failed on the GPU (${e.message}); again, two pairs at a time`); try { m.destroy(); } catch { /* lost already */ } m = await SiftMatcher.create(); got = await m.match(D, part, { batch: 2, onProgress: prog }); }
+        got.forEach(x => K.matches.set(key([x.a, x.b]), { ia: x.ia, ib: x.ib }));
+      }
+    } finally { m.destroy(); }
+  }
   for (const p of unmatched) if (!K.matches.has(key(p))) K.matches.set(key(p), null); // too little alike: not tried again
   const matches = pairs.filter(p => K.matches.get(key(p))).map(p => ({ a: p[0], b: p[1], ...K.matches.get(key(p)) })); at.push(performance.now());
   onProgress({ stage: 'mapping', done: 0, total: 1 });
