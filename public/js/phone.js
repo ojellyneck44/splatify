@@ -514,7 +514,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         } catch (e) { keepLog(`moved: ${e.message}`); }
         // the subject's outline in some frames, for the air over it; before seeding, which lets go of the frames' pictures
         const outlines = [];
-        if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
+        // not on iOS: BiRefNet on its own GPU device beside the trainer's failed on the owner's iPhone, and the tab was lost as training began (2026-12-21)
+        if (!isolate && !room && !IOS && localStorage.getItem('splatlet.air') !== '0') try {
           const { cutoutFrames } = await import('./cutout.js?v=2'), fc = frameCams(), want = PHONE ? 12 : 24, some = fc.filter((_, i) => i % Math.max(1, Math.ceil(fc.length / want)) === 0);
           set({ detail: 'Finding the subject’s outline' }, true); const { cutouts } = await cutoutFrames(session.frames, some, null, {});
           for (const c of some) { const im = session.frames[c.imgIdx], alpha = cutouts[c.imgIdx]; if (im && alpha) outlines.push({ R: c.R, t: c.t, f: c.f, fy: c.fy, cx: c.cx, cy: c.cy, fw: im.fw, fh: im.fh, tw: im.tw, th: im.th, alpha }); }
