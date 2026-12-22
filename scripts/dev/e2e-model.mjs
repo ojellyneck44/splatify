@@ -15,6 +15,8 @@ await send('Runtime.enable'); await send('Page.enable');
 // PRINT='{"fine":true}' (or any model page settings): set before the page opens, as if chosen there
 if (process.env.PRINT) { await send('Page.navigate', { url: 'http://localhost:8797/about' }); await sleep(1500); await js(`localStorage.setItem('splatlet.print', JSON.stringify({ sizeMm: 100, hollow: true, ...${process.env.PRINT} }))`); }
 const tPage = Date.now(); await send('Page.navigate', { url: `http://localhost:8797/#/s/${JOB}/model` });
+// TICK=grass (or any data-opt): ticks that option once the page is open, as a visitor would
+if (process.env.TICK) { for (let k = 0; k < 60 && !(await js(`!!document.querySelector('[data-opt=${process.env.TICK}]')`)); k++) await sleep(500); await js(`(i => { i.checked = true; i.dispatchEvent(new Event('change')); })(document.querySelector('[data-opt=${process.env.TICK}]'))`); await sleep(500); }
 for (let k = 0; k < 600 && !(await js(`!!document.querySelector('.mp-check')`)); k++) await sleep(500);
 console.log('model made in', ((Date.now() - tPage) / 1000).toFixed(0), 's;', await js(`[...document.querySelectorAll('.mp-check li')].map(l => l.textContent).find(t => /triangles/.test(t)) || ''`));
 for (const f of FORMATS) {
@@ -24,6 +26,7 @@ for (const f of FORMATS) {
   const ok = await js(`(() => { const b = document.querySelector('${sel}'); if (!b) return false; b.click(); return true; })()`);
   if (!ok) { console.log(f, 'no button'); continue; }
   let got = null; while (Date.now() - t0 < 8 * 60_000) { await sleep(1000); const all = readdirSync(DL), files = all.filter(x => !x.endsWith('.crdownload') && x !== 'downloads.html'); if (files.length > before && !all.some(x => x.endsWith('.crdownload'))) { got = files.sort((a, b) => statSync(join(DL, b)).mtimeMs - statSync(join(DL, a)).mtimeMs)[0]; break; } const toast = await js(`(() => { const t = document.getElementById('toast'); return t && !t.hidden ? t.textContent : '' })()`), lbl = await js(`document.querySelector('[data-model="${f}"]').textContent`); if (toast) { console.log(f, 'toast:', toast); break; } if ((Date.now() - t0) % 30000 < 1100) console.log(f, 'button says', lbl); }
+  if (got && process.env.OUT) (await import('node:fs')).copyFileSync(join(DL, got), `${process.env.OUT}.${f}`); // OUT=path: keep the file
   if (got) console.log(f, got, (statSync(join(DL, got)).size / 1048576).toFixed(1), 'MB', ((Date.now() - t0) / 1000).toFixed(0), 's');
 }
 console.log('debug', await js('JSON.stringify(window.__splatifyDebug || null)'));

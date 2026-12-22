@@ -4,7 +4,7 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=19';
+import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=20';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=7';
 import { ringCams, textureMesh } from './texture.js?v=39';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
@@ -29,7 +29,7 @@ let splat = null, made = new Map(), mapsCache = new Map(); // url -> { s, view }
 // pose page (js/pose-page.js): format 'pose' -> { pose: { ok, why, joints, skin, jpeg } }, the figure as one surface
 // that bends at its joints; format 'posed' with pose { bone: [x, y, z] } and out ('glb', 'usdz', 'zip', '3mf', 'stl',
 // 'rigged', or 'animated' with anim, the name of a clip in /anims) -> { blob }.
-onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', print = null, pose = null, out = 'glb', anim = null, fine = false } }) => {
+onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', print = null, pose = null, out = 'glb', anim = null, fine = false, grass = false } }) => {
   try {
     if (format === 'fittest') { postMessage({ blob: await fitTest(print, `${name} fit test`) }); return; } // two small parts with a room's joints (js/room-print.js)
     if (splat?.url !== url) {
@@ -41,7 +41,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       splat = { url, s: readSplats(buf), view }; made = new Map(); mapsCache = new Map();
     }
     fine = !!(fine || print?.fine); // High detail: for the app files as a field, for the print model in its settings
-    const { s, view } = splat, key = print ? `${url} print ${JSON.stringify(print)}${fine ? ' fine' : ''}` : `${url} ${scope}${fine ? ' fine' : ''}`;
+    grass = !!(grass || print?.grass); // Shoes in grass, the same way
+    const { s, view } = splat, key = print ? `${url} print ${JSON.stringify(print)}${fine ? ' fine' : ''}` : `${url} ${scope}${fine ? ' fine' : ''}${grass ? ' grass' : ''}`;
     const asRoom = !!(view.room && view.shape?.planes?.length >= 3 && (print || scope === 'scene')); // a room: js/room-mesh.js
     if (!asRoom && (print || format === 'pose' || format === 'posed')) scope = 'subject';
     if (format === 'splatglb') { // the splat itself as glTF (js/splat-glb.js): upright, its subject at the origin
@@ -75,7 +76,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         const spans = roomSpans(view.shape), high = spans[1], long = Math.max(...spans);
         mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3 } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + 0.1 * p }) });
         const ground = view.shape.planes.find(p => p.axis === 1 && p.side < 0); if (ground) box = { c: [0, 0, 0], up: view.shape.ax[1], floor: ground.at }; // for its real height
-      } else mesh = tsdfMesh(s, cams, { box, up: view.box?.up || view.up || [0, -1, 0], floorPlane: view.box?.plane ?? null, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => mapsCache.set(mapKey, m), res: fine ? 400 : 300, /* fine: the model page's High detail (2026-12-22): a third finer grid, about twice the triangles (Splat 24: 219,642 -> 399,162) */ smooth: 12,
+      } else mesh = tsdfMesh(s, cams, { box, up: view.box?.up || view.up || [0, -1, 0], floorPlane: view.box?.plane ?? null, grass, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => mapsCache.set(mapKey, m), res: fine ? 400 : 300, /* fine: the model page's High detail (2026-12-22): a third finer grid, about twice the triangles (Splat 24: 219,642 -> 399,162) */ smooth: 12,
         // a sparse splat (a phone's: ~100k splats against 600-900k from a computer) draws noisy depth, and its models came out gouged
         // all over (the owner, 2026-12-22): each view's depth cleaned harder (a 11x11 median, not 5x5) and the surface taken where the
         // splats are surer (0.85 opaque, not 0.7). Matthew's iPhone-route scan: the gouges gone, cloth reads as cloth

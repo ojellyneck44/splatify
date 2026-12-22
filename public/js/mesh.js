@@ -292,20 +292,25 @@ export function windowed(cam, pts, size) {
 // Since 2026-12-05 a finer grid (260 cells, was 200) and 12 smoothing passes (was 8): fewer lumps, folds show. Depth read as
 // each pixel's opacity-weighted mean was steadier still, but sat behind the surface the face photo is matched to and tore
 // the user's face apart; left out.
-export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, res = 260, views = 40, imgW = 512, smooth = 12, fine = null, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
+export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, grass = false, res = 260, views = 40, imgW = 512, smooth = 12, fine = null, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
   // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
   // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
   // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
-  let feetBox = box, floorRGB = null, nearFloor = -Infinity; // floorRGB: the floor's main colours
+  let feetBox = box, floorRGB = null, nearFloor = -Infinity, soil = null; // floorRGB: the floor's main colours; soil: under the grass
   if (box?.plane != null && box.floor != null && box.top > box.plane) {
-    const H = box.top - box.plane, u = box.up, c = box.c, rows = [];
+    const H = box.top - box.plane, u = box.up, c = box.c, rows = [], deep = [];
     feetBox = { ...box, floor: box.plane + 0.006 * H }; nearFloor = box.plane + 0.03 * H;
     for (let i = 0; i < s.n; i++) {
       if (s.alpha[i] < 0.3) continue;
       const v = [s.pos[3 * i] - c[0], s.pos[3 * i + 1] - c[1], s.pos[3 * i + 2] - c[2]], h = v[0] * u[0] + v[1] * u[1] + v[2] * u[2];
+      const r = Math.hypot(v[0] - u[0] * h, v[1] - u[1] * h, v[2] - u[2] * h), ring = r > box.r && r < 2 * box.r;
+      if (ring && Math.abs(h - box.plane) < 0.08 * H) deep.push(h);
       if (Math.abs(h - box.plane) > 0.02 * H) continue;
-      const r = Math.hypot(v[0] - u[0] * h, v[1] - u[1] * h, v[2] - u[2] * h); if (r > box.r && r < 2 * box.r) rows.push(i);
+      if (ring) rows.push(i);
     }
+    // the bottom of the ground round the subject: a floor's own height, but grass is a layer (Gabe's: 2.4% of the height under
+    // the plane to 3.3% over it), and shoes stand on the soil under it
+    if (deep.length >= 50) soil = Math.min(box.plane, pct(deep, 0.1));
     // the floor's main colours (a floor is rarely one colour: wood grain, a rug's pattern): 6 centres, k-means
     if (rows.length >= 50) {
       const pick = rows.filter((_, k) => k % Math.max(1, Math.floor(rows.length / 3000)) === 0);
@@ -427,6 +432,21 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, re
     for (let c = 0; c < field.length; c++) if (seenThrough[c] >= 2 && field[c] > 0) field[c] = -tau;
   }
   // post: changes to the solid before its surface is made (js/print.js: thin parts, hollow, stand), its report kept
+  // Standing on grass: the grass hid the sides of Gabe's shoes in every frame, so the splat holds only their tops and toes
+  // between the jeans and the grass, and the model had thin flat toes (the owner, 2026-12-22). A shoe is solid to the
+  // ground: anything solid in the bottom 5% of the height is filled straight down to the bottom of the grass (`soil`) under it.
+  // Only when asked (the model page's "Shoes in grass"): no measure of the splat told Gabe's hidden shoes from feet that
+  // came out whole (Thomas indoors, Nick on short grass, the sneaker), and on those it made blocks reaching under the floor.
+  if (grass && box?.plane != null && box.top > box.plane && up) {
+    const H = box.top - box.plane, u = norm(box.up), c = box.c, top = box.plane + 0.05 * H, bottom = Math.min(feetBox.floor, soil ?? Infinity), src = field.slice(), steps = Math.ceil((top - bottom) / h) + 1, round = insideOf({ ...feetBox, floor: null });
+    const at = (X, Y, Z) => { const xi = Math.round((X - lo[0]) / h), yi = Math.round((Y - lo[1]) / h), zi = Math.round((Z - lo[2]) / h); return xi < 0 || yi < 0 || zi < 0 || xi >= NX || yi >= NY || zi >= NZ ? -1 : src[xi + yi * NX + zi * NXY]; };
+    for (let zi = 0; zi < NZ; zi++) for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
+      const k = xi + yi * NX + zi * NXY; if (src[k] > 0) continue;
+      const X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h, hv = (X - c[0]) * u[0] + (Y - c[1]) * u[1] + (Z - c[2]) * u[2];
+      if (hv < bottom || hv > top || !round(X, Y, Z)) continue;
+      for (let j = 1; j <= steps && hv + j * h <= top; j++) if (at(X + j * h * u[0], Y + j * h * u[1], Z + j * h * u[2]) > 0) { field[k] = tau; break; }
+    }
+  }
   const postReport = post ? post({ field, NX, NY, NZ, lo, h }) : null;
   const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]);
   const piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) });
