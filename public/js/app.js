@@ -8,7 +8,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=15';
 import { cameraSupported, openCamera } from './capture.js?v=7';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=118';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=120';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -856,6 +856,7 @@ function swapOwn(j) { // replace the button in place, keeping its width class
 // Splat 4: 8°, Hank 15°, 2026-12-08). Said under the splat, with how to film it, for old splats too (view.json's cameras).
 async function coverageNote(j) {
   const v = await fetch(`/api/jobs/${j.id}/view.json`).then(r => (r.ok ? r.json() : null)).catch(() => null), { coverage } = await import('./coverage.js?v=1'), el = $('coverage-note'), hi = coverage(v)?.top ?? 90;
+  if (v?.room) document.querySelector(`a.fig-only[href="#/s/${j.id}/figurine"]`)?.remove(); // a room made before the room flag was kept (bench scans in an account): no figurine of a whole room
   if (!el || hi >= 20 || v?.room) return; // a room has no top to film; this is about a person's head
   el.textContent = `Nothing filmed the top from above (the highest view was ${Math.max(0, Math.round(hi))}° over it), so seen from high up it looks thin, and a face can look doubled. Next time, on the second lap hold the phone above your head, tilted down at the top.`;
   el.hidden = false;
