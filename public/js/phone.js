@@ -541,6 +541,12 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
           const { emptyAir } = await import('./air.js?v=2'); air = emptyAir(frameCams(), solved, { outlines }); if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
         } catch (e) { keepLog(`air: ${e.message}`); }
+        // a phone's splats spent on the subject (trainer focus): test switch splatlet.focus = weight (0 off)
+        const FOCUS = +(localStorage.getItem('splatlet.focus') ?? 0);
+        if (FOCUS > 1 && !room && session.trainer) try {
+          const { isolationBox, looseBox } = await import('./isolate.js?v=10'), b0 = isoBox || isolationBox(frameCams(), subjectPoints());
+          if (b0) { const b = looseBox(b0), lo = b.floor ?? -b.r, u = b.up; session.trainer.opts.focus = (x, y, z) => { const v = [x - b.c[0], y - b.c[1], z - b.c[2]], h = v[0] * u[0] + v[1] * u[1] + v[2] * u[2]; return h >= lo && h <= b.top + 0.05 * (b.top - lo) && Math.hypot(v[0] - u[0] * h, v[1] - u[1] * h, v[2] - u[2] * h) <= b.r; }; session.trainer.opts.focusWeight = FOCUS; keepLog(`focus: the subject's splats count ${FOCUS}x when growing`); }
+        } catch (e) { keepLog(`focus: ${e.message}`); }
         // nor behind a room's bare walls or in carved free air between cameras and confirmed surfaces (js/room.js)
         if (room && session.trainer) try {
           const { walled, roomFreeAir } = await import('./room.js?v=15');

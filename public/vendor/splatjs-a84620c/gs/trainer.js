@@ -2019,6 +2019,9 @@ export class GSTrainer {
     }
     const census = { dead: deadAll, survived, lastReloc: this._lastReloc ? this._lastReloc.length : 0 };
     if (donors.length < 16) return { moved: 0, grown: 0, n: this.n, ...census };
+    // focus (x, y, z) => bool, focusWeight k (splatify, 2026-12-22): donors inside count k times, so new and relocated
+    // splats go mostly to the subject. A phone's ~70k splats put 93% on the yard and the person came out melted
+    if (this.opts.focus) { const f = this.opts.focus, inn = donors.filter(i => f(params[i * STRIDE], params[i * STRIDE + 1], params[i * STRIDE + 2])); for (let r = 1; r < (this.opts.focusWeight ?? 4); r++) for (const i of inn) donors.push(i); }
     // relocation ceiling per refine — at the old hard 5%, any dead fraction
     // above it stayed dead FOREVER (a monotonic capacity leak; the reference
     // relocates every dead splat every 100 iters)

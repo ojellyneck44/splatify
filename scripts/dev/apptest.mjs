@@ -44,6 +44,8 @@ if (process.env.ROBUST != null) { await sender.js(`localStorage.setItem('splatle
 if (process.env.ROOM) { await sender.js(`const r = document.querySelector('input[name=what][value=room]'); r.checked = true; r.dispatchEvent(new Event('change'))`); console.log('room'); }
 if (process.env.DUMP) await sender.js(`localStorage.setItem('splatlet.roomdump', '1')`);
 for (const k of ['ONELAP', 'GROUND', 'ROOMSOLVE', 'DEPTHW', 'ROOMCAP', 'LOSEGPU', 'IOSSDR', 'ITERS']) if (process.env[k] != null) { await sender.js(`localStorage.setItem('splatlet.${k.toLowerCase()}', '${process.env[k]}')`); console.log(k, process.env[k]); }
+// LS='{"splatlet.focus":"4"}': any localStorage switches for the run
+if (process.env.LS) for (const [k, v] of Object.entries(JSON.parse(process.env.LS))) await sender.js(`localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(String(v))})`);
 if (process.env.SESSION) await sender.js(`localStorage.setItem('splatlet.session', ${JSON.stringify(process.env.SESSION)})`);
 if (process.env.TRAINER) { await sender.js(`localStorage.setItem('splatlet.trainer', ${JSON.stringify(process.env.TRAINER)})`); console.log('trainer', process.env.TRAINER); }
 await sender.js(`localStorage.setItem('splatlet.guide', '1')`); // the newcomer's tour opens instead of the new-splat sheet on a profile with no splats
