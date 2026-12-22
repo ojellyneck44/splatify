@@ -87,6 +87,14 @@ export function bodyWindows(cams, box, { minPx = 256 } = {}) {
 // The window's camera: the frame's pose and focal, principal point moved by the window's corner.
 export const windowCamera = (k, win, name) => ({ ...k, name, cx: k.cx - win.x0, cy: k.cy - win.y0, w: win.w, h: win.h, crop: true });
 
+// The size (longest side, px) whole frames can train at with every head close-up beside them, inside `budget` pixels in all:
+// an iPhone finished 37.7 million (Splat 26, 2026-12-22). cams: [{ name, w, h }], close-ups named <frame>-head.jpg.
+export function fitSize(cams, max, budget) {
+  const isHead = c => /-head\.\w+$/.test(c.name), px = cams.filter(isHead).reduce((t, c) => t + c.w * c.h, 0), full = cams.filter(c => !isHead(c));
+  const at1 = full.reduce((t, c) => t + (Math.min(c.w, c.h) / Math.max(c.w, c.h)), 0); // what they come to per px of longest side squared
+  return at1 ? Math.max(640, Math.min(max, Math.floor(Math.sqrt(Math.max(0, budget - px) / at1)))) : max;
+}
+
 // The crops themselves (browser): { files, cams, windows } for frames `files` with solved cameras `cams` (named like the
 // files, the form Session.useKnownCameras takes), or null when there's no head to find. Crops are cut at the frame's
 // own resolution, so the head trains at the size it was filmed rather than shrunk with the frame. windows (plain data)

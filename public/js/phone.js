@@ -80,10 +80,14 @@ const FLAT = () => { const v = globalThis.localStorage?.getItem('splatlet.flat')
 // turned (Splat.js camOptOnly 'crop' + trainer headMask). People turn their heads to follow the phone, and the splat drew
 // both heads, one faded (Gabe's ghost profile); with it his, Nick's and the user's faces came out single. On wherever
 // head crops are made (computers); localStorage splatlet.headfree = 0 turns it off for tests.
-// Not on iPhones (2026-12-22): the owner's iPhone splats of people came out with no face and a blur round the head (Splat 20,
-// 21, 22), even once the crops were cut right (head.js cropOf, checked in the log): there the head is learnt from the whole
-// frames too, the crops' poses fixed.
-const HEADFREE = () => { const v = globalThis.localStorage?.getItem('splatlet.headfree'); return v === '1' || (!IOS && v !== '0'); }; // '1' turns it on on iPhones too, for tests
+// Phones too since 2026-12-22, with a close-up from every frame, not 8. With 8 (one every 45°) the head had nothing to hold it
+// in between: no face, or a fin on the forehead and a hole at the ear (the owner's Splats 20-22, 26; the same in Chrome).
+// Learnt from the whole frames instead, a turning head came out as two. His hoodie video on the phone route, how well the
+// splat's face agrees with his photo: 0.76 with 8, 0.67 with every close-up but the head not followed, 0.97 followed.
+const HEADFREE = () => globalThis.localStorage?.getItem('splatlet.headfree') !== '0';
+const HEAD_MIN = 24; // fewer close-ups than this can't hold a head up on their own: the whole frames keep it
+// Head close-ups a phone trains on: every frame's; splatlet.crops = a number, for tests
+const PHONE_CROPS = () => +globalThis.localStorage?.getItem('splatlet.crops') || true;
 const GHOST = () => { const v = globalThis.localStorage?.getItem('splatlet.ghost'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
 // Whether a subject moved enough between laps to learn it from one (js/moved.js movement). Off until measured on real videos.
 const MOVED = () => false;
@@ -94,7 +98,7 @@ const SESSION = () => { try { return JSON.parse(globalThis.localStorage?.getItem
 // One frame from each of n even runs of neighbours: the sharpest (head.js sharpness over the whole frame); neighbours see much the same,
 // so the sharpest is the least shaken, not the busiest.
 async function sharpestOf(files, n) {
-  const { sharpness } = await import('./head.js?v=9'), b = await createImageBitmap(files[0]), w = { x0: 0, y0: 0, w: b.width, h: b.height }; b.close();
+  const { sharpness } = await import('./head.js?v=10'), b = await createImageBitmap(files[0]), w = { x0: 0, y0: 0, w: b.width, h: b.height }; b.close();
   const keep = [];
   for (let k = 0; k < n; k++) { const lo = Math.floor(k * files.length / n), hi = Math.max(lo + 1, Math.floor((k + 1) * files.length / n)); let best = lo, bs = -1; for (let i = lo; i < hi; i++) { const v = await sharpness(files[i], w).catch(() => 0); if (v > bs) { bs = v; best = i; } } keep.push(best); }
   return keep;
@@ -172,7 +176,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=73'), { cutWindows } = await import('./head.js?v=9');
+  const { straighten } = await import('./colmap.js?v=74'), { cutWindows } = await import('./head.js?v=10');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -279,7 +283,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       let files = await getFiles(pick);
       // Computers solve with COLMAP (js/colmap.js): the frames are straightened for the lens it measured, and full-
       // resolution head crops join them (js/head.js). A run carried on rebuilds the same frames from what was kept.
-      let colmapInfo = kept?.colmap || null, headForTrain = kept?.head || null;
+      let colmapInfo = kept?.colmap || null, headForTrain = kept?.head || null, trainDim = DIM, closeUps = 0;
+      // before training on solved cameras: how many head close-ups there are, and on an iPhone the size that fits its memory with them
+      const sizeFor = async cams => { closeUps = cams.filter(c => /-head\.\w+$/.test(c.name)).length; if (IOS) { const { fitSize } = await import('./head.js?v=10'); trainDim = fitSize(cams, DIM, 37.5e6); } };
       // The subject's box (js/isolate.js isolationBox) from the solve's own points: the planted ground (js/floor.js) outnumbered them
       // five to one on the owner's iPhone (19,106 planted, 3,985 solved), the box's middle landed on the pavement behind him, and his
       // 3D model came out a disc of ground priced at $135 (Splat 23, 2026-12-22)
@@ -317,7 +323,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // refineK2 false: one lens term, as COLMAP's SIMPLE_RADIAL. With two, Nick's video came out k1 0.088, k2 -0.129 (an
           // iPhone's lens is about 0.03) and the splat smeared everywhere even though 76 of 80 frames were placed (2026-12-03)
           sfm: { ...solveTierOpts('standard'), refineK2: false, ...(PHONE ? { workers: 3, uiYield: true } : {}) },
-          frames: { trainMaxDim: DIM },
+          frames: { trainMaxDim: trainDim },
           // robustLoss: RobustNeRF's tile vote (Splat.js): a 16x16 patch of a frame whose error is over ROBUST times the
           // average is left out of that step: sun glare on a head in the frames filmed toward the sun, an arm or a face
           // that moved (a smile in a few frames) came out baked in as glows and tints (the user, 2026-12-04)
@@ -325,7 +331,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
           // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
           trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 /* no smaller tile-entry budget than Splat.js's 12M: at 6M the owner's iPhone dropped the same strip of tiles every step, and the head and sky above chest height never trained (2026-12-21) */ } : { maxSplats: room ? 2 * V.maxSplats : V.maxSplats, /* rooms: a whole house, twice each version's own budget (stamp 1.2M, chisel 1.8M) */ capMult: 8 /* rooms too at degree 3 (was 1): glass, tiles and a fridge reflect; first-floor bench 22.69-22.88 -> 23.19 dB held out, file 22 -> 56 MB (2026-12-20) */ }), excludeBlurry: kind === 'video' && !room, // a plain ceiling or wall is no blur
-            needleReg: room ? 0.025 : 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : room ? { robustLoss: 3.0, robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}), ...TRAINER() },
+            needleReg: room ? 0.025 : 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : room ? { robustLoss: 3.0, robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain && closeUps >= HEAD_MIN ? { headMask: headForTrain, ...(PHONE ? { camOptOnly: 'crop', camLr: 30 } : {}) } : {}), ...TRAINER() }, // phones: only the close-ups move, and fast enough to follow a head in 7,000 steps (at the default they moved 0.1°, at 30x a median 0.4°, up to 1°)
         });
         ses.on('log', m => { keepLog(m); if (/^frame loop:/.test(m)) { loopDead = true; onLost(); } }); // a dead loop is carried on like a lost GPU, not left on 'Training'
         // phones: the trainer's own step count every 10 s (no GPU readback, which hung on the owner's iPhone with the screen stuck on
@@ -389,6 +395,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // stay off on phones: on the same solve of Gabe's yard, 7,000 steps shared with 42 crops left the face no sharper
       // (a little softer) than without them. localStorage splatlet.solver = 'splatjs' (#solver=splatjs) goes back to Splat.js.
       if (kept?.cams && !recon) {
+        await sizeFor(kept.cams);
         session = newSession();
         await session.load(files); check();
         recon = session.useKnownCameras(kept.cams, { points: kept.points });
@@ -399,7 +406,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=73');
+          const { appCameras } = await import('./colmap.js?v=74');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -408,7 +415,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, eyeFirst: PHONE && !room, onePass: IOS && !room, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? 8 : true), depth: !PHONE, sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, eyeFirst: PHONE && !room, onePass: IOS && !room, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? PHONE_CROPS() : true), depth: !PHONE, sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows, real: c.points.map(p => p.X) }; // real: the solve's own points, before any ground is planted (subjectPoints)
@@ -440,6 +447,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             // neighbours: a phone held in two hands while walking shakes, and about a quarter of the frames were soft (house 2, 2026-12-19).
             if (room && !PHONE) { const placedNames = new Set(c.cams.map(k => k.name)); files = files.filter(f => placedNames.has(f.name)); } // only frames with cameras (COLMAP may place an even share of them)
             if (room && !PHONE) { const cap = Math.floor(582 * 960 * 960 / (DIM * DIM)); if (files.length > cap) { const keep = await sharpestOf(files, cap), names = new Set(keep.map(i => files[i].name)); files = keep.map(i => files[i]); c.cams = c.cams.filter(k => names.has(k.name)); keepLog(`room: training on ${files.length} of the placed frames (${DIM} px)`); } }
+            await sizeFor(c.cams);
             session = newSession();
             await session.load(files); check();
             // rooms: each frame's depth (js/roomsolve.js) trains alongside its colours, so what floats in front of a wall seen from
@@ -558,7 +566,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         } catch (e) { keepLog(`walls: ${e.message}`); }
       };
       await plant(); check();
-      { const hs = session.trainer?.headStats; keepLog(`head free: ${HEADFREE() ? 'on' : 'off'}${hs ? `, ${hs.maskPx} px of whole frames left to the crops; crops: ${hs.crops.join(', ')}` : ''}${session.trainer ? `; crop cameras: ${session.trainer.camMeta.filter(m => m.crop).slice(0, 2).map(m => `f ${m.f?.toFixed(0)} c ${m.cx?.toFixed(0)},${m.cy?.toFixed(0)}`).join(' / ')}` : ''}`); }
+      { const hs = session.trainer?.headStats; keepLog(`head free: ${HEADFREE() && headForTrain && closeUps >= HEAD_MIN ? 'on' : 'off'} (${closeUps} close-ups, ${trainDim} px)${hs ? `, ${hs.maskPx} px of whole frames left to the crops; first crops: ${hs.crops.slice(0, 4).join(', ')}` : ''}${session.trainer ? `; crop cameras: ${session.trainer.camMeta.filter(m => m.crop).slice(0, 2).map(m => `f ${m.f?.toFixed(0)} c ${m.cx?.toFixed(0)},${m.cy?.toFixed(0)}`).join(' / ')}` : ''}`); }
       // Balance training steps evenly around the 360° orbit so sparse back-walk angles get as much background detail
       // as dense front-walk angles, and cap head crops at ~25% of steps so they don't starve the background.
       try {
@@ -663,7 +671,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const headPose = new Map();
       if (HEADFREE()) for (const m of session?.trainer?.camMeta || []) { const nm = session.frames?.[m.imgIdx]?.name || ''; if (/-head\.\w+$/.test(nm)) headPose.set(nm.replace(/-head(\.\w+)$/, '$1'), { R: Array.from(m.R), t: Array.from(m.t) }); }
       try {
-        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=9'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=10'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         const head = fc.length >= 8 ? headSphere(fc, subjectPoints()) : null;
@@ -705,7 +713,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // their cameras: a 3D model's fine detail (a print, the letters on trousers) comes from them, on the splat's colour
       // (js/texture.js). The splat alone is too soft to read lettering (the user's track pants, 2026-12-05).
       try {
-        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=9'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=10'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         if (view.box && fc.length >= 8) {

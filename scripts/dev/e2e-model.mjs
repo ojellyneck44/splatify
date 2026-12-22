@@ -1,7 +1,7 @@
 // node e2e-model.mjs JOBID FORMAT...: the real app's splat page in headless Chrome; clicks each 3D model button in turn
 // and waits for its download; prints each file's size (and a toast if one came instead).
 import { spawn } from 'node:child_process'; import { mkdtempSync, readdirSync, statSync, mkdirSync } from 'node:fs'; import { join } from 'node:path';
-const [JOB, ...FORMATS] = process.argv.slice(2), PORT = 9391, sleep = ms => new Promise(r => setTimeout(r, ms)), DL = mkdtempSync(join(process.env.TMPDIR, 'dl-'));
+const [JOB, ...FORMATS] = process.argv.slice(2), PORT = +process.env.PORT || 9391, sleep = ms => new Promise(r => setTimeout(r, ms)), DL = mkdtempSync(join(process.env.TMPDIR, 'dl-'));
 const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${mkdtempSync(join(process.env.TMPDIR, 'e2e-'))}`, '--enable-unsafe-webgpu', '--use-angle=metal', 'about:blank'], { stdio: 'ignore' });
 for (let i = 0; i < 50; i++) { await sleep(200); if (await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => 1).catch(() => 0)) break; }
 const v = await fetch(`http://127.0.0.1:${PORT}/json/version`).then(r => r.json()), bws = new WebSocket(v.webSocketDebuggerUrl); await new Promise(r => bws.addEventListener('open', r));

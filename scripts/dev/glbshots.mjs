@@ -1,7 +1,7 @@
 // node scripts/dev/glbshots.mjs MODEL.glb OUT.jpg ['yaws=0,90,180,270&h=0.85&zoom=3']: a GLB drawn unlit from several sides
 // (lab/glbshot.html, the figurine page's way of drawing it), side by side in one image. The GLB is copied under _bench to be served.
 import { spawn, execFileSync } from 'node:child_process'; import { mkdtempSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs'; import { join, basename, resolve } from 'node:path'; import { tmpdir } from 'node:os';
-const [GLB, OUT, Q = ''] = process.argv.slice(2), PORT = 9352, sleep = ms => new Promise(r => setTimeout(r, ms)), dir = mkdtempSync(join(tmpdir(), 'glbshots-'));
+const [GLB, OUT, Q = ''] = process.argv.slice(2), PORT = +process.env.PORT || 9352, sleep = ms => new Promise(r => setTimeout(r, ms)), dir = mkdtempSync(join(tmpdir(), 'glbshots-'));
 const serve = resolve(new URL('../../public/lab/_bench/glbshots', import.meta.url).pathname); mkdirSync(serve, { recursive: true });
 const name = `${Date.now()}-${basename(GLB).replace(/[^\w.-]/g, '_')}`; copyFileSync(GLB, join(serve, name));
 const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', `--remote-debugging-port=${PORT}`, `--user-data-dir=${dir}/c`, '--use-angle=metal', '--no-first-run', 'about:blank'], { stdio: 'ignore' });

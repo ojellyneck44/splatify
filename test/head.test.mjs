@@ -1,7 +1,7 @@
 // headSphere finds a standing person's head from the scan's points; headWindows frames it in each camera.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { headSphere, headWindows, windowCamera, bodyWindows } from '../public/js/head.js';
+import { headSphere, headWindows, windowCamera, bodyWindows, fitSize } from '../public/js/head.js';
 
 // World up is -y (COLMAP). A floor at y = 0, a body (a column, r 0.2, 0 to 1.5 m up), a head (ball r 0.11 at 1.64 m),
 // a wall ring far away. Cameras walk a full circle of radius 2.4 at 1.5 m, looking at the chest, tilted down.
@@ -66,4 +66,12 @@ test('frames the whole body, arms out, in every view, with its angle round it', 
   }
   const az = wins.map(w => w.az).sort((a, b) => a - b); // the walk's 40 cameras spread all round
   assert.ok(az[az.length - 1] - az[0] > 5.5, 'angles all round');
+});
+
+test('fitSize: frames and every close-up stay inside the pixels a phone can hold', () => {
+  const frames = Array.from({ length: 70 }, (_, i) => ({ name: `f${i}.jpg`, w: 1080, h: 1920 })), crops = (n, s) => Array.from({ length: n }, (_, i) => ({ name: `f${i}-head.jpg`, w: s, h: s }));
+  const total = (cams, d) => cams.reduce((t, c) => t + (/-head/.test(c.name) ? c.w * c.h : d * d * 1080 / 1920), 0);
+  assert.equal(fitSize(frames, 800, 37.5e6), 800); // room to spare: the size asked for
+  for (const cams of [frames.concat(crops(50, 407)), frames.concat(crops(70, 577))]) { const d = fitSize(cams, 960, 37.5e6); assert.ok(d < 960 && d >= 640); if (d > 640) assert.ok(total(cams, d) <= 37.5e6 && total(cams, d + 2) > 37.5e6); }
+  assert.equal(fitSize([], 960, 37.5e6), 960);
 });
