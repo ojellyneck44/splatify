@@ -77,7 +77,11 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
       siftIn = [];
       for (let i = 0; i < fresh.length; i++) siftIn.push(await boostForSift(fresh[i]));
     }
-    (await extractFeatures(siftIn, { workers: Math.min(WORKERS, defaultWorkers()), ...sift, onProgress: (done, total) => onProgress({ stage: 'features', done, total }) })).forEach((x, i) => { K.features.set(fresh[i], x); K.ids.set(fresh[i], K.n++); });
+    // sift.maxKeypoints (phones, 2026-12-21): a frame keeps only its largest keypoints (they survive a change of view best). Matching
+    // compares every keypoint with every other and COLMAP's memory grows with them all: on the owner's iPhone (Safari 27.2) matching
+    // dropped the GPU and the mapper on 70 frames lost the tab. Their order is kept.
+    const cap = sift.maxKeypoints, trim = x => { const K6 = x.keypoints, n = K6.length / 6; if (!cap || n <= cap) return x; const sc = k => Math.abs(K6[6 * k + 2] * K6[6 * k + 5] - K6[6 * k + 3] * K6[6 * k + 4]); const keep = [...Array(n).keys()].sort((a, b) => sc(b) - sc(a)).slice(0, cap).sort((a, b) => a - b); const kp = new Float32Array(6 * cap), de = new Uint8Array(128 * cap), co = new Uint8Array(3 * cap); keep.forEach((k, j) => { kp.set(K6.subarray(6 * k, 6 * k + 6), 6 * j); de.set(x.descriptors.subarray(128 * k, 128 * k + 128), 128 * j); co.set(x.colors.subarray(3 * k, 3 * k + 3), 3 * j); }); return { ...x, keypoints: kp, descriptors: de, colors: co, count: cap }; };
+    (await extractFeatures(siftIn, { workers: Math.min(WORKERS, defaultWorkers()), ...sift, onProgress: (done, total) => onProgress({ stage: 'features', done, total }) })).forEach((x, i) => { K.features.set(fresh[i], trim(x)); K.ids.set(fresh[i], K.n++); });
   }
   const features = files.map(f => K.features.get(f)); at.push(performance.now());
   const key = ([a, b]) => `${K.ids.get(files[a])}-${K.ids.get(files[b])}`, unmatched = pairs.filter(p => !K.matches.has(key(p)));
