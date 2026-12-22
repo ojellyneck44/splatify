@@ -186,7 +186,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   const ctrl = { id, state: { stage: 'cameras', progress: 0, detail: 'Starting' }, live: null, stopped: false };
   let session = null, wake = null, lastSent = 0, sending = null, quiet = false; // quiet: tell this page, not the server
   ctrl.debugSession = () => session; // for testing GPU loss from the console
-  let onEnd = () => {}, onLost = () => {}, onIter = () => {};
+  let onEnd = () => {}, onLost = () => {}, onIter = () => {}, loopDead = false; // loopDead: Splat.js's training loop threw and stopped (it only logs it)
   // Splat.js's own log (which frames failed to line up, and why), kept to upload with a failure.
   const logLines = [`device: ${navigator.userAgent}`, `job: ${count} frames${frames ? ' (just sent)' : ' (fetched back)'}`];
   const t0 = Date.now(), keepLog = m => { const s = Math.round((Date.now() - t0) / 1000); logLines.push(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} ${String(m).slice(0, 400)}`); // when, to see where the minutes go
@@ -302,7 +302,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           ...(PHONE ? { initTarget: 60000 } : { refineEvery: 1200 }),
           // Phones: at most 2 batches of about 120 ms queued on the GPU (Splat.js's phone pacing; its defaults are for
           // desktops and queue up to 4 x 400 ms, which leaves the whole phone stuttering behind the training).
-          ...(PHONE ? { lowMem: true, fenceRing: 2, gpuChunkMs: 120 } : {}),
+          ...(PHONE ? { lowMem: true, fenceRing: 2, gpuChunkMs: 120 } : {}), ...(IOS ? { itersPerFrame: 4, fenceRing: 1 } : {}), // iOS: 4 steps a batch, one batch waiting. Safari's late fences let the batch grow before the GPU's pace was known; the owner's iPhone queued 188 steps in 4 s, then 'GPUCommandEncoder.finish: Unable to finish' and training stopped for good (2026-12-21)
           // refineK2 false: one lens term, as COLMAP's SIMPLE_RADIAL. With two, Nick's video came out k1 0.088, k2 -0.129 (an
           // iPhone's lens is about 0.03) and the splat smeared everywhere even though 76 of 80 frames were placed (2026-12-03)
           sfm: { ...solveTierOpts('standard'), refineK2: false, ...(PHONE ? { workers: 3, uiYield: true } : {}) },
@@ -316,7 +316,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1, entriesCap: 6e6 /* 24 a splat, as Splat.js sizes it for a set maxSplats; its 12M floor is 96 MB */ } : { maxSplats: room ? 2 * V.maxSplats : V.maxSplats, /* rooms: a whole house, twice each version's own budget (stamp 1.2M, chisel 1.8M) */ capMult: 8 /* rooms too at degree 3 (was 1): glass, tiles and a fridge reflect; first-floor bench 22.69-22.88 -> 23.19 dB held out, file 22 -> 56 MB (2026-12-20) */ }), excludeBlurry: kind === 'video' && !room, // a plain ceiling or wall is no blur
             needleReg: room ? 0.025 : 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : room ? { robustLoss: 3.0, robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}), ...TRAINER() },
         });
-        ses.on('log', keepLog);
+        ses.on('log', m => { keepLog(m); if (/^frame loop:/.test(m)) { loopDead = true; onLost(); } }); // a dead loop is carried on like a lost GPU, not left on 'Training'
         // phones: the trainer's own step count every 10 s (no GPU readback, which hung on the owner's iPhone with the screen stuck on
         // 'Training', 2026-12-21) and any GPU error, into the log
         if (PHONE) { let hooked = null, seen = -1; const beat = setInterval(() => { const t = ses.trainer; if (ctrl.stopped) return clearInterval(beat); if (!t) return; if (hooked !== t.device && t.device?.addEventListener) { hooked = t.device; t.device.addEventListener('uncapturederror', e => keepLog(`gpu error: ${e.error?.message || e.error}`)); } if (t.iter !== seen) { seen = t.iter; keepLog(`trainer at step ${t.iter}, ${t.n} splats`); } else keepLog(`trainer still at step ${t.iter}`); }, 10e3); }
@@ -598,7 +598,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         onEnd = () => end(resolve);
         async function carryOn() {
           if (over || busy || ctrl.stopped || document.visibilityState !== 'visible') return;
-          if (!session.deviceLost) { if (!session.training) session.start(); return; }
+          if (!session.deviceLost && !loopDead) { if (!session.training) session.start(); return; }
+          loopDead = false;
           if (++rebuilds > 3) return end(() => reject(new Friendly('Your phone kept taking the graphics chip back, usually from running low on memory. Close other apps and try again.')));
           busy = true;
           try {
