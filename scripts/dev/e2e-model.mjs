@@ -11,7 +11,12 @@ const t = await fetch(`http://127.0.0.1:${PORT}/json/new?about:blank`, { method:
 let id = 0; const pend = new Map(), errs = []; ws.addEventListener('message', e => { const m = JSON.parse(e.data); if (m.method === 'Runtime.exceptionThrown') errs.push(JSON.stringify(m.params).slice(0, 300)); if (m.id) { pend.get(m.id)?.(m); pend.delete(m.id); } });
 const send = (method, params = {}) => new Promise(res => { const i = ++id; pend.set(i, res); ws.send(JSON.stringify({ id: i, method, params })); });
 const js = async e => (await send('Runtime.evaluate', { expression: e, returnByValue: true })).result?.result?.value;
-await send('Runtime.enable'); await send('Page.enable'); await send('Page.navigate', { url: `http://localhost:8797/#/s/${JOB}/model` }); await sleep(8000);
+await send('Runtime.enable'); await send('Page.enable');
+// PRINT='{"fine":true}' (or any model page settings): set before the page opens, as if chosen there
+if (process.env.PRINT) { await send('Page.navigate', { url: 'http://localhost:8797/about' }); await sleep(1500); await js(`localStorage.setItem('splatlet.print', JSON.stringify({ sizeMm: 100, hollow: true, ...${process.env.PRINT} }))`); }
+const tPage = Date.now(); await send('Page.navigate', { url: `http://localhost:8797/#/s/${JOB}/model` });
+for (let k = 0; k < 600 && !(await js(`!!document.querySelector('.mp-check')`)); k++) await sleep(500);
+console.log('model made in', ((Date.now() - tPage) / 1000).toFixed(0), 's;', await js(`[...document.querySelectorAll('.mp-check li')].map(l => l.textContent).find(t => /triangles/.test(t)) || ''`));
 for (const f of FORMATS) {
   const before = readdirSync(DL).length, t0 = Date.now();
   const sel = f.startsWith('print:') ? `[data-print="${f.slice(6)}"]` : `[data-model="${f}"]`;
