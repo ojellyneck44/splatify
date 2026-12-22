@@ -296,7 +296,11 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // r 0.85 (was 0.65): the chin sits about 0.67 of the face's size from the ball's middle, so the jaw fell outside it and
   // took the photos posed for the body; Hank's head had turned, and those showed the sky past his jaw: a pale patch with a
   // jagged edge along it in profile (2026-12-08)
-  const hb = mesh.face && pics.some(q => q.part) ? { c: [0, 1, 2].map(i => mesh.face.centre[i] - 0.45 * mesh.face.size * mesh.face.forward[i]), r: 0.85 * mesh.face.size } : null;
+  // a sparse splat (a phone's, under 300k) gets the face photo's smooth overlay too, though its photos carry no head poses (iPhones
+  // train without head free, js/phone.js): without it the photo was decided triangle by triangle and its edge left jagged islands
+  // of skin, hair and background along the hairline, ear and jaw (the owner's iPhone scans, 2026-12-22)
+  const sparseFace = !!mesh.face && s.n < 300000;
+  const hb = mesh.face && (pics.some(q => q.part) || sparseFace) ? { c: [0, 1, 2].map(i => mesh.face.centre[i] - 0.45 * mesh.face.size * mesh.face.forward[i]), r: 0.85 * mesh.face.size } : null;
   const inHeadBall = hb && (f => Math.hypot(G[3 * f] - hb.c[0], G[3 * f + 1] - hb.c[1], G[3 * f + 2] - hb.c[2]) < hb.r);
   pics.forEach((q, k) => {
     const R = q.R, t = q.t, zv = new Float32Array(nv), o = 2 * k * nv;
@@ -345,7 +349,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   const sees = score.slice(); // which pictures see each triangle at all, before the face's rules: the seams blend between them (feathered seams, below)
   // the face from its photo alone wherever the photo sees it, and nothing else from the photo; the photo's colours scaled
   // to the splat's around it (each channel's mean over the face), so no seam shows where the face meets the head
-  const overlay = pics.some(q => q.part === 'head'); let overlayK = null;
+  const overlay = pics.some(q => q.part === 'head') || sparseFace; let overlayK = null;
   if (face) {
     const Vp = pics.length, W = face.weight, hf = mesh.face, kfs = pics.map((q, k) => (q.face ? k : -1)).filter(k => k >= 0), match = [];
     // The photo is used only where it agrees with the splat's own drawing from the same camera (luminance correlation over
