@@ -317,6 +317,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             needleReg: room ? 0.025 : 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : room ? { robustLoss: 3.0, robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain ? { headMask: headForTrain } : {}), ...TRAINER() },
         });
         ses.on('log', keepLog);
+        // phones: the trainer's own step count every 10 s (no GPU readback, which hung on the owner's iPhone with the screen stuck on
+        // 'Training', 2026-12-21) and any GPU error, into the log
+        if (PHONE) { let hooked = null, seen = -1; const beat = setInterval(() => { const t = ses.trainer; if (ctrl.stopped) return clearInterval(beat); if (!t) return; if (hooked !== t.device && t.device?.addEventListener) { hooked = t.device; t.device.addEventListener('uncapturederror', e => keepLog(`gpu error: ${e.error?.message || e.error}`)); } if (t.iter !== seen) { seen = t.iter; keepLog(`trainer at step ${t.iter}, ${t.n} splats`); } else keepLog(`trainer still at step ${t.iter}`); }, 10e3); }
         ses.on('event', e => { if (e.kind === 'train-complete') onEnd(); if (e.kind === 'device-lost') onLost(); });
         // Splat.js stages → the app's stages and an overall progress (cameras 3–25%, training 25–90%, packing 90–100%).
         const span = { decode: [0.03, 0.05, 'Reading frames'], features: [0.05, 0.12, 'Finding features'], matching: [0.12, 0.18, 'Matching frames'],
