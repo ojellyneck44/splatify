@@ -13,8 +13,10 @@ const send = (method, params = {}) => new Promise(res => { const i = ++id; pend.
 const js = async e => (await send('Runtime.evaluate', { expression: e, returnByValue: true })).result?.result?.value;
 await send('Runtime.enable'); await send('Page.enable');
 // PRINT='{"fine":true}' (or any model page settings): set before the page opens, as if chosen there
-if (process.env.PRINT) { await send('Page.navigate', { url: 'http://localhost:8797/about' }); await sleep(1500); await js(`localStorage.setItem('splatlet.print', JSON.stringify({ sizeMm: 100, hollow: true, ...${process.env.PRINT} }))`); }
-const tPage = Date.now(); await send('Page.navigate', { url: `http://localhost:8797/#/s/${JOB}/model` });
+// LS='{"splatlet.modeltest":"{\\"noFacePhoto\\":true}"}': any localStorage switches, set before the page opens
+if (process.env.LS) { await send('Page.navigate', { url: `${process.env.HOST || 'http://localhost:8797'}/about` }); await sleep(1500); for (const [k, v] of Object.entries(JSON.parse(process.env.LS))) await js(`localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(String(v))})`); }
+if (process.env.PRINT) { await send('Page.navigate', { url: `${process.env.HOST || 'http://localhost:8797'}/about` }); await sleep(1500); await js(`localStorage.setItem('splatlet.print', JSON.stringify({ sizeMm: 100, hollow: true, ...${process.env.PRINT} }))`); }
+const tPage = Date.now(); await send('Page.navigate', { url: `${process.env.HOST || 'http://localhost:8797'}/#/s/${JOB}/model` });
 // TICK=grass (or any data-opt): ticks that option once the page is open, as a visitor would
 if (process.env.TICK) { for (let k = 0; k < 60 && !(await js(`!!document.querySelector('[data-opt=${process.env.TICK}]')`)); k++) await sleep(500); await js(`(i => { i.checked = true; i.dispatchEvent(new Event('change')); })(document.querySelector('[data-opt=${process.env.TICK}]'))`); await sleep(500); }
 for (let k = 0; k < 600 && !(await js(`!!document.querySelector('.mp-check')`)); k++) await sleep(500);
