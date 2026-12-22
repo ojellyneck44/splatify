@@ -37,6 +37,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
       <div class="mp-opts">
         ${[['fine', 'High detail', 'A finer model: more shape in hair, eyes and folds, about twice the triangles. Takes longer to make and download'], ['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap'], ['stand', 'Stand', 'A round base underneath, 3 mm thick, so it stands up']].filter(([k]) => !whole || k === 'thicken').map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}
       </div>
+      ${!whole && j.size && j.size < 8e6 ? `<p class="fine mp-phone">${j.video ? 'Made on a phone. For the most detailed model, open this splat on a computer signed in to your account and press Remake from the video: a computer trains it with far more detail.' : 'Made on a phone. For the most detailed model, choose Another device when you make a splat, and let a computer train it.'}</p>` : '' /* a phone's splat (about 2 MB; a computer's is 20 MB or more) holds far less detail: the way to a model like a computer's (the owner, 2026-12-22) */}
       <div class="mp-result" id="mp-result" aria-live="polite"><p class="muted">Making the model…</p></div>
     </section>
     <section class="mp-card mp-dl" aria-labelledby="mp-dl-h">
