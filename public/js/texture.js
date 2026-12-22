@@ -505,6 +505,10 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // plain: { of (a triangle's number) => whether it's just painted, rgb }: the outside of a room's walls, which no one filmed
   // plain.hide: a face inside a joint, which takes the colour of what's next to it (as any unseen face does, below)
   if (plain) for (let f = 0; f < nt; f++) if (plain.of(f) || plain.hide?.(f)) label[f] = -1;
+  // grassLine (mesh.js, Shoes in grass): the shoes' sides built under the grass, which every picture shows as grass. They take
+  // the colour of the shoe above them, as unseen faces do (below); up-facing faces (the shoes' tops) keep their pictures
+  const gl = mesh.grassLine;
+  if (gl) for (let f = 0; f < nt; f++) if (dot(G.subarray(3 * f, 3 * f + 3), gl.up) < gl.at && dot(N.subarray(3 * f, 3 * f + 3), gl.up) < 0.5) { label[f] = -1; med[3 * f] = -1; }
 
   // patches: triangles joined across shared edges when they use the same picture
   const parent = Int32Array.from({ length: nt }, (_, i) => i), find = a => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };

@@ -296,7 +296,7 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
   // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
   // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
   // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
-  let feetBox = box, floorRGB = null, nearFloor = -Infinity, soil = null; // floorRGB: the floor's main colours; soil: under the grass
+  let feetBox = box, floorRGB = null, nearFloor = -Infinity, soil = null, grassTop = null; // floorRGB: the floor's main colours; soil: under the grass
   if (box?.plane != null && box.floor != null && box.top > box.plane) {
     const H = box.top - box.plane, u = box.up, c = box.c, rows = [], deep = [];
     feetBox = { ...box, floor: box.plane + 0.006 * H }; nearFloor = box.plane + 0.03 * H;
@@ -310,7 +310,7 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
     }
     // the bottom of the ground round the subject: a floor's own height, but grass is a layer (Gabe's: 2.4% of the height under
     // the plane to 3.3% over it), and shoes stand on the soil under it
-    if (deep.length >= 50) soil = Math.min(box.plane, pct(deep, 0.1));
+    if (deep.length >= 50) { soil = Math.min(box.plane, pct(deep, 0.1)); grassTop = Math.max(box.plane, pct(deep, 0.95)); }
     // the floor's main colours (a floor is rarely one colour: wood grain, a rug's pattern): 6 centres, k-means
     if (rows.length >= 50) {
       const pick = rows.filter((_, k) => k % Math.max(1, Math.floor(rows.length / 3000)) === 0);
@@ -437,6 +437,7 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
   // ground: anything solid in the bottom 5% of the height is filled straight down to the bottom of the grass (`soil`) under it.
   // Only when asked (the model page's "Shoes in grass"): no measure of the splat told Gabe's hidden shoes from feet that
   // came out whole (Thomas indoors, Nick on short grass, the sneaker), and on those it made blocks reaching under the floor.
+  let grassLine = null; // where the grass came up to: what's built under it is painted from the shoe above (js/texture.js)
   if (grass && box?.plane != null && box.top > box.plane && up) {
     const H = box.top - box.plane, u = norm(box.up), c = box.c, top = box.plane + 0.05 * H, bottom = Math.min(feetBox.floor, soil ?? Infinity), src = field.slice(), steps = Math.ceil((top - bottom) / h) + 1, round = insideOf({ ...feetBox, floor: null });
     const at = (X, Y, Z) => { const xi = Math.round((X - lo[0]) / h), yi = Math.round((Y - lo[1]) / h), zi = Math.round((Z - lo[2]) / h); return xi < 0 || yi < 0 || zi < 0 || xi >= NX || yi >= NY || zi >= NZ ? -1 : src[xi + yi * NX + zi * NXY]; };
@@ -446,6 +447,7 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
       if (hv < bottom || hv > top || !round(X, Y, Z)) continue;
       for (let j = 1; j <= steps && hv + j * h <= top; j++) if (at(X + j * h * u[0], Y + j * h * u[1], Z + j * h * u[2]) > 0) { field[k] = tau; break; }
     }
+    if (grassTop != null) grassLine = { up: u, at: grassTop + c[0] * u[0] + c[1] * u[1] + c[2] * u[2] };
   }
   const postReport = post ? post({ field, NX, NY, NZ, lo, h }) : null;
   const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]);
@@ -461,6 +463,7 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
     taubin(piece, smooth - fine.passes, 0.5, -0.53, w);
   } else if (smooth > 0) taubin(piece, smooth);
   if (postReport) piece.print = postReport;
+  if (grassLine) piece.grassLine = grassLine;
   piece.cell = h; // the grid's spacing: how far the surface may sit from what a view drew (js/texture.js)
   piece.outward = windsOutward(piece, field, NX, NY, NZ, lo, h); // which way the triangles face, read off the grid itself
   // colour: what the views that see each vertex drew there

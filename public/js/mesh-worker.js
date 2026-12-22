@@ -4,9 +4,9 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=20';
+import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=22';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=7';
-import { ringCams, textureMesh } from './texture.js?v=39';
+import { ringCams, textureMesh } from './texture.js?v=42';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { modelBox } from './isolate.js?v=11';
 import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=18';
@@ -87,7 +87,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         // a sparse splat (a phone's) draws the face shallow: its model was nearly flat in profile, and the face photo looked stretched and
         // blotchy from the side (the owner's Splat 24, 2026-12-22). There the scan is pulled 95% onto the fitted face (60% on computers)
         // and gets all of its detail (60%), so it has the fitted face's nose, brow and lips
-        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace, s.n < 300000 ? { snap: 0.95, detail: 1.0 } : {})).mesh, cell: mesh.cell, outward: mesh.outward };
+        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace, s.n < 300000 ? { snap: 0.95, detail: 1.0 } : {})).mesh, cell: mesh.cell, outward: mesh.outward, grassLine: mesh.grassLine };
       } catch { /* the face stays as scanned */ }
       // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
       let face = null;
