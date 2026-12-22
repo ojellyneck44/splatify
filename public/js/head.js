@@ -114,19 +114,29 @@ export async function headCrops(files, cams, points, { maxCrops = 0 } = {}) {
 // How sharp a window of a frame is (browser): the mean squared Laplacian of its luminance, drawn 320 px wide. Higher is
 // sharper; only for comparing windows of one video.
 export async function sharpness(file, w) {
-  const W = 320, H = Math.max(8, Math.round(320 * w.h / w.w)), bmp = await createImageBitmap(file, w.x0, w.y0, w.w, w.h, { resizeWidth: W, resizeHeight: H, resizeQuality: 'medium' });
-  const c = new OffscreenCanvas(W, H), g = c.getContext('2d'); g.drawImage(bmp, 0, 0); bmp.close();
+  const W = 320, H = Math.max(8, Math.round(320 * w.h / w.w)), c = await cropOf(file, w, W, H), g = c.getContext('2d');
   const d = g.getImageData(0, 0, W, H).data, L = new Float32Array(W * H);
   for (let i = 0; i < W * H; i++) L[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
   let s = 0; for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x, l = 4 * L[i] - L[i - 1] - L[i + 1] - L[i - W] - L[i + W]; s += l * l; }
   return s / ((W - 2) * (H - 2));
 }
 
+// A window of a frame drawn at outW x outH: the whole frame decoded, then the window drawn from it (outside the frame stays
+// black). createImageBitmap(file, x, y, w, h, resize) does it in one step on Chrome, but iPhone Safari's crops came out
+// wrong, and with the head left out of whole frames for its crops (Splat.js headMask) the owner's iPhone splats had no face
+// and a blur round the head in every view (Splat 20, Splat 21, 2026-12-22).
+async function cropOf(file, w, outW, outH) {
+  const bmp = await createImageBitmap(file), c = new OffscreenCanvas(outW, outH), g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, outW, outH);
+  const sx = Math.max(0, w.x0), sy = Math.max(0, w.y0), ex = Math.min(bmp.width, w.x0 + w.w), ey = Math.min(bmp.height, w.y0 + w.h), k = outW / w.w;
+  if (ex > sx && ey > sy) g.drawImage(bmp, sx, sy, ex - sx, ey - sy, (sx - w.x0) * k, (sy - w.y0) * k, (ex - sx) * k, (ey - sy) * (outH / w.h));
+  bmp.close(); return c;
+}
+
 export async function cutWindows(files, windows) {
   const byName = new Map(files.map(f => [f.name, f])), out = [];
   for (const w of windows) {
-    const bmp = await createImageBitmap(byName.get(w.frame), w.x0, w.y0, w.w, w.h), c = new OffscreenCanvas(w.w, w.h);
-    c.getContext('2d').drawImage(bmp, 0, 0); bmp.close();
+    const c = await cropOf(byName.get(w.frame), w, w.w, w.h);
     out.push(new File([await c.convertToBlob({ type: 'image/jpeg', quality: 0.95 })], w.name, { type: 'image/jpeg' }));
   }
   return out;

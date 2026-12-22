@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Crop test</title><body style="background:#111;color:#eee;font:14px system-ui"><pre id="o">running…</pre><div id="imgs"></div>
+<script type="module">
+// Safari check (2026-12-22): a window of a frame cut by createImageBitmap(file, x, y, w, h) against drawing it from the whole frame
+const o = document.getElementById('o'), out = [];
+const f = new File([await (await fetch('/lab/_bench/croptest.jpg')).blob()], 'f.jpg', { type: 'image/jpeg' });
+const whole = await createImageBitmap(f); out.push(`frame ${whole.width}x${whole.height}`);
+const w = { x0: 380, y0: -150, w: 320, h: 400 };
+const stat = (c) => { const g = c.getContext('2d'), d = g.getImageData(0, 0, c.width, c.height).data; let L = 0; for (let i = 0; i < d.length; i += 4) L += d[i] + d[i + 1] + d[i + 2]; return (L / (d.length / 4) / 3).toFixed(1); };
+const show = (c, label) => { c.convertToBlob({ type: 'image/jpeg' }).then(b => { const im = new Image(); im.src = URL.createObjectURL(b); im.style.cssText = 'width:160px;margin:4px;border:1px solid #555'; im.title = label; document.getElementById('imgs').append(im); }); };
+try { const b = await createImageBitmap(f, w.x0, w.y0, w.w, w.h), c = new OffscreenCanvas(w.w, w.h); c.getContext('2d').drawImage(b, 0, 0); out.push(`old way: bitmap ${b.width}x${b.height}, mean ${stat(c)}`); show(c, 'old'); } catch (e) { out.push('old way failed: ' + e.message); }
+try { const b = await createImageBitmap(f, w.x0, w.y0, w.w, w.h, { resizeWidth: 160, resizeHeight: 200, resizeQuality: 'medium' }), c = new OffscreenCanvas(160, 200); c.getContext('2d').drawImage(b, 0, 0); out.push(`old way resized: bitmap ${b.width}x${b.height}, mean ${stat(c)}`); show(c, 'old resized'); } catch (e) { out.push('old resized failed: ' + e.message); }
+{ const outW = w.w, outH = w.h, bmp = whole, c = new OffscreenCanvas(outW, outH), g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, outW, outH);
+  const sx = Math.max(0, w.x0), sy = Math.max(0, w.y0), ex = Math.min(bmp.width, w.x0 + w.w), ey = Math.min(bmp.height, w.y0 + w.h), k = outW / w.w;
+  if (ex > sx && ey > sy) g.drawImage(bmp, sx, sy, ex - sx, ey - sy, (sx - w.x0) * k, (sy - w.y0) * k, (ex - sx) * k, (ey - sy) * (outH / w.h));
+  out.push(`fixed way (head.js cropOf): mean ${stat(c)}`); show(c, 'fixed'); }
+o.textContent = out.join('\n'); window.__crop = out;
+</script>

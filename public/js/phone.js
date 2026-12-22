@@ -88,7 +88,7 @@ const TRAINER = () => { try { return JSON.parse(globalThis.localStorage?.getItem
 // One frame from each of n even runs of neighbours: the sharpest (head.js sharpness over the whole frame); neighbours see much the same,
 // so the sharpest is the least shaken, not the busiest.
 async function sharpestOf(files, n) {
-  const { sharpness } = await import('./head.js?v=8'), b = await createImageBitmap(files[0]), w = { x0: 0, y0: 0, w: b.width, h: b.height }; b.close();
+  const { sharpness } = await import('./head.js?v=9'), b = await createImageBitmap(files[0]), w = { x0: 0, y0: 0, w: b.width, h: b.height }; b.close();
   const keep = [];
   for (let k = 0; k < n; k++) { const lo = Math.floor(k * files.length / n), hi = Math.max(lo + 1, Math.floor((k + 1) * files.length / n)); let best = lo, bs = -1; for (let i = lo; i < hi; i++) { const v = await sharpness(files[i], w).catch(() => 0); if (v > bs) { bs = v; best = i; } } keep.push(best); }
   return keep;
@@ -166,7 +166,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=71'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=72'), { cutWindows } = await import('./head.js?v=9');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -388,7 +388,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=71');
+          const { appCameras } = await import('./colmap.js?v=72');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -645,7 +645,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const headPose = new Map();
       if (HEADFREE()) for (const m of session?.trainer?.camMeta || []) { const nm = session.frames?.[m.imgIdx]?.name || ''; if (/-head\.\w+$/.test(nm)) headPose.set(nm.replace(/-head(\.\w+)$/, '$1'), { R: Array.from(m.R), t: Array.from(m.t) }); }
       try {
-        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=5'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=9'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         const head = fc.length >= 8 ? headSphere(fc, recon.points.map(p => p.X)) : null;
@@ -687,7 +687,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // their cameras: a 3D model's fine detail (a print, the letters on trousers) comes from them, on the splat's colour
       // (js/texture.js). The splat alone is too soft to read lettering (the user's track pants, 2026-12-05).
       try {
-        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=5'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=9'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         if (view.box && fc.length >= 8) {

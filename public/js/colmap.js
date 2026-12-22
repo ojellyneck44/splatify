@@ -781,7 +781,7 @@ export async function colmapCameras(files, { kind = 'video', room = false, lens 
 async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
 
 export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, eyeFirst = false, onePass = false, keep = [], crops = true, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
-  const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=6');
+  const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=9');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
   // eyeFirst (a phone, 2026-12-21): half the frames from the walk's first third, the eye-level lap the guide asks for first (the face), a
@@ -867,7 +867,12 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
     let train = c.files, cams = c.cams, windows = [], head = null;
     const maxCrops = typeof crops === 'number' ? crops : 0;
     const hc = !room && crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X), { maxCrops }).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null;
-    if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head; log(`head: ${hc.files.length} full-resolution head crops`); }
+    if (hc?.files.length) {
+    train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head;
+    // the first crop as decoded against the window it should be (iPhone Safari's crops came out wrong, 2026-12-22): size and brightness
+    let check = ''; try { const b = await createImageBitmap(hc.files[0]), c = new OffscreenCanvas(32, 32), g = c.getContext('2d'); g.drawImage(b, 0, 0, 32, 32); const d = g.getImageData(0, 0, 32, 32).data; let L = 0; for (let i = 0; i < d.length; i += 4) L += d[i] + d[i + 1] + d[i + 2]; check = `, first ${b.width}x${b.height} (window ${hc.windows[0].w}x${hc.windows[0].h}), mean ${(L / 3072).toFixed(0)}`; b.close(); } catch (e) { check = `, first unreadable (${e.message})`; }
+    log(`head: ${hc.files.length} full-resolution head crops${check}`);
+  }
     return { sel, files: train, cams, points: c.points, seeds: c.seeds, depths: c.depths, plan: c.plan, lens: c.lens, windows, head, placed: c.placed, moved };
   }
 }
