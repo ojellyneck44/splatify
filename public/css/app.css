@@ -501,7 +501,7 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .mp-title { font-size: var(--t-xl); }
 .mp-card { display: grid; gap: var(--s3); padding: var(--s4); border-radius: var(--r-card); background: var(--ink-1); border: 1px solid var(--line); }
 .mp-card h2 { font-size: var(--t-lg); }
-.mp-sizes { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(5, 1fr) 1.9fr; gap: var(--s1h); } /* the sixth: Other and its field, in the same row (the owner, 2026-12-22) */
+.mp-sizes { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--s1h); } /* the sixth: Other, a field the size of a size (the owner, 2026-12-22) */
 .mp-sizes .method-opt { display: flex; align-items: center; justify-content: center; padding: 0 var(--s1); font-size: var(--t-sm); white-space: nowrap; } /* its label sat 4 px high (a grid with an empty second row) and 7 px from the sides */
 .mp-sizes .m-title, .models-scope .m-title { font-weight: 500; }
 .mp-sizes .m-title { font-size: var(--t-sm); } /* choices, not headings: half the page's text was bold */
@@ -737,8 +737,33 @@ body[data-view="embed"] .em { max-width: none; margin: 0; padding: 0; width: 100
 .em-gone { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--paper-2); }
 .em-by { position: fixed; top: var(--s2); right: var(--s2); z-index: 5; display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--s3); border-radius: var(--r-full); background: color-mix(in srgb, var(--ink-0) 78%, transparent); color: var(--paper); font-size: var(--t-xs); text-decoration: none; }
 .em-by:hover, .em-by:focus-visible { text-decoration: underline; }
-.mp-other { display: flex; align-items: center; justify-content: center; gap: var(--s1); }
-.mp-other input[type=number] { position: static; opacity: 1; pointer-events: auto; width: 3.2em; min-width: 0; min-height: var(--control); padding: 0 var(--s1); border: 1px solid var(--line); border-radius: var(--r-sm, 8px); background: var(--ink-2); color: var(--paper); font: inherit; text-align: center; -webkit-user-select: text; user-select: text; }
-.mp-other input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
 .mp-order { display: flex; width: 100%; margin: var(--s2) 0 var(--s1); }
 .mp-self { margin: 0 0 var(--s2); }
+/* Model page (2026-12-22): Other is one cell, a field whose hint is 'Other', one ring when typed in and the chosen look while it's the size */
+.mp-sizes .mp-other { padding: 0; }
+.mp-sizes .mp-other:has(input:focus-visible) { outline: none; }
+.mp-sizes .mp-other:focus-within { border-color: var(--accent); }
+.mp-sizes .mp-other.on { border-color: var(--accent); background: var(--accent-soft); }
+.mp-sizes .mp-other input { position: static; opacity: 1; pointer-events: auto; width: 100%; height: 100%; min-height: var(--control); border: 0; border-radius: inherit; background: none; color: var(--paper); font: 500 var(--t-sm)/1 var(--font-text); text-align: center; padding: 0 var(--s1); -webkit-user-select: text; user-select: text; -moz-appearance: textfield; }
+.mp-sizes .mp-other input::placeholder { color: var(--paper); opacity: 1; }
+.mp-sizes .mp-other input:focus { outline: none; }
+.mp-sizes .mp-other input:focus::placeholder { color: var(--paper-3); }
+.mp-sizes .mp-other input::-webkit-inner-spin-button, .mp-sizes .mp-other input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* Downloads: every file one kind of row, greyed and not clickable till the model is made */
+.mp-dl { align-content: start; }
+.mp-wait { margin: 0; }
+.mp-group { display: grid; gap: var(--s2); }
+.mp-group[hidden] { display: none; }
+.mp-group h3 { font: 600 var(--t-sm)/1.3 var(--font-text); color: var(--paper-2); margin: var(--s1) 0 0; }
+.mp-list { display: grid; gap: var(--s1h); }
+.mp-file { display: grid; gap: var(--s0); text-align: left; width: 100%; padding: var(--s2h) var(--s3); border-radius: var(--r-row); background: var(--ink-2); border: var(--hair) solid var(--line); color: var(--paper); font: inherit; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+.mp-file b { font: 600 var(--t-base, 1rem)/1.2 var(--font-text); }
+.mp-file span { font: 400 var(--t-xs)/1.35 var(--font-text); color: var(--paper-2); }
+@media (hover: hover) { .mp-file:not(:disabled):hover { border-color: var(--paper-3); } }
+.mp-file:disabled { opacity: .45; cursor: not-allowed; }
+/* What the 3D-app files include: a two-way switch, not two more options */
+.mp-seg { display: grid; grid-template-columns: 1fr 1fr; padding: var(--s0); border-radius: var(--r-full); background: var(--ink-2); border: var(--hair) solid var(--line); }
+.mp-seg label { position: relative; display: flex; align-items: center; justify-content: center; min-height: var(--control); padding: 0 var(--s2); border-radius: var(--r-full); font-size: var(--t-sm); color: var(--paper-2); cursor: pointer; }
+.mp-seg input { position: absolute; opacity: 0; pointer-events: none; }
+.mp-seg label:has(input:checked) { background: var(--accent-soft); color: var(--paper); box-shadow: inset 0 0 0 1px var(--accent); }
+.mp-seg label:has(input:focus-visible) { outline: var(--s0) solid var(--accent); outline-offset: 1px; }
