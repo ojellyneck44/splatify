@@ -68,8 +68,10 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   const { defaultWorkers, extractFeatures, reconstruct, SiftMatcher, sequentialPairs, exhaustivePairs } = await import(COLMAP), { parseCameras } = await import(SPLATJS);
   // rooms placed by depth (js/roomsolve.js) use the 4 frames before each and their own search for places seen twice: a window of 6 is
   // plenty, and matching 522 frames at 20 took 11 minutes
+  // sift.window (iPhones, 8): fewer neighbours to match, so fewer pairs for the mapper: on the owner's iPhone 60 frames (960 pairs) mapped
+  // three times out of three and 70 frames (1190) lost the tab every time (2026-12-21); 70 at 8 is 700
   let byDepth = room && lens && depth && localStorage.getItem('splatlet.roomsolve') !== '0'; // depth: false on phones (js/phone.js)
-  const n = files.length, pairs = byDepth ? sequentialPairs(n, { window: 6, jumps: [16, 32, 64, 128], loop: true }) : kind === 'video' && !(room && n <= 260) ? sequentialPairs(n, { window: room ? 20 : 15, jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
+  const n = files.length, pairs = byDepth ? sequentialPairs(n, { window: 6, jumps: [16, 32, 64, 128], loop: true }) : kind === 'video' && !(room && n <= 260) ? sequentialPairs(n, { window: room ? 20 : (sift.window || 15), jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
   const at = [performance.now()], K = keep || keeper(), fresh = files.filter(f => !K.features.has(f));
   if (fresh.length) {
     let siftIn = fresh;
