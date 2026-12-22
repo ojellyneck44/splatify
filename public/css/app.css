@@ -48,6 +48,13 @@ p { margin: 0; text-wrap: pretty; }
 a { color: var(--accent); }
 button, input { font: inherit; color: inherit; }
 button, a, label { touch-action: manipulation; }
+/* An app, not a website (the owner, 2026-12-21): no page zoom (pinch and double tap; the 3D views keep their own pinch, touch-action
+   none on .stage), no scrollbars anywhere, and no selecting text except in fields you type in. */
+html { touch-action: pan-x pan-y; }
+* { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; }
+body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+input, textarea, select, [contenteditable]:not([contenteditable="false"]) { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 img, svg { display: block; }
 svg { width: var(--icon); height: var(--icon); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 :focus { outline: none; }

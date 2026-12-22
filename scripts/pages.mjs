@@ -207,14 +207,15 @@ const head = (title, extra) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<script>document.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });</script>
 <title>${esc(title)}</title>
 ${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta tags can't read CSS tokens; this is Ink 0 -->
 <link rel="icon" href="/favicon.ico" sizes="64x64">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=33">
+<link rel="stylesheet" href="/css/app.css?v=34">
 <script type="module" src="/js/visit.js?v=1"></script>
 </head>
 <body data-view="doc">
