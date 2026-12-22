@@ -352,19 +352,27 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     // the face, 0.80 or more): a head that moved while filming is somewhere else in that one photo, and Nick's (tilted up
     // in some frames) came out with two pairs of glasses at the seam (0.79; Gabe 0.95, Nick inside 0.95, the user 0.88,
     // 2026-12-05). Then the face keeps the splat's drawings, as before. Checked on the photo as filmed (rawRgb).
+    const soft = [];
     for (const kf of kfs) {
-      const q = pics[kf], o = 2 * kf * nv, a = [], b2 = [];
+      const q = pics[kf], o = 2 * kf * nv, a = [], b2 = [], as = [];
+      const Lr = new Float32Array(q.w * q.h); for (let i = 0; i < q.w * q.h; i++) Lr[i] = q.rawRgb[3 * i] + q.rawRgb[3 * i + 1] + q.rawRgb[3 * i + 2]; const Lb = blur1(Lr, q.w, q.h, 3);
       for (let f = 0; f < nt; f++) { const i0 = T[3 * f], i1 = T[3 * f + 1], i2 = T[3 * f + 2]; if (!(score[f * Vp + kf] > 0 && W[i0] > 0.5 && W[i1] > 0.5 && W[i2] > 0.5)) continue;
         const x = Math.min(q.w - 1, Math.max(0, ((proj[o + 2 * i0] + proj[o + 2 * i1] + proj[o + 2 * i2]) / 3) | 0)), y = Math.min(q.h - 1, Math.max(0, ((proj[o + 2 * i0 + 1] + proj[o + 2 * i1 + 1] + proj[o + 2 * i2 + 1]) / 3) | 0)), p = 3 * (y * q.w + x);
-        a.push(q.rawRgb[p] + q.rawRgb[p + 1] + q.rawRgb[p + 2]); b2.push(q.splatRgb[p] + q.splatRgb[p + 1] + q.splatRgb[p + 2]); }
+        a.push(q.rawRgb[p] + q.rawRgb[p + 1] + q.rawRgb[p + 2]); b2.push(q.splatRgb[p] + q.splatRgb[p + 1] + q.splatRgb[p + 2]); as.push(Lb[p / 3]); }
       const n = a.length, ma = a.reduce((x, y) => x + y, 0) / (n || 1), mb = b2.reduce((x, y) => x + y, 0) / (n || 1);
       let sab = 0, saa = 0, sbb = 0; for (let k = 0; k < n; k++) { sab += (a[k] - ma) * (b2[k] - mb); saa += (a[k] - ma) ** 2; sbb += (b2[k] - mb) ** 2; }
       match.push(n > 50 ? sab / Math.sqrt(saa * sbb || 1) : 0);
+      { const ms = as.reduce((x, y) => x + y, 0) / (n || 1); let s1 = 0, s2 = 0, s3 = 0; for (let k = 0; k < n; k++) { s1 += (as[k] - ms) * (b2[k] - mb); s2 += (as[k] - ms) ** 2; s3 += (b2[k] - mb) ** 2; } soft.push(n > 50 ? s1 / Math.sqrt(s2 * s3 || 1) : 0); }
       // 0.80 since photoDetail lines each photo up block by block (it was 0.85, set before that): Nick's moved head (0.79)
       // still stays out; the user's second, side photo (0.84) comes in
-      if (match[match.length - 1] < 0.8) for (let f = 0; f < nt; f++) score[f * Vp + kf] = 0;
+      // a sparse splat (a phone's, under 300k) draws the face soft, so a sharp photo of the same face agreed with it less: the owner's
+      // hoodie scan from the iPhone route 0.73, its face photo good and lined up, the face left as the splat's blur (2026-12-22). There
+      // the photo is softened to the splat's blur first (3 px) and taken from 0.75 (that scan 0.785; Gabe's phone scan 0.92,
+      // Matthew's desktop 0.96). Computers' splats keep 0.80 on the photo as filmed.
+      const sparse = s.n < 300000, agrees = sparse ? soft[soft.length - 1] >= 0.75 : match[match.length - 1] >= 0.8;
+      if (!agrees) for (let f = 0; f < nt; f++) score[f * Vp + kf] = 0;
     }
-    face.match = match[0] ?? 0; face.matches = match;
+    face.match = match[0] ?? 0; face.matches = match; face.soft = soft;
     const ok = kfs.filter(k => score.some((v, i) => i % Vp === k && v > 0));
     // the photo's colour matched to the splat's drawing from its own camera, each channel's mean over the face: one gain
     // for the whole photo, so it stays one solid picture and meets the body without a colour step

@@ -21,4 +21,5 @@ for (const f of FORMATS) {
   let got = null; while (Date.now() - t0 < 8 * 60_000) { await sleep(1000); const all = readdirSync(DL), files = all.filter(x => !x.endsWith('.crdownload') && x !== 'downloads.html'); if (files.length > before && !all.some(x => x.endsWith('.crdownload'))) { got = files.sort((a, b) => statSync(join(DL, b)).mtimeMs - statSync(join(DL, a)).mtimeMs)[0]; break; } const toast = await js(`(() => { const t = document.getElementById('toast'); return t && !t.hidden ? t.textContent : '' })()`), lbl = await js(`document.querySelector('[data-model="${f}"]').textContent`); if (toast) { console.log(f, 'toast:', toast); break; } if ((Date.now() - t0) % 30000 < 1100) console.log(f, 'button says', lbl); }
   if (got) console.log(f, got, (statSync(join(DL, got)).size / 1048576).toFixed(1), 'MB', ((Date.now() - t0) / 1000).toFixed(0), 's');
 }
+console.log('debug', await js('JSON.stringify(window.__splatifyDebug || null)'));
 console.log('downloads in', DL); console.log(errs.slice(0, 3).join('\n') || 'no page errors'); chrome.kill(); process.exit(0);

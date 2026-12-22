@@ -10,7 +10,7 @@ const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D a
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
-const WORKER = './mesh-worker.js?v=81', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
+const WORKER = './mesh-worker.js?v=84', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
 // the export's version in each price's key (functions/api/print/price.js keeps a price for good): a price made before the export
 // changed is never shown for the model it makes now (Splat 23 kept the $135.19 of the ground disc its old model was, 2026-12-22)
 const MADE_BY = `m${WORKER.match(/v=(\d+)/)[1]}`;
@@ -54,7 +54,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     if (asked !== turn) return rej(new Error('stopped')); // what it waited behind was stopped, and it with it
     const unhold = hold(); busy = true; window.__splatifyGenerating = true; current = { look: msg.format === 'check', rej: e => { unhold(); rej(e); } };
     worker ??= fresh(); worker.onerror = e => stop(e.message || 'this device ran out of room for it'); // it died: without this the page waited for ever
-    worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress); return; } busy = false; window.__splatifyGenerating = false; unhold(); current = null; data.error ? rej(new Error(data.error)) : res(data); };
+    worker.onmessage = ({ data }) => { if (data.debug) window.__splatifyDebug = data.debug; if (data.progress != null) { onProgress?.(data.progress); return; } busy = false; window.__splatifyGenerating = false; unhold(); current = null; data.error ? rej(new Error(data.error)) : res(data); };
     worker.postMessage({ url, viewUrl, name: j.name, ...msg });
   })); queue = p.catch(() => {}); return p; };
   const save = (blob, file) => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
