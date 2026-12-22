@@ -10,7 +10,10 @@ const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D a
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
-const fresh = () => new Worker(new URL('./mesh-worker.js?v=81', import.meta.url), { type: 'module' });
+const WORKER = './mesh-worker.js?v=81', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
+// the export's version in each price's key (functions/api/print/price.js keeps a price for good): a price made before the export
+// changed is never shown for the model it makes now (Splat 23 kept the $135.19 of the ground disc its old model was, 2026-12-22)
+const MADE_BY = `m${WORKER.match(/v=(\d+)/)[1]}`;
 const stop = (why = 'stopped') => { worker?.terminate(); worker = null; busy = false; window.__splatifyGenerating = false; turn++; const c = current; current = null; c?.rej(new Error(why)); };
 // Left the page: a model only being looked at is dropped (it went on, and was then sent to Otto for a price); a file asked for is finished.
 export const leaveModelPage = () => { if (current?.look) stop(); };
@@ -24,7 +27,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     <section class="mp-card" aria-labelledby="mp-print-h">
       <h2 id="mp-print-h">Print it</h2>
       <p class="muted">${whole ? 'Your room like a doll’s house: solid walls and floor, open at the top, in full colour. Made ready for a 3D printing service.' : 'A solid model in full colour, checked and made ready for a 3D printing service.'}</p>
-      <fieldset class="mp-sizes"><legend>${whole ? 'Longest side' : 'Height'}<span class="mm-head"> in mm</span></legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v}<span class="mm"> mm</span></span></label>`).join('')}<label class="method-opt mp-other"><input type="radio" name="mp-size" value="other"${SIZES.includes(st.sizeMm) ? '' : ' checked'}><span class="m-title">Other</span><input type="number" id="mp-size-other" min="30" max="200" step="1" inputmode="numeric" enterkeyhint="done" placeholder="30-200" aria-label="Other size in millimetres, 30 to 200" value="${SIZES.includes(st.sizeMm) ? '' : st.sizeMm}"></label></fieldset>
+      <fieldset class="mp-sizes"><legend>${whole ? 'Longest side' : 'Height'}<span class="mm-head"> in mm</span></legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v}<span class="mm"> mm</span></span></label>`).join('')}<label class="method-opt mp-other"><input type="radio" name="mp-size" value="other"${SIZES.includes(st.sizeMm) ? '' : ' checked'}><span class="m-title">Other</span><input type="number" id="mp-size-other" min="30" max="200" step="1" inputmode="numeric" enterkeyhint="done" placeholder="mm" aria-label="Other size in millimetres, 30 to 200" value="${SIZES.includes(st.sizeMm) ? '' : st.sizeMm}"></label></fieldset>
       <div class="mp-opts">
         ${[['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap'], ['stand', 'Stand', 'A round base underneath, 3 mm thick, so it stands up']].filter(([k]) => !whole || k === 'thicken').map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}
       </div>
@@ -55,7 +58,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     worker.postMessage({ url, viewUrl, name: j.name, ...msg });
   })); queue = p.catch(() => {}); return p; };
   const save = (blob, file) => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
-  const opts = () => `${st.sizeMm}-${st.hollow ? 'h' : ''}${st.thicken ? 't' : ''}${st.stand ? 's' : ''}`;
+  const opts = () => `${MADE_BY}-${st.sizeMm}-${st.hollow ? 'h' : ''}${st.thicken ? 't' : ''}${st.stand ? 's' : ''}`;
   const result = el.querySelector('#mp-result'), files = el.querySelector('#mp-files');
   const show = (check, price) => {
     const ok = check.pieces === 1 && check.openEdges === 0 && check.pinchedEdges === 0, mm = check.size.map(v => Math.round(v));

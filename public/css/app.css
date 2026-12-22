@@ -501,7 +501,7 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .mp-title { font-size: var(--t-xl); }
 .mp-card { display: grid; gap: var(--s3); padding: var(--s4); border-radius: var(--r-card); background: var(--ink-1); border: 1px solid var(--line); }
 .mp-card h2 { font-size: var(--t-lg); }
-.mp-sizes { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--s1h); }
+.mp-sizes { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(5, 1fr) 1.9fr; gap: var(--s1h); } /* the sixth: Other and its field, in the same row (the owner, 2026-12-22) */
 .mp-sizes .method-opt { display: flex; align-items: center; justify-content: center; padding: 0 var(--s1); font-size: var(--t-sm); white-space: nowrap; } /* its label sat 4 px high (a grid with an empty second row) and 7 px from the sides */
 .mp-sizes .m-title, .models-scope .m-title { font-weight: 500; }
 .mp-sizes .m-title { font-size: var(--t-sm); } /* choices, not headings: half the page's text was bold */
@@ -737,6 +737,6 @@ body[data-view="embed"] .em { max-width: none; margin: 0; padding: 0; width: 100
 .em-gone { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--paper-2); }
 .em-by { position: fixed; top: var(--s2); right: var(--s2); z-index: 5; display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--s3); border-radius: var(--r-full); background: color-mix(in srgb, var(--ink-0) 78%, transparent); color: var(--paper); font-size: var(--t-xs); text-decoration: none; }
 .em-by:hover, .em-by:focus-visible { text-decoration: underline; }
-.mp-other { display: flex; align-items: center; justify-content: center; gap: var(--s2); grid-column: 1 / -1; }
-.mp-other input[type=number] { position: static; opacity: 1; pointer-events: auto; width: 4.5em; min-height: var(--control); padding: 0 var(--s2); border: 1px solid var(--line); border-radius: var(--r-sm, 8px); background: var(--ink-2); color: var(--paper); font: inherit; text-align: center; -webkit-user-select: text; user-select: text; }
+.mp-other { display: flex; align-items: center; justify-content: center; gap: var(--s1); }
+.mp-other input[type=number] { position: static; opacity: 1; pointer-events: auto; width: 3.2em; min-width: 0; min-height: var(--control); padding: 0 var(--s1); border: 1px solid var(--line); border-radius: var(--r-sm, 8px); background: var(--ink-2); color: var(--paper); font: inherit; text-align: center; -webkit-user-select: text; user-select: text; }
 .mp-other input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
