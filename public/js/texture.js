@@ -123,7 +123,7 @@ export function shiftPhoto(S, Q, w, h, { reach = 12 } = {}) {
 // splat's colour, the same from every camera: no quilt of light and dark frames) + the lined-up photo minus its own blur
 // (its detail: letters, seams, folds), scaled to the drawing's brightness there. Blocks that don't match (the arm moved,
 // a hand came out different) keep the drawing. Returns { rgb, matched (share of textured blocks lined up) }.
-export function photoDetail(S, Q, w, h, { sigma = 6, reach = 6, block = 32, minNcc = 0.35 } = {}) {
+export function photoDetail(S, Q, w, h, { sigma = 6, reach = 6, block = 32, minNcc = 0.35, own = 0 } = {}) {
   const n = w * h, lum = a => { const L = new Float32Array(n); for (let i = 0; i < n; i++) L[i] = 0.299 * a[3 * i] + 0.587 * a[3 * i + 1] + 0.114 * a[3 * i + 2]; return L; };
   const LS = lum(S), LQ = lum(Q);
   // matched on the middle band of detail, which both have (the drawing is soft: its finest detail is near nothing, and
@@ -167,7 +167,7 @@ export function photoDetail(S, Q, w, h, { sigma = 6, reach = 6, block = 32, minN
   const out = new Float32Array(3 * n), sLow = [0, 1, 2].map(c => blur1(chan(S, c, n), w, h, sigma)), qLow = [0, 1, 2].map(c => blur1(chan(Qw, c, n), w, h, sigma));
   for (let i = 0; i < n; i++) {
     const ls = 0.299 * sLow[0][i] + 0.587 * sLow[1][i] + 0.114 * sLow[2][i], lq = 0.299 * qLow[0][i] + 0.587 * qLow[1][i] + 0.114 * qLow[2][i], g = Math.min(2, Math.max(0.5, (ls + 0.02) / (lq + 0.02)));
-    for (let c = 0; c < 3; c++) { const d = sLow[c][i] + g * (Qw[3 * i + c] - qLow[c][i]); out[3 * i + c] = Math.min(1, Math.max(0, S[3 * i + c] + conf[i] * (d - S[3 * i + c]))); }
+    for (let c = 0; c < 3; c++) { const d = (1 - own) * (sLow[c][i] + g * (Qw[3 * i + c] - qLow[c][i])) + own * Qw[3 * i + c]; out[3 * i + c] = Math.min(1, Math.max(0, S[3 * i + c] + conf[i] * (d - S[3 * i + c]))); }
   }
   return { rgb: out, matched: textured ? good / textured : 0 };
 }
@@ -230,6 +230,10 @@ export function evenLight(pics, up, mid) {
 
 export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, pics: given = null, picsOnly = false, /* a room's pieces share the pictures drawn for the whole */ smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
+  // photoOwn: how much of a body photo's own colour goes on, not only its detail on the splat's colour (photoDetail). A sparse splat
+  // (a phone's) draws skin blotchy, and its models' cheeks and neck came out patched pink (the owner's Splat 24, 2026-12-22): 60% the
+  // photos' own colour there cleans them without the seams of whole photos (100% left a band on the hoodie where two frames met)
+  const photoOwn = s.n < 300000 ? 0.6 : 0;
   // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
   // sharp in one photo is a blur or a pixel off in the next), so they get more room: at 0.12 the user's trouser lettering
   // came out as a jigsaw of photos (2026-12-05)
@@ -275,7 +279,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       }
     }
     if (drawn && v.face) { r.rawRgb = r.rgb.slice(); r.rgb = shiftPhoto(drawn, r.rgb, r.w, r.h); } // the face: the photo whole, moved as one piece (no warping); rawRgb for the agreement check below
-    else if (drawn) { const d = photoDetail(drawn, r.rgb, r.w, r.h); r.rgb = d.rgb; r.matched = d.matched; }
+    else if (drawn) { const d = photoDetail(drawn, r.rgb, r.w, r.h, { own: photoOwn }); r.rgb = d.rgb; r.matched = d.matched; }
     onProgress(0.75 * (k + 1) / both.length); return { ...v, ...r };
   });
   if (picsOnly) return pics;
