@@ -380,7 +380,9 @@ export class GSTrainer {
     this.bufEntries = buf(this.entriesCap * 2 * 4, B.STORAGE | B.COPY_SRC, 'entries');
     this.bufOut = buf(maxPix * ssq * 4 * 4, B.STORAGE | B.COPY_SRC, 'outImg');
     this.bufTarget = buf(Math.max(16, total * 4), B.STORAGE | B.COPY_DST, 'targets');
-    d.queue.writeBuffer(this.bufTarget, 0, targetData);
+    // in 8 MB pieces (splatify, 2026-12-22): one write of every frame needs a staging copy as big as them all, and at 960 px an
+    // iPhone's tab died right there (77 frames: 160 MB on the GPU, in the page and staged at once)
+    for (let o = 0; o < total; o += 1 << 21) d.queue.writeBuffer(this.bufTarget, o * 4, targetData, o, Math.min(1 << 21, total - o));
     this.bufStats = buf(16, B.STORAGE | B.COPY_DST | B.COPY_SRC, 'stats');
     d.queue.writeBuffer(this.bufStats, 0, new Uint32Array(4));
     this.bufStatsRead = buf(16, B.COPY_DST | B.MAP_READ, 'statsRead');
