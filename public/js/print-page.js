@@ -2,7 +2,7 @@
 // chosen, with its print check and price (Otto's, when splatify has an Otto key: functions/api/print/price.js; else an
 // estimate), and the files for 3D apps that the splat page used to list. The model is made in a worker
 // (js/mesh-worker.js), once per size and settings.
-import { hold } from './wake.js?v=3';
+import { hold } from './wake.js?v=4';
 import { anim } from './motion.js?v=8';
 
 const SIZES = [50, 75, 100, 150, 200]; // mm tall; Otto prints 30-200 mm online

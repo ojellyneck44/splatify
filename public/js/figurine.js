@@ -1,7 +1,7 @@
 // Figurines by mail (2026-12-14): what they are (#/figurine), ordering one from a scan (#/s/<id>/figurine: look at it, pick a size,
 // pay), following it (#/order/<id>), and the owner's list (#/orders). Orders and prices: functions/api/orders. The card and the
 // address are only ever typed on Stripe's page.
-import { hold } from './wake.js?v=3';
+import { hold } from './wake.js?v=4';
 import { anim } from './motion.js?v=8';
 import { coverage } from './coverage.js?v=1';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), KEY = 'splatlet.orders', usd = c => `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`;

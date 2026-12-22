@@ -44,10 +44,17 @@ function sync() {
 }
 
 // Keeps the screen on until the returned function is called (or the promise given settles).
+// While anything holds, a Web Lock too: Chrome doesn't freeze a background tab that holds one (its energy and memory savers
+// otherwise may, after minutes hidden), so a model or a splat being made keeps going when you switch tabs (the owner, 2026-12-21).
+let unlockWeb = null;
+function webLock(on) {
+  if (on && !unlockWeb && navigator.locks?.request) navigator.locks.request('splatlet.busy', () => new Promise(r => { unlockWeb = r; })).catch(() => {});
+  if (!on && unlockWeb) { unlockWeb(); unlockWeb = null; }
+}
 export function hold(promise) {
-  busy++; sync();
+  busy++; sync(); webLock(true);
   let done = false;
-  const release = () => { if (done) return; done = true; busy--; lastTouch = Date.now(); sync(); };
+  const release = () => { if (done) return; done = true; busy--; lastTouch = Date.now(); sync(); if (!busy) webLock(false); };
   if (promise?.finally) promise.finally(release);
   return release;
 }

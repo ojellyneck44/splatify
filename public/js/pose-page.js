@@ -5,7 +5,7 @@
 // body (the Model export page's check, js/mesh-worker.js poseCheck). The pose is kept per splat (splatlet.pose.<id>).
 // The surface bends and stretches round each joint like the rigged figure (the user, 2026-12-07: rigid pieces looked
 // segmented).
-import { hold } from './wake.js?v=3';
+import { hold } from './wake.js?v=4';
 import { poseTransforms } from './figure.js?v=7';
 import { retarget, chain } from './retarget.js?v=3';
 
