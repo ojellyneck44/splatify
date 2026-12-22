@@ -66,7 +66,7 @@ export async function* videoFrames({ video, count, duration, file }) {
 // too, the caller falls back to the even sampler above, which also reads through a <video> element.
 const SPLATJS_VIDEO = '/vendor/splatjs-a84620c/io/video.js';
 import { deblurPicks } from './deblur.js?v=3';
-import { tonemapsHlg, isHlg, videoTransfer, undoChromeHlg, meterLook } from './hdr.js?v=5';
+import { tonemapsHlg, isHlg, videoTransfer, undoChromeHlg, meterLook } from './hdr.js?v=6';
 
 // Brightness of a frame, shrunk to 32x32: [mean, spread], 0-255. (Shrunk by drawImage: Safari has no
 // createImageBitmap resize options, and an earlier version that used them called every iPhone frame blank.)
@@ -111,8 +111,10 @@ const maxGapSec = room ? Math.max(0.12, seconds * 1.1 / maxFrames) : Math.max(0.
     if (check.blank) throw new Error(`${how} looked blank too (${check.tones})`);
   }
   const transfer = await videoTransfer(file), hlg = transfer === 'hlg'; // HDR (HLG) frames made into the SDR picture they show, on every browser (hdr.js)
-  const look = hlg ? await meterLook(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source)) : null; // the video's exposure and warmth (hdr.js meterLook)
-  if (hlg) how += `, HLG to SDR (light x${look.exp}, colour ${look.wb.join('/')}, shadows +${look.lift || 0})`; else if (transfer === 'pq') how += ', HDR10 (PQ) as the browser draws it';
+  // iOS: a video picked from Photos is made SDR by iOS first (no HLG here); its colour is evened the same way (hdr.js sdrLookFrom)
+  const iosSdr = !hlg && transfer !== 'pq' && localStorage.getItem('splatlet.iossdr') !== '0' && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  const look = hlg || iosSdr ? await meterLook(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source), hlg ? undefined : 'sdr') : null; // the video's exposure and warmth (hdr.js meterLook)
+  if (hlg) how += `, HLG to SDR (light x${look.exp}, colour ${look.wb.join('/')}, shadows +${look.lift || 0})`; else if (iosSdr) how += `, iOS SDR evened (colour ${look.wb.join('/')}, blacks neutral)`; else if (transfer === 'pq') how += ', HDR10 (PQ) as the browser draws it';
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);
   const { border, interlaced } = await detectVideoTraits(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source));
   const cropNote = (border ? `, cropped ${r.videoW}x${r.videoH} -> ${border.w}x${border.h}` : '') + (interlaced ? ', deinterlaced' : '');
@@ -124,7 +126,7 @@ const maxGapSec = room ? Math.max(0.12, seconds * 1.1 / maxFrames) : Math.max(0.
         // The picker's own JPEG goes as it is: saving it again at 1600 px placed 23 of 74 frames of a person video against
         // 53 for the originals (2026-11-30). Only frames bigger than 1080p (4K video) are made smaller to send, or if
         // a static black border (VHS / letterbox) or interlacing was found.
-        if (hlg) f.source = await undoChromeHlg(f.source, 0.92, look);
+        if (hlg) f.source = await undoChromeHlg(f.source, 0.92, look); else if (iosSdr) f.source = await undoChromeHlg(f.source, 0.92, look, 'sdr');
         if (!border && !interlaced && Math.max(r.videoW, r.videoH) <= 1920) { yield f.source; f.source = null; continue; }
         const bmp = await createImageBitmap(f.source);
         try {

@@ -65,6 +65,27 @@ export function lookFrom(samples, lower = samples) {
   return { exp: +exp.toFixed(3), wb: wb.map(v => +v.toFixed(3)), lift: +(0.7 * (mid / exp - 1)).toFixed(3) };
 }
 
+// iPhone videos picked from Photos arrive already made SDR by iOS (H.264, BT.709: no HLG left to convert), cooler than our own
+// conversion on a computer, and with colour left in the blacks: a black shirt came out (0,12,37), dark navy, and a model of it
+// blue (the owner's Splat 20, 2026-12-21). sdrLookFrom meters them with the HDR path's colour rule (0.3 of the way to WARM,
+// brightness unchanged; exposure left as iOS made it); sdrPixel applies it and takes most of the colour out of near-blacks
+// (fully grey by linear Y 0.003 kept 35%, untouched by 0.025: Gabe's navy jeans, Y 0.013, stay navy). On Gabe's yard, Apple's own
+// conversion against ours: grass red/blue 1.08 against 1.21; with this 1.19.
+const linS = v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+export function sdrLookFrom(samples) {
+  if (!samples.length) return { ...NONE, sdr: true };
+  const ch = [0, 0, 0]; for (const v of samples) for (let k = 0; k < 3; k++) ch[k] += linS(v[k]);
+  let wb = ch.map((v, k) => (WARM[k] / Math.max(1e-6, v / ch[1])) ** 0.3);
+  const keep = 0.2126 * wb[0] + 0.7152 * wb[1] + 0.0722 * wb[2]; wb = wb.map(v => v / keep);
+  return { exp: 1, wb: wb.map(v => +v.toFixed(3)), sdr: true };
+}
+export function sdrPixel(r, g, b, look = NONE) { // 0-1 sRGB -> 0-1 sRGB
+  let c = [linS(r), linS(g), linS(b)].map((v, i) => v * look.wb[i]);
+  const Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], t = Math.min(1, Math.max(0, (Y - 0.003) / 0.022)), kc = 0.35 + 0.65 * t * t * (3 - 2 * t);
+  c = c.map(v => Y + kc * (v - Y));
+  return c.map(v => Math.min(1, srgb(Math.min(1, Math.max(0, v)))));
+}
+
 // The middle of a few frames (JPEGs as this browser drew them) -> the video's look.
 export async function meterLook(jpegs, kind = tonemapsHlg() ? 'chrome' : 'signal') {
   const samples = [], lower = [];
@@ -79,7 +100,7 @@ export async function meterLook(jpegs, kind = tonemapsHlg() ? 'chrome' : 'signal
       if (y > H * 0.35 && (x + y) % 2) lower.push(s);
     }
   }
-  return lookFrom(samples, lower);
+  return kind === 'sdr' ? sdrLookFrom(samples) : lookFrom(samples, lower);
 }
 
 const luts = new Map(); // per kind and look: N^3 grids, 0-255, read with trilinear interpolation: 'chrome' (Chrome's frame -> SDR), 'signal' (HLG signal -> SDR)
@@ -88,7 +109,7 @@ function table(kind, look = NONE) {
   if (luts.has(key)) return luts.get(key);
   const lut = new Float32Array(N * N * N * 3);
   for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {
-    const x = [r / (N - 1), g / (N - 1), b / (N - 1)], o = sdrFromHlg(...(kind === 'chrome' ? plainHlg(...x) : x), look), i = 3 * (r + N * (g + N * b));
+    const x = [r / (N - 1), g / (N - 1), b / (N - 1)], o = kind === 'sdr' ? sdrPixel(...x, look) : sdrFromHlg(...(kind === 'chrome' ? plainHlg(...x) : x), look), i = 3 * (r + N * (g + N * b));
     lut[i] = 255 * o[0]; lut[i + 1] = 255 * o[1]; lut[i + 2] = 255 * o[2];
   }
   luts.set(key, lut); return lut;

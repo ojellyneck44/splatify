@@ -32,3 +32,15 @@ test('the SDR picture has more contrast and colour than the flat HLG signal it c
   assert.deepEqual(lookFrom([]), NONE);
   console.log('ok metering');
 }
+
+// iOS-made SDR (hdr.js sdrPixel): near-black loses its colour, a dark navy keeps most of it, brighter colours only get the white balance
+{
+  const { sdrPixel, sdrLookFrom } = await import('../public/js/hdr.js');
+  const flat = { exp: 1, wb: [1, 1, 1] }, sat = c => Math.max(...c) - Math.min(...c);
+  const shirt = sdrPixel(0, 12 / 255, 37 / 255, flat), jeans = sdrPixel(22 / 255, 28 / 255, 59 / 255, flat), grey = sdrPixel(0.6, 0.6, 0.6, flat);
+  assert.ok(sat(shirt) * 255 < 18, `black shirt still blue: ${shirt.map(v => Math.round(255 * v))}`);
+  assert.ok(sat(jeans) * 255 > 25, `navy jeans lost their colour: ${jeans.map(v => Math.round(255 * v))}`);
+  assert.ok(grey.every(v => Math.abs(v - 0.6) < 0.003), 'a grey changed');
+  const cool = sdrLookFrom([[0.5, 0.5, 0.56]]); assert.ok(cool.wb[0] > 1 && cool.wb[2] < 1, 'a cool picture is not warmed');
+  console.log('hdr: iOS SDR ok', shirt.map(v => Math.round(255 * v)), jeans.map(v => Math.round(255 * v)));
+}

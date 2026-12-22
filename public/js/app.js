@@ -6,7 +6,7 @@ import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullS
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=4';
 import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=12';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
-import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=15';
+import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=17';
 import { cameraSupported, openCamera } from './capture.js?v=8';
 import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=121';
 
