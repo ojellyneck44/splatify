@@ -190,7 +190,11 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   // Splat.js's own log (which frames failed to line up, and why), kept to upload with a failure.
   const logLines = [`device: ${navigator.userAgent}`, `job: ${count} frames${frames ? ' (just sent)' : ' (fetched back)'}`];
   const t0 = Date.now(), keepLog = m => { const s = Math.round((Date.now() - t0) / 1000); logLines.push(`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} ${String(m).slice(0, 400)}`); // when, to see where the minutes go
-    if (logLines.length > 600) logLines.splice(2, logLines.length - 600); };
+    if (logLines.length > 600) logLines.splice(2, logLines.length - 600);
+    // phones: the log goes up within a second of each line. iOS closes a tab that runs out of memory and its reload resumes the run, so
+    // lines not yet sent were lost; the owner's iPhone lost five runs that way (2026-12-21)
+    if (PHONE && !logSoon) logSoon = setTimeout(() => { logSoon = 0; api('log.txt', { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: logLines.join('\n').slice(-60000) }).catch(() => {}); }, 1000); };
+  let logSoon = 0;
   ctrl.log = logLines; // readable while it runs (tests, the console)
   // The splat was deleted, or the server gave it to someone else. With the GPU gone, finish() would wait on a readback
   // that never comes, so the run is just ended.
@@ -199,7 +203,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
   const api = (path, opts = {}) => fetch(`/api/jobs/${id}/${path}`, { ...opts, headers: { ...opts.headers, 'x-phone-token': token } });
 
   // Progress to the server every 8 s (it's also how the server knows this phone is still at it).
+  let lastWords = '';
   function set(s, force = false) {
+    if (PHONE && s.detail) { const w = `${s.stage || ctrl.state.stage}: ${String(s.detail).replace(/[\d,.]+/g, '#').replace(/ · .*/, '')}`; if (w !== lastWords && !/^cameras/.test(w)) { lastWords = w; keepLog(`step: ${s.detail}`); } }
     if ((s.progress != null && s.progress !== ctrl.state.progress) || (s.detail != null && s.detail !== ctrl.state.detail) || (s.stage && s.stage !== ctrl.state.stage)) stillFor = 0;
     Object.assign(ctrl.state, s);
     onState(ctrl.state, ctrl);
@@ -384,7 +390,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
           // resumes the run, so the last word before the crash is lost; the owner's iPhone lost three runs that way (2026-12-21)
-          const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; if (PHONE && (st !== lastStage || /Straightened|straight enough/.test(words || ''))) { keepLog(`step: ${words}`); api('log.txt', { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: logLines.join('\n').slice(-60000) }).catch(() => {}); } set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
+          const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; if (PHONE && (st !== lastStage || /Straightened|straight enough/.test(words || ''))) { keepLog(`step: ${words}`); } set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
