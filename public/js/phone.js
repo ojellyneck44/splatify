@@ -381,7 +381,9 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const { appCameras } = await import('./colmap.js?v=68');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
-          const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
+          // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
+          // resumes the run, so the last word before the crash is lost; the owner's iPhone lost three runs that way (2026-12-21)
+          const progress = (p, words, st) => { const at = 0.03 + 0.21 * p; if (PHONE && (st !== lastStage || /Straightened|straight enough/.test(words || ''))) { keepLog(`step: ${words}`); api('log.txt', { method: 'PUT', headers: { 'content-type': 'text/plain' }, body: logLines.join('\n').slice(-60000) }).catch(() => {}); } set({ stage: 'cameras', progress: at, eta: Math.round(estimate * (1 - at)), detail: words }, st !== lastStage); lastStage = st; };
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
