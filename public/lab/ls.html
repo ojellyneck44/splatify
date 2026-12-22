@@ -1,0 +1,7 @@
+<!doctype html><meta name="viewport" content="width=device-width"><title>test switches</title>
+<body style="font:16px system-ui;padding:20px">
+<script>
+// /lab/ls.html?splatlet.headfree=1&...: sets this browser's test switches (localStorage), for browsers with no console (iOS Simulator)
+const q = new URLSearchParams(location.search); for (const [k, v] of q) v === '' ? localStorage.removeItem(k) : localStorage.setItem(k, v);
+document.body.textContent = 'Set: ' + ([...q].map(([k, v]) => `${k} = ${v || '(removed)'}`).join(', ') || 'nothing') + '. Now: ' + JSON.stringify(Object.fromEntries(Object.keys(localStorage).filter(k => k.startsWith('splatlet.') && !/^splatlet\.(d|runs|acct)/.test(k)).map(k => [k, localStorage.getItem(k).slice(0, 40)])));
+</script>

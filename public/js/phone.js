@@ -82,7 +82,7 @@ const FLAT = () => { const v = globalThis.localStorage?.getItem('splatlet.flat')
 // Not on iPhones (2026-12-22): the owner's iPhone splats of people came out with no face and a blur round the head (Splat 20,
 // 21, 22), even once the crops were cut right (head.js cropOf, checked in the log): there the head is learnt from the whole
 // frames too, the crops' poses fixed.
-const HEADFREE = () => !IOS && globalThis.localStorage?.getItem('splatlet.headfree') !== '0';
+const HEADFREE = () => { const v = globalThis.localStorage?.getItem('splatlet.headfree'); return v === '1' || (!IOS && v !== '0'); }; // '1' turns it on on iPhones too, for tests
 const GHOST = () => { const v = globalThis.localStorage?.getItem('splatlet.ghost'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
 // Whether a subject moved enough between laps to learn it from one (js/moved.js movement). Off until measured on real videos.
 const MOVED = () => false;
