@@ -88,6 +88,8 @@ const GHOST = () => { const v = globalThis.localStorage?.getItem('splatlet.ghost
 const MOVED = () => false;
 // any trainer option for a test run: localStorage splatlet.trainer = JSON, e.g. {"shDeg":1}
 const TRAINER = () => { try { return JSON.parse(globalThis.localStorage?.getItem('splatlet.trainer')) || {}; } catch { return {}; } };
+// and any session option (refineEvery, initTarget...): localStorage splatlet.session = JSON
+const SESSION = () => { try { return JSON.parse(globalThis.localStorage?.getItem('splatlet.session')) || {}; } catch { return {}; } };
 // One frame from each of n even runs of neighbours: the sharpest (head.js sharpness over the whole frame); neighbours see much the same,
 // so the sharpest is the least shaken, not the busiest.
 async function sharpestOf(files, n) {
@@ -307,6 +309,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // soft though the video's are sharp. Thomas, the Mac's held-out frames, same cameras: face 27.12 -> 28.76 dB,
           // whole 30.26 -> 31.63 with this, a ceiling of 8x the seed and 20,000 steps (2026-12-03).
           ...(PHONE ? { initTarget: 60000 } : { refineEvery: 1200 }),
+          ...SESSION(),
           // Phones: at most 2 batches of about 120 ms queued on the GPU (Splat.js's phone pacing; its defaults are for
           // desktops and queue up to 4 x 400 ms, which leaves the whole phone stuttering behind the training).
           ...(PHONE ? { lowMem: true, fenceRing: 2, gpuChunkMs: 120 } : {}), ...(IOS ? { itersPerFrame: 4, fenceRing: 1 } : {}), // iOS: 4 steps a batch, one batch waiting. Safari's late fences let the batch grow before the GPU's pace was known; the owner's iPhone queued 188 steps in 4 s, then 'GPUCommandEncoder.finish: Unable to finish' and training stopped for good (2026-12-21)
