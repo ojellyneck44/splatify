@@ -67,7 +67,8 @@ const learn = (key, value) => { const old = +localStorage.getItem(key); localSto
 export const COLMAP_PROBE = 60, COLMAP_MAX = 150, ROOM_COLMAP_MAX = 1250; // a room has walls, ceiling and floor to cover, not one subject
 // Phones find COLMAP's features at half size with 2 workers: Safari doesn't say how much memory it has, so colmap-wasm
 // took 8 GB and ran 5 workers on full 1600 px frames, a few hundred MB each, and the iPhone killed the tab (2026-12-03).
-export const PHONE_SIFT = { workers: 2, maxImageSize: 800, maxKeypoints: /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) ? 1500 : 2500 }; // iOS matches on the CPU (colmap.js): 1500 keeps it to a few minutes // maxKeypoints: the largest 2500 a frame (colmap.js): the owner's iPhone lost the tab in matching and mapping with all of them (2026-12-21)
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iOS Safari: CPU matching and one camera solve (colmap.js)
+export const PHONE_SIFT = { workers: 2, maxImageSize: 800, maxKeypoints: IOS ? 1500 : 2500 }; // iOS matches on the CPU (colmap.js): 1500 keeps it to a few minutes // maxKeypoints: the largest 2500 a frame (colmap.js): the owner's iPhone lost the tab in matching and mapping with all of them (2026-12-21)
 // the robust loss's threshold (see the trainer options); localStorage splatlet.robust overrides it for tests (0 = off)
 // the trainer's pull toward round splats (Splat.js anisoReg); localStorage splatlet.aniso overrides it for tests
 const ANISO = () => { const v = globalThis.localStorage?.getItem('splatlet.aniso'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
@@ -165,7 +166,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=69'), { cutWindows } = await import('./head.js?v=8');
+  const { straighten } = await import('./colmap.js?v=70'), { cutWindows } = await import('./head.js?v=8');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -378,7 +379,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=69');
+          const { appCameras } = await import('./colmap.js?v=70');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -387,7 +388,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, eyeFirst: PHONE && !room, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? 8 : true), depth: !PHONE, sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, eyeFirst: PHONE && !room, onePass: IOS && !room, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? 8 : true), depth: !PHONE, sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows };

@@ -748,7 +748,9 @@ const stageProgress = (from, to, what, onProgress) => e => {
 
 // Both passes. lens: one measured before (lensPass, or a run carried on), to skip the first. Returns { files (straightened when the
 // lens bends enough to matter), cams, points, lens, placed }. onProgress(fraction 0..1, words).
-export async function colmapCameras(files, { kind = 'video', room = false, lens = null, depth = true, sift, keep, log = () => {}, onProgress = () => {} } = {}) {
+export async function colmapCameras(files, { kind = 'video', room = false, lens = null, depth = true, sift, keep, onePass = false, log = () => {}, onProgress = () => {} } = {}) {
+  // onePass (iPhones): one solve of the frames as filmed, kept as it is; see appCameras
+  if (onePass && !lens) { const s = await solveOnce(files, { kind, room, depth, sift, keep, log, onProgress: stageProgress(0, 1, 'Placing cameras', onProgress) }); return { files, cams: s.cams, points: s.points, seeds: s.seeds, depths: s.depths, plan: s.plan, lens: null, placed: s.placed.length, dropped: s.dropped, solve: s }; }
   if (!lens) {
     const first = await lensPass(files, { kind, room, sift, keep, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
     const m = first.lens, ok = m && first.placed >= (room ? 0.35 : 0.5) * files.length && m.rms < (room ? 2.5 : 1.5) && m.k1 > -0.35 && m.k1 < 0.10;
@@ -776,7 +778,7 @@ export async function colmapCameras(files, { kind = 'video', room = false, lens 
 // placed } or { placed, of } when too few were placed to use.
 async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
 
-export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, eyeFirst = false, keep = [], crops = true, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
+export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, eyeFirst = false, onePass = false, keep = [], crops = true, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
   const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=6');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
@@ -798,6 +800,11 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
     return span && [sel[span[0]], sel[span[1]]];
   };
   // 1
+  // onePass (iPhones, 2026-12-21): no first look and no second solve. The owner's iPhone placed 60 of 60 in the first look, then lost the
+  // tab in the second solve's mapping, four runs running. The second solve only straightens the lens (k1 about 0.04 on an iPhone's main
+  // camera: under a pixel at the middle, ~10 px in the corners at 960 px), so iPhones solve the training frames once, as filmed; the
+  // walk is judged from that solve (the last look, 4).
+  if (onePass && !room && kind === 'video') { const sel1 = choose(0, files.length - 1), c1 = await colmapCameras(sel1.map(i => files[i]), { kind, onePass: true, sift, log, onProgress }); return finish(sel1, c1); }
   const probeSel = evenly(files.length, probe), keep1 = share ? keeper() : undefined;
   const first = await lensPass(probeSel.map(i => files[i]), { kind, room, sift, keep: keep1, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
   let from = 0, to = files.length - 1;
@@ -823,38 +830,42 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
     [from, to] = w2; log(`walk around (second look): frames ${from}-${to} of ${files.length}; placing the cameras again on those alone`);
     /* the lens just measured on all of them, not again on fewer */ sel = choose(from, to); c = await colmapCameras(sel.map(i => files[i]), { kind, lens: lens || c.lens, sift, keep: keep1, log, onProgress: (p, w, st) => onProgress(0.45 + 0.55 * p, w, st) });
   }
-  if (c.placed < Math.max(12, sel.length * (room ? 0.25 : 0.50))) return { placed: c.placed, of: sel.length };
-  // 4. A last look at the walk on the final cameras, the first with enough placed to tell it apart, and nothing solved
-  // again: training keeps the walk's stretch and, inside it, only cameras at walking distance. On a person's video the
-  // pass before placed 35 of 83 and kept 37 s; on the final 70 cameras the walk ended at 22 s (where the Mac's does),
-  // with two cameras placed at nearly twice the walk's distance in it (2026-12-02).
-  if (!room && kind === 'video' && c.cams.length >= 12) {
-    const { walkAround } = await import('./walk.js?v=6');
-    const pos = new Map(sel.map((i, p) => [files[i].name, p]));
-    const ord = c.cams.map(k => ({ ...k, imgIdx: pos.get(k.name) })).filter(k => k.imgIdx != null).sort((a, b) => a.imgIdx - b.imgIdx);
-    const w = walkAround(ord, { points: c.points.map(p => p.X) }), span = walkSpan(ord, { points: c.points.map(p => p.X), frames: sel.length });
-    const [a, b] = span || [0, sel.length - 1];
-    const keepNames = new Set(ord.filter((k, i) => (k.imgIdx >= a && k.imgIdx <= b && w.dist[i] >= 0.6 * w.median && w.dist[i] <= 1.6 * w.median) || must.has(sel[k.imgIdx])).map(k => k.name));
-    if (keepNames.size >= 12 && keepNames.size < c.cams.length) {
-      log(`walk around (last look): training on ${keepNames.size} of ${c.cams.length} placed frames${span ? `, frames ${sel[a]}-${sel[b]}` : ''}`);
-      c = { ...c, cams: c.cams.filter(k => keepNames.has(k.name)), files: c.files.filter(f => keepNames.has(f.name)) };
-      sel = sel.filter(i => keepNames.has(files[i].name));
+  return finish(sel, c);
+  // the rest, once the cameras are final (hoisted: the one-pass route above uses it too)
+  async function finish(sel, c) {
+    if (c.placed < Math.max(12, sel.length * (room ? 0.25 : 0.50))) return { placed: c.placed, of: sel.length };
+    // 4. A last look at the walk on the final cameras, the first with enough placed to tell it apart, and nothing solved
+    // again: training keeps the walk's stretch and, inside it, only cameras at walking distance. On a person's video the
+    // pass before placed 35 of 83 and kept 37 s; on the final 70 cameras the walk ended at 22 s (where the Mac's does),
+    // with two cameras placed at nearly twice the walk's distance in it (2026-12-02).
+    if (!room && kind === 'video' && c.cams.length >= 12) {
+      const { walkAround } = await import('./walk.js?v=6');
+      const pos = new Map(sel.map((i, p) => [files[i].name, p]));
+      const ord = c.cams.map(k => ({ ...k, imgIdx: pos.get(k.name) })).filter(k => k.imgIdx != null).sort((a, b) => a.imgIdx - b.imgIdx);
+      const w = walkAround(ord, { points: c.points.map(p => p.X) }), span = walkSpan(ord, { points: c.points.map(p => p.X), frames: sel.length });
+      const [a, b] = span || [0, sel.length - 1];
+      const keepNames = new Set(ord.filter((k, i) => (k.imgIdx >= a && k.imgIdx <= b && w.dist[i] >= 0.6 * w.median && w.dist[i] <= 1.6 * w.median) || must.has(sel[k.imgIdx])).map(k => k.name));
+      if (keepNames.size >= 12 && keepNames.size < c.cams.length) {
+        log(`walk around (last look): training on ${keepNames.size} of ${c.cams.length} placed frames${span ? `, frames ${sel[a]}-${sel[b]}` : ''}`);
+        c = { ...c, cams: c.cams.filter(k => keepNames.has(k.name)), files: c.files.filter(f => keepNames.has(f.name)) };
+        sel = sel.filter(i => keepNames.has(files[i].name));
+      }
     }
+    // 5. Did the subject move between laps? (js/moved.js)
+    let moved = null;
+    if (!room && kind === 'video') try {
+      const { movement } = await import('./moved.js?v=1'), { isolationBox } = await import('./isolate.js?v=10'), { rc, features, matches, cams: all, placed } = c.solve, box = isolationBox(all, c.points.map(p => p.X));
+      if (box) {
+        const at = new Map(placed.map((im, i) => [rc.images.indexOf(im), all[i]]));
+        moved = movement({ matches, features, cams: rc.images.map((_, i) => at.get(i) || null), K: { f: rc.camera.focal, cx: rc.camera.cx, cy: rc.camera.cy }, box });
+        const p = v => (v == null ? '-' : `${Math.round(100 * v)}%`); log(`moved: between laps ${p(moved.subject)} of matches on the subject fit the cameras (${moved.n}), ${p(moved.around)} round it; within a lap ${p(moved.subjectNear)} and ${p(moved.aroundNear)}`);
+      }
+    } catch (e) { log(`moved: not judged (${e.message})`); }
+    c.solve = null; // its features are hundreds of MB
+    let train = c.files, cams = c.cams, windows = [], head = null;
+    const maxCrops = typeof crops === 'number' ? crops : 0;
+    const hc = !room && crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X), { maxCrops }).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null;
+    if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head; log(`head: ${hc.files.length} full-resolution head crops`); }
+    return { sel, files: train, cams, points: c.points, seeds: c.seeds, depths: c.depths, plan: c.plan, lens: c.lens, windows, head, placed: c.placed, moved };
   }
-  // 5. Did the subject move between laps? (js/moved.js)
-  let moved = null;
-  if (!room && kind === 'video') try {
-    const { movement } = await import('./moved.js?v=1'), { isolationBox } = await import('./isolate.js?v=10'), { rc, features, matches, cams: all, placed } = c.solve, box = isolationBox(all, c.points.map(p => p.X));
-    if (box) {
-      const at = new Map(placed.map((im, i) => [rc.images.indexOf(im), all[i]]));
-      moved = movement({ matches, features, cams: rc.images.map((_, i) => at.get(i) || null), K: { f: rc.camera.focal, cx: rc.camera.cx, cy: rc.camera.cy }, box });
-      const p = v => (v == null ? '-' : `${Math.round(100 * v)}%`); log(`moved: between laps ${p(moved.subject)} of matches on the subject fit the cameras (${moved.n}), ${p(moved.around)} round it; within a lap ${p(moved.subjectNear)} and ${p(moved.aroundNear)}`);
-    }
-  } catch (e) { log(`moved: not judged (${e.message})`); }
-  c.solve = null; // its features are hundreds of MB
-  let train = c.files, cams = c.cams, windows = [], head = null;
-  const maxCrops = typeof crops === 'number' ? crops : 0;
-  const hc = !room && crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X), { maxCrops }).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null;
-  if (hc?.files.length) { train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head; log(`head: ${hc.files.length} full-resolution head crops`); }
-  return { sel, files: train, cams, points: c.points, seeds: c.seeds, depths: c.depths, plan: c.plan, lens: c.lens, windows, head, placed: c.placed, moved };
 }
