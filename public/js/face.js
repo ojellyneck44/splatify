@@ -17,7 +17,7 @@ export function makeFace(json, buf) {
 
 // mesh: { positions, colors, indices } in the splat's units; up: the splat's up; face: the face model (makeFace), or a
 // function giving it (called only once the scan is found to be a person, so objects never fetch it). Returns { mesh, report }.
-export async function refineFace(mesh, up, face, { iters = 12 } = {}) {
+export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, detail = DETAIL } = {}) {
   const report = [];
   // the person stood up 1.75 m tall facing +z, as js/rig.js turns them (its person check throws for anything else)
   const H = 1.75, placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: H });
@@ -69,7 +69,7 @@ export async function refineFace(mesh, up, face, { iters = 12 } = {}) {
   const X = pose(shaped()), back = unplace(mesh.positions, up, H, R.turn);
   for (let v = 0; v < F.N; v++) { const q = back(X[3 * v], X[3 * v + 1], X[3 * v + 2]); X[3 * v] = q[0]; X[3 * v + 1] = q[1]; X[3 * v + 2] = q[2]; }
   const unit = back.scale; // splat units per metre of the 1.75 m person
-  const out = drawOnto(mesh, X, F, unit);
+  const out = drawOnto(mesh, X, F, unit, snap, detail);
   // where the face is and which way it looks (the splat's units): for picking the photo the face is textured from
   const centre = [0, 0, 0]; let cn = 0; for (let v = 0; v < F.skin; v++) if (F.mask[v] > 0.5) { for (let a = 0; a < 3; a++) centre[a] += X[3 * v + a]; cn++; }
   for (let a = 0; a < 3; a++) centre[a] /= cn || 1;
@@ -123,7 +123,7 @@ function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY) {
 
 // the scan's face made finer (edges split twice where the fitted face is near) and pulled onto the fitted face
 const DETAIL = 0.6, SNAP = 0.6;
-function drawOnto(mesh, X, F, unit) {
+function drawOnto(mesh, X, F, unit, snap = SNAP, detail = DETAIL) {
   const fv = []; for (let v = 0; v < F.N; v++) if (F.mask[v] > 0.02) fv.push(v);
   const near = hashPoints(X, fv, 0.02 * unit), reach = 0.02 * unit;
   let P = Array.from(mesh.positions), C = Array.from(mesh.colors), T = Array.from(mesh.indices);
@@ -184,11 +184,11 @@ function drawOnto(mesh, X, F, unit) {
     // made where the head moved between frames (a crease down the user's cheek, 2026-12-05); only the smoothed shape, so
     // eyes and nostrils aren't crumpled as when points were snapped onto the detailed face (2026-12-04)
     const q = [0, 1, 2].map(a => bw[0] * Xs[3 * i0 + a] + bw[1] * Xs[3 * i1 + a] + bw[2] * Xs[3 * i2 + a]);
-    for (let a = 0; a < 3; a++) P[3 * i + a] += SNAP * w * (q[a] - P[3 * i + a]);
+    for (let a = 0; a < 3; a++) P[3 * i + a] += snap * w * (q[a] - P[3 * i + a]);
     const sg = Math.sign(ns[0] * PN[3 * i] + ns[1] * PN[3 * i + 1] + ns[2] * PN[3 * i + 2]) || 1; // the scan's normal, turned to the face model's side
     // at 60%: the detail is the face model's, not the person's, and at full strength its creases (by the nose and mouth,
     // under the eyes) aged the user's face (2026-12-05); a print shows them as real shadows
-    for (let a = 0; a < 3; a++) P[3 * i + a] += DETAIL * w * h * sg * PN[3 * i + a]; moved++; faceW[i] = w;
+    for (let a = 0; a < 3; a++) P[3 * i + a] += detail * w * h * sg * PN[3 * i + a]; moved++; faceW[i] = w;
   }
   return { ...mesh, positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T), moved, faceW };
 }

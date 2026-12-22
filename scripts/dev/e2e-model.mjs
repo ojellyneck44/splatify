@@ -15,7 +15,7 @@ await send('Runtime.enable'); await send('Page.enable'); await send('Page.naviga
 for (const f of FORMATS) {
   const before = readdirSync(DL).length, t0 = Date.now();
   const sel = f.startsWith('print:') ? `[data-print="${f.slice(6)}"]` : `[data-model="${f}"]`;
-  for (let k = 0; k < 300 && !(await js(`!document.getElementById('mp-files')?.hidden`)); k++) await sleep(1000); // the print model made first
+  for (let k = 0; k < 300 && !(await js(`(() => { const b = document.querySelector('${sel}'); return !!b && !b.disabled; })()`)); k++) await sleep(1000); // the files wait for the print model (2026-12-22)
   const ok = await js(`(() => { const b = document.querySelector('${sel}'); if (!b) return false; b.click(); return true; })()`);
   if (!ok) { console.log(f, 'no button'); continue; }
   let got = null; while (Date.now() - t0 < 8 * 60_000) { await sleep(1000); const all = readdirSync(DL), files = all.filter(x => !x.endsWith('.crdownload') && x !== 'downloads.html'); if (files.length > before && !all.some(x => x.endsWith('.crdownload'))) { got = files.sort((a, b) => statSync(join(DL, b)).mtimeMs - statSync(join(DL, a)).mtimeMs)[0]; break; } const toast = await js(`(() => { const t = document.getElementById('toast'); return t && !t.hidden ? t.textContent : '' })()`), lbl = await js(`document.querySelector('[data-model="${f}"]').textContent`); if (toast) { console.log(f, 'toast:', toast); break; } if ((Date.now() - t0) % 30000 < 1100) console.log(f, 'button says', lbl); }

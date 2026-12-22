@@ -19,7 +19,7 @@ import { retarget, localTurns } from './retarget.js?v=3';
 import { toSplatGlb } from './splat-glb.js?v=1';
 import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
-import { makeFace, refineFace } from './face.js?v=4';
+import { makeFace, refineFace } from './face.js?v=8';
 
 const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
 let splat = null, made = new Map(), mapsCache = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
@@ -82,7 +82,10 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       // a person's face: the face model (public/models/face) fitted to the head and its detail drawn on (js/face.js)
       if (scope === 'subject') try {
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
-        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace)).mesh, cell: mesh.cell, outward: mesh.outward };
+        // a sparse splat (a phone's) draws the face shallow: its model was nearly flat in profile, and the face photo looked stretched and
+        // blotchy from the side (the owner's Splat 24, 2026-12-22). There the scan is pulled 95% onto the fitted face (60% on computers)
+        // and gets all of its detail (60%), so it has the fitted face's nose, brow and lips
+        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace, s.n < 300000 ? { snap: 0.95, detail: 1.0 } : {})).mesh, cell: mesh.cell, outward: mesh.outward };
       } catch { /* the face stays as scanned */ }
       // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
       let face = null;
