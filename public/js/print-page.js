@@ -5,7 +5,7 @@
 import { hold } from './wake.js?v=4';
 import { anim } from './motion.js?v=8';
 
-const SIZES = [50, 75, 100, 150, 200]; // mm tall; Otto prints 30-200 mm online
+const SIZES = [50, 75, 100, 150, 200], FIG_SIZES = [75, 100, 150]; // FIG_SIZES: what the figurine page sells (js/figurine.js SIZES) // mm tall; Otto prints 30-200 mm online
 const APPS = [['usdz', 'USDZ', 'iPhone, iPad, Mac and AR'], ['glb', 'GLB', '3D apps, web'], ['zip', 'OBJ', '3D apps'], ['splatglb', 'Splat GLB', 'the splat itself, glTF’s splat standard']];
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -64,7 +64,13 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     const ok = check.pieces === 1 && check.openEdges === 0 && check.pinchedEdges === 0, mm = check.size.map(v => Math.round(v));
     const p = check.prep || {}, line = (good, text) => `<li class="${good ? 'ok' : 'warn'}">${text}</li>`;
     result.innerHTML = `
-      <div class="mp-price">${price?.usd != null ? `<b>$${price.usd.toFixed(2)}</b><span>Otto’s price, plus shipping${price.repairUsd ? ` and a $${price.repairUsd.toFixed(2)} repair fee` : ''}</span>` : `<b>about $${check.estimateUsd.toFixed(2)}</b><span>${price?.status === 'processing' ? 'Otto is reading the model for its own price…' : 'estimated from Otto’s published prices, plus shipping'}</span>`}</div>
+      ${(() => { // splatify's own price first (what ordering it here costs: functions/_lib/orders.js customerPrice), Otto's own under it (the owner, 2026-12-22)
+        const otto = price?.usd != null ? price.usd : check.estimateUsd, exact = price?.usd != null, ours = Math.max(49, Math.ceil((otto * 1.6 + 25) / 10) * 10 - 1), sells = !whole && FIG_SIZES.includes(st.sizeMm);
+        const self = exact ? `$${price.usd.toFixed(2)}${price.repairUsd ? ` and a $${price.repairUsd.toFixed(2)} repair fee` : ''}` : `about $${check.estimateUsd.toFixed(2)}${price?.status === 'processing' ? ' (Otto is reading the model…)' : ''}`;
+        return sells
+          ? `<div class="mp-price"><b>${exact ? '' : 'about '}$${ours}</b><span>ordered from splatify: printed in full colour and posted to you, US shipping included</span></div><a class="btn big primary fig-only mp-order" href="#/s/${j.id}/figurine">Order it from splatify</a><p class="fine mp-self">Printing it yourself through Otto: ${self}, plus shipping</p>`
+          : `<div class="mp-price"><b>${self}</b><span>Otto’s price for printing it yourself, plus shipping</span></div>${whole ? '' : `<p class="fine fig-only">splatify’s own figurines come in ${FIG_SIZES.map(v => v / 10).join(', ')} cm: <a href="#/s/${j.id}/figurine">order one</a>.</p>`}`;
+      })()}
       <ul class="mp-check">
         ${line(ok, ok ? 'Ready to print: one closed piece, no holes in its surface' : `Needs repair: ${check.pieces} pieces, ${check.openEdges} open edges, ${check.pinchedEdges} pinched`)}
         ${line(true, `${mm[0]} × ${mm[1]} × ${mm[2]} mm, ${(check.volume / 1000).toFixed(1)} cm³ of resin`)}

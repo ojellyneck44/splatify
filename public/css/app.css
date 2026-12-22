@@ -740,3 +740,5 @@ body[data-view="embed"] .em { max-width: none; margin: 0; padding: 0; width: 100
 .mp-other { display: flex; align-items: center; justify-content: center; gap: var(--s1); }
 .mp-other input[type=number] { position: static; opacity: 1; pointer-events: auto; width: 3.2em; min-width: 0; min-height: var(--control); padding: 0 var(--s1); border: 1px solid var(--line); border-radius: var(--r-sm, 8px); background: var(--ink-2); color: var(--paper); font: inherit; text-align: center; -webkit-user-select: text; user-select: text; }
 .mp-other input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }
+.mp-order { display: flex; width: 100%; margin: var(--s2) 0 var(--s1); }
+.mp-self { margin: 0 0 var(--s2); }
