@@ -86,16 +86,16 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   const features = files.map(f => K.features.get(f)); at.push(performance.now());
   const key = ([a, b]) => `${K.ids.get(files[a])}-${K.ids.get(files[b])}`, unmatched = pairs.filter(p => !K.matches.has(key(p)));
   if (unmatched.length) {
-    // iOS Safari drops the GPU device when one command runs long: on the owner's iPhone (Safari 27.2, 2026-12-21) a run failed in
-    // matching with "map async was not successful" and fell back to a solve that lost the tab. iPhones and iPads match 8 pairs a
-    // command, not 48; a stretch that still fails gets a fresh matcher and goes again 2 pairs at a time.
+    // iOS Safari drops the GPU device when one command runs long. On the owner's iPhone (Safari 27.2, 2026-12-21) the first 8 pairs
+    // failed on every run ("map async was not successful") while 2 at a time always worked, and the second loss in a run crashed
+    // the tab. So iPhones and iPads match 2 pairs a command (48 elsewhere); a stretch that still fails goes again 1 at a time.
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), D = features.map(f => f.descriptors), step = ios ? 64 : unmatched.length;
     let m = await SiftMatcher.create();
     try {
       for (let s = 0; s < unmatched.length; s += step) {
         const part = unmatched.slice(s, s + step), prog = (done, total) => onProgress({ stage: 'matching', done: s + done * part.length / total, total: unmatched.length });
-        let got; try { got = await m.match(D, part, { batch: ios ? 8 : 48, onProgress: prog }); }
-        catch (e) { log(`colmap: matching pairs ${s}-${s + part.length} failed on the GPU (${e.message}); again, two pairs at a time`); try { m.destroy(); } catch { /* lost already */ } m = await SiftMatcher.create(); got = await m.match(D, part, { batch: 2, onProgress: prog }); }
+        let got; try { got = await m.match(D, part, { batch: ios ? 2 : 48, onProgress: prog }); }
+        catch (e) { log(`colmap: matching pairs ${s}-${s + part.length} failed on the GPU (${e.message}); again, one pair at a time`); try { m.destroy(); } catch { /* lost already */ } m = await SiftMatcher.create(); got = await m.match(D, part, { batch: 1, onProgress: prog }); }
         got.forEach(x => K.matches.set(key([x.a, x.b]), { ia: x.ia, ib: x.ib }));
       }
     } finally { m.destroy(); }
