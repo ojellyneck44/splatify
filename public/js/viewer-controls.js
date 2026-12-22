@@ -264,6 +264,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   addEventListener('wheel', guard, { capture: true, passive: false }); stage.style.overscrollBehavior = 'contain'; stage.addEventListener('dblclick', onDbl); stage.addEventListener('contextmenu', noMenu);
   // Keys only while the pointer is over the viewer or it has focus, so typing elsewhere on the page is left alone.
   if (!stage.hasAttribute('tabindex')) stage.tabIndex = 0;
+  stage.dataset.viewer = ''; // no focus ring on it (app.css): the arrow keys turn it, and the green outline drew round the 3D view
   let over = false;
   const enter = () => { over = true; }, leave = () => { over = false; keys.clear(); };
   const MOVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];

@@ -59,6 +59,7 @@ img, svg { display: block; }
 svg { width: var(--icon); height: var(--icon); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 :focus { outline: none; }
 :focus-visible { outline: var(--s0) solid var(--accent); outline-offset: var(--s0); border-radius: var(--s1h); }
+[data-viewer]:focus-visible { outline: none; } /* the 3D views: focused for their arrow keys, the green ring round them read as a glitch (the owner, 2026-12-22) */
 ::selection { background: var(--accent); color: var(--accent-ink); }
 .muted { color: var(--paper-2); }
 .mono { font-family: var(--font-mono); font-size: .92em; }
@@ -736,3 +737,6 @@ body[data-view="embed"] .em { max-width: none; margin: 0; padding: 0; width: 100
 .em-gone { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--paper-2); }
 .em-by { position: fixed; top: var(--s2); right: var(--s2); z-index: 5; display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--s3); border-radius: var(--r-full); background: color-mix(in srgb, var(--ink-0) 78%, transparent); color: var(--paper); font-size: var(--t-xs); text-decoration: none; }
 .em-by:hover, .em-by:focus-visible { text-decoration: underline; }
+.mp-other { display: flex; align-items: center; justify-content: center; gap: var(--s2); grid-column: 1 / -1; }
+.mp-other input[type=number] { position: static; opacity: 1; pointer-events: auto; width: 4.5em; min-height: var(--control); padding: 0 var(--s2); border: 1px solid var(--line); border-radius: var(--r-sm, 8px); background: var(--ink-2); color: var(--paper); font: inherit; text-align: center; -webkit-user-select: text; user-select: text; }
+.mp-other input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; }

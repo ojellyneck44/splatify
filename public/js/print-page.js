@@ -18,13 +18,13 @@ export const leaveModelPage = () => { if (current?.look) stop(); };
 export function renderModelPage(el, j, { toast, room, whole = null }) {
   const saved = (() => { try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch { return {}; } })();
   if (whole) Object.assign(saved, { hollow: false, stand: false }); // a room is solid and stands by itself
-  const st = { sizeMm: SIZES.includes(saved.sizeMm) ? saved.sizeMm : 100, hollow: saved.hollow ?? true, thicken: saved.thicken ?? false, stand: saved.stand ?? false };
+  const st = { sizeMm: saved.sizeMm >= 30 && saved.sizeMm <= 200 ? Math.round(saved.sizeMm) : 100, /* any size Otto prints (30-200 mm), typed under Other */ hollow: saved.hollow ?? true, thicken: saved.thicken ?? false, stand: saved.stand ?? false };
   el.innerHTML = `
     <div class="pass"><h1 class="mp-title">${esc(j.name)}</h1><p class="muted">3D model and printing</p></div>
     <section class="mp-card" aria-labelledby="mp-print-h">
       <h2 id="mp-print-h">Print it</h2>
       <p class="muted">${whole ? 'Your room like a doll’s house: solid walls and floor, open at the top, in full colour. Made ready for a 3D printing service.' : 'A solid model in full colour, checked and made ready for a 3D printing service.'}</p>
-      <fieldset class="mp-sizes"><legend>${whole ? 'Longest side' : 'Height'}<span class="mm-head"> in mm</span></legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v}<span class="mm"> mm</span></span></label>`).join('')}</fieldset>
+      <fieldset class="mp-sizes"><legend>${whole ? 'Longest side' : 'Height'}<span class="mm-head"> in mm</span></legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v}<span class="mm"> mm</span></span></label>`).join('')}<label class="method-opt mp-other"><input type="radio" name="mp-size" value="other"${SIZES.includes(st.sizeMm) ? '' : ' checked'}><span class="m-title">Other</span><input type="number" id="mp-size-other" min="30" max="200" step="1" inputmode="numeric" enterkeyhint="done" placeholder="30-200" aria-label="Other size in millimetres, 30 to 200" value="${SIZES.includes(st.sizeMm) ? '' : st.sizeMm}"></label></fieldset>
       <div class="mp-opts">
         ${[['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap'], ['stand', 'Stand', 'A round base underneath, 3 mm thick, so it stands up']].filter(([k]) => !whole || k === 'thicken').map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}
       </div>
@@ -110,7 +110,12 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
       r = await fetch(`/api/print/price?${q}`).then(x => x.json().then(b => ({ s: x.status, b }))).catch(() => null);
     }
   }
-  el.querySelectorAll('input[name=mp-size]').forEach(i => i.addEventListener('change', () => { st.sizeMm = +i.value; prepare(); }));
+  // Other: any whole size from 30 to 200 mm (what Otto prints), taken when typed and confirmed; out of range it's brought into it
+  const other = el.querySelector('#mp-size-other'), otherRadio = el.querySelector('input[name=mp-size][value=other]');
+  const useOther = () => { const v = Math.round(+other.value); if (!other.value || !Number.isFinite(v)) return; const c = Math.min(200, Math.max(30, v)); other.value = c; otherRadio.checked = true; if (c !== st.sizeMm) { st.sizeMm = c; prepare(); } };
+  el.querySelectorAll('input[name=mp-size]').forEach(i => i.addEventListener('change', () => { if (i.value === 'other') { if (other.value) useOther(); else other.focus(); return; } other.value = ''; st.sizeMm = +i.value; prepare(); }));
+  other?.addEventListener('change', useOther); other?.addEventListener('focus', () => { otherRadio.checked = true; });
+  other?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); other.blur(); } });
   el.querySelectorAll('[data-opt]').forEach(i => i.addEventListener('change', () => { st[i.dataset.opt] = i.checked; prepare(); }));
   el.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', async () => {
     const label = b.textContent; b.disabled = true; b.textContent = 'Writing…';

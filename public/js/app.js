@@ -906,7 +906,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   }
   try {
-    const { mountViewer } = await import('./viewer.js?v=22');
+    const { mountViewer } = await import('./viewer.js?v=23');
     const v = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
@@ -977,7 +977,20 @@ async function takeOver(id, token) {
   toast(`Making ${j.name} on this ${DEVICE}`);
   route(); runPending();
 }
+// A model, figurine or pose page opened in a tab left open since an update runs the old export code and keeps the model it made
+// (in its worker), so the owner downloaded the same old model again after the export improved (2026-12-22). Opening one of those
+// pages checks for a newer release and reloads to it, unless this tab is making a splat (that would lose it).
+let freshChecked = 0;
+async function reloadIfUpdated() {
+  if (Date.now() - freshChecked < 60e3 || document.body.dataset.mac === 'busy') return; freshChecked = Date.now();
+  try {
+    const mine = (document.querySelector('script[src*="app.js"]')?.src.match(/app\.js\?v=([\w-]+)/) || [])[1];
+    const live = ((await (await fetch('/', { cache: 'no-store' })).text()).match(/app\.js\?v=([\w-]+)/) || [])[1];
+    if (mine && live && mine !== live && document.body.dataset.mac !== 'busy') location.reload();
+  } catch { /* offline: carry on with this version */ }
+}
 function route() {
+  if (/^#\/(s\/[\w-]{22}\/(model|pose|figurine)|figurine)$/.test(location.hash)) reloadIfUpdated();
   const hand = location.hash.match(/^#\/make\/([\w-]{22})\/([\w-]+)$/);
   if (hand) { takeOver(hand[1], hand[2]); return; }
   const m = location.hash.match(/^#\/s\/([\w-]{22})$/), mp = location.hash.match(/^#\/s\/([\w-]{22})\/model$/), mpose = location.hash.match(/^#\/s\/([\w-]{22})\/pose$/);
@@ -985,7 +998,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=52').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=53').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -1049,7 +1062,7 @@ async function showModelPage(id) {
   const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=52');
+  const { renderModelPage } = await import('./print-page.js?v=53');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });
