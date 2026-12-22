@@ -5,7 +5,8 @@
 const SPLATJS = '/vendor/splatjs-a84620c/index.js';
 import { hold } from './wake.js?v=4';
 import { walkSpan } from './walk.js?v=6';
-export const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+const ASIOS = globalThis.localStorage?.getItem('splatlet.asios') === '1'; // tests: Safari on a Mac takes the iPhone path (same WebKit WebGPU)
+export const PHONE = ASIOS || /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 // Splat versions, matching the Mac's presets (mac/pipeline.mjs) by name. On an iPhone they differ in training steps and
 // training size; the splat ceiling and degree-1 colour stay, since iOS closes the tab for memory before the GPU runs out.
 // localStorage 'splatlet.iters' shortens any of them, for testing.
@@ -67,7 +68,7 @@ const learn = (key, value) => { const old = +localStorage.getItem(key); localSto
 export const COLMAP_PROBE = 60, COLMAP_MAX = 150, ROOM_COLMAP_MAX = 1250; // a room has walls, ceiling and floor to cover, not one subject
 // Phones find COLMAP's features at half size with 2 workers: Safari doesn't say how much memory it has, so colmap-wasm
 // took 8 GB and ran 5 workers on full 1600 px frames, a few hundred MB each, and the iPhone killed the tab (2026-12-03).
-const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iOS Safari: CPU matching and one camera solve (colmap.js)
+const IOS = ASIOS || /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iOS Safari: CPU matching and one camera solve (colmap.js)
 export const PHONE_SIFT = { workers: 2, maxImageSize: 800, maxKeypoints: IOS ? 1500 : 2500, ...(IOS ? { window: 8 } : {}) }; // iOS matches on the CPU (colmap.js): 1500 keeps it to a few minutes // maxKeypoints: the largest 2500 a frame (colmap.js): the owner's iPhone lost the tab in matching and mapping with all of them (2026-12-21)
 // the robust loss's threshold (see the trainer options); localStorage splatlet.robust overrides it for tests (0 = off)
 // the trainer's pull toward round splats (Splat.js anisoReg); localStorage splatlet.aniso overrides it for tests
@@ -171,7 +172,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=72'), { cutWindows } = await import('./head.js?v=9');
+  const { straighten } = await import('./colmap.js?v=73'), { cutWindows } = await import('./head.js?v=9');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -398,7 +399,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=72');
+          const { appCameras } = await import('./colmap.js?v=73');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -557,6 +558,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         } catch (e) { keepLog(`walls: ${e.message}`); }
       };
       await plant(); check();
+      { const hs = session.trainer?.headStats; keepLog(`head free: ${HEADFREE() ? 'on' : 'off'}${hs ? `, ${hs.maskPx} px of whole frames left to the crops; crops: ${hs.crops.join(', ')}` : ''}${session.trainer ? `; crop cameras: ${session.trainer.camMeta.filter(m => m.crop).slice(0, 2).map(m => `f ${m.f?.toFixed(0)} c ${m.cx?.toFixed(0)},${m.cy?.toFixed(0)}`).join(' / ')}` : ''}`); }
       // Balance training steps evenly around the 360° orbit so sparse back-walk angles get as much background detail
       // as dense front-walk angles, and cap head crops at ~25% of steps so they don't starve the background.
       try {

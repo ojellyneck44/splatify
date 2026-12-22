@@ -90,7 +90,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   if (unmatched.length) {
     // iPhones and iPads match on the CPU (js/cpu-match.js, the same matches): on the owner's iPhone (Safari 27.2, 2026-12-21)
     // iOS dropped the GPU device on matching commands of 8, 2 and even 1 pair, and each loss ended in a crashed tab.
-    const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const ios = globalThis.localStorage?.getItem('splatlet.asios') === '1' || /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const m = ios ? await (await import('./cpu-match.js?v=1')).CpuMatcher.create({ workers: 3 }) : await SiftMatcher.create();
     try { (await m.match(features.map(f => f.descriptors), unmatched, { onProgress: (done, total) => onProgress({ stage: 'matching', done, total }) })).forEach(x => K.matches.set(key([x.a, x.b]), { ia: x.ia, ib: x.ib })); } finally { m.destroy(); }
   }

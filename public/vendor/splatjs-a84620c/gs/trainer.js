@@ -336,6 +336,8 @@ export class GSTrainer {
       }
     }
     if (hm) console.log(`[trainer] head mask: ${nHead} px of whole frames left to the head crops (${this.camMeta.filter((m) => m.crop).length} crops)`);
+    // splatify: what each head crop holds as a target (size, mean brightness 0-255, share of pixels with no loss), for the log
+    this.headStats = { maskPx: nHead, crops: this.camMeta.filter((m) => m.crop).map((m) => { let sum = 0, zero = 0; const n = m.w * m.h; for (let p = 0; p < n; p++) { const v = targetData[m.offset + p]; if (!v) zero++; else sum += ((v & 255) + ((v >> 8) & 255) + ((v >> 16) & 255)) / 3; } return `${m.w}x${m.h} mean ${Math.round(sum / Math.max(1, n - zero))} blank ${Math.round(100 * zero / n)}%`; }) };
     if (nEmpty || nPartial || nInvalid) {
       console.log(`[trainer] targets: ${((total - nEmpty - nPartial - nInvalid) / total * 100).toFixed(1)}% subject, `
         + `${(nPartial / total * 100).toFixed(1)}% partial, ${(nEmpty / total * 100).toFixed(1)}% empty `
