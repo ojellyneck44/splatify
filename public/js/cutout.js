@@ -24,20 +24,20 @@ async function modelBytes(url, onProgress) {
 }
 
 let loading = null;
-export function loadCutout({ url = MODEL_URL, onProgress } = {}) {
+export function loadCutout({ url = MODEL_URL, onProgress, cpu = false } = {}) { // cpu: no GPU device of its own (an iPhone loses the tab with two)
   return (loading ??= (async () => {
-    const ort = await import(`${ORT}ort.webgpu.min.mjs`);
+    const ort = await import(`${ORT}ort.${cpu ? 'wasm' : 'webgpu'}.min.mjs`);
     ort.env.wasm.wasmPaths = ORT;
     // BiRefNet needs 11 storage buffers in a shader; a default WebGPU device allows 10 (the spec's minimum). Hand
     // onnxruntime a device asking for what this GPU really allows (an M-series Mac: far more).
-    const adapter = await navigator.gpu?.requestAdapter?.().catch(() => null);
+    const adapter = cpu ? null : await navigator.gpu?.requestAdapter?.().catch(() => null);
     if (adapter) {
       const lim = adapter.limits, want = {};
       for (const k of ['maxStorageBuffersPerShaderStage', 'maxStorageBufferBindingSize', 'maxBufferSize', 'maxComputeWorkgroupStorageSize', 'maxComputeInvocationsPerWorkgroup', 'maxComputeWorkgroupSizeX']) if (lim[k]) want[k] = lim[k];
       ort.env.webgpu.device = await adapter.requestDevice({ requiredLimits: want, requiredFeatures: adapter.features.has('shader-f16') ? ['shader-f16'] : [] }).catch(() => undefined);
     }
     const bytes = await modelBytes(url, onProgress);
-    let session = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'] }).catch(() => null), ep = 'webgpu';
+    let session = cpu ? null : await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'] }).catch(() => null), ep = 'webgpu';
     if (session) { // a dry run, so a GPU that can't run it falls back now rather than on the first frame
       const probe = session.inputMetadata?.[0]?.type === 'float16' ? new ort.Tensor('float16', new Uint16Array(3 * SIZE * SIZE), [1, 3, SIZE, SIZE]) : new ort.Tensor('float32', new Float32Array(3 * SIZE * SIZE), [1, 3, SIZE, SIZE]);
       await session.run({ [session.inputNames[0]]: probe }).catch(() => { session = null; });
@@ -102,8 +102,8 @@ export function withWhole(a, im, k, pim, pk, pa) {
 
 // Cut-outs for every placed frame, each kept only inside the box's outline (alpha = min of the two).
 // Returns { cutouts: alpha per frame index, seconds }. onProgress(done, total).
-export async function cutoutFrames(frames, cams, boxAlpha, { url, onProgress, onDownload } = {}) {
-  const model = await loadCutout({ url, onProgress: onDownload }), t0 = performance.now(), cutouts = [], whole = new Map();
+export async function cutoutFrames(frames, cams, boxAlpha, { url, onProgress, onDownload, cpu } = {}) {
+  const model = await loadCutout({ url, onProgress: onDownload, cpu }), t0 = performance.now(), cutouts = [], whole = new Map();
   const CROP = /-head(?=\.\w+$)/, stem = n => (n || '').replace(CROP, '').replace(/\.\w+$/, ''), isCrop = c => CROP.test(frames[c.imgIdx]?.name || '');
   let done = 0;
   for (const c of [...cams.filter(c => !isCrop(c)), ...cams.filter(isCrop)]) { // whole frames first: their crops use them
@@ -115,4 +115,18 @@ export async function cutoutFrames(frames, cams, boxAlpha, { url, onProgress, on
     onProgress?.(++done, cams.length);
   }
   return { cutouts, seconds: (performance.now() - t0) / 1000, ep: model.ep };
+}
+
+// The same for phones: { imgIdx: alpha } for these frames, from js/cutout-worker.js. Gives what it has after `most` ms.
+export async function cutoutsApart(frames, cams, { most = 90000, onProgress } = {}) {
+  const w = new Worker(new URL('./cutout-worker.js?v=1', import.meta.url), { type: 'module' }), out = {}, end = performance.now() + most; let late, why = null;
+  try {
+    for (const [n, c] of cams.entries()) {
+      const im = frames[c.imgIdx]; if (!im?.rgb) continue;
+      const r = await new Promise(ok => { w.onmessage = e => ok(e.data); w.onerror = e => ok({ error: e.message || 'the worker failed' }); late = setTimeout(() => ok({ error: 'too slow' }), Math.max(0, end - performance.now())); w.postMessage({ rgb: im.rgb, tw: im.tw, th: im.th }); });
+      clearTimeout(late); if (r.error) { why = r.error; break; }
+      out[c.imgIdx] = r.alpha; onProgress?.(n + 1, cams.length);
+    }
+  } finally { w.terminate(); }
+  return { cutouts: out, why };
 }

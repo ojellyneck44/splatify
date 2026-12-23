@@ -508,6 +508,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       let isoBox, cutDone = false, air = null;
       // the cameras of whole frames (head crops are cameras too, with their principal point moved off the frame's middle)
       const frameCams = () => recon.cams.filter(c => !/-head\.jpg$/.test(session?.frames?.[c.imgIdx]?.name || ''));
+      const isHead = c => /-head\.\w+$/.test(session?.frames?.[c.imgIdx]?.name || '');
       const plant = async () => {
         const solved = subjectPoints();
         // head close-ups marked here as well as in the vendored session (markCrops): on the owner's iPhone they reached the trainer unmarked (Splat 27, 2026-12-22)
@@ -520,7 +521,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // Phones as well since the model got small (BiRefNet-lite was 115 MB); if it fails, the box's outline stays.
           if (isoBox) {
             try {
-              const { cutoutFrames } = await import('./cutout.js?v=2');
+              const { cutoutFrames } = await import('./cutout.js?v=3');
               set({ stage: 'cameras', detail: 'Getting the cut-out model ready' }, true);
               ({ cutouts } = await cutoutFrames(session.frames, recon.cams, boxAlphas(session.frames, recon.cams, looseBox(isoBox)), {
                 onDownload: f => set({ detail: `Downloading the cut-out model (once): ${Math.round(f * 100)}%` }),
@@ -539,10 +540,20 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         // the subject's outline in some frames, for the air over it; before seeding, which lets go of the frames' pictures
         const outlines = [];
         // not on iOS: BiRefNet on its own GPU device beside the trainer's failed on the owner's iPhone, and the tab was lost as training began (2026-12-21)
-        if (!isolate && !room && !IOS && localStorage.getItem('splatlet.air') !== '0') try {
-          const { cutoutFrames } = await import('./cutout.js?v=2'), fc = frameCams(), want = PHONE ? 12 : 24, some = fc.filter((_, i) => i % Math.max(1, Math.ceil(fc.length / want)) === 0);
+        // phones: on the CPU, in a worker that's gone before training, and only for a head (close-ups and their whole frames). Not after a lost tab
+        const asOutline = (c, alpha) => { const im = session.frames[c.imgIdx]; if (im && alpha) outlines.push({ crop: isHead(c), i: c.imgIdx, R: c.R, t: c.t, f: c.f, fy: c.fy, cx: c.cx, cy: c.cy, fw: im.fw, fh: im.fh, tw: im.tw, th: im.th, alpha }); };
+        const heads = recon.cams.filter(isHead);
+        if (PHONE && !isolate && !room && tries < 2 && heads.length >= 12 && localStorage.getItem('splatlet.air') !== '0') try {
+          const { cutoutsApart, withWhole } = await import('./cutout.js?v=3'), t0 = Date.now(), name = c => (session.frames[c.imgIdx]?.name || '').replace(/-head(?=\.\w+$)/, ''), whole = new Map(frameCams().map(c => [name(c), c]));
+          const some = heads.filter((_, i) => Math.floor(i * 16 / heads.length) !== Math.floor((i - 1) * 16 / heads.length)), both = some.flatMap(c => whole.has(name(c)) ? [whole.get(name(c)), c] : []);
+          set({ detail: 'Finding the outline' }, true); const { cutouts, why } = await cutoutsApart(session.frames, both, { onProgress: (d, n) => set({ detail: `Finding the outline: ${d} of ${n}` }) });
+          for (const c of some) { const w = whole.get(name(c)), a = cutouts[c.imgIdx], b = w && cutouts[w.imgIdx]; if (a && b) { asOutline(w, b); asOutline(c, withWhole(a, session.frames[c.imgIdx], c, session.frames[w.imgIdx], w, b)); } }
+          keepLog(`outlines: ${outlines.length} in ${((Date.now() - t0) / 1000).toFixed(0)} s${why ? `, then ${why}` : ''}`);
+        } catch (e) { keepLog(`air: no outlines (${e.message})`); }
+        else if (!isolate && !room && !IOS && localStorage.getItem('splatlet.air') !== '0') try {
+          const { cutoutFrames } = await import('./cutout.js?v=3'), fc = frameCams(), want = PHONE ? 12 : 24, some = fc.filter((_, i) => i % Math.max(1, Math.ceil(fc.length / want)) === 0);
           set({ detail: 'Finding the subject’s outline' }, true); const { cutouts } = await cutoutFrames(session.frames, some, null, {});
-          for (const c of some) { const im = session.frames[c.imgIdx], alpha = cutouts[c.imgIdx]; if (im && alpha) outlines.push({ R: c.R, t: c.t, f: c.f, fy: c.fy, cx: c.cx, cy: c.cy, fw: im.fw, fh: im.fh, tw: im.tw, th: im.th, alpha }); }
+          for (const c of some) asOutline(c, cutouts[c.imgIdx]);
         } catch (e) { keepLog(`air: no outlines (${e.message})`); }
         const k = ckptIter ? await runs.get(id) : null;
         if (k?.state) { await session.seedFrom(k.state, { iter: k.iter }); keepLog(`carried on from step ${k.iter}`); }
@@ -550,11 +561,18 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         else await session.seed();
         // nothing grows in the empty air over the subject (js/air.js); splatlet.air = 0 turns it off for tests
         if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
-          const { emptyAir } = await import('./air.js?v=2'); air = emptyAir(frameCams(), solved, { outlines }); if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
+          const { emptyAir, headAir } = await import('./air.js?v=3'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
+          let round = null;
+          if (outlines.some(o => o.crop)) {
+            const { isolationBox } = await import('./isolate.js?v=10'), { headOf } = await import('./thumb.js?v=3'), up = isolationBox(frameCams(), solved)?.up;
+            for (const o of outlines) if (o.crop) { const m = session.trainer?.camMeta.find(m => m.imgIdx === o.i); if (m) Object.defineProperties(o, { R: { get: () => m.R }, t: { get: () => m.t } }); }
+            if (up) round = headAir(outlines, headOf(outlines.filter(o => o.crop).map(o => ({ ...o, w: o.fw, h: o.fh }))), up, solved); if (round) keepLog(`air: kept clear round the head (${outlines.length} outlines)`);
+          }
+          air = over && round ? (x, y, z) => over(x, y, z) || round(x, y, z) : over || round; if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
         } catch (e) { keepLog(`air: ${e.message}`); }
         // a phone's splats spent on the subject (trainer focus): its hair and hood were a dozen big blobs (the owner's Splat 28). 4 with 70% of the splits
         // (focusSplit) and growing every 1000 steps: twice the splats on the person, three times on the head. Stronger (8, 90%, every 700)
-        // fed the pale haze beside a head too, and Gabe got a fin at his neck (2026-12-22). splatlet.focus = weight for tests, 0 off
+        // fed the pale haze beside a head too, and Gabe got a fin at his neck; with the air round the head kept clear it was no surer (better once, worse once). splatlet.focus = weight for tests, 0 off
         const FOCUS = +(localStorage.getItem('splatlet.focus') ?? (PHONE ? 4 : 0));
         if (FOCUS > 1 && !room && session.trainer) try {
           const { isolationBox, looseBox } = await import('./isolate.js?v=10'), b0 = isoBox || isolationBox(frameCams(), subjectPoints());

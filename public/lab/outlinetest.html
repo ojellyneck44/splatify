@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Outline test</title>
+<p>Phone outlines (js/cutout.js cutoutsApart) in this browser: ?job=ID, a finished job of a person on this server.</p><pre id="o">running</pre><div id="p"></div>
+<script type="module">
+const o = document.getElementById('o'), id = new URLSearchParams(location.search).get('job');
+try {
+  const { cutoutsApart } = await import('/js/cutout.js?v=3'), v = await (await fetch(`/api/jobs/${id}/view.json`)).json(), frames = [];
+  for (const f of v.faces.slice(0, 6)) {
+    const b = await createImageBitmap(await (await fetch(`/api/jobs/${id}/${f.file}`)).blob()), c = Object.assign(document.createElement('canvas'), { width: b.width, height: b.height }), x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(b, 0, 0);
+    const d = x.getImageData(0, 0, b.width, b.height), rgb = new Float32Array(b.width * b.height * 3); for (let i = 0; i < b.width * b.height; i++) for (let a = 0; a < 3; a++) rgb[3 * i + a] = d.data[4 * i + a] / 255;
+    frames.push({ rgb, tw: b.width, th: b.height, c, x, d });
+  }
+  const t = performance.now(), { cutouts, why } = await cutoutsApart(frames, frames.map((_, i) => ({ imgIdx: i })), { onProgress: (n, of) => { o.textContent = `${n} of ${of}`; } });
+  frames.forEach((f, i) => { if (!cutouts[i]) return; for (let k = 0; k < f.tw * f.th; k++) if (cutouts[i][k] < 128) f.d.data.set([0, 160, 0], 4 * k); f.x.putImageData(f.d, 0, 0); f.c.style.width = '30%'; document.getElementById('p').append(f.c); });
+  o.textContent = `done: ${Object.keys(cutouts).length} of ${frames.length} in ${((performance.now() - t) / 1000).toFixed(1)} s${why ? ', stopped: ' + why : ''}\n${navigator.userAgent}`;
+} catch (e) { o.textContent = `failed: ${e.message}`; }
+</script>

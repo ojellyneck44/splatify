@@ -32,3 +32,36 @@ export function emptyAir(cams, points, { room = 0.07, near = 0.08, outlines = []
     return n < 3; // a point or two alone is a stray
   };
 }
+
+// Empty air round a head (2026-12-22): a phone's few splats left pale specks of wall in front of the face and a fin at Gabe's neck, more
+// of them the more splats went to the person. A place near the head (a sphere's c and r) is air when at least 3 of the outlines that see
+// it, and a quarter of them, have it outside the person: a tenth began to eat shoulders. Outlines as above, with `crop` on close-ups;
+// R and t are read each time, since training moves the close-ups after a turning head. Real things beside a head have points: those stay.
+export function headAir(outlines, head, up, points, { share = 0.25 } = {}) {
+  if (!head || outlines.filter(o => o.crop).length < 6) return null;
+  const { c, r } = head, l = Math.hypot(...up), u = up.map(x => x / l), g = 0.35 * r, key = (x, y, z) => `${Math.floor(x / g)},${Math.floor(y / g)},${Math.floor(z / g)}`, real = new Map();
+  const vs = outlines.map(o => ({ o, a: spread(o.alpha, o.tw, o.th, Math.max(1, Math.round((o.crop ? 0.012 : 0.004) * o.tw))) }));
+  const outside = (x, y, z) => {
+    const v = [x - c[0], y - c[1], z - c[2]], h = dot(v, u) / r; if (h > 1.9 || h < -2.6 || Math.hypot(v[0] - u[0] * h * r, v[1] - u[1] * h * r, v[2] - u[2] * h * r) > 2.8 * r) return false;
+    let seen = 0, out = 0;
+    for (const { o, a } of vs) {
+      if (o.crop && h < -1) continue; // a close-up's pose follows the head, not the body
+      const { R, t } = o, w = R[6] * x + R[7] * y + R[8] * z + t[2]; if (w <= 0) continue;
+      const p = Math.floor((o.f * (R[0] * x + R[1] * y + R[2] * z + t[0]) / w + o.cx) * o.tw / o.fw), q = Math.floor(((o.fy ?? o.f) * (R[3] * x + R[4] * y + R[5] * z + t[1]) / w + o.cy) * o.th / o.fh); if (p < 0 || q < 0 || p >= o.tw || q >= o.th) continue;
+      seen++; if (a[q * o.tw + p] < 60) out++;
+    }
+    return out >= 3 && out > share * seen;
+  };
+  for (const p of points) if (outside(...p)) { const k = key(...p); real.set(k, (real.get(k) || 0) + 1); }
+  return (x, y, z) => outside(x, y, z) && !(real.get(key(x, y, z)) >= 3);
+}
+
+// an outline grown by n pixels each way (the brightest nearby), so a hair's width of error cuts nothing
+function spread(a, w, h, n) {
+  for (const [step, next, N, M] of [[1, w, w, h], [w, 1, h, w]]) {
+    const o = new Uint8Array(a.length);
+    for (let j = 0; j < M; j++) for (let i = 0; i < N; i++) { let m = 0; for (let k = Math.max(0, i - n); k <= Math.min(N - 1, i + n); k++) { const v = a[j * next + k * step]; if (v > m) m = v; } o[j * next + i * step] = m; }
+    a = o;
+  }
+  return a;
+}
