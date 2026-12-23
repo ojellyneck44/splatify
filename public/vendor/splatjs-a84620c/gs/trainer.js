@@ -304,11 +304,12 @@ export class GSTrainer {
     // Never without close-ups to learn it from: the owner's iPhone trained 50 of them unflagged (Splat 27, 2026-12-22), so the
     // disc was cut out of them too and the head was in no picture at all
     const hm = this.camMeta.some((m) => m.crop) ? this.opts.headMask : null, headDisc = meta => {
-      if (!hm || meta.crop) return null;
-      const { R, t, C } = { R: meta.R, t: meta.t, C: hm.C }, z = R[6] * C[0] + R[7] * C[1] + R[8] * C[2] + t[2];
+      const own = this.opts.cropHead; // splatify (2026-12-23): close-ups teach only the head, `cropHead` times its radius with the middle raised to the hair, and whole frames all but it. The two overlap a little: a ring neither taught grew a pale horn over Nick's head
+      if (!hm || (meta.crop && !own)) return null;
+      const { R, t, C } = { R: meta.R, t: meta.t, C: own && hm.up ? hm.C.map((x, i) => x + 0.3 * hm.r * hm.up[i]) : hm.C }, z = R[6] * C[0] + R[7] * C[1] + R[8] * C[2] + t[2];
       if (z <= 0) return null;
       const u = meta.f * (R[0] * C[0] + R[1] * C[1] + R[2] * C[2] + t[0]) / z + meta.cx, v = (meta.fy ?? meta.f) * (R[3] * C[0] + R[4] * C[1] + R[5] * C[2] + t[1]) / z + meta.cy;
-      return { u, v, r2: (1.3 * meta.f * hm.r / z) ** 2 };
+      return { u, v, r2: ((own ? (meta.crop ? own : 0.92 * own) : 1.3) * meta.f * hm.r / z) ** 2 };
     };
     let nHead = 0;
     for (const meta of this.camMeta) {
@@ -320,7 +321,7 @@ export class GSTrainer {
       const dm = this.opts.depthW > 0 && !alpha && !meta.crop ? im.depth : null, dr = dm && this.opts.depthRange, dl = dm && Math.log(dr[0]), ds = dm && Math.log(dr[1] / dr[0]) / 253;
       for (let p = 0; p < np; p++) {
         const r = rgb[p * 3];
-        if (disc && ((p % meta.w) + 0.5 - disc.u) ** 2 + (Math.floor(p / meta.w) + 0.5 - disc.v) ** 2 < disc.r2) { targetData[meta.offset + p] = 0; nHead++; continue; }
+        if (disc && (((p % meta.w) + 0.5 - disc.u) ** 2 + (Math.floor(p / meta.w) + 0.5 - disc.v) ** 2 < disc.r2) === !meta.crop) { targetData[meta.offset + p] = 0; nHead++; continue; }
         if (r < 0) { targetData[meta.offset + p] = 0; nInvalid++; continue; } // invalid sentinel
         // subject alpha in the top byte; 1 is the floor so 0 stays "invalid"
         let a = 255;

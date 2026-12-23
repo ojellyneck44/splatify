@@ -37,7 +37,8 @@ export function emptyAir(cams, points, { room = 0.07, near = 0.08, outlines = []
 // of them the more splats went to the person. A place near the head (a sphere's c and r) is air when at least 3 of the outlines that see
 // it, and a quarter of them, have it outside the person: a tenth began to eat shoulders. Outlines as above, with `crop` on close-ups;
 // R and t are read each time, since training moves the close-ups after a turning head. Real things beside a head have points: those stay.
-export function headAir(outlines, head, up, points, { share = 0.25 } = {}) {
+// followed (js/headtrack.js): the close-ups know where the head was and the whole frames don't (up to 40 px off), so round the head only they judge
+export function headAir(outlines, head, up, points, { share = 0.25, followed = false } = {}) {
   if (!head || outlines.filter(o => o.crop).length < 6) return null;
   const { c, r } = head, l = Math.hypot(...up), u = up.map(x => x / l), g = 0.35 * r, key = (x, y, z) => `${Math.floor(x / g)},${Math.floor(y / g)},${Math.floor(z / g)}`, real = new Map();
   const vs = outlines.map(o => ({ o, a: spread(o.alpha, o.tw, o.th, Math.max(1, Math.round((o.crop ? 0.012 : 0.004) * o.tw))) }));
@@ -45,7 +46,7 @@ export function headAir(outlines, head, up, points, { share = 0.25 } = {}) {
     const v = [x - c[0], y - c[1], z - c[2]], h = dot(v, u) / r; if (h > 1.9 || h < -2.6 || Math.hypot(v[0] - u[0] * h * r, v[1] - u[1] * h * r, v[2] - u[2] * h * r) > 2.8 * r) return false;
     let seen = 0, out = 0;
     for (const { o, a } of vs) {
-      if (o.crop && h < -1) continue; // a close-up's pose follows the head, not the body
+      if (o.crop ? h < -1 : followed && h > -0.5) continue; // a close-up's pose follows the head, not the body
       const { R, t } = o, w = R[6] * x + R[7] * y + R[8] * z + t[2]; if (w <= 0) continue;
       const p = Math.floor((o.f * (R[0] * x + R[1] * y + R[2] * z + t[0]) / w + o.cx) * o.tw / o.fw), q = Math.floor(((o.fy ?? o.f) * (R[3] * x + R[4] * y + R[5] * z + t[1]) / w + o.cy) * o.th / o.fh); if (p < 0 || q < 0 || p >= o.tw || q >= o.th) continue;
       seen++; if (a[q * o.tw + p] < 60) out++;

@@ -36,6 +36,29 @@ export function straightKeypoints(kp, { width, height }, { f, k1 }) { // x, y, t
   return out;
 }
 
+const matcher = async SiftMatcher => {
+  const ios = globalThis.localStorage?.getItem('splatlet.asios') === '1' || /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return ios ? (await import('./cpu-match.js?v=1')).CpuMatcher.create({ workers: 3 }) : SiftMatcher.create();
+};
+
+// The head close-ups' cameras, moved to where the head itself was in each (js/headtrack.js); null when it couldn't be followed.
+async function followHead(files, cams, head, log) {
+  const t0 = performance.now(), { extractFeatures, SiftMatcher } = await import(COLMAP), { trackHead, headPairs } = await import('./headtrack.js?v=1'), { pruneMatches } = await import('./prune.js?v=2');
+  const lit = []; for (const f of files) lit.push(await boostForSift(f)); // dark hair has few spots to follow without it
+  const found = (await extractFeatures(lit, { workers: 2 })).map((x, i) => { // the largest 800 on the head: not the street beside it, nor the shoulders
+    const k = cams[i], K6 = x.keypoints, z = a => k.R[a] * head.C[0] + k.R[a + 1] * head.C[1] + k.R[a + 2] * head.C[2] + k.t[a / 3], d = z(6), u = k.fx * z(0) / d + k.cx, v = k.fy * z(3) / d + k.cy, r2 = (k.fx * head.r / d) ** 2, size = j => Math.abs(K6[6 * j + 2] * K6[6 * j + 5] - K6[6 * j + 3] * K6[6 * j + 4]);
+    const on = [...Array(K6.length / 6).keys()].filter(j => (K6[6 * j] - u) ** 2 + (K6[6 * j + 1] - v) ** 2 < r2).sort((a, b) => size(b) - size(a)).slice(0, 800), keypoints = new Float32Array(6 * on.length), descriptors = new Uint8Array(128 * on.length);
+    on.forEach((j, n) => { keypoints.set(K6.subarray(6 * j, 6 * j + 6), 6 * n); descriptors.set(x.descriptors.subarray(128 * j, 128 * j + 128), 128 * n); }); return { keypoints, descriptors };
+  });
+  const pairs = headPairs(cams, head.C), m = await matcher(SiftMatcher); let alike; try { alike = await m.match(found.map(f => f.descriptors), pairs); } finally { m.destroy(); }
+  const matches = [], breathe = () => new Promise(r => setTimeout(r)); let n = 0;
+  for (const { a, b, ia, ib } of alike) { if (n++ % 20 === 0) await breathe(); const on = pruneMatches(found[a].keypoints, found[b].keypoints, ia, ib, { width: cams[a].w, height: cams[a].h, tol: 0.012, minKeep: 8 }); if (on.length) matches.push({ a, b, ia: on.map(i => ia[i]), ib: on.map(i => ib[i]) }); }
+  const r = trackHead({ cams, spots: found.map(f => { const s = new Float32Array(f.keypoints.length / 3); for (let i = 0; i < s.length / 2; i++) { s[2 * i] = f.keypoints[6 * i]; s[2 * i + 1] = f.keypoints[6 * i + 1]; } return s; }), matches, head });
+  const mid = a => [...a].sort((x, y) => x - y)[a.length >> 1], ok = r && r.used >= 0.8 * cams.length && r.error < 2;
+  log(`head: ${ok ? 'followed' : 'not followed'} (${mid(found.map(f => f.descriptors.length / 128))} spots a close-up, ${matches.length} of ${pairs.length} pairs${r ? `, ${r.points} points, ${r.used} of ${cams.length} close-ups, ${r.error.toFixed(2)} px off, turned a median ${mid(r.turned).toFixed(1)}°, up to ${Math.max(...r.turned).toFixed(1)}°` : ''}, ${((performance.now() - t0) / 1000).toFixed(0)} s)`);
+  return ok ? cams.map((k, i) => (r.poses[i] ? { ...k, ...r.poses[i] } : k)) : null;
+}
+
 // One solve: { cams (the form Session.useKnownCameras takes), points ({ X, rgb }), placed, features, rc }.
 // kind 'video': each frame is matched with its next 15 and with frames 16, 32, 64 and 128 on (the Mac's sequential
 // matcher, overlap 15); 'photos': every pair. A camera the mapper threw far off (40x the others' distance once) is
@@ -90,8 +113,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   if (unmatched.length) {
     // iPhones and iPads match on the CPU (js/cpu-match.js, the same matches): on the owner's iPhone (Safari 27.2, 2026-12-21)
     // iOS dropped the GPU device on matching commands of 8, 2 and even 1 pair, and each loss ended in a crashed tab.
-    const ios = globalThis.localStorage?.getItem('splatlet.asios') === '1' || /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    const m = ios ? await (await import('./cpu-match.js?v=1')).CpuMatcher.create({ workers: 3 }) : await SiftMatcher.create();
+    const m = await matcher(SiftMatcher);
     try {
       // sift.scout (iPhones, 2026-12-23): most of the pairs show nothing in common, so they're found with each frame's `scout` largest
       // keypoints first and only the rest, and near neighbours, are matched in full. That pays for the points weakly tied frames need:
@@ -806,7 +828,7 @@ export async function colmapCameras(files, { kind = 'video', room = false, lens 
 // placed } or { placed, of } when too few were placed to use.
 async function longSide(file) { const b = await createImageBitmap(file); const l = Math.max(b.width, b.height); b.close(); return l; }
 
-export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, eyeFirst = false, onePass = false, keep = [], crops = true, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
+export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, eyeFirst = false, onePass = false, keep = [], crops = true, follow = 0, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
   const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=10');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
@@ -894,7 +916,8 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
     const maxCrops = typeof crops === 'number' ? crops : 0;
     const hc = !room && crops ? await headCrops(c.files, c.cams, c.points.map(p => p.X), { maxCrops }).catch(e => { log(`head crops failed: ${e.message}`); return null; }) : null;
     if (hc?.files.length) {
-    train = train.concat(hc.files); cams = cams.concat(hc.cams); windows = hc.windows; head = hc.head;
+    const own = follow && hc.files.length >= follow ? await followHead(hc.files, hc.cams, hc.head, log).catch(e => { log(`head: not followed (${e.message})`); return null; }) : null;
+    train = train.concat(hc.files); cams = cams.concat(own || hc.cams); windows = hc.windows; head = { ...hc.head, tracked: !!own };
     // the first crop as decoded against the window it should be (iPhone Safari's crops came out wrong, 2026-12-22): size and brightness
     let check = ''; try { const b = await createImageBitmap(hc.files[0]), c = new OffscreenCanvas(32, 32), g = c.getContext('2d'); g.drawImage(b, 0, 0, 32, 32); const d = g.getImageData(0, 0, 32, 32).data; let L = 0; for (let i = 0; i < d.length; i += 4) L += d[i] + d[i + 1] + d[i + 2]; check = `, first ${b.width}x${b.height} (window ${hc.windows[0].w}x${hc.windows[0].h}), mean ${(L / 3072).toFixed(0)}`; b.close(); } catch (e) { check = `, first unreadable (${e.message})`; }
     log(`head: ${hc.files.length} full-resolution head crops${check}`);
