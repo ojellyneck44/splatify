@@ -315,7 +315,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // 2,500 grows three times in a 12,000-step run): the splat underfit its own training frames and faces came out
           // soft though the video's are sharp. Thomas, the Mac's held-out frames, same cameras: face 27.12 -> 28.76 dB,
           // whole 30.26 -> 31.63 with this, a ceiling of 8x the seed and 20,000 steps (2026-12-03).
-          ...(PHONE ? { initTarget: 60000 } : { refineEvery: 1200 }),
+          ...(PHONE ? { initTarget: 60000, ...(room ? {} : { refineEvery: 1000 }) } : { refineEvery: 1200 }),
           ...SESSION(),
           // Phones: at most 2 batches of about 120 ms queued on the GPU (Splat.js's phone pacing; its defaults are for
           // desktops and queue up to 4 x 400 ms, which leaves the whole phone stuttering behind the training).
@@ -330,7 +330,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // expComp: each frame's brightness learnt alongside the splat (Splat.js's exposure compensation, made to work
           // without moving the cameras): iPhones re-expose as you walk from the sky side to the fence side. Frames held out
           // of training: Gabe outside 23.07 -> 23.24 dB (worst 19.87 -> 20.71), Nick 25.7 -> 25.8 (worst 19.22 -> 22.43), 2026-12-05.
-          trainer: { ...(PHONE ? { maxSplats: 250000, shDeg: 1 /* no smaller tile-entry budget than Splat.js's 12M: at 6M the owner's iPhone dropped the same strip of tiles every step, and the head and sky above chest height never trained (2026-12-21) */ } : { maxSplats: room ? 2 * V.maxSplats : V.maxSplats, /* rooms: a whole house, twice each version's own budget (stamp 1.2M, chisel 1.8M) */ capMult: 8 /* rooms too at degree 3 (was 1): glass, tiles and a fridge reflect; first-floor bench 22.69-22.88 -> 23.19 dB held out, file 22 -> 56 MB (2026-12-20) */ }), excludeBlurry: kind === 'video' && !room, // a plain ceiling or wall is no blur
+          trainer: { ...(PHONE ? { maxSplats: room ? 250000 : 150000 /* it ends near 115,000 */, focusSplit: 0.7, shDeg: 1 /* no smaller tile-entry budget than Splat.js's 12M: at 6M the owner's iPhone dropped the same strip of tiles every step, and the head and sky above chest height never trained (2026-12-21) */ } : { maxSplats: room ? 2 * V.maxSplats : V.maxSplats, /* rooms: a whole house, twice each version's own budget (stamp 1.2M, chisel 1.8M) */ capMult: 8 /* rooms too at degree 3 (was 1): glass, tiles and a fridge reflect; first-floor bench 22.69-22.88 -> 23.19 dB held out, file 22 -> 56 MB (2026-12-20) */ }), excludeBlurry: kind === 'video' && !room, // a plain ceiling or wall is no blur
             needleReg: room ? 0.025 : 0.015, needleRatio: 3.5, blobRatio: 6, ...(ROBUST() ? { robustLoss: ROBUST(), robustWarmup: 2000 } : room ? { robustLoss: 3.0, robustWarmup: 2000 } : {}), ...(ANISO() != null ? { anisoReg: ANISO() } : {}), ...(FLAT() != null ? { flatReg: FLAT() } : {}), expComp: true, camOpt: true, ...(HEADFREE() && headForTrain && closeUps >= HEAD_MIN ? { headMask: headForTrain, ...(PHONE ? { camOptOnly: 'crop', camLr: 30 } : {}) } : {}), ...TRAINER() }, // phones: only the close-ups move, and fast enough to follow a head in 7,000 steps (at the default they moved 0.1°, at 30x a median 0.4°, up to 1°)
         });
         ses.on('log', m => { keepLog(m); if (/^frame loop:/.test(m)) { loopDead = true; onLost(); } }); // a dead loop is carried on like a lost GPU, not left on 'Training'
@@ -552,8 +552,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
           const { emptyAir } = await import('./air.js?v=2'); air = emptyAir(frameCams(), solved, { outlines }); if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
         } catch (e) { keepLog(`air: ${e.message}`); }
-        // a phone's splats spent on the subject (trainer focus): test switch splatlet.focus = weight (0 off)
-        const FOCUS = +(localStorage.getItem('splatlet.focus') ?? 0);
+        // a phone's splats spent on the subject (trainer focus): its hair and hood were a dozen big blobs (the owner's Splat 28). 4 with 70% of the splits
+        // (focusSplit) and growing every 1000 steps: twice the splats on the person, three times on the head. Stronger (8, 90%, every 700)
+        // fed the pale haze beside a head too, and Gabe got a fin at his neck (2026-12-22). splatlet.focus = weight for tests, 0 off
+        const FOCUS = +(localStorage.getItem('splatlet.focus') ?? (PHONE ? 4 : 0));
         if (FOCUS > 1 && !room && session.trainer) try {
           const { isolationBox, looseBox } = await import('./isolate.js?v=10'), b0 = isoBox || isolationBox(frameCams(), subjectPoints());
           if (b0) { const b = looseBox(b0), lo = b.floor ?? -b.r, u = b.up; session.trainer.opts.focus = (x, y, z) => { const v = [x - b.c[0], y - b.c[1], z - b.c[2]], h = v[0] * u[0] + v[1] * u[1] + v[2] * u[2]; return h >= lo && h <= b.top + 0.05 * (b.top - lo) && Math.hypot(v[0] - u[0] * h, v[1] - u[1] * h, v[2] - u[2] * h) <= b.r; }; session.trainer.opts.focusWeight = FOCUS; keepLog(`focus: the subject's splats count ${FOCUS}x when growing`); }

@@ -2049,6 +2049,10 @@ export class GSTrainer {
     const bigDonors = [...donors]
       .sort((a, b) => meanLogScale(b) - meanLogScale(a))
       .slice(0, Math.max(16, donors.length >> 2));
+    // focusSplit (0..1): that share of the splits go to the biggest half of the splats in focus. Without it nearly all split the background's,
+    // which are bigger, and the hair and hood stayed a dozen blobs whatever focusWeight said (splatify, 2026-12-22)
+    const focusBig = this.opts.focus && this.opts.focusSplit ? [...new Set(donors)].filter(i => this.opts.focus(params[i * STRIDE], params[i * STRIDE + 1], params[i * STRIDE + 2])).sort((a, b) => meanLogScale(b) - meanLogScale(a)) : [];
+    focusBig.length >>= 1;
     // error-weighted donor draw (only when the window carries any mass)
     let drawErr = null;
     if (emass) {
@@ -2078,10 +2082,11 @@ export class GSTrainer {
           usedSplit.add(don);
         }
       } else if (doSplit && !splitV2) {
-        const di = (rng() * bigDonors.length) | 0;
-        don = bigDonors[di];
-        bigDonors[di] = bigDonors[bigDonors.length - 1];
-        bigDonors.pop(); // a splat splits at most once per refine call
+        const from = focusBig.length && rng() < this.opts.focusSplit ? focusBig : bigDonors;
+        const di = (rng() * from.length) | 0;
+        don = from[di];
+        from[di] = from[from.length - 1];
+        from.pop(); // a splat splits at most once per refine call
       } else {
         don = donors[(rng() * donors.length) | 0];
       }
