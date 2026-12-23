@@ -59,6 +59,7 @@ img, svg { display: block; }
 svg { width: var(--icon); height: var(--icon); fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 :focus { outline: none; }
 :focus-visible { outline: var(--s0) solid var(--accent); outline-offset: var(--s0); border-radius: var(--s1h); }
+.no-ring * { outline-color: transparent !important; } /* in the app a ring shows only once Tab is pressed (app.js), not when a script moves the focus */
 [data-viewer]:focus-visible { outline: none; } /* the 3D views: focused for their arrow keys, the green ring round them read as a glitch (the owner, 2026-12-22) */
 ::selection { background: var(--accent); color: var(--accent-ink); }
 .muted { color: var(--paper-2); }
@@ -738,7 +739,6 @@ body[data-view="embed"] .em { max-width: none; margin: 0; padding: 0; width: 100
 .em-by { position: fixed; top: var(--s2); right: var(--s2); z-index: 5; display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--s3); border-radius: var(--r-full); background: color-mix(in srgb, var(--ink-0) 78%, transparent); color: var(--paper); font-size: var(--t-xs); text-decoration: none; }
 .em-by:hover, .em-by:focus-visible { text-decoration: underline; }
 .mp-order { display: flex; width: 100%; margin: var(--s2) 0 var(--s1); }
-.mp-self { margin: 0 0 var(--s2); }
 /* Model page (2026-12-22): Other is one cell, a field whose hint is 'Other', one ring when typed in and the chosen look while it's the size */
 .mp-sizes .mp-other { padding: 0; }
 .mp-sizes .mp-other:has(input:focus-visible) { outline: none; }

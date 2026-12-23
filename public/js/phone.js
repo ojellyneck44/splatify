@@ -2,7 +2,7 @@
 // the splat on WebGPU, in this tab. The result is packed into a compressed .ply and uploaded, so the splat page, the
 // share link and the list work exactly as they do for splats made on the Mac.
 // Settings are the lab's (public/lab/lab.js), measured on an iPhone and on the benchmark videos (test/BENCHMARK.md).
-const SPLATJS = '/vendor/splatjs-a84620c/index.js';
+const SPLATJS = '/vendor/splatjs-a84620c/index.js?v=1';
 import { hold } from './wake.js?v=4';
 import { walkSpan } from './walk.js?v=6';
 const ASIOS = globalThis.localStorage?.getItem('splatlet.asios') === '1'; // tests: Safari on a Mac takes the iPhone path (same WebKit WebGPU)
@@ -176,7 +176,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
 async function prepared(files, { lens, windows = [] }) {
-  const { straighten } = await import('./colmap.js?v=74'), { cutWindows } = await import('./head.js?v=10');
+  const { straighten } = await import('./colmap.js?v=75'), { cutWindows } = await import('./head.js?v=10');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -406,7 +406,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=74');
+          const { appCameras } = await import('./colmap.js?v=75');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -510,6 +510,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const frameCams = () => recon.cams.filter(c => !/-head\.jpg$/.test(session?.frames?.[c.imgIdx]?.name || ''));
       const plant = async () => {
         const solved = subjectPoints();
+        // head close-ups marked here as well as in the vendored session (markCrops): on the owner's iPhone they reached the trainer unmarked (Splat 27, 2026-12-22)
+        if (HEADFREE()) for (const c of session.recon?.cams || []) if (/-head\.\w+$/.test(session.frames?.[c.imgIdx]?.name || '')) c.crop = true;
         if (isolate) {
           const { isolationBox, looseBox, maskFrames, boxAlphas } = await import('./isolate.js?v=10');
           isoBox ??= isolationBox(frameCams(), subjectPoints());
@@ -566,7 +568,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         } catch (e) { keepLog(`walls: ${e.message}`); }
       };
       await plant(); check();
-      { const hs = session.trainer?.headStats; keepLog(`head free: ${HEADFREE() && headForTrain && closeUps >= HEAD_MIN ? 'on' : 'off'} (${closeUps} close-ups, ${trainDim} px)${hs ? `, ${hs.maskPx} px of whole frames left to the crops; first crops: ${hs.crops.slice(0, 4).join(', ')}` : ''}${session.trainer ? `; crop cameras: ${session.trainer.camMeta.filter(m => m.crop).slice(0, 2).map(m => `f ${m.f?.toFixed(0)} c ${m.cx?.toFixed(0)},${m.cy?.toFixed(0)}`).join(' / ')}` : ''}`); }
+      { const hs = session.trainer?.headStats; keepLog(`head free: ${HEADFREE() && headForTrain && closeUps >= HEAD_MIN ? 'on' : 'off'} (${closeUps} close-ups, ${session.trainer?.camMeta.filter(m => m.crop).length ?? '?'} marked${/markCrops/.test(String(session._setupTrainer)) ? '' : ', an old session.js'}, ${trainDim} px)${hs ? `, ${hs.maskPx} px of whole frames left to the crops; first crops: ${hs.crops.slice(0, 4).join(', ')}` : ''}${session.trainer ? `; crop cameras: ${session.trainer.camMeta.filter(m => m.crop).slice(0, 2).map(m => `f ${m.f?.toFixed(0)} c ${m.cx?.toFixed(0)},${m.cy?.toFixed(0)}`).join(' / ')}` : ''}`); }
       // Balance training steps evenly around the 360° orbit so sparse back-walk angles get as much background detail
       // as dense front-walk angles, and cap head crops at ~25% of steps so they don't starve the background.
       try {
@@ -790,6 +792,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // device for gone. The server isn't told near the end: a late word could land after the file and undo its "ready".
       const up0 = performance.now(), sent = (n, of) => { const left = (performance.now() - up0) / 1000 * (of - n) / Math.max(1, n); quiet = left < 15; set({ progress: 0.94 + 0.05 * n / of, eta: Math.ceil(left), detail: `Uploading ${MB(n)} of ${MB(of)} MB` }); };
       for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
+      try { // its picture for the lists, drawn from the splat itself (js/thumb.js)
+        const { drawThumb } = await import('./thumb.js?v=1'), { readSplats } = await import('./mesh.js?v=22'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
+        if (T) { const c = new OffscreenCanvas(T.w, T.h); c.getContext('2d').putImageData(new ImageData(T.rgba, T.w, T.h), 0, 0); await put('pic.jpg', await c.convertToBlob({ type: 'image/jpeg', quality: 0.86 }), 'image/jpeg'); }
+      } catch (e) { keepLog(`picture not made: ${e.message}`); }
       if (view.cloud) await put(view.cloud, colmapInfo.cloud, 'application/octet-stream').catch(e => { delete view.cloud; keepLog(`measured surfaces not kept: ${e.message}`); });
       await put('view.json', JSON.stringify(view), 'application/json');
       await put('log.txt', logLines.join('\n').slice(-60000), 'text/plain').catch(() => {}); // kept with good runs too, for working out a rough one (Splat 5's remake, 2026-12-10)

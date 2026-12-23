@@ -25,6 +25,17 @@ let stamped = 0;
     if (t !== s) { writeFileSync(p, t); stamped++; }
   }
 })(out);
+// Splat.js is edited here but its files import each other by plain names: each gets the version too, or a phone can mix a saved
+// old file with new ones (the likely cause of Splat 27's missing head, 2026-12-22)
+(function walk(dir) {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) { walk(p); continue; }
+    if (!/\.m?js$/.test(name) || /\.min\./.test(name)) continue;
+    const s = readFileSync(p, 'utf8'), t = s.replace(/(\b(?:from|import)\s*\(?\s*)(['"])(\.\.?\/[^'"?]+\.m?js)\2/g, `$1$2$3?v=${rev}$2`);
+    if (t !== s) { writeFileSync(p, t); stamped++; }
+  }
+})(join(out, 'vendor', 'splatjs-a84620c'));
 console.log(`deploying ${branch} at ${rev} (${stamped} files stamped)`);
 try {
   execSync(`npx wrangler pages deploy "${out}" --branch ${branch} --commit-dirty=true`, { stdio: 'inherit' });

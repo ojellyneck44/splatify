@@ -288,6 +288,7 @@ export class GSTrainer {
     this.camMeta = cams.map((c) => {
       const im = images[c.imgIdx];
       const meta = { ...c, w: im.tw, h: im.th, offset: total };
+      if (/-head\.\w+$/.test(im.name || '')) meta.crop = true; // splatify: a head close-up, whether or not the session flagged it (below)
       total += im.tw * im.th;
       return meta;
     });
@@ -300,7 +301,9 @@ export class GSTrainer {
     let nEmpty = 0, nPartial = 0, nInvalid = 0;
     // splatify (opts.headMask = { C, r }, 2026-12-06): the head's disc (padded 1.3x for a head that moved) is left out of
     // every whole frame's loss, so the head is learnt from its crops alone, whose poses may follow a turning head
-    const hm = this.opts.headMask, headDisc = meta => {
+    // Never without close-ups to learn it from: the owner's iPhone trained 50 of them unflagged (Splat 27, 2026-12-22), so the
+    // disc was cut out of them too and the head was in no picture at all
+    const hm = this.camMeta.some((m) => m.crop) ? this.opts.headMask : null, headDisc = meta => {
       if (!hm || meta.crop) return null;
       const { R, t, C } = { R: meta.R, t: meta.t, C: hm.C }, z = R[6] * C[0] + R[7] * C[1] + R[8] * C[2] + t[2];
       if (z <= 0) return null;

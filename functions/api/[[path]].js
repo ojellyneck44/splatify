@@ -42,7 +42,7 @@ async function listAll(B, prefix) {
   do { const r = await B.list({ prefix, cursor }); keys.push(...r.objects.map(o => o.key)); cursor = r.truncated ? r.cursor : null; } while (cursor);
   return keys;
 }
-const PHOTO = /^(face-(\d|1\d|2[0-3])|body-(\d|1[0-5]))\.jpg$/; // a job's kept photos (see the PUT below)
+const PHOTO = /^(pic|face-(\d|1\d|2[0-3])|body-(\d|1[0-5]))\.jpg$/; // a job's kept photos (see the PUT below); pic: the splat's own picture for the lists (js/thumb.js)
 // Frames are only needed to train, so they're deleted once a splat is made or fails, unless the job was
 // created in test mode (keepFrames), so the same capture can be trained again with other settings (mac/retrain.mjs).
 const dropFrames = (B, job) => (job.keepFrames ? null : deletePrefix(B, `jobs/${job.id}/frames/`));
@@ -240,6 +240,9 @@ export async function onRequest({ request, env, params }) {
       const tagOf = o => `"${o.etag}-2"`, have = request.headers.get('if-none-match');
       if (have) { const now = await B.head(`jobs/${id}/${sub}`); if (now && have.split(',').some(t => t.trim().replace(/^W\//, '') === tagOf(now))) return new Response(null, { status: 304, headers: { etag: tagOf(now), 'cache-control': cacheFor(sub) } }); }
       const o = await B.get(`jobs/${id}/${sub}`);
+      // no picture of the splat itself (still being made, or made before 2026-12-22): the first frame, asked about again next time
+      const frame = !o && sub === 'pic.jpg' ? await B.get(`jobs/${id}/thumb.jpg`) : null;
+      if (frame) return new Response(frame.body, { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-cache' } });
       if (!o) return err(404, 'Not ready yet.');
       const h = new Headers(); o.writeHttpMetadata(h); h.set('etag', tagOf(o));
       // splat.ply revalidates: its bytes can change as served (old rotations put right, below)

@@ -12,7 +12,7 @@
 // Poses are OpenCV world-to-camera (x_cam = R·X + t, R row-major), as Splat.js and COLMAP both give them.
 const COLMAP = '/vendor/colmap-wasm-0.1.0-p1/dist/index.js';
 const WORKERS = 3; // finding features: each holds ~800 MB, so colmap-wasm's own 5 took the page to 4.7 GB. 3: 2.8 GB, the same features, 11-16 s more (2026-12-14)
-const SPLATJS = '/vendor/splatjs-a84620c/index.js';
+const SPLATJS = '/vendor/splatjs-a84620c/index.js?v=1';
 const BA = '/vendor/splatjs-a84620c/sfm/ba.js';
 const GEOM = '/vendor/splatjs-a84620c/sfm/geometry.js';
 
