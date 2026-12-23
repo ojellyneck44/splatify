@@ -175,7 +175,9 @@ export const VIDEO_FOCAL = 0.89;
 export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDEO_FOCAL * Math.max(session.frames[0].fw, session.frames[0].fh) } : {};
 
 // The frames as a COLMAP run trained on them: straightened for its lens, then its head crops.
-async function prepared(files, { lens, windows = [] }) {
+// `names`: what the solve called them. Fetched back they're numbered afresh, which gave cameras and close-ups the wrong frames (2026-12-22).
+async function prepared(files, { lens, windows = [], names }) {
+  files = files.map((f, i) => new File([f], names[i], { type: f.type, lastModified: f.lastModified }));
   const { straighten } = await import('./colmap.js?v=75'), { cutWindows } = await import('./head.js?v=10');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
@@ -275,9 +277,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       }
 
       const { createSession, solveTierOpts, undistortFrames } = await import(SPLATJS);
-      const tag = `${ITERS}/${DIM}/${count}`;
+      // not DIM: a retry on an iPhone trains at 800 px instead of 960, and that threw away the cameras and splats kept from the first try (Splat 30, 2026-12-22)
+      const tag = `${ITERS}/${V.dim}/${count}`;
       let kept = await runs.get(id);
-      if (kept?.tag !== tag || !kept.pick) kept = null;
+      if (kept?.tag !== tag || !kept.pick || (kept.colmap && !kept.colmap.names)) kept = null; // no names: kept before 2026-12-22
       // Which frames: all of them on a computer, an even 80 on a phone (or the ones a run carried on from used).
       let pick = kept?.pick || evenly(count, PHONE ? PHONE_MAX_FRAMES : count);
       let files = await getFiles(pick);
@@ -285,7 +288,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // resolution head crops join them (js/head.js). A run carried on rebuilds the same frames from what was kept.
       let colmapInfo = kept?.colmap || null, headForTrain = kept?.head || null, trainDim = DIM, closeUps = 0;
       // before training on solved cameras: how many head close-ups there are, and on an iPhone the size that fits its memory with them
-      const sizeFor = async cams => { closeUps = cams.filter(c => /-head\.\w+$/.test(c.name)).length; if (IOS) { const { fitSize } = await import('./head.js?v=10'); trainDim = fitSize(cams, DIM, 37.5e6); } };
+      const sizeFor = async cams => { if (colmapInfo) colmapInfo.sizes = cams.map(({ name, w, h }) => ({ name, w, h })); /* for a run carried on: its cameras have no names */ closeUps = cams.filter(c => /-head\.\w+$/.test(c.name)).length; if (IOS) { const { fitSize } = await import('./head.js?v=10'); trainDim = fitSize(cams, DIM, 37.5e6); } };
       // The subject's box (js/isolate.js isolationBox) from the solve's own points: the planted ground (js/floor.js) outnumbered them
       // five to one on the owner's iPhone (19,106 planted, 3,985 solved), the box's middle landed on the pavement behind him, and his
       // 3D model came out a disc of ground priced at $135 (Splat 23, 2026-12-22)
@@ -369,7 +372,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         undistortFrames(session.frames, session.recon);
         if (PHONE) for (const f of session.frames) f.gray = null; // solve-only, as lowMem frees after a solve
       }
-      if (recon) { set({ stage: 'cameras', progress: 0.2, detail: 'Carrying on where it stopped' }, true); await reload(); }
+      if (recon) { set({ stage: 'cameras', progress: 0.2, detail: 'Carrying on where it stopped' }, true); if (colmapInfo) await sizeFor(colmapInfo.sizes); await reload(); }
 
       // Camera solve. If the GPU goes while it runs, solve again once the app is back (3 tries).
       async function solve() {
@@ -418,7 +421,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, eyeFirst: PHONE && !room, onePass: IOS && !room, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? PHONE_CROPS() : true), depth: !PHONE, sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
-            colmapInfo = { lens: c.lens, windows: c.windows, real: c.points.map(p => p.X) }; // real: the solve's own points, before any ground is planted (subjectPoints)
+            colmapInfo = { lens: c.lens, windows: c.windows, names: c.sel.map(i => allFiles[i].name), real: c.points.map(p => p.X) }; // real: the solve's own points, before any ground is planted (subjectPoints)
             headForTrain = c.head ? { C: c.head.C, r: c.head.r } : null;
             files = c.files;
             // a subject that moved between laps is learnt from its best lap alone (js/moved.js); splatlet.onelap = 1 or 0 decides for tests
@@ -497,7 +500,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         throw new Friendly(`Only ${placed} of ${files.length} frames lined up, too few for a clean splat. The subject has to stay completely still while you walk all the way around it, slowly, at the same distance. If it moved or turned, or you went in close and back out, the frames don't line up. For a person: they stand still and you do the walking.`);
       set({ detail: `${placed} of ${files.length} frames placed` }, true);
       const solved = kept?.recon || { ...recon }; // seed() swaps recon.points for a filtered copy; this keeps the solve's
-      if (!kept) await runs.put(id, { tag, pick, recon: solved, colmap: colmapInfo });
+      if (!kept) await runs.put(id, { tag, pick, recon: solved, colmap: colmapInfo, head: headForTrain });
 
       // Splats from the last checkpoint if there is one, otherwise seeded fresh from the solve. Only the step is held
       // here; the splats themselves (tens of MB) stay in IndexedDB until a rebuild needs them.
@@ -556,7 +559,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           for (const c of some) asOutline(c, cutouts[c.imgIdx]);
         } catch (e) { keepLog(`air: no outlines (${e.message})`); }
         const k = ckptIter ? await runs.get(id) : null;
-        if (k?.state) { await session.seedFrom(k.state, { iter: k.iter }); keepLog(`carried on from step ${k.iter}`); }
+        if (k?.state) { k.recon.cams.forEach((c, i) => Object.assign(session.recon.cams[i], { R: c.R, t: c.t })); await session.seedFrom(k.state, { iter: k.iter }); keepLog(`carried on from step ${k.iter}`); }
         else if (cutDone) { const { looseBox, boxPoints } = await import('./isolate.js?v=10'); await session.seed({ hullOpts: { margin: 0.05, include: boxPoints(looseBox(isoBox)), dilatePx: 3 } }); } // dilatePx: fingers a few cut-outs miss stay
         else await session.seed();
         // nothing grows in the empty air over the subject (js/air.js); splatlet.air = 0 turns it off for tests
@@ -621,7 +624,8 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         try {
           const iter = ses.trainer.iter, state = await ses.exportRawState();
           if (ses !== session || ses.deviceLost || iter <= ckptIter) return;
-          await runs.put(id, { tag, pick, recon: solved, colmap: colmapInfo, iter, state });
+          const moved = ses.trainer.camMeta, cams = solved.cams.map((c, i) => (moved[i] ? { ...c, R: Array.from(moved[i].R), t: Array.from(moved[i].t) } : c)); // where training has them by now
+          await runs.put(id, { tag, pick, recon: { ...solved, cams }, colmap: colmapInfo, head: headForTrain, iter, state });
           ckptIter = iter;
         } catch {} finally { saving = false; } // a readback the lost GPU never finishes: the last checkpoint stands
       };

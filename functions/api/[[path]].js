@@ -204,6 +204,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
         await putJob(B, job); await dropFrames(B, job);
         return err(409, job.error);
       }
+      // the last try's log, before this one writes over it: it's the only record of a tab the phone closed (Splat 30, 2026-12-22)
+      if (tries > 1 && job.hasLog) { const o = await B.get(`jobs/${id}/log.txt`); if (o) await B.put(`jobs/${id}/log-${tries - 1}.txt`, await o.text(), { httpMetadata: { contentType: 'text/plain; charset=utf-8' } }); }
       if (job.queueKey) await B.delete(job.queueKey);
       Object.assign(job, { status: 'processing', stage: 'cameras', progress: 0, eta: undefined, detail: undefined, startedAt: Date.now(), queueKey: null, worker: 'phone', phoneToken: newId(), phoneTries: tries });
       await putJob(B, job);
@@ -259,7 +261,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
       return json({ ok: true });
     }
 
-    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json' || sub === 'points.bin' || sub === 'log.txt' || PHOTO.test(sub || ''))) {
+    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json' || sub === 'points.bin' || sub === 'log.txt' || /^log-\d\.txt$/.test(sub || '') || PHOTO.test(sub || ''))) {
       // Its tag, so a browser that has the file only asks whether it changed: without one a splat, 20-50 MB, came down whole every time it was opened.
       // The -2 is how the bytes are served (repackOldRotations): raise it when that changes. A proxy may hand the tag back as W/"…".
       const tagOf = o => `"${o.etag}-2"`, have = request.headers.get('if-none-match');
