@@ -5,7 +5,7 @@
 // the model stays one closed piece and the splat still colours it (js/texture.js runs after). Anything that isn't a
 // standing person (js/rig.js says so), or a head the face model can't follow closely, comes back unchanged.
 
-import { placeMesh } from './mesh.js?v=23';
+import { placeMesh } from './mesh.js?v=24';
 import { rig } from './rig.js?v=3';
 
 export function makeFace(json, buf) {
@@ -19,7 +19,7 @@ export function makeFace(json, buf) {
 // function giving it (called only once the scan is found to be a person, so objects never fetch it). Returns { mesh, report }.
 // photo: (face) -> { cam, img: { w, h, rgba } } or null, the photo the face's colour will come from: its eyes, nostrils and lips say
 // where the face model's go.
-export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, detail = DETAIL, photo = null } = {}) {
+export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, photo = null } = {}) {
   const report = [];
   // the person stood up 1.75 m tall facing +z, as js/rig.js turns them (its person check throws for anything else)
   const H = 1.75, placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: H });
@@ -84,7 +84,7 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, deta
     if (!f || f.rms > 0.008) { report.push('held to the photo it left the scan: kept as fitted'); break; }
     best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped()));
   }
-  const out = drawOnto(mesh, X, F, unit, snap, detail);
+  const out = drawOnto(mesh, X, F, unit, snap);
   // where the face is and which way it looks (the splat's units): for picking the photo the face is textured from
   out.face = whereFace(X, F, unit);
   report.push(`face drawn on: ${out.moved} points moved, ${out.indices.length / 3 - mesh.indices.length / 3} triangles added`);
@@ -181,9 +181,44 @@ function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY, held = null) {
   return { rms, s, found, score: (rms + 0.15 * noseErr) / found, pose, shaped, beta, rot, t };
 }
 
+// The face model's surface with its pockets closed: what neither a look from the front nor one from below sees (the eye sockets behind the
+// eyeballs, the inside of the lips, the nostrils' insides) taken out and each opening capped, an eye's cap on the eyeball. A scan's points
+// fell into those pockets and tore (the owner's Splat 28: smudged eyes, a second nose edge, 2026-12-22). Triangles index the
+// skin's points, then the caps' own; at(X) gives all their places for a fitted face X.
+export function closedFace(F) {
+  const T0 = []; for (let f = 0; f < F.tri.length; f += 3) if (F.tri[f] < F.skin && F.tri[f + 1] < F.skin && F.tri[f + 2] < F.skin) T0.push(F.tri[f], F.tri[f + 1], F.tri[f + 2]);
+  const V = F.tmpl, W = 400, cell = 0.0008, seen = new Uint8Array(F.skin), inFace = v => F.mask[v] > 0.02;
+  for (const deg of [0, -30]) { // up or down
+    const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180), Q = new Float32Array(3 * F.N), Z = new Float32Array(W * W).fill(-Infinity);
+    for (let v = 0; v < F.N; v++) { const y = V[3 * v + 1] - V[3 * F.nose + 1], z = V[3 * v + 2]; Q[3 * v] = V[3 * v] / cell + W / 2; Q[3 * v + 1] = (c * y - s * z) / cell + W / 2; Q[3 * v + 2] = s * y + c * z; }
+    for (let f = 0; f < F.tri.length; f += 3) { const [a, b, d] = [F.tri[f], F.tri[f + 1], F.tri[f + 2]].map(v => [Q[3 * v], Q[3 * v + 1], Q[3 * v + 2]]), D = (b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1]); if (!D) continue;
+      for (let y = Math.max(0, Math.ceil(Math.min(a[1], b[1], d[1]))); y <= Math.min(W - 1, Math.max(a[1], b[1], d[1])); y++) for (let x = Math.max(0, Math.ceil(Math.min(a[0], b[0], d[0]))); x <= Math.min(W - 1, Math.max(a[0], b[0], d[0])); x++) { const p = ((x - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (y - a[1])) / D, q = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / D; if (p < 0 || q < 0 || p + q > 1) continue; const z = a[2] + p * (b[2] - a[2]) + q * (d[2] - a[2]); if (z > Z[y * W + x]) Z[y * W + x] = z; } }
+    for (let v = 0; v < F.skin; v++) { const x = Math.round(Q[3 * v]), y = Math.round(Q[3 * v + 1]); if (x < 1 || y < 1 || x > W - 2 || y > W - 2) continue; let near = Infinity; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) near = Math.min(near, Z[(y + j) * W + x + i]); if (Q[3 * v + 2] > near - 0.001) seen[v] = 1; }
+  }
+  let T = []; for (let f = 0; f < T0.length; f += 3) { const v = [T0[f], T0[f + 1], T0[f + 2]]; if (v.some(q => inFace(q) && !seen[q] && V[3 * q + 2] > 0.01)) continue; T.push(...v); }
+  // the main piece only, and no point where two openings touch (its triangles go too)
+  for (let again = true; again;) { again = false;
+    const par = Int32Array.from({ length: F.skin }, (_, i) => i), root = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; }; for (let f = 0; f < T.length; f += 3) { par[root(T[f])] = root(T[f + 1]); par[root(T[f + 1])] = root(T[f + 2]); }
+    const size = new Map(); for (let f = 0; f < T.length; f += 3) size.set(root(T[f]), (size.get(root(T[f])) || 0) + 1); const main = [...size].sort((a, b) => b[1] - a[1])[0][0]; T = T.filter((_, k) => root(T[k - k % 3]) === main);
+    const he = new Set(); for (let f = 0; f < T.length; f += 3) for (let k = 0; k < 3; k++) he.add(T[f + k] * 65536 + T[f + (k + 1) % 3]); const out = new Map(); for (const e of he) { const a = Math.floor(e / 65536), b = e % 65536; if (!he.has(b * 65536 + a)) out.set(a, (out.get(a) || 0) + 1); }
+    const bad = new Set([...out].filter(([, n]) => n > 1).map(([a]) => a)); if (bad.size) { T = T.filter((_, k) => { const f = k - k % 3; return !bad.has(T[f]) && !bad.has(T[f + 1]) && !bad.has(T[f + 2]); }); again = true; } }
+  const next = new Map(), he = new Set(); for (let f = 0; f < T.length; f += 3) for (let k = 0; k < 3; k++) he.add(T[f + k] * 65536 + T[f + (k + 1) % 3]); for (const e of he) { const a = Math.floor(e / 65536), b = e % 65536; if (!he.has(b * 65536 + a)) next.set(a, b); }
+  const caps = []; let n = F.skin; const RINGS = 5;
+  const eyes = [-1, 1].map(g => { const at = []; for (let v = F.skin; v < F.N; v++) if (Math.sign(V[3 * v]) === g) at.push(v); return at; });
+  while (next.size) { let [a] = next.keys(); const L = []; while (next.has(a)) { L.push(a); const b = next.get(a); next.delete(a); a = b; }
+    if (L.length < 3 || L.reduce((s, v) => s + F.mask[v], 0) / L.length < 0.3) continue; // the neck's own edge stays open
+    const m = [0, 1, 2].map(k => L.reduce((s, v) => s + V[3 * v + k], 0) / L.length), eye = eyes.find(E => { const c = [0, 1, 2].map(k => E.reduce((s, v) => s + V[3 * v + k], 0) / E.length); return Math.hypot(m[0] - c[0], m[1] - c[1]) < 0.012; }) || null;
+    caps.push({ L, eye, first: n }); let ring = L; for (let r = 1; r < RINGS; r++) { const nx = L.map((_, i) => n + i); n += L.length; for (let i = 0; i < L.length; i++) { const j = (i + 1) % L.length; T.push(ring[j], ring[i], nx[i], ring[j], nx[i], nx[j]); } ring = nx; } for (let i = 0; i < L.length; i++) T.push(ring[(i + 1) % L.length], ring[i], n); n++; }
+  const at = X => { const A = new Float32Array(3 * n); A.set(X.subarray(0, 3 * F.skin));
+    for (const { L, eye, first } of caps) { const p = v => [X[3 * v], X[3 * v + 1], X[3 * v + 2]], m = [0, 1, 2].map(k => L.reduce((s, v) => s + X[3 * v + k], 0) / L.length); let c = null, R = 0; if (eye) { c = [0, 1, 2].map(k => eye.reduce((s, v) => s + X[3 * v + k], 0) / eye.length); R = eye.reduce((s, v) => s + Math.hypot(...sub3(p(v), c)), 0) / eye.length; }
+      for (let r = 1, o = first; r <= RINGS; r++) for (let i = 0; i < (r < RINGS ? L.length : 1); i++, o++) { const t = r / RINGS; let q = p(L[i]).map((v, k) => v + t * (m[k] - v)); if (eye) { const d = sub3(q, c), l = Math.hypot(...d) || 1, a = smooth(2 * t); q = q.map((v, k) => v + a * (c[k] + R * d[k] / l - v)); } A.set(q, 3 * o); } }
+    return A; };
+  return { T, n, at, caps };
+}
+
 // the scan's face made finer (edges split twice where the fitted face is near) and pulled onto the fitted face
-const DETAIL = 0.6, SNAP = 0.6, HOLD = 1; // HOLD: the photo's features together count as much as the whole scanned face
-function drawOnto(mesh, X, F, unit, snap = SNAP, detail = DETAIL) {
+const SNAP = 0.6, HOLD = 1; // HOLD: the photo's features together count as much as the whole scanned face
+function drawOnto(mesh, X, F, unit, snap = SNAP) {
   const fv = []; for (let v = 0; v < F.N; v++) if (F.mask[v] > 0.02) fv.push(v);
   const near = hashPoints(X, fv, 0.02 * unit), reach = 0.02 * unit;
   let P = Array.from(mesh.positions), C = Array.from(mesh.colors), T = Array.from(mesh.indices);
@@ -210,46 +245,32 @@ function drawOnto(mesh, X, F, unit, snap = SNAP, detail = DETAIL) {
     const nb = Array.from({ length: n }, () => []); for (let f = 0; f < T.length; f += 3) for (let k = 0; k < 3; k++) { const a = T[f + k], b = T[f + (k + 1) % 3]; if (wt[a] || wt[b]) { nb[a].push(b); nb[b].push(a); } }
     const step = lam => { const Q = P.slice(); for (let i = 0; i < n; i++) { if (!wt[i] || !nb[i].length) continue; for (let a = 0; a < 3; a++) { let m = 0; for (const j of nb[i]) m += P[3 * j + a]; Q[3 * i + a] = P[3 * i + a] + wt[i] * lam * (m / nb[i].length - P[3 * i + a]); } } P = Q; };
     for (let it = 0; it < 10; it++) { step(0.5); step(-0.53); } }
-  // each point given the fitted face's fine detail: the face minus a smoothed copy of itself, read at the point's closest
-  // place on the smoothed copy. The scan keeps its own face shape (the person's likeness at the scale it was seen) and
-  // gains the nose, lips and eyelids it was too coarse to hold. Snapping straight onto the face crumpled points into the
-  // eye sockets and nostrils (2026-12-04).
-  const ST = []; for (let f = 0; f < F.tri.length; f += 3) if (F.tri[f] < F.skin && F.tri[f + 1] < F.skin && F.tri[f + 2] < F.skin) ST.push(F.tri[f], F.tri[f + 1], F.tri[f + 2]);
-  // only the detail's in-and-out part, added along the scan's own surface direction: smoothing also slides points sideways,
-  // and copying those slides drew scales over the cheeks
-  const Xs = laplace(X, ST, F.skin, 30), Ns = vertexNormals(Xs, ST), D = new Float32Array(F.skin);
-  for (let v = 0; v < F.skin; v++) D[v] = (X[3 * v] - Xs[3 * v]) * Ns[3 * v] + (X[3 * v + 1] - Xs[3 * v + 1]) * Ns[3 * v + 1] + (X[3 * v + 2] - Xs[3 * v + 2]) * Ns[3 * v + 2];
-  const PN = vertexNormals(P, T);
-  const sv = []; for (let v = 0; v < F.skin; v++) if (F.mask[v] > 0.02) sv.push(v);
-  const nearS = hashPoints(Xs, sv, 0.02 * unit), ring = Array.from({ length: F.skin }, () => []); for (let f = 0; f < ST.length; f += 3) for (let k = 0; k < 3; k++) ring[ST[f + k]].push(f);
-  // the triangles near a corner: those touching it or its neighbours (one ring missed the closest one, and the detail
-  // jumped from triangle to triangle in scales over the cheeks)
-  const around = ring.map((fs, v) => { const s = new Set(fs); for (const f of fs) for (let k = 0; k < 3; k++) for (const g of ring[ST[f + k]]) s.add(g); return [...s]; });
+  // each point slid onto the fitted face itself, along its line from a place inside the head, level with the eyes: from there all of a face
+  // shows, the underside of the nose too, so points stay in order and nothing folds. Moving points along the scan's own direction by the
+  // face's detail did fold, under noses and at eyes, and only where the scan came close: where the scan's soft nose stood somewhere
+  // else it stayed under the new one, two noses (the owner's Splat 28, 2026-12-22)
+  const K = closedFace(F), X1 = K.at(X), ST = K.T, nbr = Array.from({ length: K.n }, () => new Set()); for (let f = 0; f < ST.length; f += 3) for (let k = 0; k < 3; k++) for (let j = 1; j < 3; j++) nbr[ST[f + k]].add(ST[f + (k + j) % 3]);
   // the face's mask softened across the model's surface (25 rounds of each corner taking its neighbours' mean): as built it
   // goes from 0 to 1 within a ring or two (about 1 cm), and the detail ended in a ridge from the eye's corner down the
   // cheek (the user, 2026-12-05)
-  let M = Float32Array.from(F.mask.subarray(0, F.skin));
-  { const nbr = Array.from({ length: F.skin }, () => new Set()); for (let f = 0; f < ST.length; f += 3) for (let k = 0; k < 3; k++) for (let j = 1; j < 3; j++) nbr[ST[f + k]].add(ST[f + (k + j) % 3]);
-    for (let it = 0; it < 25; it++) { const Q = new Float32Array(F.skin); for (let v = 0; v < F.skin; v++) { let m = M[v], c = 1; for (const u of nbr[v]) { m += M[u]; c++; } Q[v] = m / c; } M = Q; } }
-  let moved = 0; const faceW = new Float32Array(P.length / 3); // how much each point is the face (js/texture.js)
-  for (let i = 0; i < P.length / 3; i++) {
-    const p = [P[3 * i], P[3 * i + 1], P[3 * i + 2]], [v, d] = nearS(p[0], p[1], p[2]); if (v < 0 || d > reach) continue;
-    let best = null, bd = Infinity;
-    for (const f of around[v]) { const q = closestOnTriangle(p, Xs, ST[f], ST[f + 1], ST[f + 2]), dd = (q.p[0] - p[0]) ** 2 + (q.p[1] - p[1]) ** 2 + (q.p[2] - p[2]) ** 2; if (dd < bd) { bd = dd; best = [ST[f], ST[f + 1], ST[f + 2], q.w]; } }
-    if (!best) continue; const [i0, i1, i2, bw] = best;
-    // the fade read off the surface, not the nearest corner (whose distance rises and falls across each triangle)
-    const w = (bw[0] * M[i0] + bw[1] * M[i1] + bw[2] * M[i2]) * smooth(1 - Math.sqrt(bd) / reach); if (w < 0.01) continue;
-    const h = bw[0] * D[i0] + bw[1] * D[i1] + bw[2] * D[i2], ns = [0, 1, 2].map(a => bw[0] * Ns[3 * i0 + a] + bw[1] * Ns[3 * i1 + a] + bw[2] * Ns[3 * i2 + a]);
-    // and pulled part way onto the face model's smooth shape (its closest point there), which irons out folds the scan
-    // made where the head moved between frames (a crease down the user's cheek, 2026-12-05); only the smoothed shape, so
-    // eyes and nostrils aren't crumpled as when points were snapped onto the detailed face (2026-12-04)
-    const q = [0, 1, 2].map(a => bw[0] * Xs[3 * i0 + a] + bw[1] * Xs[3 * i1 + a] + bw[2] * Xs[3 * i2 + a]);
-    for (let a = 0; a < 3; a++) P[3 * i + a] += snap * w * (q[a] - P[3 * i + a]);
-    const sg = Math.sign(ns[0] * PN[3 * i] + ns[1] * PN[3 * i + 1] + ns[2] * PN[3 * i + 2]) || 1; // the scan's normal, turned to the face model's side
-    // at 60%: the detail is the face model's, not the person's, and at full strength its creases (by the nose and mouth,
-    // under the eyes) aged the user's face (2026-12-05); a print shows them as real shadows
-    for (let a = 0; a < 3; a++) P[3 * i + a] += detail * w * h * sg * PN[3 * i + a]; moved++; faceW[i] = w;
-  }
+  let M = new Float32Array(K.n).fill(1); M.set(F.mask.subarray(0, F.skin));
+  for (let it = 0; it < 25; it++) { const Q = new Float32Array(K.n); for (let v = 0; v < K.n; v++) { let m = M[v], c = 1; for (const u of nbr[v]) { m += M[u]; c++; } Q[v] = m / c; } M = Q; }
+  // the place: between the two sides of the head (the face model's points nearest 7 cm out, 9 cm behind the eyes)
+  const side = [-0.07, 0.07].map(x => { let b = 0, bd = Infinity; for (let v = 0; v < F.skin; v++) { const d = Math.hypot(F.tmpl[3 * v] - x, F.tmpl[3 * v + 1] - 0.023, F.tmpl[3 * v + 2] + 0.065); if (d < bd) { bd = d; b = v; } } return b; }), O = [0, 1, 2].map(a => (X[3 * side[0] + a] + X[3 * side[1] + a]) / 2);
+  const ax = norm(sub3([X[3 * F.nose], X[3 * F.nose + 1], X[3 * F.nose + 2]], O)), ay = norm(cross(Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], ax)), az = cross(ax, ay), G = 0.04, bins = new Map(); // lines by direction, in squares of a cube-like map in front of the face
+  const uv = d => { const x = dot(d, ax), l = Math.hypot(...d) || 1, k = 1 / (1 + x / l) / l; return x < -0.5 * l ? null : [dot(d, ay) * k, dot(d, az) * k]; };
+  for (let f = 0; f < ST.length; f += 3) { if (M[ST[f]] + M[ST[f + 1]] + M[ST[f + 2]] < 0.01) continue; const q = [0, 1, 2].map(k => uv(sub3([X1[3 * ST[f + k]], X1[3 * ST[f + k] + 1], X1[3 * ST[f + k] + 2]], O))); if (q.some(v => !v)) continue; const b = [0, 1].map(a => [Math.floor(Math.min(...q.map(v => v[a])) / G), Math.floor(Math.max(...q.map(v => v[a])) / G)]); for (let i = b[0][0]; i <= b[0][1]; i++) for (let j = b[1][0]; j <= b[1][1]; j++) { const k = i * 4096 + j, l = bins.get(k); if (l) l.push(f); else bins.set(k, [f]); } }
+  const close = 0.02 * unit, place = p => { const d = sub3(p, O), q = uv(d); if (!q) return null; const L = Math.hypot(...d), l = bins.get(Math.floor(q[0] / G) * 4096 + Math.floor(q[1] / G)); if (!l) return null; let best = null; for (const f of l) { const a = [0, 1, 2].map(k => X1[3 * ST[f] + k] - O[k]), e1 = [0, 1, 2].map(k => X1[3 * ST[f + 1] + k] - O[k] - a[k]), e2 = [0, 1, 2].map(k => X1[3 * ST[f + 2] + k] - O[k] - a[k]), h = cross(d, e2), D = dot(e1, h); if (Math.abs(D) < 1e-20) continue; const s = a.map(v => -v), u = dot(s, h) / D; if (u < -1e-4 || u > 1.0001) continue; const r = cross(s, e1), v = dot(d, r) / D; if (v < -1e-4 || u + v > 1.0001) continue; const t = dot(e2, r) / D; if (!(t > 0)) continue; const gap = Math.abs(t - 1) * L; /* the outermost of those near: between the lips the nearest jumped from lip to cap */ if (!best || (gap < close && best.d < close ? t > best.t : gap < best.d)) best = { t, d: gap, p: [0, 1, 2].map(k => O[k] + t * d[k]), m: (1 - u - v) * M[ST[f]] + u * M[ST[f + 1]] + v * M[ST[f + 2]] }; } return best; };
+  const n = P.length / 3, faceW = new Float32Array(n), on = new Map(); let moved = 0; // faceW: how much each point is the face (js/texture.js)
+  for (let i = 0; i < n; i++) { const c = place([P[3 * i], P[3 * i + 1], P[3 * i + 2]]); if (!c) continue; const w = c.m * smooth(2 - c.d / (0.025 * unit)); if (w < 0.01) continue; faceW[i] = w; on.set(i, c); }
+  const first = new Map(on);
+  // spread evenly over the face: its steep parts (the sides and underside of the nose) had few
+  const nb = new Map(); for (const i of on.keys()) nb.set(i, new Set()); for (let f = 0; f < T.length; f += 3) for (let k = 0; k < 3; k++) { const a = T[f + k], b = T[f + (k + 1) % 3]; if (on.has(a) && on.has(b)) { nb.get(a).add(b); nb.get(b).add(a); } }
+  for (let it = 0; it < 20; it++) { const Q = new Map(); for (const [i, c] of on) { const s = nb.get(i); if (s.size < 3) continue; const m = [0, 0, 0]; for (const j of s) for (let a = 0; a < 3; a++) m[a] += on.get(j).p[a] / s.size; const g = 0.7 * smooth(1.5 * faceW[i] - 0.25); if (g < 0.01) continue; const r = place(c.p.map((v, a) => v + g * (m[a] - v))); if (r && r.d < 0.01 * unit) Q.set(i, r); } for (const [i, r] of Q) on.set(i, r); }
+  // a scan holding the person's own shape (a computer's) keeps some of it: how far it stood off the face along each line, smoothed over about 2 cm
+  let off = new Map(); if (snap < 0.9) { for (const [i] of on) { const p = [P[3 * i], P[3 * i + 1], P[3 * i + 2]], c = first.get(i); off.set(i, dot(sub3(p, c.p), norm(sub3(p, O)))); } for (let it = 0; it < 80; it++) { const Q = new Map(); for (const [i, v] of off) { let m = v, k = 1; for (const j of nb.get(i)) { m += off.get(j); k++; } Q.set(i, m / k); } off = Q; } }
+  for (const [i, c] of on) { const w = faceW[i], d = norm(sub3(c.p, O)), h = (1 - snap) * (off.get(i) ?? 0); for (let a = 0; a < 3; a++) P[3 * i + a] += w * (c.p[a] + h * d[a] - P[3 * i + a]); moved++; }
+  for (let it = 0; it < 4; it++) { const g = it % 2 ? -0.42 : 0.4, Q = new Map(); for (const [i] of on) { const s = nb.get(i); if (s.size < 3) continue; Q.set(i, [0, 1, 2].map(a => { let m = 0; for (const j of s) m += P[3 * j + a]; return P[3 * i + a] + faceW[i] * g * (m / s.size - P[3 * i + a]); })); } for (const [i, q] of Q) for (let a = 0; a < 3; a++) P[3 * i + a] = q[a]; } // the steps left at the lips and nostrils
   return { ...mesh, positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T), moved, faceW };
 }
 

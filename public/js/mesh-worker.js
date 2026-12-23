@@ -4,9 +4,10 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=23';
+import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=24';
+import { headOf } from './thumb.js?v=2';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=7';
-import { ringCams, textureMesh, pickFace } from './texture.js?v=42';
+import { ringCams, textureMesh, pickFace } from './texture.js?v=43';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { modelBox } from './isolate.js?v=11';
 import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=18';
@@ -20,7 +21,7 @@ import { toSplatGlb } from './splat-glb.js?v=1';
 import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { carve } from './relief.js?v=1';
-import { makeFace, refineFace } from './face.js?v=9';
+import { makeFace, refineFace } from './face.js?v=10';
 
 const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
 let splat = null, made = new Map(), mapsCache = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
@@ -45,7 +46,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
     grass = !!(grass || print?.grass); // Shoes in grass, the same way
     costume = !!(costume || print?.costume); // Costume or mask: no human face fitted. Most animal heads are refused by the fit itself, but a big round one came out 5.1 mm from a face (6 is the limit; Nick's own is 5.3) and got one pressed into it (2026-12-22)
     relief = !!(relief || print?.relief); // Carve detail: js/relief.js
-    const { s, view } = splat, key = print ? `${url} print ${JSON.stringify(print)}${fine ? ' fine' : ''}` : `${url} ${scope}${fine ? ' fine' : ''}${grass ? ' grass' : ''}${costume ? ' costume' : ''}${relief ? ' relief' : ''}`;
+    let { s } = splat; const { view } = splat, key = print ? `${url} print ${JSON.stringify(print)}${fine ? ' fine' : ''}` : `${url} ${scope}${fine ? ' fine' : ''}${grass ? ' grass' : ''}${costume ? ' costume' : ''}${relief ? ' relief' : ''}`;
     const asRoom = !!(view.room && view.shape?.planes?.length >= 3 && (print || scope === 'scene')); // a room: js/room-mesh.js
     if (!asRoom && (print || format === 'pose' || format === 'posed')) scope = 'subject';
     if (format === 'splatglb') { // the splat itself as glTF (js/splat-glb.js): upright, its subject at the origin
@@ -70,6 +71,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       if (scope === 'subject') {
         box = modelBox(view.box, cams, solidPoints(s));
         if (!box) throw new Error("The subject couldn't be found on its own: try the whole scene");
+        if (s.n < 300000 && view.faces?.length >= 6) try { const head = headOf(view.faces); if (head) s = splat.clear ??= clearNeck(s, cams, head, box); } catch { /* made with the haze */ }
       }
       const mapKey = `${url} ${scope}`;
       let mesh;
@@ -91,8 +93,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
         // a sparse splat (a phone's) draws the face shallow: its model was nearly flat in profile, and the face photo looked stretched and
         // blotchy from the side (the owner's Splat 24, 2026-12-22). There the scan is pulled 95% onto the fitted face (60% on computers)
-        // and gets all of its detail (60%), so it has the fitted face's nose, brow and lips
-        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace, { ...(s.n < 300000 ? { snap: 0.95, detail: 1.0 } : {}), photo: view.faces?.length ? photo : null })).mesh, cell: mesh.cell, outward: mesh.outward, grassLine: mesh.grassLine };
+        // so it has the fitted face's nose, brow and lips
+        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace, { ...(s.n < 300000 ? { snap: 0.95 } : {}), photo: view.faces?.length ? photo : null })).mesh, cell: mesh.cell, outward: mesh.outward, grassLine: mesh.grassLine };
       } catch { /* the face stays as scanned */ }
       // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
       if (mesh.face && mesh.faceW && view.faces?.length) try { face ??= await photo(mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ } else face = null;

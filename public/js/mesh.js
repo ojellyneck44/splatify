@@ -220,7 +220,7 @@ export function covariances(s, ids) {
 
 // One view: { w, h, depth (0 where the view never turns half opaque), rgb } at width W, front-to-back alpha blending.
 // opaque: the light left (transmittance) where depth is read; 0.5 is the median depth.
-export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5, maxRad = Math.max(32, W >> 4) } = {}) {
+export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5, maxRad = W >> 1 } = {}) { // maxRad: drawn at most this far out. It was 32 px: a phone's splats are bigger than that (the back of the owner's head was a dozen of them, Splat 28), cut to squares with gaps between, which painted square patches and carved the hair
   const k = W / cam.w, w = W, h = Math.max(1, Math.round(cam.h * k)), fx = cam.f * k, fy = (cam.fy ?? cam.f) * k, cx = cam.cx * k, cy = cam.cy * k, R = cam.R, t = cam.t;
   const vis = [];
   for (let n = 0; n < ids.length; n++) {
@@ -236,7 +236,7 @@ export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5, maxRad = M
     const q = (A, B) => { let r = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) r += A[a] * S(a, b) * B[b]; return r; };
     const a = q(T0, T0) + 0.3, bb = q(T0, T1), c = q(T1, T1) + 0.3, det = a * c - bb * bb;
     if (!(det > 0)) continue;
-    const rad = Math.min(maxRad, Math.ceil(3 * Math.sqrt(Math.max(a, c)))); // big renders (textures) let near splats reach further
+    const rad = Math.min(maxRad, Math.ceil(3 * Math.sqrt(Math.max(a, c))));
     if (u + rad < 0 || v + rad < 0 || u - rad >= w || v - rad >= h) continue;
     // how the splat's depth changes across it, per pixel: the camera-space covariance's depth given the sideways offset
     // (E[z | x, y] for a Gaussian). The centre's depth everywhere made a tilted splat a step, and a model's surface came
@@ -287,6 +287,31 @@ export function windowed(cam, pts, size) {
   if (inW < 16 || inH < 16) return null;
   const k = Math.min(size / Math.max(inW, inH), 1.5 * size / Math.max(u1 - u0, v1 - v0));
   return { R, t, f: cam.f * k, fy: fy * k, cx: (cam.cx - u0) * k, cy: (cam.cy - v0) * k, w: Math.ceil((u1 - u0) * k), h: Math.ceil((v1 - v0) * k), C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) };
+}
+
+// The splat with the haze round a person's neck gone: a sparse splat (a phone's) keeps wall-coloured splats in the hollow between
+// hair, neck and hood, where no view sees past them, and models came out with a grey lump there, painted on the neck too (the owner's
+// Splat 28, 2026-12-22). They are the ones whose colour is what stands behind them in most of the views that see them. Only round the neck
+// (0.3 to 2.4 of the head's radii under its middle): skin is close to a beige wall, and on the face it cut a line across an eye.
+// head: { c, r } (thumb.js headOf); box: the person's (isolate.js modelBox). Nothing goes when over a third would: clothes in the wall's own colour.
+export function clearNeck(s, cams, head, box, { near = 0.25, share = 0.6, from = 0.3 } = {}) {
+  const u = norm(box.up), inside = insideOf(box), ids = [], rest = [], neck = [];
+  for (let i = 0; i < s.n; i++) { if (s.alpha[i] <= 0.05) continue; const v = [0, 1, 2].map(a => s.pos[3 * i + a] - head.c[a]), h = -(v[0] * u[0] + v[1] * u[1] + v[2] * u[2]) / head.r, d = Math.hypot(...v) / head.r; if (!inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2])) rest.push(i); else { ids.push(i); if (h > from && h < 2.4 && d < 3) neck.push(i); } }
+  if (neck.length < 20) return s;
+  const cov = covariances(s, ids), rc = covariances(s, rest), sees = new Uint16Array(s.n), same = new Uint16Array(s.n), N = Math.min(24, cams.length), pts = neck.map(i => [s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]]);
+  for (let q = 0; q < N; q++) {
+    const c = windowed(cams[Math.round(q * (cams.length - 1) / Math.max(1, N - 1))], pts, 160); if (!c) continue;
+    const m = renderView(s, ids, cov, c, c.w), bg = renderView(s, rest, rc, c, c.w), R = c.R;
+    for (const i of neck) {
+      const X = s.pos[3 * i], Y = s.pos[3 * i + 1], Z = s.pos[3 * i + 2], z = R[6] * X + R[7] * Y + R[8] * Z + c.t[2]; if (z < 1e-3) continue;
+      const x = c.f * (R[0] * X + R[1] * Y + R[2] * Z + c.t[0]) / z + c.cx, y = c.fy * (R[3] * X + R[4] * Y + R[5] * Z + c.t[1]) / z + c.cy; if (x < 0 || y < 0 || x >= m.w || y >= m.h) continue;
+      const k = (y | 0) * m.w + (x | 0), d = m.depth[k]; if ((d && z > d + Math.max(s.scale[3 * i], s.scale[3 * i + 1], s.scale[3 * i + 2])) || bg.T[k] > 0.4) continue; // behind something, or nothing drawn behind it
+      sees[i]++; if (Math.hypot(...[0, 1, 2].map(a => bg.rgb[3 * k + a] - s.rgb[3 * i + a])) < near) same[i]++;
+    }
+  }
+  const gone = neck.filter(i => sees[i] >= 3 && same[i] >= share * sees[i]);
+  if (!gone.length || gone.length > neck.length / 3) return s;
+  const alpha = s.alpha.slice(); for (const i of gone) alpha[i] = 0; return { ...s, alpha };
 }
 
 // { positions, colors, indices } from the splat and its filming cameras. res: cells along the longest side; views: how
@@ -410,11 +435,12 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
         if (sdf < -tau) { hidden++; continue; } // behind the surface this view sees: it can't tell
         sum += Math.min(sdf, tau); wsum += 1;
       }
-      // inside positive. For an isolated subject, hidden behind every view is inside; for a whole scene, space behind
+      // inside positive. For an isolated subject, hidden behind every view is inside, and behind nearly every view too
+      // (one stray view of 37 saying empty cut a gully into the owner's crown, 2026-12-22); for a whole scene, space behind
       // walls/ground is left outside (-tau) so it doesn't fill the outer box with a solid slab. The grid's outermost cells are
       // always empty: a surface that ran into them was left open there.
       const edge = (xi === 0 || yi === 0 || zi === 0 || xi === NX - 1 || yi === NY - 1 || zi === NZ - 1);
-      field[xi + yi * NX + zi * NXY] = edge ? -tau : wsum ? -sum / wsum : hidden ? tau : -tau;
+      field[xi + yi * NX + zi * NXY] = edge ? -tau : wsum && (!box || hidden < 9 * wsum) ? -sum / wsum : hidden ? tau : -tau;
       seenThrough[xi + yi * NX + zi * NXY] = Math.min(255, clear);
     }
     onProgress(0.5 + 0.35 * (zi + 1) / NZ);

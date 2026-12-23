@@ -6,7 +6,7 @@ import { writeFileSync, mkdtempSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { readSplats, splatMesh, tsdfMesh, placeMesh, toObj, toStl, to3mf, toAmf } from '../public/js/mesh.js';
+import { readSplats, splatMesh, tsdfMesh, clearNeck, placeMesh, toObj, toStl, to3mf, toAmf } from '../public/js/mesh.js';
 import { compressPly } from '../public/js/ply-compress.js';
 
 // A float 3DGS .ply of n splats filling a ball of radius 1 (red), plus far, faint floaters.
@@ -85,4 +85,16 @@ test('photos that cut the subject’s top off still give a whole, closed model',
   assert.equal([...edges.values()].filter(c => c === 1).length, 0);
   let top = 0, wide = 0; for (let i = 0; i < p.length; i += 3) { top = Math.max(top, -p[i + 1]); if (-p[i + 1] > 0.8) wide = Math.max(wide, Math.hypot(p[i], p[i + 2])); }
   assert.ok(top > 0.92 && top < 1.2, `top at ${top.toFixed(2)}, the ball's is 1`); assert.ok(wide < 0.85, `${wide.toFixed(2)} wide near the top, the ball is 0.6`);
+});
+
+test("wall-coloured haze round a person's neck goes; the person, and haze anywhere else, stays", () => {
+  const at = [], rgb = [], size = [], put = (p, c, r) => { at.push(...p); rgb.push(...c); size.push(r, r, r); }, red = [0.7, 0.1, 0.1], wall = [0.8, 0.78, 0.7];
+  for (let y = -0.9; y <= 0.12; y += 0.03) for (let a = 0; a < 12; a++) { const r = y > -0.1 ? 0.09 : 0.05 + 0.1 * (y < -0.2); put([r * Math.cos(a * Math.PI / 6), y, r * Math.sin(a * Math.PI / 6)], red, 0.02); }
+  const person = size.length / 3; for (let k = 0; k < 6; k++) put([0.17 + 0.01 * k, -0.12, 0], wall, 0.012);
+  const neck = size.length / 3; for (let k = 0; k < 6; k++) put([0.17 + 0.01 * k, 0.05, 0], wall, 0.012); // beside the head
+  const near = size.length / 3; for (let a = 0; a < 60; a++) for (let y = -2; y <= 2; y += 0.25) put([3 * Math.cos(a * Math.PI / 30), y, 3 * Math.sin(a * Math.PI / 30)], wall, 0.2);
+  const n = size.length / 3, s = { n, pos: Float32Array.from(at), rgb: Float32Array.from(rgb), scale: Float32Array.from(size), rot: Float32Array.from({ length: 4 * n }, (_, i) => +(i % 4 === 0)), alpha: new Float32Array(n).fill(0.95) };
+  const cams = Array.from({ length: 24 }, (_, i) => { const a = i * Math.PI / 12, c = Math.cos(a), d = Math.sin(a); return { R: [-d, 0, c, 0, -1, 0, c, 0, d].map((v, k) => (k < 3 ? [d, 0, -c][k] : k < 6 ? v : [-c, 0, -d][k - 6])), t: [0, 0, 1.5], f: 400, fy: 400, cx: 200, cy: 200, w: 400, h: 400 }; });
+  const box = { c: [0, 0, 0], up: [0, 1, 0], floor: -1, top: 0.2, r: 0.4 }, out = clearNeck(s, cams, { c: [0, 0, 0], r: 0.12 }, box), gone = [...out.alpha].flatMap((v, i) => (v ? [] : [i]));
+  assert.deepEqual(gone, [0, 1, 2, 3, 4, 5].map(k => person + k)); assert.ok(neck < near && s.alpha.every(v => v > 0.9));
 });

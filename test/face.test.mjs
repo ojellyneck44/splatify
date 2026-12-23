@@ -2,7 +2,8 @@
 // the face model.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { refineFace, findFeatures } from '../public/js/face.js';
+import { readFileSync } from 'node:fs';
+import { refineFace, findFeatures, makeFace, closedFace } from '../public/js/face.js';
 import { carve } from '../public/js/relief.js';
 
 test('a ball is not a person: unchanged, and the face model is never fetched', async () => {
@@ -39,4 +40,12 @@ test('carving: a shadow goes in, a coloured print stays flat, the surface stays 
   assert.ok(r(65) < 0.99, `shadow at ${r(65)}`); assert.ok(r(175) > 0.994, `print at ${r(175)}`);
   for (let f = 0; f < t.length; f += 3) for (let k = 0; k < 3; k++) { const a = t[f + k], b = t[f + (k + 1) % 3], key = a < b ? `${a},${b}` : `${b},${a}`; seen.set(key, (seen.get(key) || 0) + 1); }
   assert.ok([...seen.values()].every(c => c === 2)); assert.equal(t.length, 4 * I.length); assert.equal(out.tex.uv.length, 2 * t.length);
+});
+
+test("the face model's eyes, lips and nostrils are closed, and the eyes sit on the eyeballs", () => {
+  const d = new URL('../public/models/face/', import.meta.url), b = readFileSync(new URL('face.bin', d)), F = makeFace(JSON.parse(readFileSync(new URL('face.json', d))), b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  const K = closedFace(F), A = K.at(F.tmpl), e = new Map(); for (let f = 0; f < K.T.length; f += 3) for (let k = 0; k < 3; k++) { const a = K.T[f + k], c = K.T[f + (k + 1) % 3], q = a < c ? `${a},${c}` : `${c},${a}`; e.set(q, (e.get(q) || 0) + 1); }
+  for (const [q, n] of e) { assert.ok(n <= 2); if (n === 1) assert.ok(F.mask[+q.split(',')[0]] < 0.3, `open at ${q}`); } // only the neck's edge is open
+  assert.equal(K.caps.length, 5); assert.equal(K.caps.filter(c => c.eye).length, 2);
+  for (const c of K.caps) if (c.eye) { const end = c.first + 4 * c.L.length, z = A[3 * end + 2]; assert.ok(z > 0.03, `an eye's middle at ${z}`); } // a socket's back is at 1 cm or less
 });
