@@ -69,7 +69,7 @@ export const COLMAP_PROBE = 60, COLMAP_MAX = 150, ROOM_COLMAP_MAX = 1250; // a r
 // Phones find COLMAP's features at half size with 2 workers: Safari doesn't say how much memory it has, so colmap-wasm
 // took 8 GB and ran 5 workers on full 1600 px frames, a few hundred MB each, and the iPhone killed the tab (2026-12-03).
 const IOS = ASIOS || /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iOS Safari: CPU matching and one camera solve (colmap.js)
-export const PHONE_SIFT = { workers: 2, maxImageSize: 800, maxKeypoints: IOS ? 1500 : 2500, ...(IOS ? { window: 8 } : {}) }; // iOS matches on the CPU (colmap.js): 1500 keeps it to a few minutes // maxKeypoints: the largest 2500 a frame (colmap.js): the owner's iPhone lost the tab in matching and mapping with all of them (2026-12-21)
+export const PHONE_SIFT = { workers: 2, maxImageSize: 800, maxKeypoints: 2500, ...(IOS ? { window: 8, scout: 800 } : {}) }; // iOS matches on the CPU (colmap.js): scout keeps it to a few minutes // maxKeypoints: the largest 2500 a frame (colmap.js): the owner's iPhone lost the tab in matching and mapping with all of them (2026-12-21)
 // the robust loss's threshold (see the trainer options); localStorage splatlet.robust overrides it for tests (0 = off)
 // the trainer's pull toward round splats (Splat.js anisoReg); localStorage splatlet.aniso overrides it for tests
 const ANISO = () => { const v = globalThis.localStorage?.getItem('splatlet.aniso'); return v != null && Number.isFinite(Number(v)) ? Number(v) : null; };
@@ -178,7 +178,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 // `names`: what the solve called them. Fetched back they're numbered afresh, which gave cameras and close-ups the wrong frames (2026-12-22).
 async function prepared(files, { lens, windows = [], names }) {
   files = files.map((f, i) => new File([f], names[i], { type: f.type, lastModified: f.lastModified }));
-  const { straighten } = await import('./colmap.js?v=75'), { cutWindows } = await import('./head.js?v=10');
+  const { straighten } = await import('./colmap.js?v=76'), { cutWindows } = await import('./head.js?v=10');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -318,7 +318,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // 2,500 grows three times in a 12,000-step run): the splat underfit its own training frames and faces came out
           // soft though the video's are sharp. Thomas, the Mac's held-out frames, same cameras: face 27.12 -> 28.76 dB,
           // whole 30.26 -> 31.63 with this, a ceiling of 8x the seed and 20,000 steps (2026-12-03).
-          ...(PHONE ? { initTarget: 60000, ...(room ? {} : { refineEvery: 1000 }) } : { refineEvery: 1200 }),
+          ...(PHONE ? { initTarget: 65000 /* a whole number of splats a point: at 60,000 a solve with 17,776 points got 3 each and ended 18,000 short of one with 16,207, at 4 (2026-12-23) */, ...(room ? {} : { refineEvery: 1000 }) } : { refineEvery: 1200 }),
           ...SESSION(),
           // Phones: at most 2 batches of about 120 ms queued on the GPU (Splat.js's phone pacing; its defaults are for
           // desktops and queue up to 4 x 400 ms, which leaves the whole phone stuttering behind the training).
@@ -409,7 +409,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=75');
+          const { appCameras } = await import('./colmap.js?v=76');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -418,7 +418,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, eyeFirst: PHONE && !room, onePass: IOS && !room, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? PHONE_CROPS() : true), depth: !PHONE, sift: lean ? PHONE_SIFT : {}, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, eyeFirst: PHONE && !room, onePass: IOS && !room, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? PHONE_CROPS() : true), depth: !PHONE, sift: !lean ? {} : IOS && tries > 1 ? { ...PHONE_SIFT, maxKeypoints: 1500, scout: 0 } /* after a lost tab: the lighter matching every iPhone ran until 2026-12-23 */ : PHONE_SIFT, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows, names: c.sel.map(i => allFiles[i].name), real: c.points.map(p => p.X) }; // real: the solve's own points, before any ground is planted (subjectPoints)
@@ -546,7 +546,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         // phones: on the CPU, in a worker that's gone before training, and only for a head (close-ups and their whole frames). Not after a lost tab
         const asOutline = (c, alpha) => { const im = session.frames[c.imgIdx]; if (im && alpha) outlines.push({ crop: isHead(c), i: c.imgIdx, R: c.R, t: c.t, f: c.f, fy: c.fy, cx: c.cx, cy: c.cy, fw: im.fw, fh: im.fh, tw: im.tw, th: im.th, alpha }); };
         const heads = recon.cams.filter(isHead);
-        if (PHONE && !isolate && !room && tries < 2 && heads.length >= 12 && localStorage.getItem('splatlet.air') !== '0') try {
+        if (PHONE && !isolate && !room && tries < 3 && heads.length >= 12 && localStorage.getItem('splatlet.air') !== '0') try {
           const { cutoutsApart, withWhole } = await import('./cutout.js?v=3'), t0 = Date.now(), name = c => (session.frames[c.imgIdx]?.name || '').replace(/-head(?=\.\w+$)/, ''), whole = new Map(frameCams().map(c => [name(c), c]));
           const some = heads.filter((_, i) => Math.floor(i * 16 / heads.length) !== Math.floor((i - 1) * 16 / heads.length)), both = some.flatMap(c => whole.has(name(c)) ? [whole.get(name(c)), c] : []);
           set({ detail: 'Finding the outline' }, true); const { cutouts, why } = await cutoutsApart(session.frames, both, { onProgress: (d, n) => set({ detail: `Finding the outline: ${d} of ${n}` }) });

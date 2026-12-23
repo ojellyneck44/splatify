@@ -73,28 +73,37 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   let byDepth = room && lens && depth && localStorage.getItem('splatlet.roomsolve') !== '0'; // depth: false on phones (js/phone.js)
   const n = files.length, pairs = byDepth ? sequentialPairs(n, { window: 6, jumps: [16, 32, 64, 128], loop: true }) : kind === 'video' && !(room && n <= 260) ? sequentialPairs(n, { window: room ? 20 : (sift.window || 15), jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
   const at = [performance.now()], K = keep || keeper(), fresh = files.filter(f => !K.features.has(f));
+  // sift.maxKeypoints (phones, 2026-12-21): a frame keeps only its largest keypoints (they survive a change of view best). Matching
+  // compares every keypoint with every other and COLMAP's memory grows with them all: on the owner's iPhone (Safari 27.2) matching
+  // dropped the GPU and the mapper on 70 frames lost the tab. Their order is kept.
+  const trim = (x, cap = sift.maxKeypoints) => { const K6 = x.keypoints, n = K6.length / 6; if (!cap || n <= cap) return x; const sc = k => Math.abs(K6[6 * k + 2] * K6[6 * k + 5] - K6[6 * k + 3] * K6[6 * k + 4]); const keep = [...Array(n).keys()].sort((a, b) => sc(b) - sc(a)).slice(0, cap).sort((a, b) => a - b); const kp = new Float32Array(6 * cap), de = new Uint8Array(128 * cap), co = new Uint8Array(3 * cap); keep.forEach((k, j) => { kp.set(K6.subarray(6 * k, 6 * k + 6), 6 * j); de.set(x.descriptors.subarray(128 * k, 128 * k + 128), 128 * j); co.set(x.colors.subarray(3 * k, 3 * k + 3), 3 * j); }); return { ...x, keypoints: kp, descriptors: de, colors: co, count: cap }; };
   if (fresh.length) {
     let siftIn = fresh;
     if (room) {
       siftIn = [];
       for (let i = 0; i < fresh.length; i++) siftIn.push(await boostForSift(fresh[i]));
     }
-    // sift.maxKeypoints (phones, 2026-12-21): a frame keeps only its largest keypoints (they survive a change of view best). Matching
-    // compares every keypoint with every other and COLMAP's memory grows with them all: on the owner's iPhone (Safari 27.2) matching
-    // dropped the GPU and the mapper on 70 frames lost the tab. Their order is kept.
-    const cap = sift.maxKeypoints, trim = x => { const K6 = x.keypoints, n = K6.length / 6; if (!cap || n <= cap) return x; const sc = k => Math.abs(K6[6 * k + 2] * K6[6 * k + 5] - K6[6 * k + 3] * K6[6 * k + 4]); const keep = [...Array(n).keys()].sort((a, b) => sc(b) - sc(a)).slice(0, cap).sort((a, b) => a - b); const kp = new Float32Array(6 * cap), de = new Uint8Array(128 * cap), co = new Uint8Array(3 * cap); keep.forEach((k, j) => { kp.set(K6.subarray(6 * k, 6 * k + 6), 6 * j); de.set(x.descriptors.subarray(128 * k, 128 * k + 128), 128 * j); co.set(x.colors.subarray(3 * k, 3 * k + 3), 3 * j); }); return { ...x, keypoints: kp, descriptors: de, colors: co, count: cap }; };
     (await extractFeatures(siftIn, { workers: Math.min(WORKERS, defaultWorkers()), ...sift, onProgress: (done, total) => onProgress({ stage: 'features', done, total }) })).forEach((x, i) => { K.features.set(fresh[i], trim(x)); K.ids.set(fresh[i], K.n++); });
   }
   const features = files.map(f => K.features.get(f)); at.push(performance.now());
-  const key = ([a, b]) => `${K.ids.get(files[a])}-${K.ids.get(files[b])}`, unmatched = pairs.filter(p => !K.matches.has(key(p)));
+  const key = ([a, b]) => `${K.ids.get(files[a])}-${K.ids.get(files[b])}`; let unmatched = pairs.filter(p => !K.matches.has(key(p)));
   if (unmatched.length) {
     // iPhones and iPads match on the CPU (js/cpu-match.js, the same matches): on the owner's iPhone (Safari 27.2, 2026-12-21)
     // iOS dropped the GPU device on matching commands of 8, 2 and even 1 pair, and each loss ended in a crashed tab.
     const ios = globalThis.localStorage?.getItem('splatlet.asios') === '1' || /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     const m = ios ? await (await import('./cpu-match.js?v=1')).CpuMatcher.create({ workers: 3 }) : await SiftMatcher.create();
-    try { (await m.match(features.map(f => f.descriptors), unmatched, { onProgress: (done, total) => onProgress({ stage: 'matching', done, total }) })).forEach(x => K.matches.set(key([x.a, x.b]), { ia: x.ia, ib: x.ib })); } finally { m.destroy(); }
+    try {
+      // sift.scout (iPhones, 2026-12-23): most of the pairs show nothing in common, so they're found with each frame's `scout` largest
+      // keypoints first and only the rest, and near neighbours, are matched in full. That pays for the points weakly tied frames need:
+      // with 1500 a frame, a few of 70 shared under 100 with the others and came out up to 7 degrees off (a hoodie's back smeared, Splat 30).
+      if (sift.scout) {
+        const { pruneAll } = await import('./prune.js?v=2'), small = features.map(f => trim(f, sift.scout)), first = await m.match(small.map(f => f.descriptors), unmatched, { onProgress: (done, total) => onProgress({ stage: 'matching', done: 0.2 * done, total }) });
+        const alike = new Set((await pruneAll(small, first)).map(x => `${x.a}-${x.b}`)), all = unmatched.length;
+        unmatched = unmatched.filter(([a, b]) => Math.abs(a - b) <= 3 || alike.has(`${a}-${b}`)); log(`colmap: ${unmatched.length} of ${all} pairs matched in full`);
+      }
+      (await m.match(features.map(f => f.descriptors), unmatched, { onProgress: (done, total) => onProgress({ stage: 'matching', done: sift.scout ? total * 0.2 + 0.8 * done : done, total }) })).forEach(x => K.matches.set(key([x.a, x.b]), { ia: x.ia, ib: x.ib })); } finally { m.destroy(); }
   }
-  for (const p of unmatched) if (!K.matches.has(key(p))) K.matches.set(key(p), null); // too little alike: not tried again
+  for (const p of pairs) if (!K.matches.has(key(p))) K.matches.set(key(p), null); // too little alike: not tried again
   const matches = pairs.filter(p => K.matches.get(key(p))).map(p => ({ a: p[0], b: p[1], ...K.matches.get(key(p)) })); at.push(performance.now());
   onProgress({ stage: 'mapping', done: 0, total: 1 });
   // The pairs with nothing in common are left out first (js/prune.js), and a layout that explains too few of its matches is solved again from
@@ -103,8 +112,8 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   if (keep && !byDepth) try {
     const { pruneAll, explained } = await import('./prune.js?v=2'), score = (r, g) => ({ share: explained(r, features, g), n: r.images.filter(i => i.registered).length });
     const g = await pruneAll(features, matches, { loose: room }); rc = await solve(g, 0); const one = score(rc, g); log(`colmap: ${g.length} of ${matches.length} pairs have something in common; the layout explains ${(100 * one.share).toFixed(1)}% of their matches`);
-    if (one.share < 0.94) { const h = await pruneAll(features, matches, { salt: 1, loose: room }), r2 = await solve(h, 1), two = score(r2, h), better = two.share * two.n > one.share * one.n; if (better) rc = r2; log(`colmap: solved again: ${two.n} placed, ${(100 * two.share).toFixed(1)}%; kept the ${better ? 'second' : 'first'}`); }
-    if (rc.images.filter(i => i.registered).length < 0.45 * n) { const rRaw = await solve(matches, 0), rN = rRaw.images.filter(i => i.registered).length, cN = rc.images.filter(i => i.registered).length; if (rN > cN) { rc = rRaw; log(`colmap: unpruned pairs placed ${rN} of ${n} (kept over ${cN})`); } }
+    if (one.share < 0.94 && !sift.scout) { const h = await pruneAll(features, matches, { salt: 1, loose: room }), r2 = await solve(h, 1), two = score(r2, h), better = two.share * two.n > one.share * one.n; if (better) rc = r2; log(`colmap: solved again: ${two.n} placed, ${(100 * two.share).toFixed(1)}%; kept the ${better ? 'second' : 'first'}`); }
+    if (!sift.scout && rc.images.filter(i => i.registered).length < 0.45 * n) { const rRaw = await solve(matches, 0), rN = rRaw.images.filter(i => i.registered).length, cN = rc.images.filter(i => i.registered).length; if (rN > cN) { rc = rRaw; log(`colmap: unpruned pairs placed ${rN} of ${n} (kept over ${cN})`); } }
   } catch (e) { log(`colmap: pairs not thinned out (${e.message})`); rc = null; }
   // A room COLMAP can place whole (a short loop round the middle, facing across it) keeps COLMAP's cameras: refined together, they
   // hold a room together seen from anywhere, where the depth solve's chain did not (the same one-minute living-room loop: walkable
@@ -138,8 +147,10 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   const reg = rc.images.filter(im => im.registered), C = reg.map(centre);
   const med = a => [...a].sort((x, y) => x - y)[a.length >> 1], mid = [0, 1, 2].map(k => med(C.map(c => c[k])));
   const dist = C.map(c => Math.hypot(c[0] - mid[0], c[1] - mid[1], c[2] - mid[2])), cut = (room ? 4.5 : 3) * med(dist);
-  const placed = reg.filter((_, i) => dist[i] <= cut);
-  log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off)` : ''}, ${rc.points.length} points, ` +
+  let placed = reg.filter((_, i) => dist[i] <= cut);
+  // sift.scout: iPhones solve once (a second solve lost the tab), so frames that hang on by a thread are left out instead
+  if (sift.scout) { const far = looselyTied(rc.images, rc.points), tied = placed.filter(im => !far.has(rc.images.indexOf(im))); if (tied.length < placed.length) log(`colmap: ${placed.length - tied.length} frames left out: too little in common with the rest to place them`); placed = tied; }
+  log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off or loose)` : ''}, ${rc.points.length} points, ` +
     `${Object.entries(timings).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)} s`).join(', ')}`);
   const names = new Set(placed.map(im => im.name)), one = oneScale(placed.map(centre), rc.points.map(p => ({ X: p.xyz, seen: new Set(p.track.map(([i]) => i).filter(i => names.has(rc.images[i]?.name))).size })), placed.length < reg.length), k = one?.k ?? 1;
   if (one) log(`colmap: one piece kept: ${one.keep.filter(Boolean).length} of ${rc.points.length} points${k === 1 ? '' : `, sized by ${k.toPrecision(3)}`}`);
@@ -147,6 +158,21 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   // s: how far out a point may be, in the solve's units: a pixel's error over the widest angle it was seen from (js/room.js)
   const spread = p => { const v = p.track.map(([i]) => rc.images[i]).filter(im => im?.registered).map(im => { const C = centre(im), d = p.xyz.map((x, a) => x - C[a]), l = Math.hypot(...d); return { l, d: d.map(x => x / l) }; }); let c = 1, l = 0; for (let i = 0; i < v.length; i++) { l += v[i].l / v.length; for (let j = 0; j < i; j++) c = Math.min(c, v[i].d[0] * v[j].d[0] + v[i].d[1] * v[j].d[1] + v[i].d[2] * v[j].d[2]); } return l / focal / Math.max(1e-4, Math.sqrt(1 - Math.max(0, c) ** 2)) / Math.sqrt(Math.max(1, v.length / 2)); };
   return { cams, points: rc.points.filter((_, i) => !one || one.keep[i]).map(p => ({ X: k === 1 ? p.xyz : [...p.xyz].map(v => v * k), rgb: p.color.map(c => c / 255), s: spread(p) * k, ...(room ? { v: p.track.map(([i]) => rc.images[i]).filter(im => im?.registered).map(im => im.name) } : {}) /* v: the frames it was matched in, rooms only (room.js roomFreeAir); a phone's person scan needn't hold it */ })), seeds: rc.seeds?.map(p => ({ X: k === 1 ? p.X : p.X.map(v => v * k), rgb: p.rgb })), depths: new Map(placed.filter(im => im.depth).map(im => [im.name, { ...im.depth, k: im.depth.k * k }])), plan: rc.plan && { ...rc.plan, cell: rc.plan.cell * k, x0: rc.plan.x0 * k, z0: rc.plan.z0 * k, floor: rc.plan.floor * k, ceil: rc.plan.ceil * k }, placed, dropped: reg.length - placed.length, features, matches, rc };
+}
+
+// Frames in groups that share under `least` points with the largest one (indices into images). Such a group fits itself, so nothing else
+// shows it's wrong, but it can turn on so few points: on the sneaker's phone solves they came out 26-49 degrees off (2026-12-23).
+// None when the largest group isn't most of them: then there's no telling which is right.
+export function looselyTied(images, points, least = 10) {
+  const n = images.length, shared = new Int32Array(n * n), group = new Int32Array(n).fill(-1), groups = [];
+  for (const p of points) { const seen = [...new Set(p.track.map(([i]) => i))].filter(i => images[i]?.registered); for (const a of seen) for (const b of seen) shared[a * n + b]++; }
+  for (let i = 0; i < n; i++) if (images[i].registered && group[i] < 0) {
+    const g = [i]; group[i] = groups.length;
+    for (let k = 0; k < g.length; k++) for (let j = 0; j < n; j++) if (images[j].registered && group[j] < 0 && shared[g[k] * n + j] >= least) { group[j] = groups.length; g.push(j); }
+    groups.push(g);
+  }
+  groups.sort((a, b) => b.length - a.length);
+  return new Set(groups.length > 1 && groups[0].length >= 0.6 * groups.flat().length ? groups.slice(1).flat() : []);
 }
 
 // Grow a fragmented GLOMAP room solve into the rest of the room using COLMAP's SIFT tracks + GPU matches via incremental
@@ -806,7 +832,7 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
   // tab in the second solve's mapping, four runs running. The second solve only straightens the lens (k1 about 0.04 on an iPhone's main
   // camera: under a pixel at the middle, ~10 px in the corners at 960 px), so iPhones solve the training frames once, as filmed; the
   // walk is judged from that solve (the last look, 4).
-  if (onePass && !room && kind === 'video') { const sel1 = choose(0, files.length - 1), c1 = await colmapCameras(sel1.map(i => files[i]), { kind, onePass: true, sift, log, onProgress }); return finish(sel1, c1); }
+  if (onePass && !room && kind === 'video') { const sel1 = choose(0, files.length - 1), c1 = await colmapCameras(sel1.map(i => files[i]), { kind, onePass: true, sift, keep: sift?.scout ? keeper() : undefined, log, onProgress }); return finish(sel1, c1); }
   const probeSel = evenly(files.length, probe), keep1 = share ? keeper() : undefined;
   const first = await lensPass(probeSel.map(i => files[i]), { kind, room, sift, keep: keep1, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
   let from = 0, to = files.length - 1;
