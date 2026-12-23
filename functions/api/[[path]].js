@@ -6,9 +6,9 @@
 //   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
 //   mac.json            (the worker's last heartbeat)
 //   samples/<id>.json, samples/<id>.<ext>  (whole test videos sent from a phone in sample mode, for the developer)
-import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, mayDelete, macMayTake, LIMITS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
+import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, mayDelete, macMayTake, LIMITS, PAUSED, ABANDONED_MS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
 import { repackOldRotations } from '../../public/js/ply-rot.js';
-import { authDb, currentUser, isOwner } from '../_lib/auth.js';
+import { authDb, currentUser, isOwner, rateOk, sameOrigin } from '../_lib/auth.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, message) => json({ error: message }, status);
@@ -17,6 +17,7 @@ const cacheFor = file => (['view.json', 'log.txt', 'splat.ply'].includes(file) ?
 const getJob = async (B, id) => { const o = await B.get(`jobs/${id}/job.json`); const j = o ? await o.json() : null; if (j?.method) j.method = versionOf(j.method); return j; };
 // live/<id>: a small index of the jobs waiting or being made, for the live count (/api/status `live`). It changes only
 // when a job's status does (job.liveAs remembers what the index holds), so progress posts cost no extra writes.
+const upKey = j => `up/${String(j.createdAt).padStart(15, '0')}-${j.id}`;
 const LIVE = new Set(['queued', 'processing']);
 const putJob = async (B, job) => {
   const live = LIVE.has(job.status) ? job.status : null;
@@ -51,14 +52,30 @@ async function deletePrefix(B, prefix) {
   for (let i = 0; i < keys.length; i += 1000) await B.delete(keys.slice(i, i + 1000));
 }
 
-export async function onRequest({ request, env, params }) {
+// Scans never fully sent (a closed tab) kept their frames for good. up/<time>-<id> marks each until it's sent; every new scan clears a few old ones.
+async function clearAbandoned(B) {
+  for (const { key } of (await B.list({ prefix: 'up/', limit: 3 })).objects) {
+    const [, t, id] = key.match(/^up\/(\d+)-(.+)$/) || []; if (!id || Date.now() - t < ABANDONED_MS) return; // oldest first
+    if ((await getJob(B, id))?.status === 'uploading') await deletePrefix(B, `jobs/${id}/`);
+    await B.delete(key);
+  }
+}
+let status = null; // the live counts read every running job: kept 10 s, for everyone
+
+export async function onRequest({ request, env, params, waitUntil }) {
   const B = env.BUCKET, m = request.method, p = params.path || [];
   try {
     if (p[0] === 'worker') return await worker(request, env, p.slice(1));
     if (p[0] === 'samples') return await samples(request, env, p.slice(1));
 
     if (p[0] === 'status' && m === 'GET') {
-      return json({ mac: await getMac(B), queue: (await listAll(B, 'queue/')).length, live: await liveCount(B) });
+      if (!status || Date.now() - status.at > 10_000) status = { at: Date.now(), body: { mac: await getMac(B), queue: (await listAll(B, 'queue/')).length, live: await liveCount(B) } };
+      return json(status.body);
+    }
+    if (p[0] === 'pause') { // the owner's switch: no new scans, kept videos or price requests until it's turned back
+      if (!isOwner(env, await currentUser(env, request).catch(() => null))) return err(404, 'Not found');
+      if (m === 'PUT') { if (!sameOrigin(request)) return err(403, 'forbidden'); const { on } = await request.json().catch(() => ({})); await (on ? B.put(PAUSED, '') : B.delete(PAUSED)); return json({ paused: !!on }); }
+      return json({ paused: !!(await B.head(PAUSED)) });
     }
 
     // The render queue (2026-12-07): videos sent from one device under your account, made later on another (a computer
@@ -84,8 +101,14 @@ export async function onRequest({ request, env, params }) {
     if (!id && m === 'POST') {
       const body = await request.json().catch(() => null), bad = validateCreate(body);
       if (bad) return err(400, bad);
+      if (await B.head(PAUSED)) return err(503, 'splatify is taking a break from new scans. Your splats are all still here. Try again later.');
       if ((await listAll(B, 'queue/')).length >= LIMITS.queue) return err(429, 'The line is full right now. Try again in a little while.');
       const u = await currentUser(env, request).catch(() => null);
+      if (env.DB && !isOwner(env, u)) {
+        const db = await authDb(env);
+        if (!(await rateOk(db, `scan-ip:${request.headers.get('cf-connecting-ip') || 'unknown'}`, LIMITS.scansIp, 3600000))) return err(429, 'That’s a lot of scans in an hour. Wait a little, then try again.');
+        if (!(await rateOk(db, 'scan-all', LIMITS.scansAll, 86400000))) return err(429, 'splatify has made as many scans as it can today. Try again tomorrow.');
+      }
       let owner = u?.id, vmeta = null; // a signed-in maker owns the splat (its saved video, its render queue)
       if (body.video) { // a remake from a video kept with your account
         if (!u) return err(401, 'Sign in to remake from a saved video.');
@@ -97,7 +120,8 @@ export async function onRequest({ request, env, params }) {
         if ((await listAll(B, `rq/${u.id}/`)).length >= LIMITS.renderQueue) return err(429, `Your render queue is full (${LIMITS.renderQueue}). Make some of them first.`);
       }
       const job = { id: newId(), deleteKey: newId(), ...(owner ? { owner } : {}), ...(body.queue ? { renderQueue: true } : {}), ...(vmeta ? { video: vmeta.id } : {}), name: body.name.trim() || 'Untitled', kind: body.kind, frames: body.frames, pick: typeof body.pick === 'string' ? body.pick.slice(0, 300) : undefined, keepFrames: !!env.DEV_TOKEN && body.dev === env.DEV_TOKEN || undefined, prefer: body.prefer, method: body.method && versionOf(body.method), isolate: body.isolate === true || undefined, room: body.room === true || undefined, status: 'uploading', stage: 'upload', progress: 0, createdAt: Date.now() };
-      await putJob(B, job);
+      await putJob(B, job); await B.put(upKey(job), '');
+      const swept = clearAbandoned(B).catch(() => {}); if (waitUntil) waitUntil(swept); else await swept;
       if (vmeta) await B.put(videoMetaKey(u.id, vmeta.id), JSON.stringify({ ...vmeta, jobs: [...(vmeta.jobs || []), job.id] }));
       return json({ ...publicJob(job), deleteKey: job.deleteKey }, 201); // told once, to the device making it
     }
@@ -122,7 +146,7 @@ export async function onRequest({ request, env, params }) {
       const u = await currentUser(env, request).catch(() => null), db = u && await authDb(env), keeper = !!(db && await db.prepare('SELECT 1 FROM keepers WHERE job = ? AND user_id = ?').bind(id, u.id).first());
       if (!mayDelete(job, { uid: u?.id, key, keeper, owner: isOwner(env, u) })) return err(403, 'Only the device or the account that made this splat can delete it.');
       if (env.DB) await (await authDb(env)).prepare('DELETE FROM keepers WHERE job = ?').bind(id).run().catch(() => {});
-      await deletePrefix(B, `jobs/${id}/`); await B.delete(`live/${id}`);
+      await deletePrefix(B, `jobs/${id}/`); await B.delete([`live/${id}`, upKey(job)]);
       if (job.owner) await B.delete(`rq/${job.owner}/${id}`);
       if (job.owner && job.video) { // the saved video goes once no splat made from it is left
         const v = await videoMeta(B, job.owner, job.video);
@@ -146,6 +170,7 @@ export async function onRequest({ request, env, params }) {
       if (job.status !== 'uploading') return json(publicJob(job));
       const have = (await listAll(B, `jobs/${id}/frames/`)).length;
       if (have < job.frames) return err(409, `Only ${have} of ${job.frames} frames arrived. Try sending again.`);
+      await B.delete(upKey(job));
       const thumb = await B.get(frameKey(id, 0));
       if (thumb) await B.put(`jobs/${id}/thumb.jpg`, thumb.body, { httpMetadata: { contentType: 'image/jpeg' } });
       const opts = await request.json().catch(() => ({}));
@@ -292,6 +317,8 @@ async function videos(request, env, [vid, sub]) {
     for (const v of all.filter(v => v.status !== 'kept' && Date.now() - v.createdAt > 864e5)) await dropVideo(B, u.id, v.id, null);
     all = (await videosOf(B, u.id)).sort((a, c) => a.createdAt - c.createdAt);
     let total = all.reduce((a, v) => a + (v.size || 0), 0);
+    let kept = 0, cursor; do { const l = await B.list({ prefix: 'videos/', cursor }); for (const o of l.objects) kept += o.size; cursor = l.truncated ? l.cursor : null; } while (cursor);
+    if (kept + size > LIMITS.videosAll || await B.head(PAUSED)) return err(413, 'splatify can’t keep any more videos right now. Your splat isn’t affected.');
     while (total + size > LIMITS.videoCap && all.length) { const v = all.shift(); total -= v.size || 0; await dropVideo(B, u.id, v.id, null); }
     const id = newId(), key = `videos/${u.id}/${id}.${ext(b.type || '')}`;
     const up = await B.createMultipartUpload(key, { httpMetadata: { contentType: b.type || 'video/mp4' } });

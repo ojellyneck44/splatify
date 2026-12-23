@@ -2,6 +2,7 @@
 // chosen, with its print check and price (Otto's, when splatify has an Otto key: functions/api/print/price.js; else an
 // estimate), and the files for 3D apps that the splat page used to list. The model is made in a worker
 // (js/mesh-worker.js), once per size and settings.
+import { showProgress, endProgress, tellDone } from './done.js?v=1';
 import { hold } from './wake.js?v=4';
 import { anim } from './motion.js?v=8';
 
@@ -103,17 +104,17 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     result.innerHTML = `<p class="muted" id="mp-progress">Making the model at ${st.sizeMm} mm… 0%</p><div class="meter" role="progressbar" aria-labelledby="mp-progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="mp-meter"><i></i></div><div class="mp-skel" aria-hidden="true"><span class="skeleton skel-price"></span><span class="skeleton skel-line"></span><span class="skeleton skel-line short"></span></div>`;
     try {
       const r = await run({ format: 'check', print: { ...st } }, p => {
-        const pc = Math.round(100 * p), e = el.querySelector('#mp-progress'), m = el.querySelector('#mp-meter');
+        showProgress(p, `${j.name} model`); const pc = Math.round(100 * p), e = el.querySelector('#mp-progress'), m = el.querySelector('#mp-meter');
         if (e) e.textContent = `Making the model at ${st.sizeMm} mm… ${pc}%`;
         if (m) { m.setAttribute('aria-valuenow', pc); m.firstChild.style.width = `${pc}%`; }
       });
       if (opts() !== mine) return; // changed meanwhile
-      last = r.check; show(r.check); ready(true);
+      last = r.check; show(r.check); ready(true); tellDone(`${j.name}’s 3D model is ready`, location.hash);
       anim(result, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3 });
       const poseEl = el.querySelector('#mp-pose'); poseEl.hidden = !r.check.pose?.ok;
       if (!poseEl.hidden) anim(poseEl, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3 });
       if (FIG_SIZES.includes(st.sizeMm)) price(mine); // only the sizes splatify sells show a price
-    } catch (e) { if (e.message !== 'stopped' && opts() === mine) result.innerHTML = `<p class="error">The model couldn’t be made: ${esc(e.message)}</p>`; }
+    } catch (e) { if (e.message !== 'stopped' && opts() === mine) endProgress(); if (e.message !== 'stopped' && opts() === mine) result.innerHTML = `<p class="error">The model couldn’t be made: ${esc(e.message)}</p>`; }
   }
   // Otto's own price: the 3MF sent once (per splat and settings) to splatify's server, which asks Otto; checked again
   // every 6 s while Otto reads it. No Otto key on the server: the estimate stays.
@@ -128,7 +129,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     }
     for (let k = 0; k < 40 && r && n === pricing && !gone(); k++) {
       if (r.b.status === 'ready') { show(last, r.b.prices[0]); return; }
-      if (r.b.status !== 'processing') return;
+      if (r.b.status !== 'processing') return; // refused or busy: the estimate stays
       await new Promise(res => setTimeout(res, 6000));
       r = await fetch(`/api/print/price?${q}`).then(x => x.json().then(b => ({ s: x.status, b }))).catch(() => null);
     }

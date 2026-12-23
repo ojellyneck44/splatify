@@ -7,6 +7,8 @@
 //        Otto, so the business's dashboard doesn't fill with every model priced (the user, 2026-12-06).
 //   GET  /api/print/price?job=<id>&opts=<settings>&mm=…  → { status: 'processing' } until Otto has read the model,
 //        then { status: 'ready', prices: [{ mm, usd, volumeMm3, repairUsd, meshCheck }] } (or { status: 'failed', reason })
+import { authDb, rateOk } from '../../_lib/auth.js';
+import { LIMITS, PAUSED } from '../../_lib/jobs.js';
 const API = 'https://api.ottomfg.com/api/v1';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
@@ -26,6 +28,8 @@ export async function onRequest({ request, env }) {
   if (rec?.prices) return json({ status: 'ready', prices: rec.prices });
   if (!rec) {
     if (request.method !== 'POST') return json({ status: 'not_sent' }, 404);
+    const db = env.DB && await authDb(env), ip = request.headers.get('cf-connecting-ip') || 'unknown'; // the page keeps its own estimate when it's refused
+    if (await env.BUCKET.head(PAUSED) || (db && (!(await rateOk(db, `price-ip:${ip}`, LIMITS.pricesIp, 3600000)) || !(await rateOk(db, 'price-all', LIMITS.pricesAll, 86400000))))) return json({ status: 'failed', reason: 'busy' }, 429);
     const bytes = new Uint8Array(await request.arrayBuffer());
     if (bytes.length < 100 || bytes.length > 60e6) return json({ error: 'the model must be 100 B to 60 MB' }, 400);
     const f = await otto('/files', { method: 'POST', body: JSON.stringify({ filename: `${job}.glb`, size_bytes: bytes.length }) });

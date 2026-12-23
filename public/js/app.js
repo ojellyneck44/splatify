@@ -8,6 +8,7 @@ import { initAccount, push as pushAccount, removed as removedFromAccount, syncCa
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=17';
 import { cameraSupported, openCamera } from './capture.js?v=8';
+import { canAsk, askNotes, showProgress, endProgress, tellDone } from './done.js?v=1';
 import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=133';
 
 const $ = id => document.getElementById(id);
@@ -173,14 +174,15 @@ function makeHere(job, token, frames = null) {
   let painted = 0;
   running = makeSplat({
     id: job.id, token, count: job.frames, frames, version: job.method, kind: job.kind, isolate: !!job.isolate, room: !!job.room, tries: job.phoneTries || 1,
-    onState: s => { const now = performance.now(); if (now - painted > 400 || s.stage === 'ready') { painted = now; paintLive(job.id, s); } },
+    onState: s => { const now = performance.now(); if (now - painted > 400 || s.stage === 'ready') { painted = now; paintLive(job.id, s); showProgress(s.progress || 0, job.name); } },
   });
   paintMac();
   claimNow.delete(job.id);
   const r = running;
-  return r.promise.then(() => { tally('made'); toast(`${job.name} is ready`); })
+  return r.promise.then(() => { tally('made'); toast(`${job.name} is ready`); tellDone(`${job.name} is ready`, `#/s/${job.id}`); })
     .catch(e => {
       tried.add(job.id);
+      if (e.name !== 'AbortError') tellDone(`${job.name} stopped`, `#/s/${job.id}`); else endProgress();
       if (e.name !== 'AbortError') { console.warn('making the splat failed', e); toast(r.state.error ? `${job.name} didn't work` : `${job.name} stopped. It'll try again next time.`); }
       else if (r.movedAway) toast(`${job.name} is being made on another device now`);
     })
@@ -698,6 +700,7 @@ async function showSplat(id, fromRect) {
       return;
     }
     if (e.status === 404) forget(id);
+    if (!e.status || e.status >= 500) return offline(page, id); // it said "Splat not found" when only the connection was gone
     viewer?.destroy(); viewer = null; page.dataset.state = '';
     page.innerHTML = `<div class="pass"><h1>Splat not found</h1><p class="muted">${esc(e.message)}</p><a class="btn big" href="#/">Back to your splats</a></div>`;
     return;
@@ -710,6 +713,15 @@ async function showSplat(id, fromRect) {
   if (fromRect !== undefined && !early) openFrom(page, fromRect);
   clearTimeout(poll);
   if (!final(job.status) && job.status !== 'uploading') poll = setTimeout(() => location.hash === `#/s/${id}` && showSplat(id), job.status === 'processing' ? 4000 : 10000);
+}
+
+// No answer from the server: say so, count down and try again, at once when the connection is back
+function offline(page, id) {
+  viewer?.destroy(); viewer = null; page.dataset.state = 'offline'; clearTimeout(poll); let left = 5;
+  page.innerHTML = '<div class="pass"><h1>Can’t reach splatify</h1><p class="muted" role="status">Your splat is safe. <span id="retry-in"></span></p><button class="btn big" type="button" id="retry-now">Try now</button></div>';
+  const again = () => { clearTimeout(poll); removeEventListener('online', again); if (shownId === id && page.dataset.state === 'offline') { page.dataset.state = ''; showSplat(id); } };
+  const tick = () => { if (shownId !== id || page.dataset.state !== 'offline') return removeEventListener('online', again); if (!left) return again(); $('retry-in').textContent = `Trying again in ${left--}…`; poll = setTimeout(tick, 1000); };
+  addEventListener('online', again); $('retry-now').addEventListener('click', again); tick();
 }
 
 function renderSplat(page, j) {
@@ -737,7 +749,7 @@ function renderSplat(page, j) {
         <button class="btn big primary" id="share">${ICON.share}Share link</button>
         <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
       </div>
-      ${ext(j) === 'ply' && !j.room && !roomIds().includes(j.id) ? `<a class="nav-row fig-only" href="#/s/${j.id}/figurine"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 10h6l-1 7h-4zM6 21h12"/></svg></span><span class="nav-text"><b>Get it as a figurine</b><span>See it first, then have it printed and mailed to you</span></span>${ICON.chev}</a>` : ''}
+      ${ext(j) === 'ply' && !j.room && !roomIds().includes(j.id) ? `<a class="nav-row fig-only" href="#/s/${j.id}/figurine"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 10h6l-1 7h-4zM6 21h12"/></svg></span><span class="nav-text"><b>Get it as a figurine</b><span>See it first, then have it printed and mailed to you. From about $69, shipping included</span></span>${ICON.chev}</a>` : ''}
       ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or files for 3D apps and AR</span></span>${ICON.chev}</a>` : ''}
       <p class="fine" id="coverage-note" hidden></p>
       ${remakeButton(j)}
@@ -786,6 +798,7 @@ function renderSplat(page, j) {
   if (note) { /* set above */ }
   else if (mineHere) note = `<div class="stage" id="live-slot" aria-label="The splat as it trains. Drag to turn it."><div class="loading">You can watch it train here once the cameras are placed.</div></div>
     <p class="fine">Keep this page open with the screen on: your ${DEVICE} is making this splat. If splatify gets closed, it carries on next time you open it. It gets warm; out of its case and off the charger it stays cooler, and a cooler phone trains faster.</p>
+    ${canAsk() ? '<div class="tools"><button class="btn big wide" id="tell-me">Tell me when it’s done</button></div>' : ''}
     <div class="tools"><button class="btn big wide" id="handoff">${ICON.share}Make it on another device</button></div>
     <p class="fine">Send yourself the link and open it on a computer (Chrome or Edge) or another phone. That device takes over from the start and this ${DEVICE} stops; nobody else can use the link to see your other splats.</p>`;
   else if (j.status === 'processing' && j.worker === 'phone') note = `<p class="fine">Another device is making this one. It's here when it's done.</p>`;
@@ -816,6 +829,7 @@ function renderSplat(page, j) {
   if (mineHere) placeLive();
   $('send-link')?.addEventListener('click', () => shareMakeLink(j));
   $('make-here')?.addEventListener('click', () => { localStorage.setItem(intentKey(j.id), 'here'); claimNow.add(j.id); tried.delete(j.id); toast(`Making ${j.name} on this ${DEVICE}`); showSplat(j.id); runPending(); });
+  $('tell-me')?.addEventListener('click', async e => { const b = e.currentTarget, ok = await askNotes(); b.parentElement.remove(); toast(ok ? 'We’ll tell you here when it’s done' : 'Notifications are blocked for splatify in this browser'); });
   $('resume-here')?.addEventListener('click', async () => {
     if (running || sending) return toast('This device is busy with another splat.');
     try {
@@ -967,6 +981,17 @@ function toast(text) {
 }
 
 // ── Routing ──
+// Pointing at a splat, or pressing it, gets what its page needs (the viewer, and a small splat's file), so it opens sooner
+const warmed = new Set();
+for (const ev of ['pointerover', 'pointerdown']) $('rows').addEventListener(ev, e => {
+  const id = e.target.closest?.('a.row-link')?.dataset.id, j = id && !warmed.has(id) && mine().find(x => x.id === id);
+  if (!j || j.status !== 'ready' || !j.format || navigator.connection?.saveData) return;
+  setTimeout(() => {
+    if (ev === 'pointerover' && !document.querySelector(`#rows a[data-id="${id}"]:hover`)) return; // only passing over it
+    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=23').catch(() => {});
+    if (ev === 'pointerover' && j.size < 8e6) fetch(`/api/jobs/${id}/splat.${ext(j)}?r=2`, { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => warmed.delete(id));
+  }, ev === 'pointerover' ? 150 : 0);
+}, { passive: true });
 let tapped;
 document.addEventListener('click', e => { const a = e.target.closest('a.row-link'); tapped = a ? a.getBoundingClientRect() : null; }, true);
 // A handoff link (#/make/<id>/<token>, from "Make it on another device"): this device takes the splat over if its
@@ -994,6 +1019,7 @@ async function reloadIfUpdated() {
   } catch { /* offline: carry on with this version */ }
 }
 function route() {
+  if (!running) endProgress(); // a model's progress in the tab title ends with its page
   if (/^#\/(s\/[\w-]{22}\/(model|pose|figurine)|figurine)$/.test(location.hash)) reloadIfUpdated();
   const hand = location.hash.match(/^#\/make\/([\w-]{22})\/([\w-]+)$/);
   if (hand) { takeOver(hand[1], hand[2]); return; }
@@ -1002,7 +1028,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=73').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=74').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -1040,7 +1066,7 @@ $('back').addEventListener('click', () => { const fig = location.hash.match(/^#\
 let leaveFig = null;
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=35'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=36'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1051,7 +1077,7 @@ async function showFigPage(path) {
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
 const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=7'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
 const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=7'); openFilmingGuide(); };
-const figShop = () => import('./figurine.js?v=35').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const figShop = () => import('./figurine.js?v=36').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1066,7 +1092,7 @@ async function showModelPage(id) {
   const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=73');
+  const { renderModelPage } = await import('./print-page.js?v=74');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });

@@ -1,5 +1,10 @@
 // Pure helpers for the API, kept apart so they can be tested without Cloudflare.
-export const LIMITS = { minFrames: 20, maxFrames: 1250, frameBytes: 6 * 1024 * 1024, queue: 12, nameLen: 60, renderQueue: 20, videoCap: 10e9, videoMax: 4e9 };
+export const LIMITS = { minFrames: 20, maxFrames: 1250, frameBytes: 6 * 1024 * 1024, queue: 12, nameLen: 60, renderQueue: 20, videoCap: 10e9, videoMax: 4e9,
+  // so a busy day, or a bot, can't run up a bill (Cloudflare has no spending cap of its own, 2026-12-22): new scans an hour from one address and a
+  // day from everyone, price requests likewise, and all accounts' kept videos together (500 GB: about $9 a month)
+  scansIp: 60, scansAll: 3000, pricesIp: 40, pricesAll: 500, videosAll: 500e9 };
+export const PAUSED = 'paused'; // while this is in the bucket nothing that costs money is started (the owner's switch, #/orders)
+export const ABANDONED_MS = 7 * 864e5; // a scan never fully sent is cleared away after this
 // Splat versions a job can ask for (phone.js VERSIONS, mac/pipeline.mjs PRESETS).
 export const VERSIONS = ['stamp', 'chisel', 'forge'];
 // Their names before 2026-11-30; jobs made then still say these, and are read as the new names.

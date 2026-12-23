@@ -2,6 +2,7 @@
 // pay), following it (#/order/<id>), and the owner's list (#/orders). Orders and prices: functions/api/orders. The card and the
 // address are only ever typed on Stripe's page.
 import { hold } from './wake.js?v=4';
+import { showProgress, endProgress, tellDone } from './done.js?v=1';
 import { anim } from './motion.js?v=8';
 import { coverage } from './coverage.js?v=1';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), KEY = 'splatlet.orders', usd = c => `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`;
@@ -62,11 +63,11 @@ export function renderFigurine(el, j, { room }) {
     let load = q('#fg-load'); if (!load) { load = document.createElement('div'); load.className = 'loading'; load.id = 'fg-load'; q('#fg-stage').append(load); }
     load.innerHTML = waiting();
     try {
-      const m = await make(p => { if (q('#fg-load')) q('#fg-load').innerHTML = waiting(p); }); if (!alive || want !== key()) return;
-      shownKey = want;
+      const m = await make(p => { showProgress(p, `${j.name} figurine`); if (q('#fg-load')) q('#fg-load').innerHTML = waiting(p); }); if (!alive || want !== key()) return;
+      shownKey = want; tellDone(`${j.name}’s figurine is ready to look at`, location.hash);
       if (!view) { const { mountModel } = await import('./model-view.js?v=1'); const v = await mountModel(q('#fg-stage'), m.blob, m.check.front); if (!alive) return v.destroy(); view = v; }
       q('#fg-load')?.remove(); paint();
-    } catch (e) { if (e.message === 'stopped' || !alive) return; q('#fg-load').innerHTML = `<div class="pose-wait"><p class="error">The figurine couldn’t be made: ${esc(e.message)}</p><button class="btn" type="button" id="fg-retry">Try again</button></div>`; q('#fg-retry').addEventListener('click', show); }
+    } catch (e) { if (e.message === 'stopped' || !alive) return; endProgress(); q('#fg-load').innerHTML = `<div class="pose-wait"><p class="error">The figurine couldn’t be made: ${esc(e.message)}</p><button class="btn" type="button" id="fg-retry">Try again</button></div>`; q('#fg-retry').addEventListener('click', show); }
   }
   const go = n => { step = n; note = ''; paint(); anim(q('#fg-panel'), { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.25 }); q('#fg-panel h2')?.focus(); };
   const warnings = c => [...(cover && cover.sides < 10 ? [`Only ${cover.sides} of 12 sides were filmed, so part of it is guessed. Turn it all the way round and check.`] : []), ...(cover && cover.top < 20 ? ['Nobody filmed the head from above, so the top can look thin. Check it with the Top button.'] : []), ...(c?.facePhoto === false ? ['The sharp photo of the face didn’t load, so this face is softer than it should be. Reload the page to try again.'] : c && !good(c) ? ['This one has a gap in its surface that the printer can’t take. Filming again, slower, usually fixes it.'] : [])];
@@ -121,7 +122,7 @@ export function renderFigurine(el, j, { room }) {
   }
   fetch(viewUrl).then(r => r.json()).then(v => { cover = coverage(v); if (alive && step === 0) paint(); }).catch(() => {});
   paint(); show();
-  return () => { alive = false; window.__splatifyGenerating = false; stopJob?.(); worker?.terminate(); view?.destroy(); };
+  return () => { alive = false; endProgress(); window.__splatifyGenerating = false; stopJob?.(); worker?.terminate(); view?.destroy(); };
 }
 
 const PATH = [['paid', 'Ordered and paid'], ['check', 'We check your model by eye'], ['printing', 'Being printed'], ['shipped', 'Shipped']], AT = { paid: 1, printing: 2, shipped: 4 };
@@ -145,5 +146,11 @@ export async function renderOrders(el, { toast }) {
   el.innerHTML = `<div class="pass"><h1 class="mp-title">Orders</h1><p class="muted">${list.filter(o => o.status === 'paid').length} waiting for you. Addresses are in Stripe, with each payment.</p></div>${list.map(o => `<section class="mp-card" data-id="${o.id}"><div class="pass-head"><img class="thumb" src="/api/jobs/${o.job}/pic.jpg" alt=""><div><h2>${esc(o.name)}, ${o.mm / 10} cm</h2><p class="muted">${WORD[o.status]} · ${new Date(o.createdAt).toLocaleDateString()} · ${usd(o.price)}</p></div></div>
     <div class="mp-row"><a class="btn primary" href="/api/orders/${o.id}/model">Download model</a><a class="btn" href="#/s/${o.job}">See the Splat</a></div>${o.payment ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://dashboard.stripe.com/payments/${encodeURIComponent(o.payment)}">Address and payment in Stripe</a>` : ''}
     ${o.next.includes('shipped') ? '<label class="field"><span>Tracking link (optional)</span><input type="url" inputmode="url" placeholder="https://" data-track></label>' : ''}<div class="actions">${o.next.map(n => `<button class="btn ${n === 'refunded' ? 'ghost' : 'primary'}" type="button" data-to="${n}">${DO[n]}</button>`).join('')}</div></section>`).join('') || '<p class="muted">No orders yet.</p>'}`;
+  // the pause switch: nothing that costs money is started while it's on (new scans, kept videos, print prices)
+  const pause = (body) => fetch('/api/pause', body ? { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}).then(r => { if (!r.ok) throw new Error('That didn’t save. Try again.'); return r.json(); });
+  pause().then(({ paused }) => {
+    el.insertAdjacentHTML('beforeend', `<section class="mp-card"><h2>If costs run away</h2><label class="mp-opt"><input type="checkbox" id="fg-pause"${paused ? ' checked' : ''}><span><b>Pause new scans</b><span class="muted">Stops new scans, saved videos and print prices for everyone. Splats already made still open.</span></span></label></section>`);
+    el.querySelector('#fg-pause').addEventListener('change', async e => { const i = e.target; i.disabled = true; try { toast((await pause({ on: i.checked })).paused ? 'New scans are paused' : 'New scans are open'); } catch (x) { i.checked = !i.checked; toast(x.message); } i.disabled = false; });
+  }).catch(() => {});
   el.querySelectorAll('[data-to]').forEach(b => b.addEventListener('click', async () => { const box = b.closest('[data-id]'); b.disabled = true; try { await api(`/${box.dataset.id}/status`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: b.dataset.to, tracking: box.querySelector('[data-track]')?.value }) }); toast('Saved'); renderOrders(el, { toast }); } catch (e) { toast(e.message); b.disabled = false; } }));
 }
