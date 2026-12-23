@@ -279,9 +279,13 @@ export function windowed(cam, pts, size) {
     front++; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v;
   }
   if (front < pts.length / 2) return null;
-  u0 = Math.max(0, u0 - 4); v0 = Math.max(0, v0 - 4); u1 = Math.min(cam.w, u1 + 4); v1 = Math.min(cam.h, v1 + 4);
-  if (u1 - u0 < 16 || v1 - v0 < 16) return null;
-  const k = size / Math.max(u1 - u0, v1 - v0);
+  // Past the photo's own edge too: this is a drawing of the splat. Stopped there, a phone that cut the top of the hair off in most shots
+  // left the space over the head in 1 to 4 views of 37, taken for solid because those few couldn't see into it: two wings on a flat
+  // head, cut open at the grid's edge (the owner's Splat 28, 2026-12-22). What the photo holds keeps its pixels, up to 1.5x as many in all
+  u0 -= 4; v0 -= 4; u1 += 4; v1 += 4;
+  const inW = Math.min(cam.w, u1) - Math.max(0, u0), inH = Math.min(cam.h, v1) - Math.max(0, v0);
+  if (inW < 16 || inH < 16) return null;
+  const k = Math.min(size / Math.max(inW, inH), 1.5 * size / Math.max(u1 - u0, v1 - v0));
   return { R, t, f: cam.f * k, fy: fy * k, cx: (cam.cx - u0) * k, cy: (cam.cy - v0) * k, w: Math.ceil((u1 - u0) * k), h: Math.ceil((v1 - v0) * k), C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) };
 }
 
@@ -369,7 +373,7 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
   const lo = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), qLo)), hi = [0, 1, 2].map(a => pct(solid.map(i => s.pos[3 * i + a]), qHi));
   let maps = cachedMaps;
   if (!maps) {
-    const corners = Array.from({ length: 8 }, (_, c) => [0, 1, 2].map(a => ((c >> a) & 1 ? hi[a] : lo[a])));
+    const corners = Array.from({ length: 8 }, (_, c) => [0, 1, 2].map(a => ((c >> a) & 1 ? hi[a] + 0.08 * (hi[a] - lo[a]) : lo[a] - 0.08 * (hi[a] - lo[a])))); // 0.08: the room over the box's top (feetBox)
     const cov = covariances(s, sceneIds);
     const fullView = c => { const k = imgW / Math.max(c.w, c.h), R = c.R, t = c.t; return { R, t, f: c.f * k, fy: (c.fy ?? c.f) * k, cx: c.cx * k, cy: c.cy * k, w: Math.ceil(c.w * k), h: Math.ceil(c.h * k), C: [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])) }; };
     const all = box ? cams.map(c => windowed(c, corners, imgW)).filter(Boolean) : cams.map(fullView);
@@ -407,8 +411,9 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
         sum += Math.min(sdf, tau); wsum += 1;
       }
       // inside positive. For an isolated subject, hidden behind every view is inside; for a whole scene, space behind
-      // walls/ground is left outside (-tau) so it doesn't fill the outer box with a solid slab.
-      const edge = !box && (xi === 0 || yi === 0 || zi === 0 || xi === NX - 1 || yi === NY - 1 || zi === NZ - 1);
+      // walls/ground is left outside (-tau) so it doesn't fill the outer box with a solid slab. The grid's outermost cells are
+      // always empty: a surface that ran into them was left open there.
+      const edge = (xi === 0 || yi === 0 || zi === 0 || xi === NX - 1 || yi === NY - 1 || zi === NZ - 1);
       field[xi + yi * NX + zi * NXY] = edge ? -tau : wsum ? -sum / wsum : hidden ? tau : -tau;
       seenThrough[xi + yi * NX + zi * NXY] = Math.min(255, clear);
     }

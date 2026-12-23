@@ -16,7 +16,7 @@ const row = (attr, [f, t, d]) => `<button class="mp-file" type="button" ${attr}=
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
-const WORKER = './mesh-worker.js?v=96', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
+const WORKER = './mesh-worker.js?v=97', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
 // the export's version in each price's key (functions/api/print/price.js keeps a price for good): a price made before the export
 // changed is never shown for the model it makes now (Splat 23 kept the $135.19 of the ground disc its old model was, 2026-12-22)
 const MADE_BY = `m${(WORKER.match(/v=([\w-]+)/)?.[1] || '0').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24)}`; // the deploy turns ?v=81 into ?v=<commit>-<stamp> (it crashed the page on the live site when read as digits, 2026-12-22)
@@ -88,7 +88,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
           : `<p class="fine fig-only">Figurines come in ${FIG_SIZES.map(v => v / 10).join(', ')} cm: <a href="#/s/${j.id}/figurine">order one</a>.</p>`;
       })()}
       <ul class="mp-check">
-        ${line(ok, ok ? 'Ready to print: one closed piece, no holes in its surface' : `Needs repair: ${check.pieces} pieces, ${check.openEdges} open edges, ${check.pinchedEdges} pinched`)}
+        ${line(ok, ok ? 'Ready to print: one closed piece, no holes in its surface' : `May not print: the surface ${[check.openEdges && 'has gaps in it', check.pieces > 1 && `is in ${check.pieces} separate pieces`, check.pinchedEdges && 'pinches to nothing in places'].filter(Boolean).join(' and ')}`)}
         ${line(true, `${mm[0]} × ${mm[1]} × ${mm[2]} mm, ${(check.volume / 1000).toFixed(1)} cm³ of resin`)}
         ${p.hollow?.cells ? line(true, `Hollow, with ${p.hollow.pockets > 1 ? `${p.hollow.pockets} ${p.hollow.holeMm} mm drain holes` : `a ${p.hollow.holeMm} mm drain hole`} (${[...new Set(p.hollow.holes.map(w => (w === 'down' ? 'underneath' : `at the ${w}`)))].join(', ')})`)   : st.hollow && !whole ? line(true, 'Too slender to hollow: solid throughout') : ''}
         ${st.thicken ? line(true, p.grownCells ? 'Thin parts thickened to 1.5 mm' : 'No part thinner than 1.5 mm') : p.thinCells ? line(false, 'Some parts are thinner than 1.5 mm and may break: Thicken thin parts fixes that') : line(true, 'No part thinner than 1.5 mm')}

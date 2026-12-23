@@ -4,7 +4,7 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=22';
+import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=23';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=7';
 import { ringCams, textureMesh } from './texture.js?v=42';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';

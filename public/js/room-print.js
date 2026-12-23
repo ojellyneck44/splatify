@@ -4,7 +4,7 @@ import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=18';
 import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=6';
 import { roomSpans } from './room.js?v=15';
 import { FITS } from './room-joints.js?v=1';
-import { placeMesh, toStl, to3mfTextured, zipSmall } from './mesh.js?v=17';
+import { placeMesh, toStl, to3mfTextured, zipSmall } from './mesh.js?v=23';
 import { prepareForPrint, printCheck } from './print.js?v=6';
 import { textureMesh } from './texture.js?v=39';
 

@@ -6,7 +6,7 @@ import { writeFileSync, mkdtempSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { readSplats, splatMesh, placeMesh, toObj, toStl, to3mf, toAmf } from '../public/js/mesh.js';
+import { readSplats, splatMesh, tsdfMesh, placeMesh, toObj, toStl, to3mf, toAmf } from '../public/js/mesh.js';
 import { compressPly } from '../public/js/ply-compress.js';
 
 // A float 3DGS .ply of n splats filling a ball of radius 1 (red), plus far, faint floaters.
@@ -75,4 +75,14 @@ test('the compressed .ply reads back close to the original', () => {
   assert.ok(Math.abs(mean(a, (x, i) => x.rgb[3 * i]) - mean(b, (x, i) => x.rgb[3 * i])) < 0.01);
   assert.ok(Math.abs(mean(a, (x, i) => x.alpha[i]) - mean(b, (x, i) => x.alpha[i])) < 0.01);
   assert.ok(Math.abs(mean(a, (x, i) => x.scale[3 * i]) - mean(b, (x, i) => x.scale[3 * i])) < 0.003);
+});
+
+test('photos that cut the subject’s top off still give a whole, closed model', () => { // Splat 28: wings on a flat head
+  const cams = Array.from({ length: 16 }, (_, i) => { const a = i * Math.PI / 8, c = Math.cos(a), s = Math.sin(a), R = [c, 0, -s, 0, 1, 0, s, 0, c]; // round the ball, 4 away, y down
+    return { R, t: [0, 0, 4], f: 200, cx: 100, cy: i % 8 ? 38 : 60, w: 200, h: 120 }; }); // most frames end at y = -0.76, the ball at -1
+  const m = tsdfMesh(readSplats(ballPly().buf), cams, { box: { c: [0, 0, 0], up: [0, -1, 0], r: 1.3, floor: -1.3, top: 0.99 }, up: [0, -1, 0], res: 60, imgW: 160, smooth: 0 });
+  const edges = new Map(), t = m.indices, p = m.positions; for (let k = 0; k < t.length; k += 3) for (let j = 0; j < 3; j++) { const a = t[k + j], b = t[k + (j + 1) % 3], key = a < b ? `${a},${b}` : `${b},${a}`; edges.set(key, (edges.get(key) || 0) + 1); }
+  assert.equal([...edges.values()].filter(c => c === 1).length, 0);
+  let top = 0, wide = 0; for (let i = 0; i < p.length; i += 3) { top = Math.max(top, -p[i + 1]); if (-p[i + 1] > 0.8) wide = Math.max(wide, Math.hypot(p[i], p[i + 2])); }
+  assert.ok(top > 0.92 && top < 1.2, `top at ${top.toFixed(2)}, the ball's is 1`); assert.ok(wide < 0.85, `${wide.toFixed(2)} wide near the top, the ball is 0.6`);
 });
