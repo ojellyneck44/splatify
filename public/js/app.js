@@ -747,10 +747,10 @@ function renderSplat(page, j) {
       </div>
       <div class="tools">
         <button class="btn big primary" id="share">${ICON.share}Share link</button>
-        <a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>
+        ${ext(j) === 'ply' ? '' /* with the other files, on the model page (the owner, 2026-12-22) */ : `<a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>`}
       </div>
       ${ext(j) === 'ply' && !j.room && !roomIds().includes(j.id) ? `<a class="nav-row fig-only" href="#/s/${j.id}/figurine"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 10h6l-1 7h-4zM6 21h12"/></svg></span><span class="nav-text"><b>Get it as a figurine</b><span>See it first, then have it printed and mailed to you. From about $69, shipping included</span></span>${ICON.chev}</a>` : ''}
-      ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or files for 3D apps and AR</span></span>${ICON.chev}</a>` : ''}
+      ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or download files for 3D apps, AR and splat viewers</span></span>${ICON.chev}</a>` : ''}
       <p class="fine" id="coverage-note" hidden></p>
       ${remakeButton(j)}
       <div class="tools-end">${ownButton(j, 'wide', 'Delete')}</div>`;
@@ -928,11 +928,11 @@ async function wireReady(j) {
     const v = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
-      onError: () => { const l = $('stage-loading'); if (l) l.textContent = "This splat couldn't be shown here. Download it and open it in SuperSplat instead."; },
+      onError: () => { const l = $('stage-loading'); if (l) l.textContent = "This splat couldn't be shown here. Its file is under 3D model and printing: open it in SuperSplat instead."; },
     });
     if (stage.isConnected && shownId === j.id) viewer = v; else v.destroy(); // left while it loaded: it went on drawing behind the next page
   } catch {
-    const l = $('stage-loading'); if (l) l.textContent = "3D view isn't available in this browser. Download the splat to open it elsewhere.";
+    const l = $('stage-loading'); if (l) l.textContent = "3D view isn't available in this browser. The splat's file is under 3D model and printing, to open elsewhere.";
   }
 }
 
@@ -1028,7 +1028,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=75').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=77').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -1066,7 +1066,7 @@ $('back').addEventListener('click', () => { const fig = location.hash.match(/^#\
 let leaveFig = null;
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=37'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=38'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1077,7 +1077,7 @@ async function showFigPage(path) {
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
 const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=7'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
 const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=7'); openFilmingGuide(); };
-const figShop = () => import('./figurine.js?v=37').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const figShop = () => import('./figurine.js?v=38').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1092,7 +1092,7 @@ async function showModelPage(id) {
   const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=75');
+  const { renderModelPage } = await import('./print-page.js?v=77');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });

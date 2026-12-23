@@ -6,7 +6,7 @@
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
 import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall } from './mesh.js?v=23';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=7';
-import { ringCams, textureMesh } from './texture.js?v=42';
+import { ringCams, textureMesh, pickFace } from './texture.js?v=42';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { modelBox } from './isolate.js?v=11';
 import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=18';
@@ -19,7 +19,8 @@ import { retarget, localTurns } from './retarget.js?v=3';
 import { toSplatGlb } from './splat-glb.js?v=1';
 import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
-import { makeFace, refineFace } from './face.js?v=8';
+import { carve } from './relief.js?v=1';
+import { makeFace, refineFace } from './face.js?v=9';
 
 const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
 let splat = null, made = new Map(), mapsCache = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
@@ -29,7 +30,7 @@ let splat = null, made = new Map(), mapsCache = new Map(); // url -> { s, view }
 // pose page (js/pose-page.js): format 'pose' -> { pose: { ok, why, joints, skin, jpeg } }, the figure as one surface
 // that bends at its joints; format 'posed' with pose { bone: [x, y, z] } and out ('glb', 'usdz', 'zip', '3mf', 'stl',
 // 'rigged', or 'animated' with anim, the name of a clip in /anims) -> { blob }.
-onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', print = null, pose = null, out = 'glb', anim = null, fine = false, grass = false, costume = false } }) => {
+onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', print = null, pose = null, out = 'glb', anim = null, fine = false, grass = false, costume = false, relief = false } }) => {
   try {
     if (format === 'fittest') { postMessage({ blob: await fitTest(print, `${name} fit test`) }); return; } // two small parts with a room's joints (js/room-print.js)
     if (splat?.url !== url) {
@@ -43,7 +44,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
     fine = !!(fine || print?.fine); // High detail: for the app files as a field, for the print model in its settings
     grass = !!(grass || print?.grass); // Shoes in grass, the same way
     costume = !!(costume || print?.costume); // Costume or mask: no human face fitted. Most animal heads are refused by the fit itself, but a big round one came out 5.1 mm from a face (6 is the limit; Nick's own is 5.3) and got one pressed into it (2026-12-22)
-    const { s, view } = splat, key = print ? `${url} print ${JSON.stringify(print)}${fine ? ' fine' : ''}` : `${url} ${scope}${fine ? ' fine' : ''}${grass ? ' grass' : ''}${costume ? ' costume' : ''}`;
+    relief = !!(relief || print?.relief); // Carve detail: js/relief.js
+    const { s, view } = splat, key = print ? `${url} print ${JSON.stringify(print)}${fine ? ' fine' : ''}` : `${url} ${scope}${fine ? ' fine' : ''}${grass ? ' grass' : ''}${costume ? ' costume' : ''}${relief ? ' relief' : ''}`;
     const asRoom = !!(view.room && view.shape?.planes?.length >= 3 && (print || scope === 'scene')); // a room: js/room-mesh.js
     if (!asRoom && (print || format === 'pose' || format === 'posed')) scope = 'subject';
     if (format === 'splatglb') { // the splat itself as glTF (js/splat-glb.js): upright, its subject at the origin
@@ -83,16 +85,17 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         // splats are surer (0.85 opaque, not 0.7). Matthew's iPhone-route scan: the gouges gone, cloth reads as cloth
         ...(s.n < 300000 ? { clean: 5, opaque: 0.85 } : {}), ...(view.faces?.length ? { fine: { top: 0.2, passes: 5 } } : {}), /* a person's head and hood get 5 smoothing passes, the rest 12: 12 everywhere made the hair one blob and melted the hood into the back, 5 everywhere made a camo print bumpy (the user's figurine, 2026-12-19) */ ...(print ? { post: g => prepareForPrint(g, view.box?.up || view.up || [0, -1, 0], { ...print, keepTop: view.faces?.length ? 0.18 : 0 }) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.3 * p }) });
       // a person's face: the face model (public/models/face) fitted to the head and its detail drawn on (js/face.js)
+      let face = null; // its colour comes from one photo (view.faces, kept with the splat since 2026-12-05): the most face-on, the sharpest, and the face model is held to that same photo
+      const photo = async f => { face = await facePhoto(url, view.faces, f); if (face?.candidates.length > 1) { const pk = pickFace(s, face.candidates, f); face = { ...face, cam: pk.cam, img: pk.img, candidates: [pk] }; } return face; };
       if (scope === 'subject' && !costume) try {
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
         // a sparse splat (a phone's) draws the face shallow: its model was nearly flat in profile, and the face photo looked stretched and
         // blotchy from the side (the owner's Splat 24, 2026-12-22). There the scan is pulled 95% onto the fitted face (60% on computers)
         // and gets all of its detail (60%), so it has the fitted face's nose, brow and lips
-        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace, s.n < 300000 ? { snap: 0.95, detail: 1.0 } : {})).mesh, cell: mesh.cell, outward: mesh.outward, grassLine: mesh.grassLine };
+        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace, { ...(s.n < 300000 ? { snap: 0.95, detail: 1.0 } : {}), photo: view.faces?.length ? photo : null })).mesh, cell: mesh.cell, outward: mesh.outward, grassLine: mesh.grassLine };
       } catch { /* the face stays as scanned */ }
       // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
-      let face = null;
-      if (mesh.face && mesh.faceW && view.faces?.length) try { face = await facePhoto(url, view.faces, mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ }
+      if (mesh.face && mesh.faceW && view.faces?.length) try { face ??= await photo(mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ } else face = null;
       // the body photos (kept with the splat since 2026-12-05, view.bodies): their fine detail on the splat's colour, drawn
       // at the photos' own resolution into a larger texture (the letters on the user's track pants)
       // head free: a body photo with its head's pose (view.bodies hR/ht) is two views, the body with the frame's pose and
@@ -137,8 +140,9 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         postMessage({ progress: 0.96 });
       } else {
         if (asRoom) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
-        const tex = textureMesh(s, mesh, tcams, { pics: asRoom ? splat.pics.pics : null, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
+        let tex = textureMesh(s, mesh, tcams, { pics: asRoom ? splat.pics.pics : null, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
         postMessage({ progress: 0.93, debug: { ...(face ? { faceMatch: face.matches, soft: face.soft } : {}), photos: tex.views?.filter(v => v.photo).map(v => +(v.matched ?? 0).toFixed(2)), stats: tex.stats } }); // for scripts/dev/e2e-model.mjs: how well each face photo agreed with the splat
+        if (relief && !asRoom) ({ mesh, tex } = carve(mesh, tex));
         const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
         c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
         const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());

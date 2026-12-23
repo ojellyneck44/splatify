@@ -17,7 +17,9 @@ export function makeFace(json, buf) {
 
 // mesh: { positions, colors, indices } in the splat's units; up: the splat's up; face: the face model (makeFace), or a
 // function giving it (called only once the scan is found to be a person, so objects never fetch it). Returns { mesh, report }.
-export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, detail = DETAIL } = {}) {
+// photo: (face) -> { cam, img: { w, h, rgba } } or null, the photo the face's colour will come from: its eyes, nostrils and lips say
+// where the face model's go.
+export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, detail = DETAIL, photo = null } = {}) {
   const report = [];
   // the person stood up 1.75 m tall facing +z, as js/rig.js turns them (its person check throws for anything else)
   const H = 1.75, placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: H });
@@ -62,26 +64,82 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, deta
     if (f && (!best || f.score < best.score)) best = f;
   }
   if (!best) return { mesh, report: ['no face: the face model found too little of a face on the head'] };
-  const { rms, s, pose, shaped, beta } = best;
+  let { rms, s, pose, shaped, beta } = best;
   report.push(`face fitted: ${(rms * 1000).toFixed(1)} mm from the scan (person 1.75 m), size ${s.toFixed(2)}, ${Math.round(100 * best.found)}% of it near the scan`);
   if (rms > 0.006 || best.found < 0.6) return { mesh, report: [...report, 'too far from the scan to trust: the face is left as scanned'] };
   // the fitted face, back in the splat's own units and place
-  const X = pose(shaped()), back = unplace(mesh.positions, up, H, R.turn);
-  for (let v = 0; v < F.N; v++) { const q = back(X[3 * v], X[3 * v + 1], X[3 * v + 2]); X[3 * v] = q[0]; X[3 * v + 1] = q[1]; X[3 * v + 2] = q[2]; }
-  const unit = back.scale; // splat units per metre of the 1.75 m person
+  const back = unplace(mesh.positions, up, H, R.turn), unit = back.scale; // splat units per metre of the 1.75 m person
+  const toSplat = X => { for (let v = 0; v < F.N; v++) { const q = back(X[3 * v], X[3 * v + 1], X[3 * v + 2]); X[3 * v] = q[0]; X[3 * v + 1] = q[1]; X[3 * v + 2] = q[2]; } return X; };
+  let X = toSplat(pose(shaped()));
+  // A soft scan holds a face's outline but hardly its eyes, nose and mouth, so the fit could sit a centimetre off with nothing to say so:
+  // the owner's Splat 28 had its nose above its painted nostrils and its eyes on its brows (9 mm high, 8 to the side), and looked like
+  // someone else from the side (2026-12-22). The photo shows them: found there, and the fit done again held to them, twice
+  const pic = photo && await photo(whereFace(X, F, unit)).catch(() => null);
+  if (pic) for (let k = 0; k < 2; k++) {
+    const found = findFeatures(F, X, unit, pic); if (!found) { report.push('no features found in the photo'); break; }
+    report.push(`features in the photo: ${Object.entries(found.off).map(([g, o]) => `${g} ${o.join(',')}`).join(' ')} mm off`);
+    const o = back(0, 0, 0), ax = [back(1, 0, 0), back(0, 1, 0), back(0, 0, 1)].map(p => p.map((v, a) => (v - o[a]) / unit ** 2)), into = q => ax.map(c => dot(c, q.map((v, a) => v - o[a])));
+    const eye = into([0, 1, 2].map(a => -dot([pic.cam.R[a], pic.cam.R[3 + a], pic.cam.R[6 + a]], pic.cam.t)));
+    const f = fitFace(F, P, Nv, grid, use, best.t, iters, null, { from: best, marks: found.marks.map(({ v, to }) => ({ v, to: into(to) })), eye });
+    if (!f || f.rms > 0.008) { report.push('held to the photo it left the scan: kept as fitted'); break; }
+    best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped()));
+  }
   const out = drawOnto(mesh, X, F, unit, snap, detail);
   // where the face is and which way it looks (the splat's units): for picking the photo the face is textured from
+  out.face = whereFace(X, F, unit);
+  report.push(`face drawn on: ${out.moved} points moved, ${out.indices.length / 3 - mesh.indices.length / 3} triangles added`);
+  return { mesh: out, report, X, fit: { rms, s, beta: Array.from(beta) } };
+}
+function whereFace(X, F, unit) {
   const centre = [0, 0, 0]; let cn = 0; for (let v = 0; v < F.skin; v++) if (F.mask[v] > 0.5) { for (let a = 0; a < 3; a++) centre[a] += X[3 * v + a]; cn++; }
   for (let a = 0; a < 3; a++) centre[a] /= cn || 1;
-  out.face = { centre, forward: norm([0, 1, 2].map(a => X[3 * F.nose + a] - centre[a])), size: 0.2 * unit };
-  report.push(`face drawn on: ${out.moved} points moved, ${out.indices.length / 3 - mesh.indices.length / 3} triangles added`);
-  return { mesh: out, report, fit: { rms, s, beta: Array.from(beta) } };
+  return { centre, forward: norm([0, 1, 2].map(a => X[3 * F.nose + a] - centre[a])), size: 0.2 * unit };
+}
+
+// Where the eyes, nostrils and lips are in a face photo: the face model's own places for them (dark: pupils and lashes, nostrils, the line
+// between the lips, brows; light: the skin beside each) slid over the photo until the dark ones land on dark and the light ones on light,
+// first all together, then each on its own a little further. X: the fitted face in the splat's units, unit: those per metre.
+// Returns { marks: [{ v, to }], off } or null when the photo shows no such pattern. Exported for test/face.test.mjs.
+export function findFeatures(F, X, unit, { cam: c, img }) {
+  const T = F.tmpl, n = F.nose, mm = unit / 1000, at3 = v => [X[3 * v], X[3 * v + 1], X[3 * v + 2]];
+  // the front-most skin point x, y mm from the nose's tip; the eyeballs' front
+  const at = (x, y) => { let b = -1, bs = Infinity; for (let v = 0; v < F.skin; v++) { const z = 1000 * (T[3 * v + 2] - T[3 * n + 2]); if (F.mask[v] < 0.05 || z < -60) continue; const d = Math.hypot(1000 * (T[3 * v] - T[3 * n]) - x, 1000 * (T[3 * v + 1] - T[3 * n + 1]) - y) - 0.15 * z; if (d < bs) { bs = d; b = v; } } return b; };
+  const both = (xs, y) => xs.flatMap(x => [at(-x, y), at(x, y)]), eye = [-1, 1].map(g => { let b = -1; for (let v = F.skin; v < F.N; v++) if (Math.sign(T[3 * v]) === g && (b < 0 || T[3 * v + 2] > T[3 * b + 2])) b = v; return b; });
+  const lids = both([32, 26, 38], 17), G = {
+    eyes: { dark: [...eye, ...eye, ...both([24, 38], 33)], light: lids, w: 1 }, nose: { dark: both([6, 8], -11), light: [n, at(0, -20), at(0, -24), ...both([20], -14)], w: 1 },
+    mouth: { dark: [at(0, -36), ...both([7, 14, 20], -36)], light: [at(0, -22), ...both([10], -22), at(0, -53), ...both([10], -53)], w: 1.2 }, brows: { dark: both([20, 30, 40], 50), light: lids, w: 0.4 } };
+  const side = norm(sub3(at3(eye[1]), at3(eye[0]))), mid = at3(eye[0]).map((v, a) => (v + at3(eye[1])[a]) / 2); let up = sub3(mid, at3(G.mouth.dark[0])); up = norm(up.map((v, a) => v - dot(up, side) * side[a]));
+  const move = (v, x, y, k) => { const p = at3(v), h = dot(sub3(p, at3(n)), up); return p.map((q, a) => q + mm * (x * side[a] + y * up[a]) + (k - 1) * h * up[a]); };
+  const { w, h, rgba } = img, zc = dot(c.R.slice(6, 9), at3(n)) + c.t[2], L = new Float32Array(w * h); for (let i = 0; i < w * h; i++) L[i] = Math.log(8 + 0.3 * rgba[4 * i] + 0.6 * rgba[4 * i + 1] + 0.1 * rgba[4 * i + 2]);
+  const B = boxBlur(L, w, h, Math.max(1, Math.round(1.2 * c.f * mm / zc))); // about 2.5 mm across
+  const mean = (vs, x, y, k) => { let s = 0; for (const v of vs) { const p = move(v, x, y, k), z = dot(c.R.slice(6, 9), p) + c.t[2], a = Math.round(c.f * (dot(c.R.slice(0, 3), p) + c.t[0]) / z + c.cx), b = Math.round((c.fy ?? c.f) * (dot(c.R.slice(3, 6), p) + c.t[1]) / z + c.cy); if (!(z > 0 && a >= 0 && b >= 0 && a < w && b < h)) return NaN; s += B[b * w + a]; } return s / vs.length; };
+  const score = (g, x, y, k) => { const s = Math.min(1.2, mean(G[g].light, x, y, k) - mean(G[g].dark, x, y, k)); return Number.isNaN(s) ? -9 : s; };
+  let best = { s: -Infinity }; for (const k of [0.9, 0.95, 1, 1.05, 1.1]) for (let y = -26; y <= 26; y += 1.5) for (let x = -12; x <= 12; x += 2) { let s = -0.0002 * (x * x + y * y) - 2 * (k - 1) ** 2; for (const g in G) s += G[g].w * score(g, x, y, k); if (s > best.s) best = { s, x, y, k }; }
+  if (best.s < 1.5) return null; // the owner, Gabe: 2.1 to 3.1 over 12 photos
+  const marks = [], off = {};
+  for (const g of ['eyes', 'nose', 'mouth']) {
+    let b = { s: -Infinity }; for (let y = -7; y <= 7; y += 0.5) for (let x = -5; x <= 5; x++) { const s = score(g, best.x + x, best.y + y, best.k) - 0.004 * (x * x + y * y); if (s > b.s) b = { s, x: best.x + x, y: best.y + y }; }
+    const vs = [...new Set(G[g].dark)]; for (const v of vs) marks.push({ v, to: move(v, b.x, b.y, best.k) }); off[g] = [b.x, b.y];
+  }
+  return { marks, off, score: best.s };
+}
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+function boxBlur(A, w, h, r) { // twice, across and down
+  for (let it = 0; it < 2; it++) for (const [d, n, st, m] of [[1, w, w, h], [w, h, 1, w]]) {
+    const B = new Float32Array(w * h); for (let j = 0; j < m; j++) { const o = j * st; let s = 0; for (let i = -r; i <= r; i++) s += A[o + d * Math.min(n - 1, Math.max(0, i))]; for (let i = 0; i < n; i++) { B[o + d * i] = s / (2 * r + 1); s += A[o + d * Math.min(n - 1, i + r + 1)] - A[o + d * Math.max(0, i - r)]; } }
+    A = B;
+  }
+  return A;
 }
 
 // the face model fitted from one start: pose and size, then shape and expression, alternately (point-to-plane, each
 // face point against the scan point nearest it). Returns null when too little of the face finds the scan.
-function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY) {
-  let s = 1, rot = [0, 0, 0], t = t0.slice(), beta = new Float32Array(F.M), rms = Infinity, cut = 0.03, found = 0;
+// held: { from: an earlier fit to go on from, marks: [{ v, to }] the photo's places for these points, eye: the photo's camera }: across the
+// camera's line of sight only (one photo can't tell depth: that stays the scan's)
+function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY, held = null) {
+  let s = held?.from.s ?? 1, rot = held?.from.rot.slice() ?? [0, 0, 0], t = t0.slice(), beta = held ? held.from.beta.slice() : new Float32Array(F.M), rms = Infinity, cut = 0.03, found = 0;
+  const lines = held?.marks.flatMap(({ v, to }) => { const d = norm(sub3(to, held.eye)), a = norm(cross(Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], d)); return [a, cross(d, a)].map(n => ({ v, n, to })); }) ?? [];
+  const offLine = (X, l) => dot(l.n, [X[3 * l.v] - l.to[0], X[3 * l.v + 1] - l.to[1], X[3 * l.v + 2] - l.to[2]]);
   const shaped = () => { const V = F.tmpl.slice(); for (let m = 0; m < F.M; m++) { const b = beta[m]; if (!b) continue; const o = m * 3 * F.N; for (let i = 0; i < 3 * F.N; i++) V[i] += b * F.B[o + i]; } return V; };
   const pose = V => { const Rm = rotm(rot), out = new Float32Array(V.length); for (let v = 0; v < V.length / 3; v++) for (let a = 0; a < 3; a++) out[3 * v + a] = s * (Rm[3 * a] * V[3 * v] + Rm[3 * a + 1] * V[3 * v + 1] + Rm[3 * a + 2] * V[3 * v + 2]) + t[a]; return out; };
   for (let it = 0; it < iters; it++) {
@@ -99,6 +157,7 @@ function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY) {
     // into the scan's soft blob of a face, down to 0.72)
     { const A = zeros(7), b = new Float64Array(7), k = pairs.length;
       for (const p of pairs) { const x = [X[3 * p.v] - t[0], X[3 * p.v + 1] - t[1], X[3 * p.v + 2] - t[2]], c = cross(x, p.n), row = [c[0], c[1], c[2], p.n[0], p.n[1], p.n[2], dot(p.n, x)]; addRow(A, b, row, -p.r, p.w); }
+      for (const l of lines) { const x = [X[3 * l.v] - t[0], X[3 * l.v + 1] - t[1], X[3 * l.v + 2] - t[2]], c = cross(x, l.n); addRow(A, b, [c[0], c[1], c[2], l.n[0], l.n[1], l.n[2], dot(l.n, x)], -offLine(X, l), HOLD * k / lines.length); }
       for (let q = 0; q < 3; q++) A[q][q] += 1e-3 * k;
       if (noseAnchorY != null) { A[4][4] += 5e-3 * k; b[4] += 5e-3 * k * (noseAnchorY - X[3 * F.nose + 1]); }
       A[6][6] += 2e-3 * k; b[6] += 2e-3 * k * (1 - s);
@@ -113,16 +172,17 @@ function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY) {
         for (let m = 0; m < F.M; m++) { const o = m * 3 * F.N + 3 * v; row[m] = Rn[0] * F.B[o] + Rn[1] * F.B[o + 1] + Rn[2] * F.B[o + 2]; }
         addRow(A, b, row, -rr, p.w);
       }
+      for (const l of lines) { const Rn = [0, 1, 2].map(a => s * (Rm2[a] * l.n[0] + Rm2[3 + a] * l.n[1] + Rm2[6 + a] * l.n[2])); for (let m = 0; m < F.M; m++) { const o = m * 3 * F.N + 3 * l.v; row[m] = Rn[0] * F.B[o] + Rn[1] * F.B[o + 1] + Rn[2] * F.B[o + 2]; } addRow(A, b, row, -offLine(X2, l), HOLD * pairs.length / lines.length); }
       const lam = (it < 6 ? 4 : 1) * 2e-5 * pairs.length; // shortcut: one fixed prior weight, tuned on Gabe, Thomas and Nick
       for (let m = 0; m < F.M; m++) { A[m][m] += lam * (m < F.K ? 1 : 10); b[m] -= lam * (m < F.K ? 1 : 10) * beta[m]; }
       const d = solve(A, b); for (let m = 0; m < F.M; m++) beta[m] = Math.max(-3, Math.min(3, beta[m] + d[m])); }
   }
   const Xf = pose(shaped()), noseErr = noseAnchorY != null ? Math.abs(Xf[3 * F.nose + 1] - noseAnchorY) : 0;
-  return { rms, s, found, score: (rms + 0.15 * noseErr) / found, pose, shaped, beta };
+  return { rms, s, found, score: (rms + 0.15 * noseErr) / found, pose, shaped, beta, rot, t };
 }
 
 // the scan's face made finer (edges split twice where the fitted face is near) and pulled onto the fitted face
-const DETAIL = 0.6, SNAP = 0.6;
+const DETAIL = 0.6, SNAP = 0.6, HOLD = 1; // HOLD: the photo's features together count as much as the whole scanned face
 function drawOnto(mesh, X, F, unit, snap = SNAP, detail = DETAIL) {
   const fv = []; for (let v = 0; v < F.N; v++) if (F.mask[v] > 0.02) fv.push(v);
   const near = hashPoints(X, fv, 0.02 * unit), reach = 0.02 * unit;

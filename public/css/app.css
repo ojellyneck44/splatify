@@ -756,7 +756,7 @@ body[data-view="embed"] .em { max-width: none; margin: 0; padding: 0; width: 100
 .mp-group[hidden] { display: none; }
 .mp-group h3 { font: 600 var(--t-sm)/1.3 var(--font-text); color: var(--paper-2); margin: var(--s1) 0 0; }
 .mp-list { display: grid; gap: var(--s1h); }
-.mp-file { display: grid; gap: var(--s0); text-align: left; width: 100%; padding: var(--s2h) var(--s3); border-radius: var(--r-row); background: var(--ink-2); border: var(--hair) solid var(--line); color: var(--paper); font: inherit; cursor: pointer; transition: border-color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+.mp-file { display: grid; gap: var(--s0); text-align: left; width: 100%; padding: var(--s2h) var(--s3); border-radius: var(--r-row); background: var(--ink-2); border: var(--hair) solid var(--line); color: var(--paper); font: inherit; cursor: pointer; text-decoration: none; transition: border-color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
 .mp-file b { font: 600 var(--t-base, 1rem)/1.2 var(--font-text); }
 .mp-file span { font: 400 var(--t-xs)/1.35 var(--font-text); color: var(--paper-2); }
 @media (hover: hover) { .mp-file:not(:disabled):hover { border-color: var(--paper-3); } }
