@@ -99,8 +99,8 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
   async function prepare() { if (whole) return;
     if (!whole) localStorage.setItem(PREF, JSON.stringify({ ...st, grass: undefined, costume: undefined, relief: undefined }));
     // a change while a model is being made: that one is stopped (the worker replaced), not waited for
-    if (busy) { stop(); queue = Promise.resolve(); pricing++; }
-    const mine = opts(); ready(false); last = null;
+    if (busy) { stop(); queue = Promise.resolve(); }
+    const mine = opts(); ready(false); last = null; pricing++; /* a price still on its way is for the old choices */
     result.innerHTML = `<p class="muted" id="mp-progress">Making the model at ${st.sizeMm} mm… 0%</p><div class="meter" role="progressbar" aria-labelledby="mp-progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="mp-meter"><i></i></div><div class="mp-skel" aria-hidden="true"><span class="skeleton skel-price"></span><span class="skeleton skel-line"></span><span class="skeleton skel-line short"></span></div>`;
     try {
       const r = await run({ format: 'check', print: { ...st } }, p => {
