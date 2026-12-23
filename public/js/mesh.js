@@ -220,7 +220,7 @@ export function covariances(s, ids) {
 
 // One view: { w, h, depth (0 where the view never turns half opaque), rgb } at width W, front-to-back alpha blending.
 // opaque: the light left (transmittance) where depth is read; 0.5 is the median depth.
-export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5, maxRad = W >> 1 } = {}) { // maxRad: drawn at most this far out. It was 32 px: a phone's splats are bigger than that (the back of the owner's head was a dozen of them, Splat 28), cut to squares with gaps between, which painted square patches and carved the hair
+export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5, maxRad = W >> 1 } = {}) { // maxRad: drawn at most this far out. It was 32 px: a phone's splats are bigger than that (the back of the owner's head was a dozen of them, Splat 28), cut to squares with gaps between, which painted square patches. The shape keeps 32 (tsdfMesh): drawn whole, one stray big splat hid a sleeve from many views and tore it open (the same hoodie filmed again)
   const k = W / cam.w, w = W, h = Math.max(1, Math.round(cam.h * k)), fx = cam.f * k, fy = (cam.fy ?? cam.f) * k, cx = cam.cx * k, cy = cam.cy * k, R = cam.R, t = cam.t;
   const vis = [];
   for (let n = 0; n < ids.length; n++) {
@@ -404,7 +404,7 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
     const all = box ? cams.map(c => windowed(c, corners, imgW)).filter(Boolean) : cams.map(fullView);
     const pick = all.length <= views ? all : Array.from({ length: views }, (_, k) => all[Math.round(k * (all.length - 1) / (views - 1))]);
     if (pick.length < 4) throw new Error('Too few cameras see the subject to make a mesh');
-    maps = pick.map((c, k) => { const m = renderView(s, sceneIds, cov, c, c.w, { opaque }); onProgress(0.5 * (k + 1) / pick.length); return m; });
+    maps = pick.map((c, k) => { const m = renderView(s, sceneIds, cov, c, c.w, { opaque, maxRad: 32 }); onProgress(0.5 * (k + 1) / pick.length); return m; });
     if (clean > 0) for (const m of maps) {
       const { w, h, depth: d } = m, out = new Float32Array(w * h), nb = [], need = ((2 * clean + 1) ** 2 >> 1) + 1;
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {

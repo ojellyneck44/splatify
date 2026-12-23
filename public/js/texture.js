@@ -3,7 +3,7 @@
 // camera so the seams are few, and each camera's patches are cut out and packed into one image (an atlas). Detail is
 // what the splat holds (a face, the print on a shirt), not what fits in one colour per vertex.
 // Also: cameras for splats that kept none (a ring where the video was filmed), and the subject's box for them.
-import { renderView, covariances, windowed } from './mesh.js?v=24';
+import { renderView, covariances, windowed } from './mesh.js?v=25';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -501,14 +501,16 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     if (!changed) break;
   }
   // a phone's scan of a person: islands of a few triangles inside another patch (under 1% of the face's size squared) came out as pale specks at the
-  // sideburn and jaw, wall seen past the cheek (Splat 28, 2026-12-22). They take the picture round them, or, where it can't see them, its colour
+  // sideburn and jaw, wall seen past the cheek (Splat 28, 2026-12-22). They take the picture round them that
+  // sees most of them, or stay: given the plain colour of unseen faces instead, one island turned the next plain and a shoulder went blotchy
   if (sparseFace) for (let it = 0; it < 3; it++) {
     const done = new Uint8Array(nt), small = 0.01 * mesh.face.size ** 2;
     for (let f0 = 0; f0 < nt; f0++) {
       if (done[f0]) continue; done[f0] = 1; const isle = [f0], round = new Map(); let area = 0;
       for (let i = 0; i < isle.length; i++) { const f = isle[i], [A0, B0, C0] = [0, 1, 2].map(j => [0, 1, 2].map(c => P[3 * T[3 * f + j] + c])); area += Math.hypot(...cross(sub(B0, A0), sub(C0, A0))) / 2; for (let j = 0; j < 3; j++) { const g = nb[3 * f + j]; if (g < 0) continue; if (label[g] !== label[f0]) round.set(label[g], (round.get(label[g]) || 0) + 1); else if (!done[g]) { done[g] = 1; isle.push(g); } } }
       if (area > small || !round.size) continue;
-      const l = [...round].sort((a, b) => b[1] - a[1])[0][0]; for (const f of isle) { label[f] = l >= 0 && sees[f * V + l] > 0 ? l : -1; if (label[f] < 0) med[3 * f] = -1; }
+      let l = -1, most = 0; for (const [k, edge] of round) { if (k < 0) continue; let c = 0; for (const f of isle) if (sees[f * V + k] > 0) c++; if (c * 1000 + edge > most && c) { most = c * 1000 + edge; l = k; } }
+      if (l >= 0) for (const f of isle) if (sees[f * V + l] > 0) label[f] = l;
     }
   }
   onProgress(0.8);
