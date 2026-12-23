@@ -30,7 +30,7 @@
 <link rel="stylesheet" href="/vendor/animate-4.1.1.min.css" media="print" onload="this.media='all'">
 <script src="/vendor/gsap-3.15.1.min.js" defer></script>
 <script src="/vendor/gsap-flip-3.15.1.min.js" defer></script>
-<script src="/js/app.js?v=226" type="module"></script>
+<script src="/js/app.js?v=227" type="module"></script>
 </head>
 <body data-view="home">
 <div class="aura" aria-hidden="true"><img id="aura-img" alt=""></div>
@@ -227,11 +227,11 @@
         <input type="file" id="record" accept="video/*" capture="environment">
       </label>
       <label class="btn big file-btn" id="library-label">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/></svg>Choose a video or photos
-        <input type="file" id="library" accept="video/*,image/*" multiple>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="M21 15l-5-5L5 21"/></svg>Choose a video
+        <input type="file" id="library" accept="video/*">
       </label>
     </div>
-    <p class="fine">Use one video, or 20 to 160 photos taken while walking around (photo sets are made on a computer: from a phone you get a link to open on one). <span id="ios-tip" hidden>Filming in the Camera app? Set Settings › Camera › Record Video to 1080p at 60 fps: indoors, each frame comes out sharper. </span>Your frames are deleted from the server once the splat is made, except a few photos kept with it for its 3D model.</p>
+    <p class="fine">Use one video, filmed while walking around. <span id="ios-tip" hidden>Filming in the Camera app? Set Settings › Camera › Record Video to 1080p at 60 fps: indoors, each frame comes out sharper. </span>Your frames are deleted from the server once the splat is made, except a few photos kept with it for its 3D model.</p>
   </div>
 
   <div id="send" class="sheet-body" hidden>

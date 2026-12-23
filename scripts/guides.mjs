@@ -23,25 +23,25 @@ export const GUIDES = [
       ['Do I need a powerful computer?', 'You need a browser with WebGPU, such as Chrome or Edge on a computer, or Safari on a recent iPhone. A better graphics chip finishes sooner.'],
       ['Is the model the right size?', 'A video alone can’t say how big something is. You choose the height when you download a model to print.']] },
 
-  { path: 'photos-to-3d-model', group: 'Making a scan', title: 'Turn Photos Into a 3D Model: How Many, and How to Take Them', crumb: 'Photos to 3D model', desc: 'Make a 3D model from 20 to 160 ordinary photos. How to take them, how much they should overlap, and why one photo is never enough for a true scan.',
+  { path: 'photos-to-3d-model', changed: '2026-12-23', group: 'Making a scan', title: 'Turn Photos Into a 3D Model: How Many, and Why Video Is Easier', crumb: 'Photos to 3D model', desc: 'How many photos a 3D model takes, how much they should overlap, why a video is the easier way to take them, and why one photo is never enough for a true scan.',
     h1: 'How to turn photos into a 3D model', more: ['video-to-3d-model', 'figurine-from-a-photo', 'how-to-film'], html: `
-    <p class="lede">Take 20 to 160 photos walking round one thing, choose them all in splatify on a computer, and it makes a 3D scan and a model from them. Any phone or camera will do.</p>
-    <h2>How to take the photos</h2>
+    <p class="lede">A true 3D model needs dozens of overlapping photos, taken walking all the way round one thing. The easy way to take them is to film: a video is hundreds of photos, and splatify picks the sharpest ones for you. It takes one video, not separate photos.</p>
+    <h2>How to take photos, for software that wants them</h2>
     <ol><li><b>Step sideways, then shoot.</b> Each photo should share most of its view with the one before. If you’d struggle to spot five of the same things in both, the step was too big.</li>
     <li><b>Go all the way round.</b> One ring of about 30 photos level with it, another from above, and another from lower down.</li>
     <li><b>Don’t change the zoom or lens.</b> Every photo should come from the same camera at the same setting.</li>
     <li><b>Keep the light the same.</b> No flash: its shadows jump about with you.</li>
     <li><b>Leave the background in.</b> Shelves, grass and patterned tables help the software work out where you stood.</li></ol>
     <h2>Photos or video?</h2>
-    <table><thead><tr><th></th><th>Photos</th><th>Video</th></tr></thead><tbody><tr><td>Sharpness</td><td>Better, especially from a real camera</td><td>Softer, more so in dim light</td></tr><tr><td>Easy to get right</td><td>Harder: gaps are easy to leave</td><td>Easier: it can’t skip a step</td></tr><tr><td>Best for</td><td>Things that won’t move at all</td><td>People, and first tries</td></tr><tr><td>In splatify</td><td>Made on a computer</td><td>Made on a computer or a recent iPhone</td></tr></tbody></table>
+    <table><thead><tr><th></th><th>Photos</th><th>Video</th></tr></thead><tbody><tr><td>Sharpness</td><td>Better, especially from a real camera</td><td>Softer, more so in dim light</td></tr><tr><td>Easy to get right</td><td>Harder: gaps are easy to leave</td><td>Easier: it can’t skip a step</td></tr><tr><td>Best for</td><td>Things that won’t move at all</td><td>People, and first tries</td></tr><tr><td>In splatify</td><td>Not taken</td><td>Made on a computer or a recent iPhone</td></tr></tbody></table>
     <p>For a person, use video. Few people can hold still while someone takes ninety photos.</p>
-    ${start('Choose your photos')}
+    ${start('Choose a video')}
     <h2>Can one photo become a 3D model?</h2>
     <p>Not a true one. A photo doesn’t contain the back of anything. Some tools guess the rest with AI, and the guess can look convincing, but it’s invented. That may be fine for a game prop. It isn’t for a person you know, or a part that has to fit. More on that in <a href="/figurine-from-a-photo">one photo or a scan</a>.</p>
     <h2>Questions</h2>`, faq: [
-      ['Is this photogrammetry?', 'It starts the same way: working out where each photo was taken from. Then, where photogrammetry builds a surface directly, splatify trains a Gaussian splat and makes the surface from that.'],
+      ['Is this photogrammetry?', 'It starts the same way: working out where each picture was taken from. Then, where photogrammetry builds a surface directly, splatify trains a Gaussian splat and makes the surface from that.'],
       ['Can I mix photos from two cameras?', 'It’s better not to. Each camera bends the picture a little differently, and the photos are treated as coming from one.'],
-      ['Are my photos uploaded?', 'They pass through splatify’s storage so a run can carry on after a closed tab, and are deleted once the scan is made, except a few kept with it for its 3D model. The work itself is done by your own computer.']] },
+      ['Is my video uploaded?', 'Pictures from it pass through splatify’s storage so a run can carry on after a closed tab, and are deleted once the scan is made, except a few kept with it for its 3D model. If you’re signed in, the video can be kept with your account too, so the scan can be remade. The work itself is done by your own device.']] },
 
   { path: '3d-scan-a-person', group: 'Making a scan', title: 'How to 3D Scan a Person With an iPhone, No LiDAR Needed', crumb: 'Scan a person', desc: 'Scan a whole person in 3D with an ordinary phone video. Any iPhone works, with or without LiDAR. How to pose, walk and light it so the face comes out sharp.',
     h1: 'How to 3D scan a person with your phone', more: ['how-to-film', '3d-print-yourself', 'figurines'], html: `
@@ -116,7 +116,7 @@ export const GUIDES = [
     <p>splatify makes <a href="/figurines">figurines from a scan</a>: you film, and turn the model round on screen before deciding.</p>
     <p><a class="btn big primary" href="/figurines">See figurines from a video</a></p>
     <h2>Questions</h2>`, faq: [
-      ['Can splatify use an old photo?', 'No. It needs a video, or at least 20 photos, taken while moving round someone who’s holding still.'],
+      ['Can splatify use an old photo?', 'No. It needs a video, taken while moving round someone who’s holding still.'],
       ['Can it use an old video?', 'Sometimes. If whoever filmed it walked most of the way round and the person barely moved, it’s worth a try, and trying is free.']] },
 
   { path: 'figurine-gift', group: 'Printing and figurines', title: 'A 3D Figurine of Someone as a Gift: How to Plan It', crumb: 'Figurines as gifts', desc: 'Planning a 3D figurine of a child, couple, graduate or grandparent as a gift: who to film, when to film them, what to wear, and how to keep it a surprise.',

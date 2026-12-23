@@ -6,7 +6,7 @@ import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullS
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=4';
 import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=12';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
-import { openVideo, videoFrames, photoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=17';
+import { openVideo, videoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=18';
 import { cameraSupported, openCamera } from './capture.js?v=8';
 import { canAsk, askNotes, showProgress, endProgress, tellDone } from './done.js?v=1';
 import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=137';
@@ -554,7 +554,6 @@ async function start(files) {
   const err = $('send-error'), label = $('send-label'), meter = $('send-meter'), film = $('film');
   const name = $('name').value.trim() || $('name').placeholder;
   const video = files.find(f => f.type.startsWith('video/'));
-  const photos = files.filter(f => f.type.startsWith('image/'));
   const sampleKey = localStorage.getItem(SAMPLE_KEY);
   if (sampleKey && video) { // sent alongside, whole: the splat goes on as usual whether or not this finishes
     import('./sample.js?v=1').then(({ sendSample }) => sendSample(video, sampleKey, { note: `${name} · ${chosenVersion()} · ${PHONE ? 'phone' : 'computer'}` }))
@@ -566,42 +565,36 @@ async function start(files) {
   // a send in progress, kept so a reload partway through (iOS reloads a tab that runs out of memory) is noticed next
   // time and said, not just a dashboard with nothing new on it (the user, 2026-12-07)
   const mark = (stage, extra = {}) => { try { localStorage.setItem(SEND_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(SEND_KEY) || '{}'), name, stage, at: Date.now(), ...extra })); } catch {} };
-  localStorage.removeItem(SEND_KEY); mark('opening', { size: (video || photos[0])?.size, type: video?.type });
+  localStorage.removeItem(SEND_KEY); mark('opening', { size: video?.size, type: video?.type });
   let job = null, wake = null;
   try {
     wake = hold(); // the screen stays on while sending (js/wake.js)
-    let frames, count, kind, opened, how = 'photos';
+    if (!video) throw new Error('Choose a video. splatify makes splats from one video, not from photos.');
+    let frames, count, opened, how;
     const version = chosenVersion();
     here = await canTrainHere(); // settled before choosing where (it's cached after the first check)
-    const where = !video && PHONE ? 'link' : chosenWhere(); // photo sets from a phone are made on another device
+    const where = chosenWhere();
     if (!PHONE && !here) throw new Error("This browser can't make splats. Open splatify in Chrome or Edge on this computer.");
-    if (video) {
-      label.textContent = 'Opening the video…';
-      opened = await openVideo(video, isRoom()); // checks the length before the slower scan
-      mark('picking', { seconds: Math.round(opened.duration), width: opened.video?.videoWidth, height: opened.video?.videoHeight });
-      const seconds = opened.duration; opened.close(); opened = null;
-      kind = 'video';
-      try {
-        ({ count, frames, how } = await pickSharpFrames(video, e => {
-          if (ctrl.signal.aborted) return;
-          label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
-          setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
-        }, PHONE ? 150 : (isRoom() ? ROOM_FRAMES : LIMITS.max), seconds, isRoom())); // phones 150 (240 kept all of them in memory and Safari killed the tab twice in a row, 2026-12-03); computers 240, rooms ROOM_FRAMES
-      } catch (e) {
-        if (e.message.startsWith('Only ')) throw e;
-        // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
-        console.warn('sharp frame picker failed, using even frames', e);
-        opened = await openVideo(video, isRoom());
-        ({ count } = opened); frames = videoFrames(opened);
-        how = `even, ${count} frames (sharp picker failed: ${e.message})`;
-      }
-      if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
-    } else {
-      if (photos.length < LIMITS.min) throw new Error(`Choose at least ${LIMITS.min} photos, taken while walking around the subject. You picked ${photos.length}.`);
-      if (photos.length > 160) throw new Error(`Choose up to 160 photos. You picked ${photos.length}.`);
-      count = photos.length; kind = 'photos'; frames = photoFrames(photos);
+    label.textContent = 'Opening the video…';
+    opened = await openVideo(video, isRoom()); // checks the length before the slower scan
+    mark('picking', { seconds: Math.round(opened.duration), width: opened.video?.videoWidth, height: opened.video?.videoHeight });
+    const seconds = opened.duration; opened.close(); opened = null;
+    try {
+      ({ count, frames, how } = await pickSharpFrames(video, e => {
+        if (ctrl.signal.aborted) return;
+        label.textContent = e.stage === 'scan' ? 'Finding the sharpest frames…' : `Keeping ${e.done} of ${e.total} frames`;
+        setMeter(meter, 0.15 * (e.stage === 'scan' ? e.done / e.total : 1));
+      }, PHONE ? 150 : (isRoom() ? ROOM_FRAMES : LIMITS.max), seconds, isRoom())); // phones 150 (240 kept all of them in memory and Safari killed the tab twice in a row, 2026-12-03); computers 240, rooms ROOM_FRAMES
+    } catch (e) {
+      if (e.message.startsWith('Only ')) throw e;
+      // The sharp picker couldn't read this video here: fall back to evenly spaced frames.
+      console.warn('sharp frame picker failed, using even frames', e);
+      opened = await openVideo(video, isRoom());
+      ({ count } = opened); frames = videoFrames(opened);
+      how = `even, ${count} frames (sharp picker failed: ${e.message})`;
     }
-    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind, frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', queue: where === 'queue' || undefined, video: remakeOf || undefined, method: version, isolate: !isRoom() && $('isolate').checked || undefined, room: isRoom() || undefined }), signal: ctrl.signal });
+    if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
+    job = await api('jobs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, kind: 'video', frames: count, pick: how, dev: localStorage.getItem(DEV_KEY) || undefined, prefer: where === 'here' ? 'phone' : 'link', queue: where === 'queue' || undefined, video: remakeOf || undefined, method: version, isolate: !isRoom() && $('isolate').checked || undefined, room: isRoom() || undefined }), signal: ctrl.signal });
     mark('sending', { id: job.id, frames: count, where });
     if (isRoom()) localStorage.setItem(ROOMS_KEY, JSON.stringify([...roomIds(), job.id].slice(-200)));
 
@@ -611,7 +604,7 @@ async function start(files) {
     // Made here (unless this device is busy making another one): keep the frames, so they needn't come back down.
     const local = where === 'here' && !running, kept = local ? [] : null;
     const show = () => {
-      const base = kind === 'video' ? 0.15 : 0; // the first 15% of the bar is finding the sharp frames
+      const base = 0.15; // the first 15% of the bar is finding the sharp frames
       const p = base + (1 - base) * (read * 0.35 + sent * 0.65) / count;
       setMeter(meter, p);
       label.textContent = sent < count ? `Sending ${sent} of ${count} frames` : local ? 'Starting…' : 'Almost sent…';

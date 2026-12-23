@@ -229,11 +229,3 @@ async function detectVideoTraits(blobs) {
     return { border: findBlackBorders(samples), interlaced: isInterlaced(samples) };
   } catch { return { border: null, interlaced: false }; }
 }
-
-export async function* photoFrames(files) {
-  const sorted = [...files].sort((a, b) => a.lastModified - b.lastModified || a.name.localeCompare(b.name));
-  for (const f of sorted) {
-    const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' });
-    try { yield toJpeg(bmp, bmp.width, bmp.height); } finally { bmp.close(); }
-  }
-}

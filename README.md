@@ -282,10 +282,9 @@ chisel 7,000 at 1280, forge 10,000 at 1600. On the pink shoe (the Mac's walk fra
 steps overfit there too. Tested end to end with headless Chrome as two devices (an iPhone user agent on localhost
 sending with Another device, a computer on 127.0.0.1 opening the link): stamp made and shown on the phone in 3.2 min.
 
-**Computers make their own; photo sets go to a computer.** On a computer the sheet doesn't offer Another device: it
-makes splats on its own GPU, and a browser without WebGPU is told to open splatify in Chrome or Edge. Photo sets (20 to
-160 photos) picked on a phone always go to another device: the phone sends them and gives the link, and a phone that
-opens such a link is refused. Dozens of full photos need more memory than a phone browser gets.
+**Computers make their own; one video at a time.** On a computer the sheet doesn't offer Another device: it makes splats
+on its own GPU, and a browser without WebGPU is told to open splatify in Chrome or Edge. The picker takes one video. Photo
+sets were taken too until 2026-12-23; ones already sent still open, and are made on a computer.
 
 **Isolate the object** (a switch in New splat, kept with the job so a device that takes it over by link does the
 same) keeps only the thing that was walked around: no floor, walls or things nearby. It works from the camera solve
