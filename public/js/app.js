@@ -2,9 +2,9 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=2'; // first: the move from splattle.com (js/move.js)
 import { visit, count as tally } from './visit.js?v=1'; // not `count`: start() has its own, and calling that ended every scan as it was sent (2026-12-14)
-import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullScreen, fold } from './motion.js?v=8';
+import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullScreen, fold } from './motion.js?v=9';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=4';
-import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=12';
+import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=13';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=18';
 import { cameraSupported, openCamera } from './capture.js?v=8';
@@ -935,7 +935,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   }
   try {
-    const { mountViewer } = await import('./viewer.js?v=25');
+    const { mountViewer } = await import('./viewer.js?v=26');
     const v = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
@@ -1000,7 +1000,7 @@ for (const ev of ['pointerover', 'pointerdown']) $('rows').addEventListener(ev, 
   if (!j || j.status !== 'ready' || !j.format || navigator.connection?.saveData) return;
   setTimeout(() => {
     if (ev === 'pointerover' && !document.querySelector(`#rows a[data-id="${id}"]:hover`)) return; // only passing over it
-    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=25').catch(() => {});
+    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=26').catch(() => {});
     if (ev === 'pointerover' && j.size < 8e6) fetch(`/api/jobs/${id}/splat.${ext(j)}?r=2`, { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => warmed.delete(id));
   }, ev === 'pointerover' ? 150 : 0);
 }, { passive: true });
@@ -1040,33 +1040,33 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=90').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=91').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
   if (fg) { // figurines by post (js/figurine.js)
     viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
-    document.body.dataset.view = 'fig';
+    document.body.dataset.view = 'fig'; barTitle(/^order/.test(fg[1]) ? 'Orders' : 'Figurine');
     $('home').hidden = true; $('splat').hidden = true; $('back').hidden = false;
     scrollTo(0, 0); showFigPage(fg[1]);
   } else if (mpose) { // the Pose page (js/pose-page.js)
     viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
-    document.body.dataset.view = 'pose';
+    document.body.dataset.view = 'pose'; barTitle('Pose');
     $('home').hidden = true; $('splat').hidden = true; $('back').hidden = false;
     scrollTo(0, 0); showPosePage(mpose[1]);
   } else if (mp) { // the Model export page (js/print-page.js)
     viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
-    document.body.dataset.view = 'model';
+    document.body.dataset.view = 'model'; barTitle('3D model');
     $('home').hidden = true; $('splat').hidden = true; $('back').hidden = false;
     scrollTo(0, 0); showModelPage(mp[1]);
   } else if (m) {
-    document.body.dataset.view = 'splat';
+    document.body.dataset.view = 'splat'; barTitle('Splat');
     $('home').hidden = true; $('splat').hidden = false; $('back').hidden = false;
     scrollTo(0, 0);
     showSplat(m[1], was === 'home' ? tapped ?? null : undefined);
   } else {
     viewer?.destroy(); viewer = null; shownId = null; $('splat').dataset.state = '';
-    document.body.dataset.view = 'home';
+    document.body.dataset.view = 'home'; barTitle('');
     $('aura-img').classList.remove('on'); $('aura-img').dataset.id = '';
     $('home').hidden = false; $('splat').hidden = true; $('back').hidden = true;
     renderHome(was !== 'home' || !was);
@@ -1076,9 +1076,11 @@ function route() {
 }
 $('back').addEventListener('click', () => { const fig = location.hash.match(/^#\/s\/([\w-]{22})\/figurine$/); if (fig) { location.hash = `#/s/${fig[1]}`; return; } const mp = location.hash.match(/^#\/s\/([\w-]{22})\/(model|pose)$/); location.hash = mp ? (mp[2] === 'pose' ? `#/s/${mp[1]}/model` : `#/s/${mp[1]}`) : '#/'; });
 let leaveFig = null;
+// Inside a splat the header says where you are, instead of the app's name again
+function barTitle(t) { $('bar-title').textContent = t; $('bar-title').hidden = !t; }
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=50'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=51'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1089,7 +1091,7 @@ async function showFigPage(path) {
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
 const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=7'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
 const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=7'); openFilmingGuide(); };
-const figShop = () => import('./figurine.js?v=50').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const figShop = () => import('./figurine.js?v=51').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1097,14 +1099,14 @@ async function showPosePage(id) {
   const page = $('pose-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return; // left meanwhile
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderPosePage } = await import('./pose-page.js?v=36');
+  const { renderPosePage } = await import('./pose-page.js?v=37');
   if (location.hash === hash) renderPosePage(page, j, { toast });
 }
 async function showModelPage(id) {
   const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=90');
+  const { renderModelPage } = await import('./print-page.js?v=91');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });

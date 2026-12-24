@@ -17,18 +17,20 @@ struct TourSheet: View {
     @EnvironmentObject var store: Store
     @AppStorage("toured") private var toured = false
     @State private var i = 0
+    @State private var ahead = true
     private let titles = ["Film it, and it turns 3D", "Get ready to film", "Walk three slow laps", "Choose where it’s made", "Then let it work"]
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             SheetHead(title: "\(i + 1) of 5", small: true) { toured = true; store.sheet = nil }
-            ScrollView { VStack(alignment: .leading, spacing: 14) { Text(titles[i]).title(26); card }.frame(maxWidth: .infinity, alignment: .leading) }.id(i).transition(.opacity)
+            ScrollView { VStack(alignment: .leading, spacing: 14) { Text(titles[i]).title(26); card }.frame(maxWidth: .infinity, alignment: .leading) }.id(i).transition(.push(from: ahead ? .trailing : .leading))
             HStack {
-                Button(i == 0 ? "Skip the tour" : "Back") { if i == 0 { start() } else { withAnimation { i -= 1 } } }.buttonStyle(.big())
-                Button(i == 4 ? "Start a scan" : "Next") { if i == 4 { start() } else { withAnimation { i += 1 } } }.buttonStyle(.big(.primary))
+                Button(i == 0 ? "Skip the tour" : "Back") { if i == 0 { start() } else { turn(-1) } }.buttonStyle(.big())
+                Button(i == 4 ? "Start a scan" : "Next") { if i == 4 { start() } else { turn(1) } }.buttonStyle(.big(.primary))
             }
         }
         .padding(20).sheetLook().interactiveDismissDisabled(false)
     }
+    private func turn(_ d: Int) { ahead = d > 0; withAnimation(.spring(duration: 0.42, bounce: 0.08)) { i += d } }
     private func start() { toured = true; store.sheet = .new }
     @ViewBuilder private var card: some View {
         switch i {

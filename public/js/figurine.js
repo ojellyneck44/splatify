@@ -1,9 +1,10 @@
 // Figurines by mail (2026-12-14): what they are (#/figurine), ordering one from a scan (#/s/<id>/figurine: look at it, pick a size,
 // pay), following it (#/order/<id>), and the owner's list (#/orders). Orders and prices: functions/api/orders. The card and the
 // address are only ever typed on Stripe's page.
+import { mountWait } from './ghost.js?v=1';
 import { hold } from './wake.js?v=4';
 import { showProgress, endProgress, tellDone } from './done.js?v=1';
-import { anim } from './motion.js?v=8';
+import { anim } from './motion.js?v=9';
 import { coverage } from './coverage.js?v=1';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), KEY = 'splatlet.orders', usd = c => `$${(c / 100).toFixed(c % 100 ? 2 : 0)}`;
 const SIZES = [[75, 'Small', 'a little shorter than a credit card'], [100, 'Medium', 'a little shorter than a soda can'], [150, 'Large', 'as tall as a dollar bill is long']];
@@ -45,29 +46,28 @@ export async function renderIntro(el, { scans, start, guide }) {
 // One scan made into a figurine, a step at a time. Returns a function that tidies up on leaving.
 export function renderFigurine(el, j, { room }) {
   if (room) { el.innerHTML = `<div class="pass"><h1 class="mp-title">${esc(j.name)}</h1><p class="muted">This is a scan of a room. Figurines are for people, pets and things.</p><a class="btn big" href="#/s/${j.id}/model">Print the room instead</a></div>`; return () => {}; }
-  let alive = true, view = null, step = 0, mm = 100, order = null, agreed = false, agreed2 = false, worker = null, stopJob = null, cover = null, note = ''; const made = new Map(), q = s => el.querySelector(s), opts = savedOpts(), tag = () => `${+opts.hollow}${+opts.thicken}${+opts.stand}${+!!opts.grass}${+!!opts.costume}`, key = () => tag(); let shownKey = ''; // made: tag -> { baseMm, check, blob }
+  let alive = true, view = null, wait = null, step = 0, mm = 100, order = null, agreed = false, agreed2 = false, worker = null, stopJob = null, cover = null, note = ''; const made = new Map(), q = s => el.querySelector(s), opts = savedOpts(), tag = () => `${+opts.hollow}${+opts.thicken}${+opts.stand}${+!!opts.grass}${+!!opts.costume}`, key = () => tag(); let shownKey = ''; // made: tag -> { baseMm, check, blob }
   const scaledCheck = (m, size = mm) => { if (!m) return null; const s = size / m.baseMm; return { ...m.check, longestMm: Math.round(m.check.longestMm * s), volume: m.check.volume * s ** 3 }; };
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
   // a figurine from a phone's splat (about 2 MB; a computer's is 20 MB or more) is always made at High detail (the model page's
   // option: a finer grid, about twice the triangles, about a fifth longer to make), at the owner's word (2026-12-22)
   const phoneMade = !!(j.size && j.size < 8e6);
-  const ask = (msg, onP) => new Promise((ok, no) => { const un = hold(); window.__splatifyGenerating = true; stopJob = () => { window.__splatifyGenerating = false; un(); worker?.terminate(); worker = null; no(new Error('stopped')); }; worker ??= new Worker(new URL('./mesh-worker.js?v=111', import.meta.url), { type: 'module' }); worker.onerror = e => { window.__splatifyGenerating = false; stopJob = null; un(); worker?.terminate(); worker = null; no(new Error(e.message || 'this device ran out of room for it')); }; worker.onmessage = ({ data: d }) => { if (d.progress != null) return onP?.(d.progress); window.__splatifyGenerating = false; stopJob = null; un(); d.error ? no(new Error(d.error)) : ok(d); }; worker.postMessage({ url, viewUrl, name: j.name, ...msg }); });
+  const ask = (msg, onP) => new Promise((ok, no) => { const un = hold(); window.__splatifyGenerating = true; stopJob = () => { window.__splatifyGenerating = false; un(); worker?.terminate(); worker = null; no(new Error('stopped')); }; worker ??= new Worker(new URL('./mesh-worker.js?v=112', import.meta.url), { type: 'module' }); worker.onerror = e => { window.__splatifyGenerating = false; stopJob = null; un(); worker?.terminate(); worker = null; no(new Error(e.message || 'this device ran out of room for it')); }; worker.onmessage = ({ data: d }) => { if (d.progress != null) return onP?.(d.progress, d.ghost); window.__splatifyGenerating = false; stopJob = null; un(); d.error ? no(new Error(d.error)) : ok(d); }; worker.postMessage({ url, viewUrl, name: j.name, ...msg }); });
   const make = async onP => { if (made.has(key())) return made.get(key()); stopJob?.(); const size = mm, k = key(), r = await ask({ format: 'glb', print: { sizeMm: size, ...opts, ...(phoneMade ? { fine: true } : {}) } }, onP), m = { baseMm: size, check: r.check, blob: r.blob }; made.set(k, m); return m; }; // kept by options; sizes rescale cleanly
   const good = c => c.pieces === 1 && !c.openEdges && !c.pinchedEdges && c.facePhoto !== false;
   el.innerHTML = `<div class="pass"><h1 class="mp-title">${esc(j.name)} as a figurine</h1><div id="fg-bar"></div></div><div class="stage fg-stage" id="fg-stage" role="group" aria-label="Your figurine in 3D. Drag to turn it, pinch or scroll to zoom, or use the buttons."><div class="loading" id="fg-load"></div></div><section class="mp-card" id="fg-panel" aria-live="polite"></section>`;
-  const waiting = (p = 0) => `<div class="pose-wait"><p class="muted" id="fg-p">Making your figurine… ${Math.round(100 * p)}%</p><div class="meter" role="progressbar" aria-labelledby="fg-p" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(100 * p)}"><i style="width:${Math.round(100 * p)}%"></i></div><p class="fine">Two or three minutes. Nothing is ordered yet.</p></div>`;
 
   async function show() { // the model at the options chosen, on the stage
     const want = key();
     if (view && shownKey !== want) { view.destroy(); view = null; } // hide/destroy old model before showing progress
     let load = q('#fg-load'); if (!load) { load = document.createElement('div'); load.className = 'loading'; load.id = 'fg-load'; q('#fg-stage').append(load); }
-    load.innerHTML = waiting();
+    wait?.end(); wait = mountWait(load, 'Making your figurine…', 'Nothing is ordered yet.');
     try {
-      const m = await make(p => { showProgress(p, `${j.name} figurine`); if (q('#fg-load')) q('#fg-load').innerHTML = waiting(p); }); if (!alive || want !== key()) return;
+      const m = await make((p, ghost) => { showProgress(p, `${j.name} figurine`); wait.update(p, ghost); }); if (!alive || want !== key()) return;
       shownKey = want; tellDone(`${j.name}’s figurine is ready to look at`, location.hash);
       if (!view) { const { mountModel } = await import('./model-view.js?v=1'); const v = await mountModel(q('#fg-stage'), m.blob, m.check.front); if (!alive) return v.destroy(); view = v; }
-      q('#fg-load')?.remove(); paint();
-    } catch (e) { if (e.message === 'stopped' || !alive) return; endProgress(); q('#fg-load').innerHTML = `<div class="pose-wait"><p class="error">The figurine couldn’t be made: ${esc(e.message)}</p><button class="btn" type="button" id="fg-retry">Try again</button></div>`; q('#fg-retry').addEventListener('click', show); }
+      wait.end(); q('#fg-load')?.remove(); paint();
+    } catch (e) { if (e.message === 'stopped' || !alive) return; endProgress(); wait.end(); q('#fg-load').innerHTML = `<div class="pose-wait"><p class="error">The figurine couldn’t be made: ${esc(e.message)}</p><button class="btn" type="button" id="fg-retry">Try again</button></div>`; q('#fg-retry').addEventListener('click', show); }
   }
   const go = n => { step = n; note = ''; paint(); anim(q('#fg-panel'), { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.25 }); q('#fg-panel h2')?.focus(); };
   const warnings = c => [...(cover && cover.sides < 10 ? [`Only ${cover.sides} of 12 sides were filmed, so part of it is guessed. Turn it all the way round and check.`] : []), ...(cover && cover.top < 20 ? ['Nobody filmed the head from above, so the top can look thin. Check it with the Top button.'] : []), ...(c?.facePhoto === false ? ['The sharp photo of the face didn’t load, so this face is softer than it should be. Reload the page to try again.'] : c && !good(c) ? ['This one has a gap in its surface that the printer can’t take. Filming again, slower, usually fixes it.'] : [])];

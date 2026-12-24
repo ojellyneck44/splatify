@@ -4,10 +4,10 @@ import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=22';
 import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=7';
 import { roomSpans } from './room.js?v=15';
 import { FITS } from './room-joints.js?v=1';
-import { placeMesh, toStl, to3mfTextured, zipSmall } from './mesh.js?v=25';
+import { placeMesh, toStl, to3mfTextured, zipSmall } from './mesh.js?v=26';
 import { toGlb } from './model-files.js?v=2';
 import { prepareForPrint, printCheck } from './print.js?v=6';
-import { textureMesh } from './texture.js?v=45';
+import { textureMesh } from './texture.js?v=46';
 
 // looser or tighter than usual: what the fit test piece is for (clearance on each face of a joint, mm)
 export const jointOf = ({ material = 'filament', fit = 0 }) => { const J = FITS[material] || FITS.filament; return { ...J, gap: Math.max(0.02, J.gap + fit * (material === 'resin' ? 0.03 : 0.05)) }; };
@@ -33,7 +33,7 @@ export async function cutRoomUp(maps, shape, { mmPer, bed, thicken = false, line
 }
 const drawn = M => {
   const c = new OffscreenCanvas(M.w, M.h), g = c.getContext('2d'); g.putImageData(new ImageData(M.rgba, M.w, M.h), 0, 0);
-  g.textAlign = 'center'; g.textBaseline = 'middle'; for (const { x, y, text } of M.marks) { const px = Math.max(18, Math.min(44, M.w / 22)); g.font = `700 ${px}px system-ui, sans-serif`; g.lineWidth = px / 4; g.strokeStyle = 'rgba(10,10,9,.85)'; g.fillStyle = '#fff'; g.strokeText(text, x, y); g.fillText(text, x, y); }
+  g.textAlign = 'center'; g.textBaseline = 'middle'; for (const { x, y, text } of M.marks) { const px = Math.max(18, Math.min(44, M.w / 22)); g.font = `700 ${px}px Geist, system-ui, sans-serif`; g.lineWidth = px / 4; g.strokeStyle = 'rgba(10,10,9,.85)'; g.fillStyle = '#fff'; g.strokeText(text, x, y); g.fillText(text, x, y); }
   return c.convertToBlob({ type: 'image/png' });
 };
 

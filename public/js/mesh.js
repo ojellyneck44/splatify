@@ -218,6 +218,20 @@ export function covariances(s, ids) {
   return cov;
 }
 
+// The middle one of a's first n numbers (a is left in another order): a sort of 121 numbers a pixel was most of a phone scan's shape.
+export function middle(a, n) {
+  const k = n >> 1; let l = 0, r = n - 1;
+  while (l < r) { const x = a[(l + r) >> 1]; let i = l, j = r; while (i <= j) { while (a[i] < x) i++; while (a[j] > x) j--; if (i <= j) { const t = a[i]; a[i++] = a[j]; a[j--] = t; } } if (k <= j) r = j; else if (k >= i) l = i; else break; }
+  return a[k];
+}
+// A Gaussian blur of one channel (separable, sigma in px), the edges repeated.
+export function blur1(src, w, h, s) {
+  const r = Math.ceil(3 * s), k = Float64Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * s * s))), ks = k.reduce((a, b) => a + b, 0), tmp = new Float32Array(w * h), out = new Float32Array(w * h), row = new Float64Array(w);
+  for (let y = 0; y < h; y++) { const o = y * w; for (let x = 0; x < w; x++) { let a = 0; if (x >= r && x < w - r) for (let i = 0, q = o + x - r; i <= 2 * r; i++) a += k[i] * src[q + i]; else for (let i = -r; i <= r; i++) a += k[i + r] * src[o + Math.min(w - 1, Math.max(0, x + i))]; tmp[o + x] = a / ks; } }
+  for (let y = 0; y < h; y++) { row.fill(0); for (let i = -r; i <= r; i++) { const o = Math.min(h - 1, Math.max(0, y + i)) * w, g = k[i + r]; for (let x = 0; x < w; x++) row[x] += g * tmp[o + x]; } for (let x = 0, o = y * w; x < w; x++) out[o + x] = row[x] / ks; }
+  return out;
+}
+
 // One view: { w, h, depth (0 where the view never turns half opaque), rgb } at width W, front-to-back alpha blending.
 // opaque: the light left (transmittance) where depth is read; 0.5 is the median depth.
 export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5, maxRad = W >> 1 } = {}) { // maxRad: drawn at most this far out. It was 32 px: a phone's splats are bigger than that (the back of the owner's head was a dozen of them, Splat 28), cut to squares with gaps between, which painted square patches. The shape keeps 32 (tsdfMesh): drawn whole, one stray big splat hid a sleeve from many views and tore it open (the same hoodie filmed again)
@@ -228,30 +242,29 @@ export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5, maxRad = W
     const x = R[0] * X + R[1] * Y + R[2] * Z + t[0], y = R[3] * X + R[4] * Y + R[5] * Z + t[1], z = R[6] * X + R[7] * Y + R[8] * Z + t[2];
     if (z < 1e-3) continue;
     const u = fx * x / z + cx, v = fy * y / z + cy;
-    // 2D covariance: J W Σ Wᵀ Jᵀ, J the projection's Jacobian
-    const j0 = [fx / z, 0, -fx * x / (z * z)], j1 = [0, fy / z, -fy * y / (z * z)];
-    const T0 = [0, 1, 2].map(c => j0[0] * R[c] + j0[1] * R[3 + c] + j0[2] * R[6 + c]), T1 = [0, 1, 2].map(c => j1[0] * R[c] + j1[1] * R[3 + c] + j1[2] * R[6 + c]);
-    const C = cov.subarray(6 * n, 6 * n + 6), S = (a, b) => [[C[0], C[1], C[2]], [C[1], C[3], C[4]], [C[2], C[4], C[5]]][a][b];
-    const q3 = (R, p, q) => { let r = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) r += R[3 * p + a] * S(a, b) * R[3 * q + b]; return r; };
-    const q = (A, B) => { let r = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) r += A[a] * S(a, b) * B[b]; return r; };
-    const a = q(T0, T0) + 0.3, bb = q(T0, T1), c = q(T1, T1) + 0.3, det = a * c - bb * bb;
+    // the splat's covariance as the camera sees it (W Σ Wᵀ), then on the picture (J ... Jᵀ, J the projection's Jacobian)
+    const c0 = cov[6 * n], c1 = cov[6 * n + 1], c2 = cov[6 * n + 2], c3 = cov[6 * n + 3], c4 = cov[6 * n + 4], c5 = cov[6 * n + 5];
+    const ax = R[0] * c0 + R[1] * c1 + R[2] * c2, ay = R[0] * c1 + R[1] * c3 + R[2] * c4, az = R[0] * c2 + R[1] * c4 + R[2] * c5, bx = R[3] * c0 + R[4] * c1 + R[5] * c2, by = R[3] * c1 + R[4] * c3 + R[5] * c4, bz = R[3] * c2 + R[4] * c4 + R[5] * c5;
+    const sxx = ax * R[0] + ay * R[1] + az * R[2], sxy = ax * R[3] + ay * R[4] + az * R[5], sxz = ax * R[6] + ay * R[7] + az * R[8], syy = bx * R[3] + by * R[4] + bz * R[5], syz = bx * R[6] + by * R[7] + bz * R[8];
+    const szz = (R[6] * c0 + R[7] * c1 + R[8] * c2) * R[6] + (R[6] * c1 + R[7] * c3 + R[8] * c4) * R[7] + (R[6] * c2 + R[7] * c4 + R[8] * c5) * R[8], xz = x / z, yz = y / z, gx = fx / z, gy = fy / z;
+    const a = gx * gx * (sxx - 2 * xz * sxz + xz * xz * szz) + 0.3, bb = gx * gy * (sxy - yz * sxz - xz * syz + xz * yz * szz), c = gy * gy * (syy - 2 * yz * syz + yz * yz * szz) + 0.3, det = a * c - bb * bb;
     if (!(det > 0)) continue;
     const rad = Math.min(maxRad, Math.ceil(3 * Math.sqrt(Math.max(a, c))));
     if (u + rad < 0 || v + rad < 0 || u - rad >= w || v - rad >= h) continue;
     // how the splat's depth changes across it, per pixel: the camera-space covariance's depth given the sideways offset
     // (E[z | x, y] for a Gaussian). The centre's depth everywhere made a tilted splat a step, and a model's surface came
     // out dented all over (Gabe's jeans, 2026-12-03).
-    const Sc = (p, q) => q3(R, p, q), sxx = Sc(0, 0), sxy = Sc(0, 1), syy = Sc(1, 1), sxz = Sc(0, 2), syz = Sc(1, 2), dd = sxx * syy - sxy * sxy;
-    const kx = dd > 0 ? (sxz * syy - syz * sxy) / dd : 0, ky = dd > 0 ? (syz * sxx - sxz * sxy) / dd : 0, zr = Math.sqrt(Math.max(0, Sc(2, 2)));
-    vis.push({ i, z, u, v, ia: c / det, ib: -bb / det, ic: a / det, rad, gx: kx * z / fx, gy: ky * z / fy, zr });
+    const dd = sxx * syy - sxy * sxy, kx = dd > 0 ? (sxz * syy - syz * sxy) / dd : 0, ky = dd > 0 ? (syz * sxx - sxz * sxy) / dd : 0;
+    vis.push({ i, z, u, v, ia: c / det, ib: -bb / det, ic: a / det, rad, gx: kx * z / fx, gy: ky * z / fy, zr: Math.sqrt(Math.max(0, szz)) });
   }
   vis.sort((p, q) => p.z - q.z);
   const T = new Float32Array(w * h).fill(1), depth = new Float32Array(w * h), rgb = new Float32Array(3 * w * h);
   for (const g of vis) {
-    const o = s.alpha[g.i], r = s.rgb[3 * g.i], gg = s.rgb[3 * g.i + 1], bl = s.rgb[3 * g.i + 2];
+    const o = s.alpha[g.i], r = s.rgb[3 * g.i], gg = s.rgb[3 * g.i + 1], bl = s.rgb[3 * g.i + 2], far = 2 * Math.log(255 * o); if (!(far > 0)) continue; // past `far` it is fainter than 1/255
     for (let py = Math.max(0, Math.floor(g.v - g.rad)); py <= Math.min(h - 1, Math.ceil(g.v + g.rad)); py++) {
       const dy = py + 0.5 - g.v;
-      for (let px = Math.max(0, Math.floor(g.u - g.rad)); px <= Math.min(w - 1, Math.ceil(g.u + g.rad)); px++) {
+      const m = -g.ib * dy / g.ia, q = m * m - (g.ic * dy * dy - far) / g.ia; if (q < 0) continue; const reach = Math.sqrt(q); // this row's part of the splat: most of the square round a long thin one is empty
+      for (let px = Math.max(0, Math.floor(g.u - g.rad), Math.floor(g.u + m - reach - 0.5)), end = Math.min(w - 1, Math.ceil(g.u + g.rad), Math.ceil(g.u + m + reach)); px <= end; px++) {
         const p = py * w + px; if (T[p] < 0.004) continue;
         const dx = px + 0.5 - g.u, al = Math.min(0.99, o * Math.exp(-0.5 * (g.ia * dx * dx + 2 * g.ib * dx * dy + g.ic * dy * dy)));
         if (al < 1 / 255) continue;
@@ -406,11 +419,11 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
     if (pick.length < 4) throw new Error('Too few cameras see the subject to make a mesh');
     maps = pick.map((c, k) => { const m = renderView(s, sceneIds, cov, c, c.w, { opaque, maxRad: 32 }); onProgress(0.5 * (k + 1) / pick.length); return m; });
     if (clean > 0) for (const m of maps) {
-      const { w, h, depth: d } = m, out = new Float32Array(w * h), nb = [], need = ((2 * clean + 1) ** 2 >> 1) + 1;
+      const { w, h, depth: d } = m, out = new Float32Array(w * h), nb = new Float32Array((2 * clean + 1) ** 2), need = (nb.length >> 1) + 1;
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        nb.length = 0;
-        for (let j = Math.max(0, y - clean); j <= Math.min(h - 1, y + clean); j++) for (let i = Math.max(0, x - clean); i <= Math.min(w - 1, x + clean); i++) { const v = d[j * w + i]; if (v > 0) nb.push(v); }
-        if (nb.length >= need) { nb.sort((a, b) => a - b); out[y * w + x] = nb[nb.length >> 1]; }
+        let n = 0;
+        for (let j = Math.max(0, y - clean); j <= Math.min(h - 1, y + clean); j++) for (let i = Math.max(0, x - clean); i <= Math.min(w - 1, x + clean); i++) { const v = d[j * w + i]; if (v > 0) nb[n++] = v; }
+        if (n >= need) out[y * w + x] = middle(nb, n);
       }
       m.depth = out;
     }
@@ -456,7 +469,7 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
       const src = field.slice();
       for (let zi = close; zi < NZ - close; zi++) for (let yi = close; yi < NY - close; yi++) for (let xi = close; xi < NX - close; xi++) {
         const c = xi + yi * NX + zi * NXY; let v = src[c];
-        for (const o of ball) v = op(v, src[c + o]);
+        if (op === Math.max) for (let q = 0; q < ball.length; q++) { const x = src[c + ball[q]]; if (x > v) v = x; } else for (let q = 0; q < ball.length; q++) { const x = src[c + ball[q]]; if (x < v) v = x; }
         field[c] = v;
       }
     }
@@ -529,18 +542,24 @@ export function windsOutward({ positions: p, indices: t }, field, NX, NY, NZ, lo
   return vote >= 0;
 }
 
+// Every triangle's edges (3f + j: from corner j to the next) in lists by the lower of their two points: start[a] .. start[a + 1] of item.
+// A Map of a million edges was most of the memory a fine model took, and phones have little.
+export function edgesByPoint(T, nv) {
+  const start = new Uint32Array(nv + 1), item = new Uint32Array(T.length), low = e => Math.min(T[e], T[e % 3 === 2 ? e - 2 : e + 1]);
+  for (let e = 0; e < T.length; e++) start[low(e) + 1]++;
+  for (let v = 0; v < nv; v++) start[v + 1] += start[v];
+  const at = start.slice(); for (let e = 0; e < T.length; e++) item[at[low(e)]++] = e;
+  return { start, item, high: e => Math.max(T[e], T[e % 3 === 2 ? e - 2 : e + 1]) };
+}
+
 // Only the biggest connected piece (by triangle count), re-indexed. Triangles count as joined only across an edge that
 // exactly two triangles share: the grid's surface also makes small closed bubbles stuck to the surface along an edge (four
 // triangles on it), which a print-prep site counted as 93 loose shells with inside-out normals on Gabe (2026-12-03).
 export function largestPiece({ positions, colors, indices }) {
   const nv = positions.length / 3, nt = indices.length / 3, parent = Int32Array.from({ length: nt }, (_, i) => i);
   const find = a => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };
-  const edges = new Map(); // edge -> [triangles on it]
-  for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) {
-    const a = indices[3 * f + j], b = indices[3 * f + (j + 1) % 3], k = a < b ? a * nv + b : b * nv + a, e = edges.get(k);
-    if (e) e.push(f); else edges.set(k, [f]);
-  }
-  for (const e of edges.values()) if (e.length === 2) parent[find(e[0])] = find(e[1]);
+  const { start, item, high } = edgesByPoint(indices, nv);
+  for (let v = 0; v < nv; v++) for (let i = start[v]; i < start[v + 1]; i++) { const b = high(item[i]); let n = 0, g = -1; for (let q = start[v]; q < start[v + 1]; q++) if (high(item[q]) === b) { n++; if (q > i) g = item[q]; } if (n === 2 && g >= 0) parent[find((item[i] / 3) | 0)] = find((g / 3) | 0); }
   const count = new Map(); for (let f = 0; f < nt; f++) { const r = find(f); count.set(r, (count.get(r) || 0) + 1); }
   let best = -1, bc = 0; for (const [r, c] of count) if (c > bc) { bc = c; best = r; }
   const map = new Int32Array(nv).fill(-1), P = [], C = [], T = [];

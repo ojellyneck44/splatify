@@ -1,6 +1,6 @@
 // The short tour for someone new (2026-12-14): five cards before their first scan, opened again any time from "How it works".
 // The long list of tips stays in the New splat sheet; this is the order things happen in, one thing at a time.
-import { openSheet, closeSheet, anim } from './motion.js?v=8';
+import { openSheet, closeSheet, anim } from './motion.js?v=9';
 const KEY = 'splatlet.guide';
 export const guideSeen = () => !!localStorage.getItem(KEY);
 

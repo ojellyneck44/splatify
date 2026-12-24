@@ -35,7 +35,7 @@ struct PosePage: View {
                 }
                 .padding(16)
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
         }
         .onAppear { if stage == nil { let s = Stage(store); stage = s; s.picked = { b in if clip == nil { pick(b) } }; Task { await make(s) } } }
     }

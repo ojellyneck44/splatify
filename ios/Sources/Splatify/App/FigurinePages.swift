@@ -42,7 +42,7 @@ struct FiguresPage: View {
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32)
         }
-        .scrollIndicators(.hidden).task { if trio == nil { trio = Stage(store) }; async let s = store.shop(); _ = try? await trio?.engine.call("trio"); shop = await s }
+        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).task { if trio == nil { trio = Stage(store) }; async let s = store.shop(); _ = try? await trio?.engine.call("trio"); shop = await s }
     }
 }
 
@@ -62,6 +62,7 @@ struct FigurinePage: View {
     @State private var order: Order?
     @State private var agreed = false
     @State private var looked = false
+    @State private var ahead = true
     @State private var note = ""
     @State private var paying: URL?
     @State private var opening = false
@@ -90,12 +91,12 @@ struct FigurinePage: View {
                     Text("\(job.name) as a figurine").title()
                     steps
                     if let stage { FigureStage(stage: stage, waiting: now == nil, problem: problem) { show() } }
-                    CardBox { panel }
+                    CardBox { VStack(alignment: .leading, spacing: 14) { panel }.id(step).transition(.push(from: ahead ? .trailing : .leading)) }.clipShape(RoundedRectangle(cornerRadius: 22))
                 }
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32)
         }
-        .scrollIndicators(.hidden)
+        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
         .onAppear {
             guard stage == nil, !store.isRoom(job) else { return }
             if let s = UserDefaults.standard.dictionary(forKey: "figurine") as? [String: Bool] { opts.merge(s) { $1 } }
@@ -142,7 +143,7 @@ struct FigurinePage: View {
         if let c = now?.check { if c.facePhoto == false { w.append("The sharp photo of the face didn’t load, so this face is softer than it should be. Go back and open this page again.") } else if !c.closed { w.append("This one has a gap in its surface that the printer can’t take. Filming again, slower, usually fixes it.") } }
         return w
     }
-    private func go(_ n: Int) { withAnimation(.easeOut(duration: 0.25)) { step = n }; note = "" }
+    private func go(_ n: Int) { ahead = n > step; withAnimation(.spring(duration: 0.4, bounce: 0.1)) { step = n }; note = "" }
 
     @ViewBuilder private var panel: some View {
         if step == 0, now == nil {
@@ -164,11 +165,21 @@ struct FigurinePage: View {
     @ViewBuilder private var size: some View {
         Text("How big?").title(20)
         Text("Height\(on("stand") ? ", stand included" : "")").legend()
-        ForEach(sizes, id: \.0) { v, t, d in OptionRow(title: "\(t), \(cm(v))", side: guess(v), note: d, on: v == mm) { mm = v; order = nil } }
+        sizeUp
+        ForEach(sizes, id: \.0) { v, t, d in OptionRow(title: "\(t), \(cm(v))", side: guess(v), note: d, on: v == mm) { withAnimation(.spring(duration: 0.45, bounce: 0.35)) { mm = v }; order = nil } }
         if longest > 200 { Callout("At this height it’s wider than the 20 cm the printer can make. Pick a smaller size.", kind: .warn) }
         Text("Bigger keeps more of the face. The exact price comes next. Shipping in the US is included.").fine()
         Button("Go on") { go(2); Task { await quote() } }.buttonStyle(.big(.primary)).disabled(!good || longest > 200)
         Button("Back") { go(0) }.buttonStyle(.big(.ghost))
+    }
+    /// The three sizes side by side, true to each other: the one picked steps forward.
+    private var sizeUp: some View {
+        HStack(alignment: .bottom, spacing: 28) {
+            ForEach(sizes, id: \.0) { v, _, _ in
+                Image(systemName: "figure.stand").resizable().scaledToFit().frame(height: 0.62 * CGFloat(v)).foregroundStyle(v == mm ? Ink.lime : Ink.track).scaleEffect(v == mm ? 1.08 : 1, anchor: .bottom)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 104, alignment: .bottom).accessibilityHidden(true)
     }
     private func cm(_ v: Int) -> String { "\((Double(v) / 10).formatted()) cm" }
 
@@ -222,9 +233,9 @@ private struct FigureStage: View {
     let waiting: Bool, problem: String?
     let again: () -> Void
     var body: some View {
-        StageBox(stage: stage, label: "Your figurine in 3D. Drag to turn it, pinch to zoom, or use the buttons.") {
+        StageBox(stage: stage, label: "Your figurine in 3D. Drag to turn it, pinch to zoom, or use the buttons.", fits: true) {
             if let problem { VStack(spacing: 14) { Text("The figurine couldn’t be made: \(problem)").font(.geist(15)).foregroundStyle(Ink.signal).multilineTextAlignment(.center); Button("Try again", action: again).buttonStyle(.small()) }.padding(28) }
-            else if waiting || !stage.shown { Making(text: "Making your figurine…", value: stage.making ?? (waiting ? 0 : 1), note: "Two or three minutes. Nothing is ordered yet.") }
+            else if waiting || !stage.shown { Making(text: "Making your figurine…", value: stage.making ?? (waiting ? 0 : 1), note: "Nothing is ordered yet.") }
         }
     }
 }

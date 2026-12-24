@@ -60,6 +60,7 @@ struct StageBox<Over: View>: View {
     @ObservedObject var stage: Stage
     let label: String
     var canFull = true
+    var fits = false // as tall as leaves the rest of a waiting page on one screen, not 4 by 5
     @ViewBuilder var over: Over
     var body: some View {
         ZStack {
@@ -67,7 +68,7 @@ struct StageBox<Over: View>: View {
             if !stage.full { WebHolder(engine: stage.engine) }
             over
         }
-        .aspectRatio(4 / 5, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 22)).overlay(RoundedRectangle(cornerRadius: 22).stroke(Ink.line, lineWidth: 1))
+        .modifier(Shape(fits: fits)).clipShape(RoundedRectangle(cornerRadius: 22)).overlay(RoundedRectangle(cornerRadius: 22).stroke(Ink.line, lineWidth: 1))
         .overlay(alignment: .topTrailing) { if canFull, stage.shown { corner("arrow.up.left.and.arrow.down.right", "Full screen") { stage.full = true } } }
         .accessibilityElement(children: .contain).accessibilityLabel(label)
         .fullScreenCover(isPresented: $stage.full) {
@@ -79,11 +80,21 @@ struct StageBox<Over: View>: View {
     }
 }
 
-/// "Making the model… 40%" over the stage.
+private struct Shape: ViewModifier {
+    let fits: Bool
+    func body(content: Content) -> some View { if fits { content.containerRelativeFrame(.vertical) { h, _ in max(280, min(h - 330, 560)) } } else { content.aspectRatio(4 / 5, contentMode: .fit) } }
+}
+
+/// "Making the model… 40%" under the figure filling up on the stage (js/ghost.js draws it).
 struct Making: View {
     let text: String, value: Double
     var note: String?
     var body: some View {
-        VStack(spacing: 12) { Text("\(text) \(Int(value * 100))%").font(.geist(15)).foregroundStyle(Ink.paper2).monospacedDigit(); Meter(value: value); if let note { Text(note).font(.geist(13)).foregroundStyle(Ink.paper3).multilineTextAlignment(.center) } }.padding(28)
+        VStack(spacing: 4) {
+            Spacer()
+            (Text(text + " ").foregroundStyle(Ink.paper2) + Text("\(Int(value * 100))%").fontWeight(.semibold).foregroundStyle(Ink.lime)).font(.geist(15)).monospacedDigit().contentTransition(.numericText(value: value)).animation(.easeOut(duration: 0.3), value: Int(value * 100))
+            if let note { Text(note).font(.geist(13)).foregroundStyle(Ink.paper3) }
+        }
+        .multilineTextAlignment(.center).padding(16).allowsHitTesting(false).accessibilityElement(children: .combine)
     }
 }

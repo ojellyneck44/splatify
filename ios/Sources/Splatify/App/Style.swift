@@ -121,7 +121,7 @@ struct OptionRow: View {
             .padding(12).background(on ? Ink.lime.opacity(0.14) : Ink.raised, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Ink.lime : Ink.line, lineWidth: 1.5)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.5).accessibilityAddTraits(on ? .isSelected : [])
+        .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.7).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -142,7 +142,7 @@ extension View {
     func muted() -> some View { font(.geist(15)).foregroundStyle(Ink.paper2).frame(maxWidth: .infinity, alignment: .leading) }
     func title(_ size: CGFloat = 26) -> some View { font(.geist(size, .semibold, relativeTo: .title)).tracking(-0.03 * size).foregroundStyle(Ink.paper).accessibilityAddTraits(.isHeader) }
     /// A bottom sheet as on the site: a heading, a round close button, and what's in it.
-    func sheetLook() -> some View { scrollIndicators(.hidden).background(Ink.card.ignoresSafeArea()).presentationBackground(Ink.card).presentationCornerRadius(26).preferredColorScheme(.dark) }
+    func sheetLook() -> some View { scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).background(Ink.card.ignoresSafeArea()).presentationBackground(Ink.card).presentationCornerRadius(26).preferredColorScheme(.dark) }
 }
 
 struct SheetHead: View {
@@ -154,6 +154,55 @@ struct SheetHead: View {
             Text(title).title(small ? 14 : 22).foregroundStyle(small ? Ink.paper2 : Ink.paper); Spacer()
             Button(action: close) { Image(systemName: "xmark").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.paper).frame(width: 44, height: 44).background(Ink.raised, in: Circle()) }.accessibilityLabel("Close")
         }
+    }
+}
+
+/// Screens open out of what was tapped, and fold back into it (iOS 18's zoom; a plain push or slide before that).
+private struct GrowthKey: EnvironmentKey { static let defaultValue: Namespace.ID? = nil }
+extension EnvironmentValues { var growth: Namespace.ID? { get { self[GrowthKey.self] } set { self[GrowthKey.self] = newValue } } }
+private struct Growth<ID: Hashable>: ViewModifier {
+    let id: ID
+    @Environment(\.growth) private var space
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *), let space {
+            content.matchedTransitionSource(id: id, in: space)
+        } else { content }
+    }
+}
+extension View {
+    func opens(_ id: some Hashable) -> some View { modifier(Growth(id: id)) }
+    @ViewBuilder func opened(by id: some Hashable, in space: Namespace.ID) -> some View { if #available(iOS 18.0, *) { navigationTransition(.zoom(sourceID: id, in: space)) } else { self } }
+    /// The nth thing in a drop-down: it drops out from under the heading, each a moment after the one above.
+    func drops(_ n: Int, _ on: Bool = true) -> some View { modifier(Drop(n: n, on: on)) }
+}
+private struct Drop: ViewModifier {
+    let n: Int, on: Bool
+    @State private var down = false
+    @Environment(\.accessibilityReduceMotion) private var still
+    func body(content: Content) -> some View {
+        let up = on && !down
+        content.offset(y: up && !still ? -min(96, 40 + 14 * CGFloat(n)) : 0).opacity(up ? 0 : 1).zIndex(Double(-n))
+            .onAppear { withAnimation(.spring(duration: 0.42, bounce: 0.16).delay(0.03 * Double(min(n, 12)))) { down = true } }
+    }
+}
+
+/// A drop-down's heading: its name, what's in it, an arrow at the far edge that turns over, and a line its contents come out from under.
+struct DropHead: View {
+    let title: String
+    var side = ""
+    let open: Bool
+    var line = true
+    let flip: () -> Void
+    var body: some View {
+        Button(action: flip) {
+            HStack(spacing: 8) {
+                Text(title).font(.geist(16, .semibold)).foregroundStyle(Ink.paper)
+                Text(side).font(.geist(14)).monospacedDigit().foregroundStyle(Ink.paper3).lineLimit(1)
+                Spacer(); Image(systemName: "chevron.down").font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.paper2).rotationEffect(.degrees(open ? -180 : 0))
+            }
+            .padding(.horizontal, 4).frame(minHeight: 52).overlay(alignment: .bottom) { Rectangle().fill(line ? Ink.lineStrong : .clear).frame(height: 1) }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityValue(open ? "Open" : "Folded")
     }
 }
 

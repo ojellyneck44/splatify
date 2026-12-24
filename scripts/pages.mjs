@@ -215,12 +215,13 @@ ${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta 
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=51">
+<link rel="stylesheet" href="/css/app.css?v=52">
 <script type="module" src="/js/visit.js?v=1"></script>
 </head>
 <body data-view="doc">
 <header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>`;
-export const foot = `<footer class="foot"><nav aria-label="More about splatify">${FOOT.map(x => `<a href="/${x}">${PAGES.find(p => p.path === x).crumb}</a>`).join('')}</nav></footer>`;
+const footLink = x => `<a href="/${x}">${PAGES.find(p => p.path === x).crumb}</a>`, SMALL = ['privacy', 'terms', 'contact']; // one row: the reading pages fold out of Help
+export const foot = `<footer class="foot"><nav aria-label="More about splatify"><details class="foot-help"><summary>Help<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary><div class="foot-list">${FOOT.filter(x => !SMALL.includes(x)).map(footLink).join('')}</div></details><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Contact</a></nav></footer>`;
 
 export const pagesJs = `// Written by npm run pages: the pages visits are counted for (functions/api/visit.js)\nexport default ${JSON.stringify(PATHS)};\n`;
 export function files() {

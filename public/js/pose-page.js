@@ -5,6 +5,7 @@
 // body (the Model export page's check, js/mesh-worker.js poseCheck). The pose is kept per splat (splatlet.pose.<id>).
 // The surface bends and stretches round each joint like the rigged figure (the user, 2026-12-07: rigid pieces looked
 // segmented).
+import { mountWait } from './ghost.js?v=1';
 import { hold } from './wake.js?v=4';
 import { poseTransforms } from './figure.js?v=7';
 import { retarget, chain } from './retarget.js?v=3';
@@ -34,7 +35,7 @@ export function renderPosePage(el, j, { toast }) {
   el.innerHTML = `
     <div class="pass"><h1 class="mp-title">Pose ${esc(j.name)}</h1><p class="muted">Pick a part, then turn it, or set it dancing.</p></div>
     <div class="stage pose-stage" id="pose-stage" role="group" aria-label="The 3D model. Drag to turn the view, tap a part to pick it, scroll or pinch to zoom.">
-      <div class="loading" id="pose-loading"><div class="pose-wait"><p class="muted" id="pose-progress">Making the model… 0%</p><div class="meter" role="progressbar" aria-labelledby="pose-progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="pose-meter"><i></i></div></div></div>
+      <div class="loading" id="pose-loading"></div>
     </div>
     <section class="mp-card pose-panel" aria-labelledby="pose-part-h" hidden id="pose-panel">
       <h2 id="pose-part-h">Upper arm</h2>
@@ -53,23 +54,22 @@ export function renderPosePage(el, j, { toast }) {
       <div class="mp-apps">${FORMATS.map(([f, t, d]) => `<button class="btn mp-app" type="button" data-out="${f}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
     </section>`;
   const stage = el.querySelector('#pose-stage'), $$ = s => el.querySelectorAll(s);
-  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=111', import.meta.url), { type: 'module' });
+  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=112', import.meta.url), { type: 'module' });
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
   let queue = Promise.resolve(), release = null;
   const run = (msg, onProgress) => { const p = queue.then(() => new Promise((res, rej) => {
-    const unhold = hold(), make = () => new Worker(new URL('./mesh-worker.js?v=111', import.meta.url), { type: 'module' }); release = unhold;
+    const unhold = hold(), make = () => new Worker(new URL('./mesh-worker.js?v=112', import.meta.url), { type: 'module' }); release = unhold;
     worker ??= make(); worker.onerror = e => { unhold(); worker?.terminate(); worker = null; rej(new Error(e.message || 'this device ran out of room for it')); }; // it died: without this the page waited for ever
-    worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress); return; } unhold(); data.error ? rej(new Error(data.error)) : res(data); };
+    worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress, data.ghost); return; } unhold(); data.error ? rej(new Error(data.error)) : res(data); };
     worker.postMessage({ url, viewUrl, name: j.name, ...msg });
   })); queue = p.catch(() => {}); return p; };
   const save = (blob, file) => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
   let view = null, alive = true, joints = null;
   el.addEventListener('pose-leave', () => { alive = false; release?.(); view?.destroy(); worker?.terminate(); worker = null; }, { once: true });
 
-  run({ format: 'pose' }, p => {
-    const pc = Math.round(100 * p), e = el.querySelector('#pose-progress'), m = el.querySelector('#pose-meter');
-    if (e) e.textContent = `Making the model… ${pc}%`; if (m) { m.setAttribute('aria-valuenow', pc); m.firstChild.style.width = `${pc}%`; }
-  }).then(async ({ pose: F }) => {
+  const wait = mountWait(el.querySelector('#pose-loading'), 'Making the model…');
+  run({ format: 'pose' }, (p, ghost) => wait.update(p, ghost)).then(async ({ pose: F }) => {
+    wait.end();
     if (!alive) return;
     if (!F?.ok) { el.querySelector('#pose-loading').innerHTML = `<p class="muted">This one can’t be posed: ${esc((F?.why || []).join(', ') || 'no person found')}. Posing needs one person standing.</p>`; return; }
     joints = F.joints;

@@ -10,12 +10,17 @@ function run(id, name, msg) {
     if (asked !== turn) return rej(new Error('stopped'));
     reject = rej; worker ??= new Worker('/js/mesh-worker.js', { type: 'module' });
     worker.onerror = e => stop(e.message || 'this phone ran out of room for it');
-    worker.onmessage = ({ data }) => { if (data.progress != null) return say('making', { progress: data.progress }); if (data.debug) return; reject = null; data.error ? rej(new Error(data.error)) : res(data); };
+    worker.onmessage = ({ data }) => { if (data.progress != null) { filling?.progress(data.progress); if (data.ghost) filling?.points(data.ghost); return say('making', { progress: data.progress }); } if (data.debug) return; reject = null; empty(); data.error ? rej(new Error(data.error)) : res(data); };
+    if (!view) fill();
     worker.postMessage({ url: ply(id), viewUrl: viewJson(id), name, ...msg });
   }));
   queue = p.catch(() => {}); return p;
 }
-function stop(why = 'stopped') { worker?.terminate(); worker = null; turn++; queue = Promise.resolve(); const r = reject; reject = null; r?.(new Error(why)); }
+// While it's made, the model stands on the stage in grey and fills up with green from the feet (js/ghost.js); the words are Swift's
+let filling = null, wanted = 0;
+async function fill() { const n = ++wanted, { mountGhost } = await import('/js/ghost.js'); if (n === wanted && reject) filling = mountGhost(stage); }
+function empty() { wanted++; filling?.end(); filling = null; }
+function stop(why = 'stopped') { empty(); worker?.terminate(); worker = null; turn++; queue = Promise.resolve(); const r = reject; reject = null; r?.(new Error(why)); }
 const save = async (blob, file) => { const r = await fetch(`/local/exports/${encodeURIComponent(file)}`, { method: 'PUT', body: blob }); if (!r.ok) throw new Error('the file couldn’t be saved'); return file; };
 // Swift's dictionaries come in any order, and the worker knows a model it already made by its options as text
 const inOrder = x => (Array.isArray(x) ? x.map(inOrder) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map(k => [k, inOrder(x[k])])) : x);

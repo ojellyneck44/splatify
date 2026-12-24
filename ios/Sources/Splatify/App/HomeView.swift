@@ -8,6 +8,8 @@ struct HomeView: View {
     @State private var selecting = false
     @State private var picked: Set<String> = []
     @State private var folds: [String: Bool] = [:]
+    @State private var tapped: String? // only a drop-down opened by hand drops its rows; scrolling to one doesn't
+    @State private var reading: Reading?
     @State private var ask = false
     @State private var queued: Set<String>?
 
@@ -29,9 +31,9 @@ struct HomeView: View {
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 100)
         }
-        .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively).refreshable { await store.refresh() }
+        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively).refreshable { await store.refresh() }
         .overlay(alignment: .bottom) {
-            if !selecting { Button { new() } label: { Label("New splat", systemImage: "plus") }.buttonStyle(.big(.primary)).padding(6).background(.ultraThinMaterial, in: Capsule()).padding(.horizontal, 16).padding(.bottom, 4) }
+            if !selecting { Button { new() } label: { Label("New splat", systemImage: "plus") }.buttonStyle(.big(.primary)).opens(!toured && store.shown.isEmpty ? Store.Sheet.guide : .new).padding(6).background(.ultraThinMaterial, in: Capsule()).padding(.horizontal, 16).padding(.bottom, 4) }
         }
         .confirmationDialog("Delete \(picked.count) splat\(picked.count == 1 ? "" : "s")?", isPresented: $ask, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { let l = store.splats.filter { picked.contains($0.id) }; Task { await store.delete(l) }; stopSelecting() }
@@ -52,7 +54,7 @@ struct HomeView: View {
             Text("Turn a short video into a 3D scene you can spin.").title(34)
             Text("Walk slowly around someone or something and pick the video. This phone trains the 3D scan itself, a Gaussian splat, right in the app: not in the cloud.").font(.geist(16)).foregroundStyle(Ink.paper2)
             Button("New here? Take the one-minute tour") { store.sheet = .guide }.buttonStyle(.big(.ghost))
-            NavigationLink(value: Page.figurines) { NavRow(icon: "figure.stand", title: "Figurines", detail: "Someone you film, printed in colour and mailed to you. From about $69, shipping included") }
+            NavigationLink(value: Page.figurines) { NavRow(icon: "figure.stand", title: "Figurines", detail: "Someone you film, printed in colour and mailed to you. From about $69, shipping included").opens(Page.figurines) }
         }
         .padding(.top, 8)
     }
@@ -102,7 +104,7 @@ struct HomeView: View {
         if store.shown.count >= 6, !selecting {
             HStack { Image(systemName: "magnifyingglass").foregroundStyle(Ink.paper3); TextField("Search by name", text: $find).font(.geist(16)).submitLabel(.search).autocorrectionDisabled().accessibilityLabel("Search your splats by name")
                 if !find.isEmpty { Button { find = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Ink.paper3) }.accessibilityLabel("Clear the search") } }
-                .padding(.horizontal, 12).frame(minHeight: 44).background(Ink.raised, in: RoundedRectangle(cornerRadius: 9))
+                .padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 44).background(Ink.raised, in: RoundedRectangle(cornerRadius: 9))
         }
         if !find.isEmpty, list.isEmpty { Text("No splats called “\(find)”.").fine() }
     }
@@ -110,17 +112,13 @@ struct HomeView: View {
     private var rows: some View {
         ForEach(days, id: \.day) { d in
             let key = String(Int(d.day.timeIntervalSince1970)), open = !find.isEmpty || (folds[key] ?? Calendar.current.isDateInToday(d.day))
-            VStack(spacing: 4) {
-                Button { withAnimation(.easeOut(duration: 0.22)) { folds[key] = !open } } label: {
-                    HStack(spacing: 10) {
-                        Text(label(d.day)).font(.geist(16, .semibold)).foregroundStyle(Ink.paper)
-                        Text("\(d.items.count)").font(.geist(12, .medium)).monospacedDigit().foregroundStyle(Ink.paper2).padding(.horizontal, 8).padding(.vertical, 3).background(Ink.track, in: Capsule())
-                        Spacer(); Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.paper).rotationEffect(.degrees(open ? 90 : 0))
-                    }
-                    .padding(.horizontal, 12).frame(minHeight: 44).background(open ? Ink.raised : Ink.card, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(open ? Ink.lineStrong : Ink.line, lineWidth: 1)).contentShape(Rectangle())
+            VStack(spacing: 0) {
+                DropHead(title: label(d.day), side: "\(d.items.count)", open: open) { tapped = key; withAnimation(.spring(duration: 0.38, bounce: 0.08)) { folds[key] = !open } }
+                    .background(Ink.bg).zIndex(1).accessibilityLabel("\(label(d.day)), \(d.items.count) splat\(d.items.count == 1 ? "" : "s")").accessibilityAddTraits(.isHeader)
+                if open {
+                    VStack(spacing: 2) { ForEach(Array(d.items.enumerated()), id: \.element.id) { i, s in row(s).drops(i, tapped == key) } }
+                        .clipShape(RoundedRectangle(cornerRadius: 16)).padding(.top, 8).transition(.asymmetric(insertion: .identity, removal: .offset(y: -40).combined(with: .opacity)))
                 }
-                .buttonStyle(.plain).accessibilityLabel("\(label(d.day)), \(d.items.count) splat\(d.items.count == 1 ? "" : "s")").accessibilityValue(open ? "Open" : "Folded").accessibilityAddTraits(.isHeader)
-                if open { VStack(spacing: 2) { ForEach(d.items) { row($0) } }.clipShape(RoundedRectangle(cornerRadius: 22)) }
             }
         }
     }
@@ -138,7 +136,7 @@ struct HomeView: View {
                 .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 if !selecting { Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.paper3) }
             }
-            .padding(12).frame(minHeight: 72).background(Ink.card).contentShape(Rectangle())
+            .padding(12).frame(minHeight: 72).background(Ink.card).contentShape(Rectangle()).opens(Page.splat(s.id))
         }
         .buttonStyle(.plain).accessibilityElement(children: .combine).accessibilityAddTraits(selecting && picked.contains(s.id) ? .isSelected : [])
     }
@@ -152,14 +150,19 @@ struct HomeView: View {
         .padding(.top, 8)
     }
 
+    private struct Reading: Identifiable { let id: String }
+    /// One line: what Apple and the law ask to be findable, and the rest in Help.
     private var foot: some View {
-        let links = [("Figurines", ""), ("How it works", "on-device"), ("How to film", "how-to-film"), ("Rooms", "rooms"), ("Guides", "guides"), ("About", "about"), ("Privacy", "privacy"), ("Terms and refunds", "terms"), ("Contact", "contact")]
-        return Flow(spacing: 4) {
-            ForEach(links, id: \.0) { t, p in
-                if p.isEmpty { NavigationLink(value: Page.figurines) { Text(t).frame(minHeight: 44).padding(.horizontal, 8) } } else { WebLink(title: t, path: p) }
-            }
+        HStack(spacing: 20) {
+            Menu {
+                Button("Figurines", systemImage: "figure.stand") { store.path.append(.figurines) }
+                ForEach([("How it works", "on-device", "cpu"), ("How to film", "how-to-film", "video"), ("Rooms", "rooms", "house"), ("Guides", "guides", "book"), ("About", "about", "info.circle"), ("Contact", "contact", "envelope")], id: \.1) { t, p, i in Button(t, systemImage: i) { reading = Reading(id: p) } }
+            } label: { HStack(spacing: 4) { Text("Help"); Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold)) }.frame(minHeight: 44).contentShape(Rectangle()) }
+            Button { reading = Reading(id: "privacy") } label: { Text("Privacy").frame(minHeight: 44) }.accessibilityAddTraits(.isLink)
+            Button { reading = Reading(id: "terms") } label: { Text("Terms").frame(minHeight: 44) }.accessibilityAddTraits(.isLink)
         }
-        .font(.geist(14)).foregroundStyle(Ink.paper2).padding(.top, 24)
+        .font(.geist(14)).foregroundStyle(Ink.paper2).buttonStyle(.plain).frame(maxWidth: .infinity).padding(.top, 8)
+        .sheet(item: $reading) { SafariView(url: Store.site.appendingPathComponent($0.id)).ignoresSafeArea() }
     }
 
     private func label(_ d: Date) -> String {

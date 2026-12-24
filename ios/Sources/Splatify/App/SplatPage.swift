@@ -15,11 +15,14 @@ struct SplatPage: View {
                 if let gone { Text("Splat not found").title(); Text(gone).muted(); Button("Back to your splats") { store.path = [] }.buttonStyle(.big()) }
                 else if let job { if job.status == "ready" { ReadySplat(job: job) } else { Unfinished(job: job) } }
                 else if offline { Text("Can’t reach splatify").title(); Text("Your splat is safe. Trying again in \(left)…").muted(); Button("Try now") { left = 0 }.buttonStyle(.big()) }
-                else { Text("Loading…").muted() }
+                else if let s = store.entry(id) { // what the list already knows, at once: the page opens with its name and picture in place
+                    HStack(spacing: 12) { Thumb(url: Store.api("jobs/\(id)/pic.jpg"), size: 64); Text(s.name).title(24) }
+                    RoundedRectangle(cornerRadius: 22).fill(Ink.card).aspectRatio(4 / 5, contentMode: .fit)
+                } else { Text("Loading…").muted() }
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32)
         }
-        .scrollIndicators(.hidden)
+        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize)
         .task(id: id) { await follow() }
     }
     private func follow() async {
@@ -128,8 +131,8 @@ private struct ReadySplat: View {
             if !room, let hi = (c["top"] as? NSNumber)?.doubleValue, hi < 20 { note = "Nothing filmed the top from above (the highest view was \(max(0, Int(hi.rounded())))° over it), so seen from high up it looks thin, and a face can look doubled. Next time, on the second lap hold the phone above your head, tilted down at the top." }
         }
         Button { share([Store.site.appendingPathComponent("s/\(job.id)")]) } label: { Label("Share link", systemImage: "square.and.arrow.up") }.buttonStyle(.big(.primary))
-        if job.ext == "ply", !room, !store.isRoom(job) { NavigationLink(value: Page.figurine(job.id)) { NavRow(icon: "figure.stand", title: "Get it as a figurine", detail: "See it first, then have it printed and mailed to you. From about $69, shipping included") } }
-        if job.ext == "ply" { NavigationLink(value: Page.model(job.id)) { NavRow(icon: "cube", title: "3D model and printing", detail: "Print it in colour, or download files for 3D apps, AR and splat viewers") } }
+        if job.ext == "ply", !room, !store.isRoom(job) { NavigationLink(value: Page.figurine(job.id)) { NavRow(icon: "figure.stand", title: "Get it as a figurine", detail: "See it first, then have it printed and mailed to you. From about $69, shipping included").opens(Page.figurine(job.id)) } }
+        if job.ext == "ply" { NavigationLink(value: Page.model(job.id)) { NavRow(icon: "cube", title: "3D model and printing", detail: "Print it in colour, or download files for 3D apps, AR and splat viewers").opens(Page.model(job.id)) } }
         if !note.isEmpty { Text(note).fine() }
         if store.user != nil, store.entry(job.id)?.saved != true {
             if let v = job.video, store.uploading[job.id] == nil {

@@ -3,7 +3,10 @@ import SwiftUI
 @main
 public struct SplatifyApp: App {
     @StateObject private var store = Store()
-    public init() { Font.registerGeist() }
+    public init() {
+        Font.registerGeist()
+        for (s, c) in [(UIControl.State.normal, UIColor(Ink.paper2)), (.selected, UIColor(Ink.paper))] { UISegmentedControl.appearance().setTitleTextAttributes([.font: UIFont(name: "Geist", size: 14) ?? .systemFont(ofSize: 14), .foregroundColor: c], for: s) }
+    }
     public var body: some Scene {
         WindowGroup {
             RootView().environmentObject(store).preferredColorScheme(.dark).tint(Ink.lime)
@@ -17,6 +20,7 @@ struct RootView: View {
     @EnvironmentObject var store: Store
     @Environment(\.scenePhase) private var phase
     @AppStorage("toured") private var toured = false
+    @Namespace private var growth
     var body: some View {
         ZStack {
             Ink.bg.ignoresSafeArea()
@@ -35,7 +39,7 @@ struct RootView: View {
                         case .orders: OwnerOrders()
                         }
                     }
-                    .bar(store)
+                    .opened(by: page, in: growth).bar(store, page.title)
                 }
             }
             if let t = store.toast {
@@ -47,13 +51,17 @@ struct RootView: View {
         .animation(.easeOut(duration: 0.2), value: store.toast)
         .overlay { if let u = store.update { UpdateScreen(url: u) } }
         .sheet(item: $store.sheet) { s in
-            switch s {
-            case .new: NewSplatSheet()
-            case .guide: TourSheet()
-            case .film: FilmingGuide()
-            case .account: AccountSheet()
+            Group {
+                switch s {
+                case .new: NewSplatSheet()
+                case .guide: TourSheet()
+                case .film: FilmingGuide()
+                case .account: AccountSheet()
+                }
             }
+            .opened(by: s, in: growth)
         }
+        .environment(\.growth, growth)
         .onChange(of: phase) { _, p in if p == .active { Task { await store.refresh() } } }
         .onAppear { if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-open"), let u = URL(string: ProcessInfo.processInfo.arguments[i + 1]) { store.open(u) } }
     }
@@ -90,19 +98,28 @@ struct Ready<C: View>: View {
 }
 
 extension View {
-    /// The site's header: the app's own mark and name, what this phone is making, and the account.
-    func bar(_ store: Store) -> some View {
+    /// The header. At home: the app's mark and name, and the account. Inside: the way back, where you are, and the account.
+    func bar(_ store: Store, _ title: String? = nil) -> some View {
         background(Ink.bg.ignoresSafeArea()).navigationBarTitleDisplayMode(.inline).toolbarBackground(Ink.bg, for: .navigationBar)
+            .navigationTitle(title ?? "").toolbarRole(title == nil ? .automatic : .editor) // editor: the arrow alone, without the word Back
             .toolbar {
                 if #available(iOS 26.0, *) {
-                    ToolbarItem(placement: .topBarLeading) { Brand() }.sharedBackgroundVisibility(.hidden)
-                    ToolbarItemGroup(placement: .topBarTrailing) { Trailing() }.sharedBackgroundVisibility(.hidden)
+                    if title == nil { ToolbarItem(placement: .topBarLeading) { Brand() }.sharedBackgroundVisibility(.hidden) } else { ToolbarItem(placement: .principal) { Where(title: title!) } }
+                    ToolbarItemGroup(placement: .topBarTrailing) { Trailing(home: title == nil) }.sharedBackgroundVisibility(.hidden)
                 } else {
-                    ToolbarItem(placement: .topBarLeading) { Brand() }
-                    ToolbarItemGroup(placement: .topBarTrailing) { Trailing() }
+                    if title == nil { ToolbarItem(placement: .topBarLeading) { Brand() } } else { ToolbarItem(placement: .principal) { Where(title: title!) } }
+                    ToolbarItemGroup(placement: .topBarTrailing) { Trailing(home: title == nil) }
                 }
             }
     }
+}
+
+private struct Where: View {
+    let title: String
+    var body: some View { Text(title).font(.geist(17, .semibold)).foregroundStyle(Ink.paper).accessibilityAddTraits(.isHeader) }
+}
+extension Page {
+    var title: String { switch self { case .splat: "Splat"; case .model: "3D model"; case .pose: "Pose"; case .figurine: "Figurine"; case .figurines: "Figurines"; case .order: "Order"; case .orders: "Orders" } }
 }
 
 private struct Brand: View {
@@ -120,6 +137,7 @@ private struct Brand: View {
 }
 
 private struct Trailing: View {
+    let home: Bool
     @EnvironmentObject var store: Store
     var body: some View {
         HStack(spacing: 10) {
@@ -128,8 +146,13 @@ private struct Trailing: View {
                     .accessibilityLabel("Making one on this phone. Show it.")
             }
             Button { store.sheet = .account } label: {
-                HStack(spacing: 6) { Image(systemName: store.user == nil ? "person.crop.circle" : "person.crop.circle.badge.checkmark").font(.system(size: 17)); Text(store.user == nil ? "Sign in" : "Account").font(.geist(14, .medium)).fixedSize() }.foregroundStyle(Ink.paper)
+                HStack(spacing: 6) {
+                    Image(systemName: store.user == nil ? "person.crop.circle" : "person.crop.circle.badge.checkmark").font(.system(size: 20)).symbolRenderingMode(store.user == nil ? .monochrome : .palette).foregroundStyle(store.user == nil ? Ink.paper : Ink.lime, Ink.paper).contentTransition(.symbolEffect(.replace))
+                    if home, store.user == nil { Text("Sign in").font(.geist(14, .medium)).foregroundStyle(Ink.paper).fixedSize() }
+                }
+                .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle()).opens(Store.Sheet.account)
             }
+            .accessibilityLabel(store.user == nil ? "Sign in to save your splats" : "Your account, signed in")
         }
     }
 }
@@ -138,9 +161,25 @@ private struct Trailing: View {
 struct WebHolder: UIViewRepresentable {
     let engine: SplatEngine
     var on = true
-    func makeUIView(context: Context) -> UIView { let v = UIView(); v.clipsToBounds = true; return v }
+    func makeUIView(context: Context) -> UIView { let v = UIView(); v.clipsToBounds = true; v.addGestureRecognizer(Gate()); return v }
     func updateUIView(_ v: UIView, context: Context) {
         guard on, engine.webView.superview !== v else { return }
         engine.webView.frame = v.bounds; engine.webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]; v.addSubview(engine.webView)
     }
+}
+
+/// A finger on a 3D view moves that view and nothing else: while it's down, the page behind can't scroll, swipe back or be pulled away.
+/// (A swipe in from the screen's very edge still goes back.) It only watches: it never takes a touch from the web view.
+private final class Gate: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private var held: [UIGestureRecognizer] = []
+    init() { super.init(target: nil, action: nil); cancelsTouchesInView = false; delaysTouchesEnded = false; delegate = self }
+    override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) {
+        guard held.isEmpty else { return }
+        var v = view?.superview
+        while let at = v { for g in at.gestureRecognizers ?? [] where g is UIPanGestureRecognizer && !(g is UIScreenEdgePanGestureRecognizer) && g.isEnabled { g.isEnabled = false; held.append(g) }; v = at.superview }
+    }
+    override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent) { if e.touches(for: self)?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true { state = .failed } }
+    override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent) { touchesEnded(t, with: e) }
+    override func reset() { for g in held { g.isEnabled = true }; held = [] }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
 }

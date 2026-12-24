@@ -49,7 +49,7 @@ export function closeSheet(dlg) {
 
 // A row or control gives a little under the finger and comes back: evenly (a squash flattened its text) and without a spring (a tap was a second of wobble).
 addEventListener('pointerdown', e => {
-  const t = e.target.closest?.('.row-link, .btn, .method-opt, .nav-row, .mp-opt, .day summary, .account-btn, .mac-pill, .rq-list label'), g = G();
+  const t = e.target.closest?.('.row-link, .btn, .method-opt, .nav-row, .mp-opt, .account-btn, .mac-pill, .rq-list label'), g = G();
   if (!t || !g || e.button) return;
   g.to(t, { scale: 0.97, duration: 0.1, ease: 'power2.out', overwrite: 'auto' });
   const up = () => { g.to(t, { scale: 1, duration: 0.15, ease: 'power2.out', overwrite: 'auto', clearProps: 'transform' }); ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => t.removeEventListener(n, up)); };
@@ -109,9 +109,13 @@ export function fold(details, e) {
   const from = details.offsetHeight, opening = !details.open;
   if (opening) details.open = true; else details.classList.add('closing');
   const to = opening ? details.offsetHeight : shut();
+  const rows = opening ? [...details.querySelectorAll(':scope > .day-rows > li, :scope > .mp-opts > *')].filter(r => r.getBoundingClientRect().top < innerHeight + 80).slice(0, 14) : [];
+  if (rows.length) g.fromTo(rows, { y: i => -Math.min(90, 36 + 14 * i), opacity: 0 }, { y: 0, opacity: 1, duration: 0.42, ease: 'expo.out', stagger: 0.028, clearProps: 'transform,opacity' });
   details._folding = g.fromTo(details, { height: from, overflow: 'hidden' }, { height: to, duration: opening ? 0.28 : 0.22, ease: opening ? 'power2.out' : 'power2.in', onComplete: () => {
     if (!opening) details.open = false; details.classList.remove('closing'); g.set(details, { clearProps: 'height,overflow' }); details._folding = null; } });
 }
+
+addEventListener('click', e => { const s = e.target.closest?.('details.drop > summary'); if (s) fold(s.parentElement, e); });
 
 // Lists reflow with Flip.
 export function flip(targets, change, opts = {}) {

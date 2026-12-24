@@ -2,9 +2,10 @@
 // chosen, with its print check and price (Otto's, when splatify has an Otto key: functions/api/print/price.js; else an
 // estimate), and the files for 3D apps that the splat page used to list. The model is made in a worker
 // (js/mesh-worker.js), once per size and settings.
+import { mountWait } from './ghost.js?v=1';
 import { showProgress, endProgress, tellDone } from './done.js?v=1';
 import { hold } from './wake.js?v=4';
-import { anim } from './motion.js?v=8';
+import { anim } from './motion.js?v=9';
 
 const SIZES = [50, 75, 100, 150, 200], FIG_SIZES = [75, 100, 150]; // FIG_SIZES: what the figurine page sells (js/figurine.js SIZES) // mm tall; Otto prints 30-200 mm online
 // Every file in one list (the owner, 2026-12-22: two lists, a GLB in each, and the formats' names said nothing to most people):
@@ -16,7 +17,7 @@ const row = (attr, [f, t, d]) => `<button class="mp-file" type="button" ${attr}=
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
-const WORKER = './mesh-worker.js?v=111', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
+const WORKER = './mesh-worker.js?v=112', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
 // the export's version in each price's key (functions/api/print/price.js keeps a price for good): a price made before the export
 // changed is never shown for the model it makes now (Splat 23 kept the $135.19 of the ground disc its old model was, 2026-12-22)
 const MADE_BY = `m${(WORKER.match(/v=([\w-]+)/)?.[1] || '0').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24)}`; // the deploy turns ?v=81 into ?v=<commit>-<stamp> (it crashed the page on the live site when read as digits, 2026-12-22)
@@ -34,12 +35,14 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     <section class="mp-card" aria-labelledby="mp-print-h">
       <h2 id="mp-print-h">Print it</h2>
       <p class="muted">A solid model in full colour, checked and made ready to print.</p>
-      <fieldset class="mp-sizes"><legend>Height</legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v}<span class="mm"> mm</span></span></label>`).join('')}<label class="method-opt mp-other${custom ? ' on' : ''}"><input type="number" id="mp-size-other" min="30" max="200" step="1" inputmode="numeric" enterkeyhint="done" placeholder="Other…" aria-label="Other height in millimetres, 30 to 200" value="${custom ? st.sizeMm : ''}"></label></fieldset>
+      <div class="mp-result" id="mp-result" aria-live="polite"><p class="muted">Making the model…</p></div>
+      <fieldset class="mp-sizes"><legend>Height</legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v}<span class="mm"> mm</span></span></label>`).join('')}<label class="method-opt mp-other${custom ? ' on' : ''}"><input type="number" id="mp-size-other" min="30" max="200" step="1" inputmode="numeric" enterkeyhint="done" placeholder="Other" aria-label="Other height in millimetres, 30 to 200" value="${custom ? st.sizeMm : ''}"></label></fieldset>
+      <details class="drop" id="mp-more"><summary><span class="day-name">Options</span><span class="day-count" id="mp-on"></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary>
       <div class="mp-opts">
         ${[['fine', 'High detail', 'A finer model: more shape in hair, eyes and folds, about twice the triangles. Takes longer to make and download'], ['relief', 'Carve detail (experimental)', 'Uses the photos’ shading to carve folds, seams and hair into the surface. Black and white patterns can get carved too'], ['grass', 'Shoes in grass', 'Filmed standing in grass? It hides the shoes, which come out thin. This builds them solid down to the ground. Leave it off if the feet look right'], ['costume', 'Costume or mask', 'For a head that isn’t a bare human face: a mask, an animal head, a helmet. It’s made as scanned, with no human face fitted to it'], ['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap'], ['stand', 'Stand', 'A round base underneath, 3 mm thick, so it stands up']].filter(([k]) => !whole || k === 'thicken').map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}
       </div>
+      </details>
       ${!whole && j.size && j.size < 8e6 ? `<p class="fine mp-phone">${j.video ? 'Made on a phone. For the most detailed model, open this splat on a computer signed in to your account and press Remake from the video: a computer trains it with far more detail.' : 'Made on a phone. For the most detailed model, choose Another device when you make a splat, and let a computer train it.'}</p>` : '' /* a phone's splat (about 2 MB; a computer's is 20 MB or more) holds far less detail: the way to a model like a computer's (the owner, 2026-12-22) */}
-      <div class="mp-result" id="mp-result" aria-live="polite"><p class="muted">Making the model…</p></div>
     </section>
     <section class="mp-card mp-dl" aria-labelledby="mp-dl-h">
       <h2 id="mp-dl-h">Download</h2>
@@ -64,13 +67,13 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
   const ready = on => { el.querySelectorAll('[data-print], [data-model]').forEach(b => { b.disabled = !on; }); const w = el.querySelector('#mp-wait'); if (w) w.hidden = on; };
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
   if (busy) stop(); // another page's model: its reply would be taken for this one's
-  let last = null, pricing = 0, queue = Promise.resolve();
+  let last = null, wait = null, pricing = 0, queue = Promise.resolve();
   // one request at a time: the worker's reply is matched to the request in front of the queue
   const run = (msg, onProgress) => { const asked = turn, p = queue.then(() => new Promise((res, rej) => {
     if (asked !== turn) return rej(new Error('stopped')); // what it waited behind was stopped, and it with it
     const unhold = hold(); busy = true; window.__splatifyGenerating = true; current = { look: msg.format === 'check', rej: e => { unhold(); rej(e); } };
     worker ??= fresh(); worker.onerror = e => stop(e.message || 'this device ran out of room for it'); // it died: without this the page waited for ever
-    worker.onmessage = ({ data }) => { if (data.debug) window.__splatifyDebug = data.debug; if (data.progress != null) { onProgress?.(data.progress); return; } busy = false; window.__splatifyGenerating = false; unhold(); current = null; data.error ? rej(new Error(data.error)) : res(data); };
+    worker.onmessage = ({ data }) => { if (data.debug) window.__splatifyDebug = data.debug; if (data.progress != null) { onProgress?.(data.progress, data.ghost); return; } busy = false; window.__splatifyGenerating = false; unhold(); current = null; data.error ? rej(new Error(data.error)) : res(data); };
     worker.postMessage({ url, viewUrl, name: j.name, ...msg });
   })); queue = p.catch(() => {}); return p; };
   const save = (blob, file) => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
@@ -101,15 +104,11 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     // a change while a model is being made: that one is stopped (the worker replaced), not waited for
     if (busy) { stop(); queue = Promise.resolve(); }
     const mine = opts(); ready(false); last = null; pricing++; /* a price still on its way is for the old choices */
-    result.innerHTML = `<p class="muted" id="mp-progress">Making the model at ${st.sizeMm} mm… 0%</p><div class="meter" role="progressbar" aria-labelledby="mp-progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="mp-meter"><i></i></div><div class="mp-skel" aria-hidden="true"><span class="skeleton skel-price"></span><span class="skeleton skel-line"></span><span class="skeleton skel-line short"></span></div>`;
+    wait?.end(); wait = mountWait(result, `Making the model at ${st.sizeMm} mm…`);
     try {
-      const r = await run({ format: 'check', print: { ...st } }, p => {
-        showProgress(p, `${j.name} model`); const pc = Math.round(100 * p), e = el.querySelector('#mp-progress'), m = el.querySelector('#mp-meter');
-        if (e) e.textContent = `Making the model at ${st.sizeMm} mm… ${pc}%`;
-        if (m) { m.setAttribute('aria-valuenow', pc); m.firstChild.style.width = `${pc}%`; }
-      });
+      const r = await run({ format: 'check', print: { ...st } }, (p, ghost) => { showProgress(p, `${j.name} model`); wait.update(p, ghost); });
       if (opts() !== mine) return; // changed meanwhile
-      last = r.check; show(r.check); ready(true); tellDone(`${j.name}’s 3D model is ready`, location.hash);
+      wait.end(); last = r.check; show(r.check); ready(true); tellDone(`${j.name}’s 3D model is ready`, location.hash);
       anim(result, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3 });
       const poseEl = el.querySelector('#mp-pose'); poseEl.hidden = !r.check.pose?.ok;
       if (!poseEl.hidden) anim(poseEl, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3 });
@@ -141,7 +140,8 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
   el.querySelectorAll('input[name=mp-size]').forEach(i => i.addEventListener('change', () => { other.value = ''; otherCell.classList.remove('on'); st.sizeMm = +i.value; prepare(); }));
   other?.addEventListener('change', useOther);
   other?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); other.blur(); } });
-  el.querySelectorAll('[data-opt]').forEach(i => i.addEventListener('change', () => { st[i.dataset.opt] = i.checked; prepare(); }));
+  const named = () => { el.querySelector('#mp-on').textContent = [['fine', 'High detail'], ['relief', 'Carved'], ['grass', 'Grass'], ['costume', 'Costume'], ['hollow', 'Hollow'], ['thicken', 'Thickened'], ['stand', 'Stand']].filter(([k]) => st[k]).map(x => x[1]).join(', ') || 'None on'; };
+  named(); el.querySelectorAll('[data-opt]').forEach(i => i.addEventListener('change', () => { st[i.dataset.opt] = i.checked; named(); prepare(); }));
   el.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', async () => {
     const span = b.querySelector('span'), label = span.textContent; ready(false); span.textContent = 'Writing the file…';
     try { const r = await run({ format: b.dataset.print, print: { ...st } }); save(r.blob, `${j.name} ${st.sizeMm} mm.${b.dataset.print}`); }

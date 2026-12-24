@@ -41,19 +41,16 @@ struct NewSplatSheet: View {
         TextField(store.nextName, text: $name).font(.geist(20, .semibold)).foregroundStyle(Ink.paper).submitLabel(.done).accessibilityLabel("Splat name")
             .padding(.horizontal, 14).frame(minHeight: 50).background(Ink.raised, in: RoundedRectangle(cornerRadius: 9))
         VStack(alignment: .leading, spacing: 14) {
-            Button { withAnimation(.easeOut(duration: 0.22)) { tips.toggle() } } label: {
-                HStack { Text("How to film it").font(.geist(16, .semibold)).foregroundStyle(Ink.paper); Spacer(); Text("Filming guide").font(.geist(13)).foregroundStyle(Ink.paper3); Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.paper2).rotationEffect(.degrees(tips ? 90 : 0)) }.frame(minHeight: 44).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).accessibilityValue(tips ? "Open" : "Folded")
+            DropHead(title: "How to film it", open: tips, line: tips) { withAnimation(.spring(duration: 0.38, bounce: 0.08)) { tips.toggle() } }.background(Ink.raised).zIndex(1)
             if tips {
-                Tip("arrow.trianglehead.2.clockwise", "Three slow laps around it", "First at eye level. Then with your arm up, the phone above your head (higher than the top of theirs), tilted down at it. Then low, near your waist, tilted up. Keep them head to toe in the picture the whole way round. Twice as slow as feels natural: the top of a head and under a chin only come out if a lap filmed them.")
-                Laps()
-                Tip("viewfinder", "Keep it in the middle", "Fill about half the frame, all of it in view the whole way round: a head cut off at the top stays missing. Don't zoom or switch lenses.")
-                Tip("figure.stand", "It stays still, you move", "The subject must not move or turn, even a person: they stand still while you walk around them. Even light helps; shiny and see-through things come out blurry.")
-                Tip("square.grid.3x3", "Something behind it", "Not a plain wall: a blank wall gives splatify nothing to line up, and it comes out as haze round the subject. Furniture, shelves or a busy room work best.")
+                Tip("arrow.trianglehead.2.clockwise", "Three slow laps around it", "First at eye level. Then with your arm up, the phone above your head (higher than the top of theirs), tilted down at it. Then low, near your waist, tilted up. Keep them head to toe in the picture the whole way round. Twice as slow as feels natural: the top of a head and under a chin only come out if a lap filmed them.").drops(0)
+                Laps().drops(1)
+                Tip("viewfinder", "Keep it in the middle", "Fill about half the frame, all of it in view the whole way round: a head cut off at the top stays missing. Don't zoom or switch lenses.").drops(2)
+                Tip("figure.stand", "It stays still, you move", "The subject must not move or turn, even a person: they stand still while you walk around them. Even light helps; shiny and see-through things come out blurry.").drops(3)
+                Tip("square.grid.3x3", "Something behind it", "Not a plain wall: a blank wall gives splatify nothing to line up, and it comes out as haze round the subject. Furniture, shelves or a busy room work best.").drops(4)
             }
         }
-        .padding(.horizontal, 14).padding(.bottom, tips ? 14 : 0).background(Ink.raised, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 14).padding(.bottom, tips ? 14 : 0).background(Ink.raised, in: RoundedRectangle(cornerRadius: 10)).clipShape(RoundedRectangle(cornerRadius: 10))
 
         Text("Make it on").legend()
         OptionRow(title: "This phone", side: min("phone", store.version), note: store.here == nil ? "Checking whether this phone can make splats…" : store.here == false ? Store.cant : "Nothing leaves your phone but the frames. The catch: less detail than a computer. Keep splatify open with the screen on while it works: it gets warm and uses battery.", on: store.place == "here", enabled: store.here != false) { store.place = "here" }

@@ -58,6 +58,7 @@ struct ModelPage: View {
     @State private var problem: String?
     @State private var scene = false
     @State private var turn = 0
+    @State private var more = false
     @FocusState private var typing: Bool
 
     private let sizes = [50, 75, 100, 150, 200], sold = [75, 100, 150]
@@ -76,8 +77,8 @@ struct ModelPage: View {
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32)
         }
-        .scrollIndicators(.hidden).scrollDismissesKeyboard(.interactively)
-        .background { if let stage { WebHolder(engine: stage.engine).frame(width: 2, height: 2).opacity(0.02).allowsHitTesting(false).accessibilityHidden(true) } }
+        .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+        .background { if let stage { Hidden(stage: stage).frame(width: 2, height: 2).opacity(0.02).allowsHitTesting(false).accessibilityHidden(true) } }
         .onAppear {
             guard stage == nil else { return }
             if let s = UserDefaults.standard.dictionary(forKey: "print") { mm = s["sizeMm"] as? Int ?? 100; for k in ["hollow", "thicken", "stand", "fine"] { if let v = s[k] as? Bool { opts[k] = v } } }
@@ -91,20 +92,23 @@ struct ModelPage: View {
         CardBox {
             Text("Print it").title(20)
             Text("A solid model in full colour, checked and made ready to print.").muted()
+            if let problem { Text("The model couldn’t be made: \(problem)").font(.geist(15)).foregroundStyle(Ink.signal); Button("Try again") { prepare() }.buttonStyle(.small()) }
+            else if let check { result(check) } else if let stage { Progress(stage: stage, text: "Making the model at \(mm) mm…") }
             Text("Height").legend()
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(sizes, id: \.self) { v in
-                    Button { typing = false; other = ""; pick(v) } label: { cell(Text("\(v) mm").font(.geist(16, .semibold)).foregroundStyle(Ink.paper), v == mm) }.buttonStyle(.plain).accessibilityAddTraits(v == mm ? .isSelected : [])
+                    Button { typing = false; other = ""; pick(v) } label: { cell(Text("\(v) mm").font(.geist(16, .semibold)).lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(Ink.paper), v == mm) }.buttonStyle(.plain).accessibilityAddTraits(v == mm ? .isSelected : [])
                 }
-                cell(TextField("Other…", text: $other).keyboardType(.numberPad).multilineTextAlignment(.center).font(.geist(16, .semibold)).foregroundStyle(Ink.paper).focused($typing).accessibilityLabel("Other height in millimetres, 30 to 200"), !sizes.contains(mm))
+                cell(TextField("Other", text: $other).keyboardType(.numberPad).multilineTextAlignment(.center).font(.geist(16, .semibold)).foregroundStyle(Ink.paper).focused($typing).accessibilityLabel("Other height in millimetres, 30 to 200"), !sizes.contains(mm))
             }
             .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { typing = false } } }
             .onChange(of: typing) { _, t in if !t { useOther() } }
-            ForEach(choices) { c in Tick(title: c.title, note: c.note, on: on(c.id)) { opts[c.id] = !on(c.id); prepare() } }
+            VStack(alignment: .leading, spacing: 14) {
+                DropHead(title: "Options", side: choices.filter { on($0.id) }.map { $0.title.replacingOccurrences(of: " (experimental)", with: "") }.joined(separator: ", "), open: more) { withAnimation(.spring(duration: 0.38, bounce: 0.08)) { more.toggle() } }.background(Ink.card).zIndex(1)
+                if more { ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in Tick(title: c.title, note: c.note, on: on(c.id)) { opts[c.id] = !on(c.id); prepare() }.drops(i) } }
+            }
+            .clipped()
             if let s = job.size, s < 8e6 { Text(job.video != nil ? "Made on a phone. For the most detailed model, open this splat on a computer signed in to your account and press Remake from the video: a computer trains it with far more detail." : "Made on a phone. For the most detailed model, choose Another device when you make a splat, and let a computer train it.").fine() }
-            Divider().overlay(Ink.line)
-            if let problem { Text("The model couldn’t be made: \(problem)").font(.geist(15)).foregroundStyle(Ink.signal); Button("Try again") { prepare() }.buttonStyle(.small()) }
-            else if let check { result(check) } else if let stage { Progress(stage: stage, text: "Making the model at \(mm) mm…") }
         }
     }
     private func cell(_ v: some View, _ on: Bool) -> some View { v.frame(maxWidth: .infinity, minHeight: 50).background(on ? Ink.lime.opacity(0.14) : Ink.raised, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Ink.lime : Ink.line, lineWidth: 1.5)).contentShape(Rectangle()) }
@@ -150,7 +154,7 @@ struct ModelPage: View {
             Text("The splat itself").legend().padding(.top, 6)
             FileRow(name: "PLY", note: "The scan itself, for SuperSplat, Blender add-ons and other splat apps", status: files.writing == "ply" ? "Getting it…" : nil, on: files.writing == nil) { ply() }
             file("splatglb", "Splat GLB", "Not a solid model: the scan as you see it here, for Gaussian splat viewers", ["format": "splatglb", "scope": scene ? "scene" : "subject"], "\(job.name) splat.glb")
-            if check?.pose?.ok == true { NavigationLink(value: Page.pose(job.id)) { NavRow(icon: "figure.arms.open", title: "Pose it", detail: "Move the arms, legs and head, then save it in that pose") } }
+            if check?.pose?.ok == true { NavigationLink(value: Page.pose(job.id)) { NavRow(icon: "figure.arms.open", title: "Pose it", detail: "Move the arms, legs and head, then save it in that pose").opens(Page.pose(job.id)) } }
         }
     }
     private func file(_ k: String, _ t: String, _ d: String, _ msg: [String: Any], _ name: String) -> some View {
@@ -198,5 +202,13 @@ struct ModelPage: View {
 struct Progress: View {
     @ObservedObject var stage: Stage
     let text: String
-    var body: some View { VStack(alignment: .leading, spacing: 10) { Text("\(text) \(Int((stage.making ?? 0) * 100))%").font(.geist(15)).foregroundStyle(Ink.paper2).monospacedDigit(); Meter(value: stage.making ?? 0) } }
+    var body: some View {
+        ZStack { WebHolder(engine: stage.engine, on: stage.making != nil); Making(text: text, value: stage.making ?? 0) }
+            .frame(height: 340).frame(maxWidth: .infinity).background(Ink.raised, in: RoundedRectangle(cornerRadius: 16)).clipShape(RoundedRectangle(cornerRadius: 16)).transition(.opacity)
+    }
+}
+/// The model maker has to be on screen to run at full speed, so it waits here, unseen, when it has nothing to show.
+private struct Hidden: View {
+    @ObservedObject var stage: Stage
+    var body: some View { WebHolder(engine: stage.engine, on: stage.making == nil) }
 }
