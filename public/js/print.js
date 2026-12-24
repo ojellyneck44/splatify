@@ -35,9 +35,22 @@ export function distance2(set, NX, NY, NZ) {
   return D;
 }
 
+// Only the part of the grid the solid fills, and a margin: most of it is empty, and every step below goes over every cell (2026-12-24: 6.3 s ->
+// under 2 s of a figurine). A stand and thickened parts reach outside the solid: those get the whole grid.
+export function prepareForPrint(grid, up, o = {}) {
+  const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, a = [NX, NY, NZ], b = [-1, -1, -1]; if ((o.stand ?? true) || (o.thicken ?? true)) return prepare(grid, up, o);
+  for (let z = 0, i = 0; z < NZ; z++) for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++, i++) if (field[i] > 0) { if (x < a[0]) a[0] = x; if (x > b[0]) b[0] = x; if (y < a[1]) a[1] = y; if (y > b[1]) b[1] = y; if (z < a[2]) a[2] = z; if (z > b[2]) b[2] = z; }
+  if (b[0] < 0) return prepare(grid, up, o);
+  const N = [NX, NY, NZ], from = a.map(v => Math.max(0, v - 6)), M = b.map((v, k) => Math.min(N[k] - 1, v + 6) - from[k] + 1), part = new Float32Array(M[0] * M[1] * M[2]);
+  const rows = f => { for (let z = 0; z < M[2]; z++) for (let y = 0; y < M[1]; y++) f(from[0] + (from[1] + y) * NX + (from[2] + z) * NXY, (y + z * M[1]) * M[0]); };
+  rows((g, q) => part.set(field.subarray(g, g + M[0]), q));
+  const report = prepare({ field: part, NX: M[0], NY: M[1], NZ: M[2], lo: lo.map((v, k) => v + from[k] * h), h }, up, o);
+  rows((g, q) => field.set(part.subarray(q, q + M[0]), g)); return report;
+}
+
 // grid: { field (inside positive), NX, NY, NZ, lo, h } (changed in place). up: the splat's up. sizeMm: the print's height.
 // Returns a report.
-export function prepareForPrint(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm = 8, holeMm = 4, standMm = 3, thicken = true, keepTop = 0, hollow = true, stand = true } = {}) { // keepTop: this share of the height, from the top, isn't thickened: a person's head is solid, and growing its nose and brow cracked the face (2026-12-14)
+function prepare(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm = 8, holeMm = 4, standMm = 3, thicken = true, keepTop = 0, hollow = true, stand = true } = {}) { // keepTop: this share of the height, from the top, isn't thickened: a person's head is solid, and growing its nose and brow cracked the face (2026-12-14)
   const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, n = NX * NY * NZ, report = {};
   const ul = Math.hypot(...up), U = up.map(v => v / ul);
   const height = i => { const x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0; return (lo[0] + x * h) * U[0] + (lo[1] + y * h) * U[1] + (lo[2] + z * h) * U[2]; };
@@ -155,6 +168,7 @@ export function wellComposed(S, NX, NY, NZ) {
   for (let pass = 0; pass < 6; pass++) {
     let changed = 0;
     for (let z = 0; z < NZ - 1; z++) for (let y = 0; y < NY - 1; y++) for (let x = 0; x < NX - 1; x++) {
+      const o = x + y * NX + z * NXY, all = S[o] + S[o + 1] + S[o + NX] + S[o + NX + 1] + S[o + NXY] + S[o + NXY + 1] + S[o + NXY + NX] + S[o + NXY + NX + 1]; if (all === 0 || all === 8) continue; // nearly every block
       const c = [at(x, y, z), at(x + 1, y, z), at(x, y + 1, z), at(x + 1, y + 1, z), at(x, y, z + 1), at(x + 1, y, z + 1), at(x, y + 1, z + 1), at(x + 1, y + 1, z + 1)];
       // the six faces of the block, each as its corners in order round the square
       for (const [a, b, d, e] of [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]]) {

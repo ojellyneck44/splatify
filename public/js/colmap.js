@@ -851,7 +851,7 @@ async function longSide(file) { const b = await createImageBitmap(file); const l
 export const heldFrom = (placed, n, max) => { let best = 0, top = -1; for (let a = 0; a <= Math.max(0, n - max); a++) { const c = placed.filter(i => i >= a && i < a + max).length; if (c > top) { top = c; best = a; } } return best; };
 
 export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, eyeFirst = false, onePass = false, keep = [], crops = true, follow = 0, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
-  const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=10');
+  const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=11');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
   // eyeFirst (a phone, 2026-12-21): half the frames from the walk's first third, the eye-level lap the guide asks for first (the face), a
@@ -933,7 +933,7 @@ export async function appCameras(files, { kind = 'video', room = false, probe = 
     // 5. Did the subject move between laps? (js/moved.js)
     let moved = null;
     if (!room && kind === 'video') try {
-      const { movement } = await import('./moved.js?v=1'), { isolationBox } = await import('./isolate.js?v=10'), { rc, features, matches, cams: all, placed } = c.solve, box = isolationBox(all, c.points.map(p => p.X));
+      const { movement } = await import('./moved.js?v=1'), { isolationBox } = await import('./isolate.js?v=12'), { rc, features, matches, cams: all, placed } = c.solve, box = isolationBox(all, c.points.map(p => p.X));
       if (box) {
         const at = new Map(placed.map((im, i) => [rc.images.indexOf(im), all[i]]));
         moved = movement({ matches, features, cams: rc.images.map((_, i) => at.get(i) || null), K: { f: rc.camera.focal, cx: rc.camera.cx, cy: rc.camera.cy }, box });

@@ -149,7 +149,7 @@ struct FigurinePage: View {
     @ViewBuilder private var panel: some View {
         if step == 0, now == nil {
             Text("First, we make the figurine").title(20)
-            Text("In two or three minutes you can turn it round and look at the face, the back and the top. You only pay if you like it.").muted()
+            Text("In about two minutes you can turn it round and look at the face, the back and the top. You only pay if you like it.").muted()
         } else if step == 0 { look } else if step == 1 { size } else { pay }
     }
     @ViewBuilder private var look: some View {

@@ -334,7 +334,7 @@ export function clearNeck(s, cams, head, box, { near = 0.25, share = 0.6, from =
 // Since 2026-12-05 a finer grid (260 cells, was 200) and 12 smoothing passes (was 8): fewer lumps, folds show. Depth read as
 // each pixel's opacity-weighted mean was steadier still, but sat behind the surface the face photo is matched to and tore
 // the user's face apart; left out.
-export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, grass = false, res = 260, views = 40, imgW = 512, smooth = 12, fine = null, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
+export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, grass = false, res = 260, views = 40, imgW = 512, smooth = 12, fine = null, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
   // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
   // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
   // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
@@ -417,47 +417,16 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
     const all = box ? cams.map(c => windowed(c, corners, imgW)).filter(Boolean) : cams.map(fullView);
     const pick = all.length <= views ? all : Array.from({ length: views }, (_, k) => all[Math.round(k * (all.length - 1) / (views - 1))]);
     if (pick.length < 4) throw new Error('Too few cameras see the subject to make a mesh');
-    maps = pick.map((c, k) => { const m = renderView(s, sceneIds, cov, c, c.w, { opaque, maxRad: 32 }); onProgress(0.5 * (k + 1) / pick.length); return m; });
-    if (clean > 0) for (const m of maps) {
-      const { w, h, depth: d } = m, out = new Float32Array(w * h), nb = new Float32Array((2 * clean + 1) ** 2), need = (nb.length >> 1) + 1;
-      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        let n = 0;
-        for (let j = Math.max(0, y - clean); j <= Math.min(h - 1, y + clean); j++) for (let i = Math.max(0, x - clean); i <= Math.min(w - 1, x + clean); i++) { const v = d[j * w + i]; if (v > 0) nb[n++] = v; }
-        if (n >= need) out[y * w + x] = middle(nb, n);
-      }
-      m.depth = out;
-    }
+    maps = yield { fn: 'depthView', shared: { s, ids: sceneIds, cov, opaque, clean }, jobs: pick, each: k => onProgress(0.5 * k / pick.length) };
     onMaps?.(maps);
   } else { onProgress(0.5); }
   const ext0 = Math.max(...hi.map((v, a) => v - lo[a])), h = 1.2 * ext0 / res, tau = 3 * h, pad = 0.1 * ext0 + 3 * h;
   for (let a = 0; a < 3; a++) { lo[a] -= pad; hi[a] += pad; }
   const NX = Math.ceil((hi[0] - lo[0]) / h) + 1, NY = Math.ceil((hi[1] - lo[1]) / h) + 1, NZ = Math.ceil((hi[2] - lo[2]) / h) + 1, NXY = NX * NY;
-  const field = new Float32Array(NX * NY * NZ), seenThrough = new Uint8Array(NX * NY * NZ);
-  for (let zi = 0; zi < NZ; zi++) {
-    for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
-      const X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h;
-      let sum = 0, wsum = 0, hidden = 0, clear = 0;
-      if (!inside || inside(X, Y, Z)) for (const m of maps) {
-        const R = m.R, z = R[6] * X + R[7] * Y + R[8] * Z + m.t[2];
-        if (z < 1e-3) continue;
-        const u = m.fx * (R[0] * X + R[1] * Y + R[2] * Z + m.t[0]) / z + m.cx, v = m.fy * (R[3] * X + R[4] * Y + R[5] * Z + m.t[1]) / z + m.cy;
-        if (u < 0 || v < 0 || u >= m.w || v >= m.h) continue;
-        const d = m.depth[(v | 0) * m.w + (u | 0)];
-        if (d === 0) { sum += tau; wsum += 1; clear++; continue; } // nothing there in this view: empty space
-        const sdf = d - z;
-        if (sdf < -tau) { hidden++; continue; } // behind the surface this view sees: it can't tell
-        sum += Math.min(sdf, tau); wsum += 1;
-      }
-      // inside positive. For an isolated subject, hidden behind every view is inside, and behind nearly every view too
-      // (one stray view of 37 saying empty cut a gully into the owner's crown, 2026-12-22); for a whole scene, space behind
-      // walls/ground is left outside (-tau) so it doesn't fill the outer box with a solid slab. The grid's outermost cells are
-      // always empty: a surface that ran into them was left open there.
-      const edge = (xi === 0 || yi === 0 || zi === 0 || xi === NX - 1 || yi === NY - 1 || zi === NZ - 1);
-      field[xi + yi * NX + zi * NXY] = edge ? -tau : wsum && (!box || hidden < 9 * wsum) ? -sum / wsum : hidden ? tau : -tau;
-      seenThrough[xi + yi * NX + zi * NXY] = Math.min(255, clear);
-    }
-    onProgress(0.5 + 0.35 * (zi + 1) / NZ);
-  }
+  const field = new Float32Array(NX * NY * NZ), seenThrough = new Uint8Array(NX * NY * NZ), thick = Math.ceil(NZ / 12), slabs = Array.from({ length: Math.ceil(NZ / thick) }, (_, k) => [k * thick, Math.min(NZ, (k + 1) * thick)]);
+  const shared = { maps: maps.map(({ R, t, fx, fy, cx, cy, w, h, depth }) => ({ R, t, fx, fy, cx, cy, w, h, depth })), box: feetBox, solid: !!box, NX, NY, NZ, lo, h, tau };
+  (yield { fn: 'fuseSlab', last: true, shared, jobs: slabs, each: k => onProgress(0.5 + 0.35 * k / slabs.length) }).forEach((r, k) => { field.set(r.field, slabs[k][0] * NXY); seenThrough.set(r.seen, slabs[k][0] * NXY); });
+  const TT = [performance.now()], tk = n => { TT.push(n + ' ' + (performance.now() - TT[0] | 0)); };
   // Closed: the solid grown by `close` cells and shrunk back (a max then a min over a ball), which fills pits narrower
   // than that: a model to print should be solid, and pits from thin spots in the splat covered Gabe's legs and back
   // (2026-12-03). A box left square marks and a blur cost the clothes' folds. Then anything two views saw straight
@@ -493,12 +462,15 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
     }
     if (grassTop != null) grassLine = { up: u, at: grassTop + c[0] * u[0] + c[1] * u[1] + c[2] * u[2] };
   }
+  tk('close');
   const postReport = post ? post({ field, NX, NY, NZ, lo, h }) : null;
-  const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]);
+  tk('post');
+  const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]); tk('nets');
   const piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) });
   // fine: { top, passes }: the top `top` of the subject's height (a person's head and hood) gets only `passes` smoothing passes and
   // the rest all `smooth`, blended over 4% of the height. On the whole body the finer grid made a camo print's colours into bumps
   // (the splat's depth wobbles where a print changes colour), while the head needs it for hair (the user's figurine, 2026-12-19).
+  tk('piece');
   if (fine && up && smooth > fine.passes) {
     taubin(piece, fine.passes);
     const P2 = piece.positions, nv = P2.length / 3, H = new Float32Array(nv); for (let i = 0; i < nv; i++) H[i] = P2[3 * i] * up[0] + P2[3 * i + 1] * up[1] + P2[3 * i + 2] * up[2];
@@ -508,6 +480,7 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
   } else if (smooth > 0) taubin(piece, smooth);
   if (postReport) piece.print = postReport;
   if (grassLine) piece.grassLine = grassLine;
+  tk('taubin');
   piece.cell = h; // the grid's spacing: how far the surface may sit from what a view drew (js/texture.js)
   piece.outward = windsOutward(piece, field, NX, NY, NZ, lo, h); // which way the triangles face, read off the grid itself
   // colour: what the views that see each vertex drew there
@@ -524,9 +497,53 @@ export function tsdfMesh(s, cams, { box = null, up = null, floorPlane = null, gr
     }
     col[3 * i] = n ? r / n : 0.5; col[3 * i + 1] = n ? g / n : 0.5; col[3 * i + 2] = n ? b / n : 0.5;
   }
+  tk('colour ' + NX + 'x' + NY + 'x' + NZ); if (typeof postMessage === 'function') postMessage({ progress: 0.2, debug: TT });
   onProgress(1);
   return piece;
 }
+
+// The parts of tsdfSteps a helper can do (js/hands.js): each needs only what it is given.
+export function depthView({ s, ids, cov, opaque, clean }, c) {
+  const m = renderView(s, ids, cov, c, c.w, { opaque, maxRad: 32 }); if (!(clean > 0)) return m;
+  const { w, h, depth: d } = m, out = new Float32Array(w * h), nb = new Float32Array((2 * clean + 1) ** 2), need = (nb.length >> 1) + 1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let n = 0;
+    for (let j = Math.max(0, y - clean); j <= Math.min(h - 1, y + clean); j++) for (let i = Math.max(0, x - clean); i <= Math.min(w - 1, x + clean); i++) { const v = d[j * w + i]; if (v > 0) nb[n++] = v; }
+    if (n >= need) out[y * w + x] = middle(nb, n);
+  }
+  m.depth = out; return m;
+}
+export function fuseSlab({ maps, box, solid, NX, NY, NZ, lo, h, tau }, [z0, z1]) { // solid: an isolated subject, not a whole scene
+  const NXY = NX * NY, field = new Float32Array(NXY * (z1 - z0)), seen = new Uint8Array(field.length), inside = box ? insideOf(box) : null;
+  for (let zi = z0; zi < z1; zi++) {
+    for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
+      const X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h;
+      let sum = 0, wsum = 0, hidden = 0, clear = 0;
+      if (!inside || inside(X, Y, Z)) for (const m of maps) {
+        const R = m.R, z = R[6] * X + R[7] * Y + R[8] * Z + m.t[2];
+        if (z < 1e-3) continue;
+        const u = m.fx * (R[0] * X + R[1] * Y + R[2] * Z + m.t[0]) / z + m.cx, v = m.fy * (R[3] * X + R[4] * Y + R[5] * Z + m.t[1]) / z + m.cy;
+        if (u < 0 || v < 0 || u >= m.w || v >= m.h) continue;
+        const d = m.depth[(v | 0) * m.w + (u | 0)];
+        if (d === 0) { sum += tau; wsum += 1; clear++; continue; } // nothing there in this view: empty space
+        const sdf = d - z;
+        if (sdf < -tau) { hidden++; continue; } // behind the surface this view sees: it can't tell
+        sum += Math.min(sdf, tau); wsum += 1;
+      }
+      // inside positive. For an isolated subject, hidden behind every view is inside, and behind nearly every view too
+      // (one stray view of 37 saying empty cut a gully into the owner's crown, 2026-12-22); for a whole scene, space behind
+      // walls/ground is left outside (-tau) so it doesn't fill the outer box with a solid slab. The grid's outermost cells are
+      // always empty: a surface that ran into them was left open there.
+      const edge = (xi === 0 || yi === 0 || zi === 0 || xi === NX - 1 || yi === NY - 1 || zi === NZ - 1);
+      field[xi + yi * NX + (zi - z0) * NXY] = edge ? -tau : wsum && (!solid || hidden < 9 * wsum) ? -sum / wsum : hidden ? tau : -tau;
+      seen[xi + yi * NX + (zi - z0) * NXY] = Math.min(255, clear);
+    }
+  }
+  return { field, seen };
+}
+// Steps taken here and now, one after another (js/hands.js shares them out)
+export const inTurn = (steps, fns) => { let r = steps.next(); while (!r.done) { const { fn, shared, jobs, each } = r.value; r = steps.next(jobs.map((j, k) => { const o = fns[fn](shared, j); each?.(k + 1); return o; })); } return r.value; };
+export const tsdfMesh = (s, cams, o) => inTurn(tsdfSteps(s, cams, o), { depthView, fuseSlab });
 
 // Whether the triangles' right-hand normals point out of the solid (field > 0 inside): a vote over up to 2,000
 // triangles, each comparing the field a cell along its normal with a cell against it.

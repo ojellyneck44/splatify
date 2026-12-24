@@ -3,7 +3,7 @@
 // camera so the seams are few, and each camera's patches are cut out and packed into one image (an atlas). Detail is
 // what the splat holds (a face, the print on a shirt), not what fits in one colour per vertex.
 // Also: cameras for splats that kept none (a ring where the video was filmed), and the subject's box for them.
-import { renderView, covariances, windowed, blur1, middle, edgesByPoint } from './mesh.js?v=26';
+import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn } from './mesh.js?v=27';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -221,17 +221,14 @@ export function evenLight(pics, up, mid) {
   return { gain: +Math.min(1.8, Math.exp(2 * amp)).toFixed(2), before: +Math.exp(2 * amp).toFixed(2) };
 }
 
-export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, pics: given = null, picsOnly = false, /* a room's pieces share the pictures drawn for the whole */ smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
-  const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
+// The pictures a model is painted from: what the splat looks like from the filming cameras, with the photos' detail on it. Steps, so helpers
+// can share them (js/hands.js); a person's are drawn while the hair is still being made, from the mesh without it.
+export function* drawSteps(s, mesh, cams, { up = null, size = 1024, maxViews = 36, photos = null, face = null, onProgress = () => {} } = {}) {
+  const P = mesh.positions, nv = P.length / 3, evenly = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, k) => a[Math.round(k * (a.length - 1) / (n - 1))]));
   // photoOwn: how much of a body photo's own colour goes on, not only its detail on the splat's colour (photoDetail). A sparse splat
   // (a phone's) draws skin blotchy, and its models' cheeks and neck came out patched pink (the owner's Splat 24, 2026-12-22): 60% the
   // photos' own colour there cleans them without the seams of whole photos (100% left a band on the hoodie where two frames met)
   const photoOwn = s.n < 300000 ? 0.6 : 0;
-  // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
-  // sharp in one photo is a blur or a pixel off in the next), so they get more room: at 0.12 the user's trouser lettering
-  // came out as a jigsaw of photos (2026-12-05)
-  agree ??= photos ? 0.25 : 0.12;
-  const evenly = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, k) => a[Math.round(k * (a.length - 1) / (n - 1))]));
   // photos: Map(camera name -> { w, h, rgb (0..1) or rgba (bytes) }), the frames as filmed: below the head the texture
   // takes their pixels instead of the splat's drawing of them (sharper hair edges, prints, folds). The head keeps the
   // splat's drawing: photos never quite line up on a face (the mesh sits a little off it, each frame's exposure differs),
@@ -250,31 +247,43 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   for (let i = 0; i < nv; i++) for (let a = 0; a < 3; a++) { const v = P[3 * i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
   const m = 0.05 * Math.hypot(...sub(hi, lo)), ids = [];
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && [0, 1, 2].every(a => s.pos[3 * i + a] > lo[a] - m && s.pos[3 * i + a] < hi[a] + m)) ids.push(i);
-  const cov = given ? null : covariances(s, ids);
+  const cov = covariances(s, ids);
   // a camera with a photo is drawn once, the photo's detail on the drawing (photoDetail): the whole model, head too,
   // takes the photos (before photoDetail the head kept plain drawings, as raw photos made faces a quilt of light and
   // dark, 2026-12-04; then the hair came out a jigsaw of drawings round the photo face, 2026-12-05)
   const both = views.map(v => ({ ...v, photo: !!(v.name && photos?.get(v.name)) }));
-  const pics = given || both.map((v, k) => {
-    const r = renderView(s, ids, cov, v, v.w), ph = v.face ? facePics[v.fn].img : v.photo && photos.get(v.name);
-    if (v.face) r.splatRgb = r.rgb.slice(); // the splat's own drawing from the photo's camera: does the photo agree with it?
-    const drawn = ph ? r.rgb.slice() : null; // a photo adds its detail to this drawing (photoDetail): lined up, on the splat's colour
-    if (ph) { // the photo's pixels where the splat drew (the window v is a scaled crop of the photo's camera), bilinear
-      for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
-        const su = Math.min(ph.w - 1.001, Math.max(0, v.u0 + (x + 0.5) / v.k - 0.5)), sv = Math.min(ph.h - 1.001, Math.max(0, v.v0 + (y + 0.5) / v.k - 0.5));
-        const x0 = su | 0, y0 = sv | 0, fx = su - x0, fy = sv - y0, o = 3 * (y * r.w + x);
-        // rgb 0..1 (3 a pixel) or, as a browser decodes it, rgba bytes (4 a pixel)
-        const p = ph.rgba || ph.rgb, k = ph.rgba ? 4 : 3, sc = ph.rgba ? 1 / 255 : 1;
-        for (let c = 0; c < 3; c++) {
-          const i0 = k * (y0 * ph.w + x0) + c, i1 = i0 + k * ph.w;
-          r.rgb[o + c] = sc * ((p[i0] * (1 - fx) + p[i0 + k] * fx) * (1 - fy) + (p[i1] * (1 - fx) + p[i1 + k] * fx) * fy);
-        }
+  return yield { fn: 'paintView', shared: { s, ids, cov, photoOwn }, jobs: both.map(v => { const { w, h, rgba, rgb } = (v.face ? facePics[v.fn].img : v.photo && photos.get(v.name)) || {}; return { v, ph: w ? { w, h, rgba, rgb } : null }; }), each: k => onProgress(k / both.length) };
+}
+export function paintView({ s, ids, cov, photoOwn }, { v, ph }) {
+  const r = renderView(s, ids, cov, v, v.w);
+  if (v.face) r.splatRgb = r.rgb.slice(); // the splat's own drawing from the photo's camera: does the photo agree with it?
+  const drawn = ph ? r.rgb.slice() : null; // a photo adds its detail to this drawing (photoDetail): lined up, on the splat's colour
+  if (ph) { // the photo's pixels where the splat drew (the window v is a scaled crop of the photo's camera), bilinear
+    for (let y = 0; y < r.h; y++) for (let x = 0; x < r.w; x++) {
+      const su = Math.min(ph.w - 1.001, Math.max(0, v.u0 + (x + 0.5) / v.k - 0.5)), sv = Math.min(ph.h - 1.001, Math.max(0, v.v0 + (y + 0.5) / v.k - 0.5));
+      const x0 = su | 0, y0 = sv | 0, fx = su - x0, fy = sv - y0, o = 3 * (y * r.w + x);
+      // rgb 0..1 (3 a pixel) or, as a browser decodes it, rgba bytes (4 a pixel)
+      const p = ph.rgba || ph.rgb, k = ph.rgba ? 4 : 3, sc = ph.rgba ? 1 / 255 : 1;
+      for (let c = 0; c < 3; c++) {
+        const i0 = k * (y0 * ph.w + x0) + c, i1 = i0 + k * ph.w;
+        r.rgb[o + c] = sc * ((p[i0] * (1 - fx) + p[i0 + k] * fx) * (1 - fy) + (p[i1] * (1 - fx) + p[i1 + k] * fx) * fy);
       }
     }
-    if (drawn && v.face) { r.rawRgb = r.rgb.slice(); r.rgb = shiftPhoto(drawn, r.rgb, r.w, r.h); } // the face: the photo whole, moved as one piece (no warping); rawRgb for the agreement check below
-    else if (drawn) { const d = photoDetail(drawn, r.rgb, r.w, r.h, { own: photoOwn }); r.rgb = d.rgb; r.matched = d.matched; }
-    onProgress(0.5 * (k + 1) / both.length); return { ...v, ...r };
-  });
+  }
+  if (drawn && v.face) { r.rawRgb = r.rgb.slice(); r.rgb = shiftPhoto(drawn, r.rgb, r.w, r.h); } // the face: the photo whole, moved as one piece (no warping); rawRgb for the agreement check below
+  else if (drawn) { const d = photoDetail(drawn, r.rgb, r.w, r.h, { own: photoOwn }); r.rgb = d.rgb; r.matched = d.matched; }
+  return { ...v, ...r };
+}
+
+export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, pics: given = null, drawn = null, /* the pictures, if already drawn (drawSteps) */ picsOnly = false, /* a room's pieces share the pictures drawn for the whole */ smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
+  const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
+  // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
+  // sharp in one photo is a blur or a pixel off in the next), so they get more room: at 0.12 the user's trouser lettering
+  // came out as a jigsaw of photos (2026-12-05)
+  agree ??= photos ? 0.25 : 0.12;
+  const pics = given || drawn || inTurn(drawSteps(s, mesh, cams, { up, size, maxViews, photos, face, onProgress: p => onProgress(0.5 * p) }), { paintView });
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < nv; i++) for (let a = 0; a < 3; a++) { const v = P[3 * i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
   if (picsOnly) return pics;
   const lit = !given && !plain && up ? evenLight(pics, up, [0, 1, 2].map(a => (lo[a] + hi[a]) / 2)) : null;
 
@@ -590,16 +599,17 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     for (let f = 0; f < nt; f++) if (label[f] >= 0) for (let j = 0; j < 3; j++) { const v = T[3 * f + j], l = label[f]; if (one[v] < 0) one[v] = l; else if (one[v] !== l) { let m = more.get(v); if (!m) more.set(v, m = new Set([one[v]])); m.add(l); } }
     const near = new Map(); // vertex -> Map(label -> weight), only vertices within R of a patch not their own
     const seamLabels = new Set(); for (const m of more.values()) for (const l of m) seamLabels.add(l);
+    const dist = new Float64Array(nv).fill(Infinity), reached = []; let hd = new Float64Array(4096), hv = new Int32Array(4096), hn = 0; // a binary heap of distances and their points
+    const push = (d, v) => { if (hn === hd.length) { const a = new Float64Array(2 * hn), b = new Int32Array(2 * hn); a.set(hd); b.set(hv); hd = a; hv = b; } let i = hn++; while (i > 0) { const p = (i - 1) >> 1; if (hd[p] <= d) break; hd[i] = hd[p]; hv[i] = hv[p]; i = p; } hd[i] = d; hv[i] = v; };
+    const drop = () => { const d = hd[--hn], v = hv[hn]; let i = 0; for (;;) { let m = 2 * i + 1; if (m >= hn) break; if (m + 1 < hn && hd[m + 1] < hd[m]) m++; if (hd[m] >= d) break; hd[i] = hd[m]; hv[i] = hv[m]; i = m; } hd[i] = d; hv[i] = v; };
     for (const l of seamLabels) {
-      const dist = new Map(), heap = []; // small binary heap of [d, v]
-      const push = (d, v) => { heap.push([d, v]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
-      const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const a = 2 * i + 1, b = a + 1; let m = i; if (a < heap.length && heap[a][0] < heap[m][0]) m = a; if (b < heap.length && heap[b][0] < heap[m][0]) m = b; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
-      for (const [v, m] of more) if (m.has(l)) { dist.set(v, 0); push(0, v); }
-      while (heap.length) {
-        const [d, v] = pop(); if (d > dist.get(v)) continue;
+      for (const [v, m] of more) if (m.has(l)) { dist[v] = 0; reached.push(v); push(0, v); }
+      while (hn) {
+        const d = hd[0], v = hv[0]; drop(); if (d > dist[v]) continue;
         if (!on(v, l) || more.has(v)) { let m = near.get(v); if (!m) near.set(v, m = new Map()); m.set(l, Math.max(m.get(l) || 0, 1 - d / R)); }
-        for (let i = adjAt[v]; i < adjAt[v + 1]; i += 2) { const u = adj[i], nd = d + adj[i + 1]; if (nd < R && nd < (dist.get(u) ?? Infinity)) { dist.set(u, nd); push(nd, u); } }
+        for (let i = adjAt[v]; i < adjAt[v + 1]; i += 2) { const u = adj[i], nd = d + adj[i + 1]; if (nd < R && nd < dist[u]) { if (dist[u] === Infinity) reached.push(u); dist[u] = nd; push(nd, u); } }
       }
+      for (const v of reached) dist[v] = Infinity; reached.length = 0;
     }
     onProgress(0.88);
     // redraw the texels of triangles near a seam

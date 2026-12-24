@@ -4,16 +4,16 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=26';
-import { headOf } from './thumb.js?v=5';
-import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=7';
-import { ringCams, textureMesh, pickFace } from './texture.js?v=46';
-import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
-import { modelBox } from './isolate.js?v=11';
-import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=22';
+import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=27';
+import { headOf } from './thumb.js?v=6';
+import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=8';
+import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=47';
+import { toGlb, toObjZip, toUsdz } from './model-files.js?v=3';
+import { modelBox } from './isolate.js?v=12';
+import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=23';
 import { roomSpans } from './room.js?v=15';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=26';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=27';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -22,8 +22,9 @@ import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { carve } from './relief.js?v=1';
 import { faceLandmarks } from './landmarks.js?v=1';
-import { hairOnto } from './hair.js?v=2';
-import { makeFace, refineFace } from './face.js?v=12';
+import { hairOnto, hairBase, lockJobs } from './hair.js?v=3';
+import { hands } from './hands.js?v=1';
+import { makeFace, refineFace } from './face.js?v=13';
 
 // A phone's browser is closed by its system when a page holds too much: a 8192 px texture and 2048 px photos took 2.6 GB on a computer's scan.
 // Print files carry 4096 px at most anyway
@@ -37,6 +38,7 @@ let splat = null, made = new Map(), mapsCache = new Map(); // url -> { s, view }
 // that bends at its joints; format 'posed' with pose { bone: [x, y, z] } and out ('glb', 'usdz', 'zip', '3mf', 'stl',
 // 'rigged', or 'animated' with anim, the name of a clip in /anims) -> { blob }.
 onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', print = null, pose = null, out = 'glb', anim = null, fine = false, grass = false, costume = false, relief = false } }) => {
+  let crew = null; // helpers on the other cores (js/hands.js), gone again when the model is made: their memory with them
   try {
     if (format === 'fittest') { postMessage({ blob: await fitTest(print, `${name} fit test`) }); return; } // two small parts with a room's joints (js/room-print.js)
     if (splat?.url !== url) {
@@ -83,25 +85,28 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       const mapKey = `${url} ${scope}`;
       const roomy = box?.top != null ? { ...box, top: box.top + 0.12 * (box.top - (box.floor ?? box.top - 2 * box.r)) } : box; // the box can end at the neck, as tsdfMesh knows
       if (!bare) ghost(s.pos, i => s.alpha[i] > 0.3 && (!roomy || within(roomy, s.pos, i)), asRoom ? view.shape.ax[1] : box?.up || view.up, view.eye, null, 0.02);
-      let mesh;
+      let mesh; if (!asRoom) crew = hands();
+      // a person's close-ups and the faces in them, looked for from the start: they wait for nothing else
+      const heads = !asRoom && scope === 'subject' && !costume && view.faces?.length >= 6 ? closeUps(url, view.faces) : null; heads?.catch(() => {});
+      const lookAt = (img, first) => crew.all({ fn: 'marks', jobs: [{ w: img.w, h: img.h, rgba: img.rgba }] }, { first: first === true, within: 2 /* each loads the face finder */ }).then(o => o[0]).catch(() => faceLandmarks(img)), marks = heads?.then(L => L.map(lookAt)); marks?.catch(() => {});
       if (bare) mesh = bare; else if (asRoom) {
         let maps = mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) }));
         // the size chosen is the longest side; walls and floor 2.5 mm thick on the print
         const spans = roomSpans(view.shape), high = spans[1], long = Math.max(...spans);
         mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3, things: print.things } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + (shapeOnly ? 0.75 : 0.1) * p }) });
         const ground = view.shape.planes.find(p => p.axis === 1 && p.side < 0); if (ground) box = { c: [0, 0, 0], up: view.shape.ax[1], floor: ground.at }; // for its real height
-      } else mesh = tsdfMesh(s, cams, { box, up: view.box?.up || view.up || [0, -1, 0], floorPlane: view.box?.plane ?? null, grass, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => { if (!PHONE) mapsCache.set(mapKey, m); }, res: fine ? 400 : 300, /* fine: the model page's High detail (2026-12-22): a third finer grid, about twice the triangles (Splat 24: 219,642 -> 399,162) */ smooth: 12,
+      } else mesh = await crew.run(tsdfSteps(s, cams, { box, up: view.box?.up || view.up || [0, -1, 0], floorPlane: view.box?.plane ?? null, grass, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => { if (!PHONE) mapsCache.set(mapKey, m); }, res: fine ? 400 : 300, /* fine: the model page's High detail (2026-12-22): a third finer grid, about twice the triangles (Splat 24: 219,642 -> 399,162) */ smooth: 12,
         // a sparse splat (a phone's: ~100k splats against 600-900k from a computer) draws noisy depth, and its models came out gouged
         // all over (the owner, 2026-12-22): each view's depth cleaned harder (a 11x11 median, not 5x5) and the surface taken where the
         // splats are surer (0.85 opaque, not 0.7). Matthew's iPhone-route scan: the gouges gone, cloth reads as cloth
-        ...(s.n < 300000 ? { clean: 5, opaque: 0.85 } : {}), ...(view.faces?.length ? { fine: { top: 0.2, passes: 5 } } : {}), /* a person's head and hood get 5 smoothing passes, the rest 12: 12 everywhere made the hair one blob and melted the hood into the back, 5 everywhere made a camo print bumpy (the user's figurine, 2026-12-19) */ ...(print ? { post: g => prepareForPrint(g, view.box?.up || view.up || [0, -1, 0], { ...print, keepTop: view.faces?.length ? 0.18 : 0 }) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) });
+        ...(s.n < 300000 ? { clean: 5, opaque: 0.85 } : {}), ...(view.faces?.length ? { fine: { top: 0.2, passes: 5 } } : {}), /* a person's head and hood get 5 smoothing passes, the rest 12: 12 everywhere made the hair one blob and melted the hood into the back, 5 everywhere made a camo print bumpy (the user's figurine, 2026-12-19) */ ...(print ? { post: g => prepareForPrint(g, view.box?.up || view.up || [0, -1, 0], { ...print, keepTop: view.faces?.length ? 0.18 : 0 }) } : {}), onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) }), { first: true });
       if (!asRoom) ghost(mesh.positions, () => true, box?.up || view.up, view.eye, mesh.indices, 0.22);
       // a person's face: the face model (public/models/face) fitted to the head and its detail drawn on (js/face.js)
       let face = null; // its colour comes from one photo (view.faces, kept with the splat since 2026-12-05): the most face-on, the sharpest, and the face model is held to that same photo
-      const photo = async f => { face = await facePhoto(url, view.faces, f); if (face?.candidates.length > 1) { const pk = pickFace(s, face.candidates, f); face = { ...face, cam: pk.cam, img: pk.img, candidates: [pk] }; } if (face) face.points = (await faceLandmarks(face.img).catch(e => { postMessage({ progress: 0.3, debug: { landmarks: String(e) } }); return null; }))?.points; /* none (no face seen, or it couldn't load): face.js looks for the features itself */ return face; };
-      let near = null, seenIn = 0; const nearby = async () => (near ??= await closeUps(url, view.faces));
+      const photo = async f => { face = await facePhoto(url, view.faces, f); if (face?.candidates.length > 1) { const pk = pickFace(s, face.candidates, f); face = { ...face, cam: pk.cam, img: pk.img, candidates: [pk] }; } if (face) face.points = (await lookAt(face.img, true).catch(e => { postMessage({ progress: 0.3, debug: { landmarks: String(e) } }); return null; }))?.points; /* none (no face seen, or it couldn't load): face.js looks for the features itself */ return face; };
+      let near = null, seenIn = 0; const nearby = async () => (near ??= heads ? await heads : await closeUps(url, view.faces));
       // the eyes, mouth and nose in the close-ups filmed from the front half, however high or low
-      const views = async f => { const u = norm(view.up || [0, -1, 0]), flat = v => { const k = dot3(v, u); return norm(v.map((x, a) => x - k * u[a])); }, w = flat(f.forward), out = []; for (const c of await nearby()) { const eye = [0, 1, 2].map(a => -(c.R[a] * c.t[0] + c.R[3 + a] * c.t[1] + c.R[6 + a] * c.t[2]) - f.centre[a]); if (dot3(flat(eye), w) < 0) continue; const l = await faceLandmarks({ w: c.w, h: c.h, rgba: c.rgba }); postMessage({ progress: 0.22 + 0.08 * ++seenIn / view.faces.length }); if (l) out.push({ cam: c, points: l.points }); } return out; };
+      const views = async f => { const u = norm(view.up || [0, -1, 0]), flat = v => { const k = dot3(v, u); return norm(v.map((x, a) => x - k * u[a])); }, w = flat(f.forward), out = []; for (const [i, c] of (await nearby()).entries()) { const eye = [0, 1, 2].map(a => -(c.R[a] * c.t[0] + c.R[3 + a] * c.t[1] + c.R[6 + a] * c.t[2]) - f.centre[a]); if (dot3(flat(eye), w) < 0) continue; const l = await (marks ? (await marks)[i] : lookAt(c)); postMessage({ progress: 0.22 + 0.08 * ++seenIn / view.faces.length }); if (l) out.push({ cam: c, points: l.points }); } return out; };
       if (scope === 'subject' && !costume) try {
         const loadFace = async () => { const [fj, fb] = await Promise.all([fetch('/models/face/face.json?v=1').then(r => r.json()), fetch('/models/face/face.bin?v=1').then(r => r.arrayBuffer())]); return makeFace(fj, fb); };
         // a sparse splat (a phone's) draws the face shallow: its model was nearly flat in profile, and the face photo looked stretched and
@@ -111,8 +116,6 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       } catch { /* the face stays as scanned */ }
       // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
       if (mesh.face && mesh.faceW && view.faces?.length) try { face ??= await photo(mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ } else face = null;
-      // a person's hair: the close-ups' locks raised on it (js/hair.js)
-      let done = 0.3; if (mesh.face && !costume && view.faces?.length >= 6) try { mesh = hairOnto(mesh, s, cams, await nearby(), view.up || [0, -1, 0], { keep: (splat.hair ??= {}), tall: print?.sizeMm || 0, onProgress: p => postMessage({ progress: done = 0.3 + 0.2 * p }), log: l => postMessage({ progress: done, debug: { hair: l } }) }); } catch (e) { postMessage({ progress: 0.32, debug: { hair: String(e) } }); /* the hair stays smooth */ }
       // the body photos (kept with the splat since 2026-12-05, view.bodies): their fine detail on the splat's colour, drawn
       // at the photos' own resolution into a larger texture (the letters on the user's track pants)
       // head free: a body photo with its head's pose (view.bodies hR/ht) is two views, the body with the frame's pose and
@@ -120,6 +123,10 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       // head, and without one both poses painted every photo twice, a little apart (a shoe, 2026-12-06)
       let photos = null, tcams = cams, size = 1024;
       if (scope === 'subject' && view.bodies?.length >= 4) try { photos = await bodyPhotos(url, view.bodies); tcams = view.bodies.flatMap(b => (b.hR && mesh.face ? [{ ...b, name: b.file, part: 'body' }, { ...b, R: b.hR, t: b.ht, name: b.file, part: 'head' }] : [{ ...b, name: b.file }])); size = Math.min(PHONE ? 1024 : 2048, Math.max(...view.bodies.map(b => Math.max(b.w, b.h)))); } catch { photos = null; tcams = cams; size = 1024; }
+      // painted from pictures drawn meanwhile: the hair moves the head's surface by a few millimetres, not what the cameras see of it
+      const paint = { up: view.up, size, photos, face }, drawing = asRoom ? null : crew.run(drawSteps(s, mesh, tcams, paint)); drawing?.catch(() => {});
+      // a person's hair: the close-ups' locks raised on it (js/hair.js)
+      let done = 0.3; if (mesh.face && !costume && view.faces?.length >= 6) try { const up = view.up || [0, -1, 0], keep = (splat.hair ??= {}); keep.base ??= await crew.run(hairBase(s, cams, await nearby(), up, mesh.face), { first: true }); const locked = crew.all({ fn: 'locksIn', jobs: lockJobs(await nearby(), mesh.face, print?.sizeMm || 0) }, { first: true }).catch(() => null); crew.flood(); mesh = await hairOnto(mesh, s, cams, await nearby(), up, { keep, locked, tall: print?.sizeMm || 0, onProgress: p => postMessage({ progress: done = 0.3 + 0.2 * p }), log: l => postMessage({ progress: done, debug: { hair: l } }) }); } catch (e) { postMessage({ progress: 0.32, debug: { hair: String(e) } }); /* the hair stays smooth */ }
       if (asRoom && print?.floorPlan) {
         // Architectural Floor Plan: skip slow camera projection and shade vertices by surface normal + height using a tiny 256×1 ramp
         // (readable crisp walls/floor even in unlit GLB viewers like macOS Preview, ~3× faster than camera texture baking)
@@ -158,7 +165,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       } else if (shapeOnly) made.set(key, { mesh, tex: null, box, photo: null });
       else {
         if (asRoom) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
-        let tex = textureMesh(s, mesh, tcams, { pics: asRoom ? splat.pics.pics : null, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos && !PHONE ? 8192 : 4096, onProgress: p => postMessage({ progress: asRoom ? 0.32 + 0.6 * p : 0.5 + 0.42 * p }) });
+        let tex = textureMesh(s, mesh, tcams, { pics: asRoom ? splat.pics.pics : null, drawn: await drawing, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos && !PHONE ? 8192 : 4096, onProgress: p => postMessage({ progress: asRoom ? 0.32 + 0.6 * p : 0.5 + 0.42 * p }) });
         postMessage({ progress: 0.93, debug: { ...(face ? { faceMatch: face.matches, soft: face.soft } : {}), photos: tex.views?.filter(v => v.photo).map(v => +(v.matched ?? 0).toFixed(2)), stats: tex.stats } }); // for scripts/dev/e2e-model.mjs: how well each face photo agreed with the splat
         if (relief && !asRoom) ({ mesh, tex } = carve(mesh, tex));
         const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
@@ -254,7 +261,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
     postMessage({ blob });
   } catch (e) {
     postMessage({ error: e.message || String(e) });
-  }
+  } finally { crew?.end(); }
 };
 
 // The photo of the face (view.faces: crops of the head with their cameras) that looks at it most face-on; of those within

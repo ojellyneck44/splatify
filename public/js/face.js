@@ -5,7 +5,7 @@
 // the model stays one closed piece and the splat still colours it (js/texture.js runs after). Anything that isn't a
 // standing person (js/rig.js says so), or a head the face model can't follow closely, comes back unchanged.
 
-import { placeMesh } from './mesh.js?v=26';
+import { placeMesh } from './mesh.js?v=27';
 import { rig } from './rig.js?v=3';
 
 export function makeFace(json, buf) {
@@ -264,7 +264,7 @@ function drawOnto(mesh, X, F, unit, snap = SNAP) {
   const inFace = i => { const [v, d] = near(P[3 * i], P[3 * i + 1], P[3 * i + 2]); return v >= 0 && d < reach; };
   for (let pass = 0; pass < 2; pass++) {
     const n = P.length / 3, inside = new Uint8Array(n); for (let i = 0; i < n; i++) inside[i] = inFace(i);
-    const mid = new Map(), split = (a, b) => { const k = a < b ? `${a},${b}` : `${b},${a}`; let m = mid.get(k); if (m == null) { m = P.length / 3; for (let c = 0; c < 3; c++) { P.push((P[3 * a + c] + P[3 * b + c]) / 2); C.push((C[3 * a + c] + C[3 * b + c]) / 2); } mid.set(k, m); } return m; };
+    const mid = new Map(), split = (a, b) => { const k = a < b ? a * 67108864 + b : b * 67108864 + a; let m = mid.get(k); if (m == null) { m = P.length / 3; for (let c = 0; c < 3; c++) { P.push((P[3 * a + c] + P[3 * b + c]) / 2); C.push((C[3 * a + c] + C[3 * b + c]) / 2); } mid.set(k, m); } return m; };
     const NT = [];
     for (let f = 0; f < T.length; f += 3) {
       const v = [T[f], T[f + 1], T[f + 2]], e = [0, 1, 2].map(k => !!(inside[v[k]] && inside[v[(k + 1) % 3]])), k = e.filter(Boolean).length;
@@ -299,7 +299,16 @@ function drawOnto(mesh, X, F, unit, snap = SNAP) {
   const ax = norm(sub3([X[3 * F.nose], X[3 * F.nose + 1], X[3 * F.nose + 2]], O)), ay = norm(cross(Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], ax)), az = cross(ax, ay), G = 0.04, bins = new Map(); // lines by direction, in squares of a cube-like map in front of the face
   const uv = d => { const x = dot(d, ax), l = Math.hypot(...d) || 1, k = 1 / (1 + x / l) / l; return x < -0.5 * l ? null : [dot(d, ay) * k, dot(d, az) * k]; };
   for (let f = 0; f < ST.length; f += 3) { if (M[ST[f]] + M[ST[f + 1]] + M[ST[f + 2]] < 0.01) continue; const q = [0, 1, 2].map(k => uv(sub3([X1[3 * ST[f + k]], X1[3 * ST[f + k] + 1], X1[3 * ST[f + k] + 2]], O))); if (q.some(v => !v)) continue; const b = [0, 1].map(a => [Math.floor(Math.min(...q.map(v => v[a])) / G), Math.floor(Math.max(...q.map(v => v[a])) / G)]); for (let i = b[0][0]; i <= b[0][1]; i++) for (let j = b[1][0]; j <= b[1][1]; j++) { const k = i * 4096 + j, l = bins.get(k); if (l) l.push(f); else bins.set(k, [f]); } }
-  const close = 0.02 * unit, place = p => { const d = sub3(p, O), q = uv(d); if (!q) return null; const L = Math.hypot(...d), l = bins.get(Math.floor(q[0] / G) * 4096 + Math.floor(q[1] / G)); if (!l) return null; let best = null; for (const f of l) { const a = [0, 1, 2].map(k => X1[3 * ST[f] + k] - O[k]), e1 = [0, 1, 2].map(k => X1[3 * ST[f + 1] + k] - O[k] - a[k]), e2 = [0, 1, 2].map(k => X1[3 * ST[f + 2] + k] - O[k] - a[k]), h = cross(d, e2), D = dot(e1, h); if (Math.abs(D) < 1e-20) continue; const s = a.map(v => -v), u = dot(s, h) / D; if (u < -1e-4 || u > 1.0001) continue; const r = cross(s, e1), v = dot(d, r) / D; if (v < -1e-4 || u + v > 1.0001) continue; const t = dot(e2, r) / D; if (!(t > 0)) continue; const gap = Math.abs(t - 1) * L; /* the outermost of those near: between the lips the nearest jumped from lip to cap */ if (!best || (gap < close && best.d < close ? t > best.t : gap < best.d)) best = { t, d: gap, p: [0, 1, 2].map(k => O[k] + t * d[k]), m: (1 - u - v) * M[ST[f]] + u * M[ST[f + 1]] + v * M[ST[f + 2]] }; } return best; };
+  const close = 0.02 * unit, place = p => { const d = sub3(p, O), q = uv(d); if (!q) return null; const L = Math.hypot(...d), l = bins.get(Math.floor(q[0] / G) * 4096 + Math.floor(q[1] / G)); if (!l) return null; const [dx, dy, dz] = d; let best = null, bg = 0, bt = 0, bf = 0, bu = 0, bv = 0; // written out: it runs millions of times
+    for (const f of l) {
+      const i0 = 3 * ST[f], i1 = 3 * ST[f + 1], i2 = 3 * ST[f + 2], ax0 = X1[i0] - O[0], ay0 = X1[i0 + 1] - O[1], az0 = X1[i0 + 2] - O[2], ex = X1[i1] - O[0] - ax0, ey = X1[i1 + 1] - O[1] - ay0, ez = X1[i1 + 2] - O[2] - az0, gx = X1[i2] - O[0] - ax0, gy = X1[i2 + 1] - O[1] - ay0, gz = X1[i2 + 2] - O[2] - az0;
+      const hx = dy * gz - dz * gy, hy = dz * gx - dx * gz, hz = dx * gy - dy * gx, D = ex * hx + ey * hy + ez * hz; if (Math.abs(D) < 1e-20) continue;
+      const u = (-ax0 * hx - ay0 * hy - az0 * hz) / D; if (u < -1e-4 || u > 1.0001) continue;
+      const rx = -ay0 * ez + az0 * ey, ry = -az0 * ex + ax0 * ez, rz = -ax0 * ey + ay0 * ex, v = (dx * rx + dy * ry + dz * rz) / D; if (v < -1e-4 || u + v > 1.0001) continue;
+      const t = (gx * rx + gy * ry + gz * rz) / D; if (!(t > 0)) continue; const gap = Math.abs(t - 1) * L; /* the outermost of those near: between the lips the nearest jumped from lip to cap */
+      if (!best || (gap < close && bg < close ? t > bt : gap < bg)) { best = true; bg = gap; bt = t; bf = f; bu = u; bv = v; }
+    }
+    return best && { t: bt, d: bg, p: [0, 1, 2].map(k => O[k] + bt * d[k]), m: (1 - bu - bv) * M[ST[bf]] + bu * M[ST[bf + 1]] + bv * M[ST[bf + 2]] }; };
   const n = P.length / 3, faceW = new Float32Array(n), on = new Map(); let moved = 0; // faceW: how much each point is the face (js/texture.js)
   for (let i = 0; i < n; i++) { const c = place([P[3 * i], P[3 * i + 1], P[3 * i + 2]]); if (!c) continue; const w = c.m * smooth(2 - c.d / (0.025 * unit)); if (w < 0.01) continue; faceW[i] = w; on.set(i, c); }
   const first = new Map(on);
@@ -346,9 +355,10 @@ function laplace(X, T, n, iters) { // the first n points of X smoothed over tria
   return A;
 }
 function hashPoints(P, idx, cell) { // nearest of the points `idx`: (x, y, z) -> [index, distance], within one cell around
-  const m = new Map(), key = (a, b, c) => `${a},${b},${c}`;
+  const m = new Map(), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (const i of idx) for (let a = 0; a < 3; a++) { const v = Math.floor(P[3 * i + a] / cell); if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
+  const ny = hi[1] - lo[1] + 5, nz = hi[2] - lo[2] + 5, key = (a, b, c) => ((a - lo[0] + 2) * ny + b - lo[1] + 2) * nz + c - lo[2] + 2; // 2 cells of margin: a cell looked up never shares another's number
   for (const i of idx) { const k = key(Math.floor(P[3 * i] / cell), Math.floor(P[3 * i + 1] / cell), Math.floor(P[3 * i + 2] / cell)); let l = m.get(k); if (!l) m.set(k, l = []); l.push(i); }
-  return (x, y, z) => { let b = -1, bd = Infinity; const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell);
+  return (x, y, z) => { let b = -1, bd = Infinity; const cx = Math.floor(x / cell), cy = Math.floor(y / cell), cz = Math.floor(z / cell); if (!(cx >= lo[0] - 1 && cx <= hi[0] + 1 && cy >= lo[1] - 1 && cy <= hi[1] + 1 && cz >= lo[2] - 1 && cz <= hi[2] + 1)) return [-1, Infinity]; // most of a body is nowhere near its face
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) { const l = m.get(key(cx + dx, cy + dy, cz + dz)); if (l) for (const i of l) { const d = (P[3 * i] - x) ** 2 + (P[3 * i + 1] - y) ** 2 + (P[3 * i + 2] - z) ** 2; if (d < bd) { bd = d; b = i; } } }
     return [b, Math.sqrt(bd)]; };
 }

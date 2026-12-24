@@ -101,12 +101,12 @@ export const isolatePly = (blob, box) => filterPly(blob, (data, n, stride, o) =>
 // Stray splats: far out (beyond `far` x the walk's radius R from its middle c) and nearly alone (fewer than `min` splats
 // in the 3 x 3 x 3 cells of `cell` x R round them). Training leaves a few of these floating in empty space, specks seen
 // far off round a room from above (Gabe inside, 2026-12-05); distant houses and walls are dense and stay.
-export function strayKeep(xyz, n, stride, o, c, R, { far = 1.5, cell = 0.1, min = 8 } = {}) {
+export function strayKeep(xyz, n, stride, o, c, R, { far = 1.5, cell = 0.1, min = 8, out = Infinity } = {}) {
   const h = cell * R, key = (x, y, z) => `${Math.floor(x / h)},${Math.floor(y / h)},${Math.floor(z / h)}`, grid = new Map(), keep = new Uint8Array(n).fill(1);
   for (let i = 0; i < n; i++) { const b = i * stride + o, k = key(xyz[b], xyz[b + 1], xyz[b + 2]); grid.set(k, (grid.get(k) || 0) + 1); }
   for (let i = 0; i < n; i++) {
     const b = i * stride + o, x = xyz[b], y = xyz[b + 1], z = xyz[b + 2];
-    if (Math.hypot(x - c[0], y - c[1], z - c[2]) <= far * R) continue;
+    const off = Math.hypot(x - c[0], y - c[1], z - c[2]); if (off <= far * R || off > 0.8 * (out || Infinity)) continue; // out: how far the backdrop hangs (js/backdrop.js)
     const gx = Math.floor(x / h), gy = Math.floor(y / h), gz = Math.floor(z / h); let m = 0;
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) m += grid.get(`${gx + dx},${gy + dy},${gz + dz}`) || 0;
     if (m - 1 < min) keep[i] = 0;

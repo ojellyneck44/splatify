@@ -3,7 +3,7 @@
 // user's Splat 7). The ground is one plane near the subject, so it's fitted to the points there are, and where it's bare
 // it gets points of its own, each coloured by the frames that saw that spot. A spot the frames disagree about (a sofa or
 // a car stands on it, a table's edge) gets none: only ground that was really filmed is added.
-import { isolationBox } from './isolate.js?v=10';
+import { isolationBox } from './isolate.js?v=12';
 import { center } from './walk.js?v=6';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); }, add = (a, b, k) => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
@@ -67,14 +67,19 @@ export function colourSpots(g, spots, views, why = {}) {
 }
 
 // files: the frames the cameras are of (by name), straightened. Returns points to add to the solve's, perhaps none.
-export async function plantGround(files, cams, points, log = () => {}) {
-  const pts = points.map(p => p.X), g = fitGround(cams, pts); if (!g) { log('ground: no plane found, nothing planted'); return []; }
-  const spots = bareSpots(g), by = new Map(files.map(f => [f.name, f])), views = [], every = Math.max(1, Math.ceil(cams.length / 80));
+// Up to 80 of the placed frames, 320 px wide, with their cameras
+export async function smallViews(files, cams) {
+  const by = new Map(files.map(f => [f.name, f])), views = [], every = Math.max(1, Math.ceil(cams.length / 80));
   for (let i = 0; i < cams.length; i += every) {
     const k = cams[i], f = by.get(k.name); if (!f || /-head\.\w+$/.test(k.name)) continue;
     const bmp = await createImageBitmap(f), w = 320, h = Math.round(320 * bmp.height / bmp.width), q = w / bmp.width, c = new OffscreenCanvas(w, h), x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h);
     views.push({ R: k.R, t: k.t, f: (k.f ?? k.fx) * q, cx: (k.cx ?? bmp.width / 2) * q, cy: (k.cy ?? bmp.height / 2) * q, w, h, data: x.getImageData(0, 0, w, h).data }); bmp.close();
   }
+  return views;
+}
+export async function plantGround(views, cams, points, log = () => {}) {
+  const pts = points.map(p => p.X), g = fitGround(cams, pts); if (!g) { log('ground: no plane found, nothing planted'); return []; }
+  const spots = bareSpots(g);
   const why = {}, add = colourSpots(g, spots, views, why);
   log(`ground: ${(Math.acos(Math.min(1, dot(g.n, g.up))) * 180 / Math.PI).toFixed(1)}° off level, ${g.inliers.length} points on it; planted ${add.length} of ${spots.length} bare spots (${why.unseen || 0} not filmed, ${why.mixed || 0} with something on them)`);
   return add;
