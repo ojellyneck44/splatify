@@ -28,9 +28,9 @@ export async function mountHeroTrio(wrap) {
     app.root.addChild(cam);
 
     const specs = [
-      { url: '/models/hero/nick.glb?v=2', x: -0.105, yaw: -82, speed: 13.5 },
-      { url: '/models/hero/stevie.glb?v=2', x: 0, yaw: -116, speed: 19.2 },
-      { url: '/models/hero/gabe.glb?v=2', x: 0.105, yaw: -42, speed: 15.8 },
+      { url: '/models/hero/nick.glb?v=3', x: -0.105, yaw: -82, speed: 13.5 },
+      { url: '/models/hero/stevie.glb?v=3', x: 0, yaw: -116, speed: 19.2 },
+      { url: '/models/hero/gabe.glb?v=3', x: 0.105, yaw: -42, speed: 15.8 },
     ];
     const loaded = [];
     await Promise.all(specs.map(async s => {

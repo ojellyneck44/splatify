@@ -38,7 +38,7 @@ export async function renderIntro(el, { scans, start, guide }) {
       ${scans.length ? `<ul class="fg-scans">${scans.slice(0, 12).map(j => `<li><a class="nav-row" href="#/s/${j.id}/figurine"><img class="thumb" src="/api/jobs/${j.id}/pic.jpg" alt=""><span class="nav-text"><b>${esc(j.name)}</b></span>${chev}</a></li>`).join('')}</ul>` : '<p class="muted">Your first step is the video. You don’t pay anything until you’ve seen the figurine.</p>'}</section>${s.owner ? `<a class="nav-row" href="#/orders"><span class="nav-text"><b>Orders to make</b><span>Only you see this</span></span>${chev}</a>` : ''}`;
   el.querySelector('#fg-new').addEventListener('click', start); el.querySelector('#fg-guide').addEventListener('click', guide);
   let stopTrio = null;
-  import('./hero-trio.js?v=3').then(m => m.mountHeroTrio(el.querySelector('#fg-hero-wrap'))).then(fn => { stopTrio = fn; }).catch(() => {});
+  import('./hero-trio.js?v=4').then(m => m.mountHeroTrio(el.querySelector('#fg-hero-wrap'))).then(fn => { stopTrio = fn; }).catch(() => {});
   return () => stopTrio?.();
 }
 
