@@ -97,6 +97,14 @@ export function roomMetre(view) {
   const ring = walkRing(view); return ring ? ring.r : 1;
 }
 
+// Where a room's ceiling is, along up: from above it the ceiling is hidden, so you look down into the rooms; from below it shows.
+// { eye: over this height it's hidden, cut: what is hidden starts here }. null for anything else, and for a room whose ceiling wasn't found.
+export function roomCeiling(view) {
+  const metre = roomMetre(view), hi = metre && (view.shape?.planes || []).find(p => p.axis === 1 && p.side > 0); if (!hi) return null;
+  const up = view.shape.ax?.[1] || view.up, l = Math.hypot(...up) || 1;
+  return { up: up.map(v => v / l), eye: hi.at / l, cut: hi.at / l - 0.35 * metre }; // the ceiling's splats are thick and hang a little under it
+}
+
 export function roomStart(view) {
   const cams = view.cams || []; if (cams.length < 8) return null;
   const C = cams.map(k => [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))), M = [0, 1, 2].map(j => C.reduce((s, c) => s + c[j], 0) / C.length);
@@ -161,8 +169,6 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // The camera may orbit almost straight over and under the subject (89°: at 90° "up" is undefined). It was held to
   // the filming cameras' angles (unfilmed views smear: under the chin, the top of the head); the user wants the full range.
   const minEl = -1.55, maxEl = 1.55;
-  // a room's filming heights over the start, lowest and highest (the orbit point is the eye's height in a room, a step ahead)
-  const camH = view.room && metre && view.cams?.length ? (h => [Math.min(...h), Math.max(...h)])(view.cams.map(k => V([0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))).sub(T0).dot(U))) : null;
   // Past the filming: the highest and lowest the cameras went, as seen from the target. Looked at from well above them
   // (more than 15°) nothing filmed the top of the head, which comes out thin and the face doubled (the user's Splat 4,
   // highest camera 8° over the head, 2026-12-08); the view says so instead of leaving it a mystery.
@@ -173,8 +179,9 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // Sky cut (patchNearCut). No margin above the line: the blobs lie flat just above the cameras, seen edge-on.
   // rooms: no sky or wall cut. Both were made for looking at a person from outside (the sky over a head, a wall between you and
   // them); in a room the 'sky' is the ceiling and upper walls, which went black as soon as the eye rose above the filming (2026-12-20)
-  const sky = view.room ? null : skyHeight(view);
-  const skyV = new Float32Array([U.x, U.y, U.z, sky ?? 1e30]), skyU = app.graphicsDevice.scope.resolve('sv_sky'), eyeU = app.graphicsDevice.scope.resolve('sv_eyeh');
+  // What is hidden is the ceiling alone, and only from above it (2026-12-24)
+  const ceil = roomCeiling(view), sky = view.room ? ceil?.cut ?? null : skyHeight(view), skyUp = ceil ? V(ceil.up) : U;
+  const skyV = new Float32Array([skyUp.x, skyUp.y, skyUp.z, sky ?? 1e30]), skyU = app.graphicsDevice.scope.resolve('sv_sky'), eyeU = app.graphicsDevice.scope.resolve('sv_eyeh');
   // Wall cut (patchNearCut): 10% outside the walk, so the walk's own edge and what's on it stay
   const ring = view.room ? null : walkRing(view), ringV = new Float32Array(ring ? [...ring.c, 1.1 * ring.r] : [0, 0, 0, 1e30]), ringU = app.graphicsDevice.scope.resolve('sv_ring'), eyePosU = app.graphicsDevice.scope.resolve('sv_eye'), eyeP = new Float32Array(3);
   const bx = view.box, floorH = bx?.floor != null && bx.top != null ? bx.c[0] * U.x + bx.c[1] * U.y + bx.c[2] * U.z + bx.floor + 0.1 * (bx.top - bx.floor) : -1e30, floorU = app.graphicsDevice.scope.resolve('sv_floor');
@@ -190,9 +197,9 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     const all = st.clear === 0; skyV[3] = all || sky == null ? 1e30 : sky; ringV[3] = all || !ring ? 1e30 : 1.1 * ring.r;
     // Clear view: nothing nearer the camera than this share of the way to the target is drawn (rooms keep a tiny clip so furniture isn't hidden when walking inside).
     cam.camera.nearClip = Math.max(dist0 / 300, Math.min(st.dist, dist0) * (view.room ? Math.min(st.clear, 0.12) : st.clear));
-    cam.camera.farClip = metre ? 100 * metre : dist0 * 80; // a room's opening distance is a step: 80 of them cut off a big room's far end
-    const eyeH = p.dot(U);
-    skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < sky ? -1e30 : eyeH); // eye below the sky line: nothing hidden
+    cam.camera.farClip = (metre ? 100 * metre : dist0 * 80) + 2 * p.distance(T0); // a room's opening distance is a step: 80 of them cut off a big room's far end
+    const eyeH = p.dot(skyUp);
+    skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < (ceil ? ceil.eye : sky) ? -1e30 : ceil ? 1e30 : eyeH); // eye below the sky line: nothing hidden; over a room, all of its ceiling is
     eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(floorH);
     if (unfilmed) { const up = st.el > elTop, down = st.el < elLow; unfilmed.classList.toggle('is-visible', up || down); if (up || down) unfilmed.textContent = up ? 'Not filmed from this high: the top may look thin' : 'Not filmed from this low'; }
   };
@@ -201,6 +208,8 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     const right = cam.right.clone(), upv = cam.up.clone(), fwd = cam.forward.clone();
     st.T.add(right.mulScalar(dx * st.dist)).add(upv.mulScalar(dy * st.dist)).add(fwd.mulScalar(dz * st.dist));
   };
+  // In stops close up; out has no stop (the ceiling here is only where numbers would run out)
+  const zoom = by => { st.dist = Math.max(dist0 * 0.04, Math.min(dist0 * 1e4, st.dist * by)); };
   const keys = new Set();
   let drive = null; // a function that sets the view itself each frame (the 360° video)
   const onUpdate = dt => {
@@ -211,14 +220,10 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     if (keys.size) {
       // a room: about a metre a second (2.5 with shift), as walking; anything else: a share of the distance to what it turns round.
       // In a room that distance is a step in front, so the keys crept a few centimetres a second (2026-12-20)
-      const k = c => keys.has(c), s = dt * (metre ? metre / Math.max(1e-6, st.dist) : 0.6) * (k('ShiftLeft') || k('ShiftRight') ? 2.5 : 1);
+      const k = c => keys.has(c), s = dt * (metre ? Math.max(0.6, metre / Math.max(1e-6, st.dist)) : 0.6) * (k('ShiftLeft') || k('ShiftRight') ? 2.5 : 1);
       shift(((k('KeyD') || k('ArrowRight')) - (k('KeyA') || k('ArrowLeft'))) * s, ((k('KeyE')) - (k('KeyQ'))) * s, ((k('KeyW') || k('ArrowUp')) - (k('KeyS') || k('ArrowDown'))) * s);
     }
     st.el = Math.max(minEl, Math.min(maxEl, st.el));
-    const hgt = st.T.clone().sub(T0).dot(U);
-    if (camH) { // a room: from half a metre under the lowest camera (knee-height filming) to half a metre over the highest; it stopped 10 cm under the start
-      const lo = camH[0] - 0.5 * metre, hi = camH[1] + 0.5 * metre; if (hgt < lo) st.T.add(U.clone().mulScalar(lo - hgt)); else if (hgt > hi) st.T.add(U.clone().mulScalar(hi - hgt));
-    } else if (hgt + 0.25 * dist0 < 0) st.T.add(U.clone().mulScalar(-(hgt + 0.25 * dist0))); // panning and flying keep the orbit point from sinking far below the subject's middle
     place();
   };
   app.on('update', onUpdate); place();
@@ -246,13 +251,13 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
       shift(-(e.clientX - prev.clientX) / h * 1.1, (e.clientY - prev.clientY) / h * 1.1, 0);
     } else if (pts.size === 2) {
       const [p, q] = [...pts.values()], d = Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY), m = [(p.clientX + q.clientX) / 2, (p.clientY + q.clientY) / 2];
-      if (pinch) st.dist = Math.max(dist0 * 0.04, Math.min(dist0 * 6, st.dist * pinch / d));
+      if (pinch) zoom(pinch / d);
       if (mid) shift(-(m[0] - mid[0]) / h * 1.1, (m[1] - mid[1]) / h * 1.1, 0);
       pinch = d; mid = m;
     }
   };
   const onEnd = e => { pts.delete(e.pointerId); pinch = 0; mid = null; if (!pts.size) panning = false; };
-  const onWheel = e => { e.preventDefault(); e.stopPropagation(); if (drive) return; stopAuto(); st.dist = Math.max(dist0 * 0.04, Math.min(dist0 * 6, st.dist * Math.exp(e.deltaY * 0.0012))); };
+  const onWheel = e => { e.preventDefault(); e.stopPropagation(); if (drive) return; stopAuto(); zoom(Math.exp(e.deltaY * 0.0012)); };
   const onDbl = e => { if (!drive && !e.target.closest('.sv-bar, .sv-panel')) home(); };
   const noMenu = e => e.preventDefault();
   stage.addEventListener('pointerdown', onDown); stage.addEventListener('pointermove', onMove);
