@@ -104,7 +104,7 @@ async function seenAgain(features, known, m, { every = 3, gap = 12, small = 800,
     log(`colmap: ${ask.length} pairs of frames looked through for places seen twice, ${like.length} alike, ${full.length} tied (${((performance.now() - t0) / 1000).toFixed(0)} s)`); return full;
   } catch (e) { log(`colmap: places seen twice not looked for (${e.message})`); return []; } finally { m.destroy(); }
 }
-async function solveOnce(files, { kind = 'video', room = false, lens = null, depth = true, sift = {}, keep = null, log = () => {}, onProgress = () => {} } = {}) {
+async function solveOnce(files, { kind = 'video', room = false, lens = null, bend = false, depth = true, sift = {}, keep = null, log = () => {}, onProgress = () => {} } = {}) {
   const { defaultWorkers, extractFeatures, reconstruct, SiftMatcher, sequentialPairs, exhaustivePairs } = await import(COLMAP), { parseCameras } = await import(SPLATJS);
   // rooms placed by depth (js/roomsolve.js) use the 4 frames before each and their own search for places seen twice: a window of 6 is
   // plenty, and matching 522 frames at 20 took 11 minutes
@@ -183,7 +183,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   }
   onProgress({ stage: 'mapping', done: 1, total: 1 }); at.push(performance.now());
   const timings = { features: at[1] - at[0], matching: at[2] - at[1], mapping: at[3] - at[2] };
-  const { focal, cx, cy, width, height } = rc.camera;
+  const { cx, cy, width, height } = rc.camera; let { focal } = rc.camera;
   const centre = im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2]));
   const reg = rc.images.filter(im => im.registered), C = reg.map(centre);
   const med = a => [...a].sort((x, y) => x - y)[a.length >> 1], mid = [0, 1, 2].map(k => med(C.map(c => c[k])));
@@ -193,12 +193,15 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, dep
   if (sift.scout) { const far = looselyTied(rc.images, rc.points), tied = placed.filter(im => !far.has(rc.images.indexOf(im))); if (tied.length < placed.length) log(`colmap: ${placed.length - tied.length} frames left out: too little in common with the rest to place them`); placed = tied; }
   log(`colmap: placed ${placed.length} of ${n}${placed.length < reg.length ? ` (dropped ${reg.length - placed.length} far off or loose)` : ''}, ${rc.points.length} points, ` +
     `${Object.entries(timings).map(([k, v]) => `${k} ${(v / 1000).toFixed(0)} s`).join(', ')}`);
+  // bend: the lens is measured over this one solve, and its cameras and points are moved to where they belong once the frames are straightened
+  let bent = null; if (bend && placed.length >= 8) { const m = await measureLens({ rc, features, placed }, true); log(`lens: focal ${(m.f / Math.max(width, height)).toFixed(3)} of the frame, k1 ${m.k1.toFixed(4)} (rms ${m.rms.toFixed(2)} px)`);
+    if (lensFits(m) && Math.abs(m.k1) >= 0.005) { bent = m; focal = m.f; placed.forEach((im, i) => { im.R = Float64Array.from(m.cams[i].R); im.t = [...m.cams[i].t]; }); m.at.forEach((pi, i) => { rc.points[pi].xyz = [...m.points[i]]; }); rc.camera.focal = m.f; if (m.lost.length) { const l = new Set(m.lost); rc.points = rc.points.filter((_, i) => !l.has(i)); } features.forEach((x, i) => { features[i] = { ...x, keypoints: straightKeypoints(x.keypoints, x, m) }; }); } }
   const names = new Set(placed.map(im => im.name)), one = oneScale(placed.map(centre), rc.points.map(p => ({ X: p.xyz, seen: new Set(p.track.map(([i]) => i).filter(i => names.has(rc.images[i]?.name))).size })), placed.length < reg.length), k = one?.k ?? 1;
   if (one) log(`colmap: one piece kept: ${one.keep.filter(Boolean).length} of ${rc.points.length} points${k === 1 ? '' : `, sized by ${k.toPrecision(3)}`}`);
   const cams = parseCameras({ cameras: placed.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: [...im.t].map(v => v * k), fx: focal, fy: focal, cx, cy, width, height })) });
   // s: how far out a point may be, in the solve's units: a pixel's error over the widest angle it was seen from (js/room.js)
   const spread = p => { const v = p.track.map(([i]) => rc.images[i]).filter(im => im?.registered).map(im => { const C = centre(im), d = p.xyz.map((x, a) => x - C[a]), l = Math.hypot(...d); return { l, d: d.map(x => x / l) }; }); let c = 1, l = 0; for (let i = 0; i < v.length; i++) { l += v[i].l / v.length; for (let j = 0; j < i; j++) c = Math.min(c, v[i].d[0] * v[j].d[0] + v[i].d[1] * v[j].d[1] + v[i].d[2] * v[j].d[2]); } return l / focal / Math.max(1e-4, Math.sqrt(1 - Math.max(0, c) ** 2)) / Math.sqrt(Math.max(1, v.length / 2)); };
-  return { cams, points: rc.points.filter((_, i) => !one || one.keep[i]).map(p => ({ X: k === 1 ? p.xyz : [...p.xyz].map(v => v * k), rgb: p.color.map(c => c / 255), s: spread(p) * k, ...(room ? { v: p.track.map(([i]) => rc.images[i]).filter(im => im?.registered).map(im => im.name) } : {}) /* v: the frames it was matched in, rooms only (room.js roomFreeAir); a phone's person scan needn't hold it */ })), seeds: rc.seeds?.map(p => ({ X: k === 1 ? p.X : p.X.map(v => v * k), rgb: p.rgb })), depths: new Map(placed.filter(im => im.depth).map(im => [im.name, { ...im.depth, k: im.depth.k * k }])), plan: rc.plan && { ...rc.plan, cell: rc.plan.cell * k, x0: rc.plan.x0 * k, z0: rc.plan.z0 * k, floor: rc.plan.floor * k, ceil: rc.plan.ceil * k }, placed, dropped: reg.length - placed.length, features, matches, rc };
+  return { cams, points: rc.points.filter((_, i) => !one || one.keep[i]).map(p => ({ X: k === 1 ? p.xyz : [...p.xyz].map(v => v * k), rgb: p.color.map(c => c / 255), s: spread(p) * k, ...(room ? { v: p.track.map(([i]) => rc.images[i]).filter(im => im?.registered).map(im => im.name) } : {}) /* v: the frames it was matched in, rooms only (room.js roomFreeAir); a phone's person scan needn't hold it */ })), seeds: rc.seeds?.map(p => ({ X: k === 1 ? p.X : p.X.map(v => v * k), rgb: p.rgb })), depths: new Map(placed.filter(im => im.depth).map(im => [im.name, { ...im.depth, k: im.depth.k * k }])), plan: rc.plan && { ...rc.plan, cell: rc.plan.cell * k, x0: rc.plan.x0 * k, z0: rc.plan.z0 * k, floor: rc.plan.floor * k, ceil: rc.plan.ceil * k }, placed, lens: bent && { f: bent.f, k1: bent.k1, rms: bent.rms }, dropped: reg.length - placed.length, features, matches, rc };
 }
 
 // Frames in groups that share under `least` points with the largest one (indices into images). Such a group fits itself, so nothing else
@@ -637,18 +640,25 @@ async function expandRoom(rc, features, matches, log, distorted = true, reconstr
   return { ...rc, images, points };
 }
 
-// The lens, measured by Splat.js's bundle adjustment over a solve's tracks: { f (pixels), k1 }.
-async function measureLens(s) {
+// The lens, measured by Splat.js's bundle adjustment over a solve's tracks: { f (pixels), k1 }, and the cameras and points as they stand with it (at: which of the solve's points).
+const lensFits = m => m.rms < 1.5 && m.k1 > -0.35 && m.k1 < 0.10;
+async function measureLens(s, again = false) {
+  const lost = [];
   const { bundleAdjust } = await import(BA), { rc, features, placed } = s;
-  const { focal, cx, cy } = rc.camera, ciOf = new Map(placed.map((im, i) => [rc.images.indexOf(im), i])), pts = [], obs = [];
-  for (const p of rc.points) {
+  const { focal, cx, cy } = rc.camera, ciOf = new Map(placed.map((im, i) => [rc.images.indexOf(im), i])), pts = [], obs = [], at = [];
+  for (const [i, p] of rc.points.entries()) {
     const seen = p.track.filter(([img]) => ciOf.has(img)); if (seen.length < 2) continue;
-    const pi = pts.length; pts.push([...p.xyz]);
+    const pi = pts.length; pts.push([...p.xyz]); at.push(i);
     for (const [img, kp] of seen) { const k = features[img].keypoints; obs.push({ ci: ciOf.get(img), pi, u: k[6 * kp], v: k[6 * kp + 1] }); }
   }
   const cams = placed.map(im => ({ R: Array.from(im.R), t: [...im.t] }));
-  const ba = await bundleAdjust({ cams, points: pts, obs, f: focal, cx, cy }, { refineDistortion: true, refineK2: false, refineF: true, maxIters: 40 });
-  return { f: ba.f, k1: ba.k1, rms: ba.rmsAfter };
+  const opts = { refineDistortion: true, refineK2: false, refineF: true, maxIters: 40 }; let ba = await bundleAdjust({ cams, points: pts, obs, f: focal, cx, cy }, opts);
+  if (again) { // wrong matches pulled on the cameras: without the spots over 3 px off, once more (a second COLMAP solve drops them itself)
+    const off = o => { const { R, t } = cams[o.ci], X = pts[o.pi], q = [0, 3, 6].map((r, i) => R[r] * X[0] + R[r + 1] * X[1] + R[r + 2] * X[2] + t[i]), x = q[0] / q[2], y = q[1] / q[2], k = ba.f * (1 + ba.k1 * (x * x + y * y)); return q[2] > 0 ? Math.hypot(k * x + cx - o.u, k * y + cy - o.v) : Infinity; };
+    const good = obs.filter(o => off(o) < 3), n = new Int32Array(pts.length); for (const o of good) n[o.pi]++; const kept = good.filter(o => n[o.pi] >= 2), views = new Int32Array(cams.length); for (const o of kept) views[o.ci]++;
+    if (views.every(v => v >= 20)) { ba = await bundleAdjust({ cams, points: pts, obs: kept, f: ba.f, cx, cy, k1: ba.k1 }, opts); for (let i = pts.length - 1; i >= 0; i--) if (n[i] < 2) { pts.splice(i, 1); lost.push(at.splice(i, 1)[0]); } }
+  }
+  return { f: ba.f, k1: ba.k1, rms: ba.rmsAfter, cams, points: pts, at, lost };
 }
 
 // A frame with radial distortion (x_d = x_u (1 + k1 r^2), r normalised by f, as COLMAP's SIMPLE_RADIAL and Splat.js's
@@ -802,7 +812,7 @@ async function straightenAll(files, lens, keep = null) {
 export async function lensPass(files, { kind = 'video', room = false, sift, keep, log = () => {}, onProgress = () => {} } = {}) {
   const s = await solveOnce(files, { kind, room, sift, keep, log, onProgress: stageProgress(0, 1, 'Measuring the lens', onProgress) });
   if (s.placed.length < 8) return { lens: null, cams: s.cams, points: s.points, placed: s.placed.length };
-  const lens = await measureLens(s);
+  const { f, k1, rms } = await measureLens(s), lens = { f, k1, rms };
   log(`lens: focal ${(lens.f / Math.max(s.rc.camera.width, s.rc.camera.height)).toFixed(3)} of the frame, k1 ${lens.k1.toFixed(4)} (rms ${lens.rms.toFixed(2)} px)`);
   return { lens, cams: s.cams, points: s.points, placed: s.placed.length };
 }
@@ -818,8 +828,11 @@ const stageProgress = (from, to, what, onProgress) => e => {
 // Both passes. lens: one measured before (lensPass, or a run carried on), to skip the first. Returns { files (straightened when the
 // lens bends enough to matter), cams, points, lens, placed }. onProgress(fraction 0..1, words).
 export async function colmapCameras(files, { kind = 'video', room = false, lens = null, depth = true, sift, keep, onePass = false, log = () => {}, onProgress = () => {} } = {}) {
-  // onePass (iPhones): one solve of the frames as filmed, kept as it is; see appCameras
-  if (onePass && !lens) { const s = await solveOnce(files, { kind, room, depth, sift, keep, log, onProgress: stageProgress(0, 1, 'Placing cameras', onProgress) }); return { files, cams: s.cams, points: s.points, seeds: s.seeds, depths: s.depths, plan: s.plan, lens: null, placed: s.placed.length, dropped: s.dropped, solve: s }; }
+  // onePass (iPhones): one solve of the frames as filmed; the lens is measured over it and its cameras adjusted, not solved again; see appCameras
+  if (onePass && !lens) {
+    const s = await solveOnce(files, { kind, room, bend: globalThis.localStorage?.getItem('splatlet.bend') !== '0', depth, sift, keep, log, onProgress: stageProgress(0, 1, 'Placing cameras', onProgress) }), straight = s.lens ? await straightenAll(files, s.lens) : files;
+    return { files: straight, cams: s.cams, points: s.points, seeds: s.seeds, depths: s.depths, plan: s.plan, lens: s.lens, placed: s.placed.length, dropped: s.dropped, solve: s };
+  }
   if (!lens) {
     const first = await lensPass(files, { kind, room, sift, keep, log, onProgress: (p, w, st) => onProgress(0.45 * p, w, st) });
     const m = first.lens, ok = m && first.placed >= (room ? 0.35 : 0.5) * files.length && m.rms < (room ? 2.5 : 1.5) && m.k1 > -0.35 && m.k1 < 0.10;
@@ -851,7 +864,7 @@ async function longSide(file) { const b = await createImageBitmap(file); const l
 export const heldFrom = (placed, n, max) => { let best = 0, top = -1; for (let a = 0; a <= Math.max(0, n - max); a++) { const c = placed.filter(i => i >= a && i < a + max).length; if (c > top) { top = c; best = a; } } return best; };
 
 export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, eyeFirst = false, onePass = false, keep = [], crops = true, follow = 0, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
-  const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=11');
+  const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=12');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
   // eyeFirst (a phone, 2026-12-21): half the frames from the walk's first third, the eye-level lap the guide asks for first (the face), a

@@ -107,9 +107,9 @@ export async function headCrops(files, cams, points, { maxCrops = 0 } = {}) {
   // Drop motion-blurred head crops before training: with headMask active, even a few blurry crops smear the face.
   if (windows.length >= 8 && typeof createImageBitmap === 'function' && typeof OffscreenCanvas === 'function') {
     const byName = new Map(files.map(f => [f.name, f]));
-    const scored = await Promise.all(windows.map(async w => ({ w, s: await sharpness(byName.get(w.frame), w).catch(() => 1) })));
+    const scored = await Promise.all(windows.map(async w => ({ w, s: await headFocus(byName.get(w.frame), w).catch(() => 1) })));
     const med = [...scored].map(x => x.s).sort((a, b) => a - b)[scored.length >> 1];
-    const sharp = scored.filter(x => x.s >= 0.65 * med).map(x => x.w);
+    const sharp = scored.filter(x => x.s >= 0.82 * med).map(x => x.w);
     if (sharp.length >= 6) windows = sharp;
   }
   if (maxCrops > 0 && windows.length > maxCrops) {
@@ -121,6 +121,21 @@ export async function headCrops(files, cams, points, { maxCrops = 0 } = {}) {
 
 // How sharp a window of a frame is (browser): the mean squared Laplacian of its luminance, drawn 320 px wide. Higher is
 // sharper; only for comparing windows of one video.
+// How sharp the head in a close-up is, whatever stands behind it and however dark it is: its finest detail against its own coarser
+// detail, in the middle of the picture. sharpness() over the whole close-up took a head against plain sky for a blurred one: 27 of
+// Matthew's 68 were dropped, nearly his whole low lap, where 3 were blurred (2026-12-24).
+export function focusOf(L, W, H) {
+  const soften = (A, n) => { for (; n--;) { const B = A.slice(); for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; B[i] = (4 * A[i] + 2 * (A[i - 1] + A[i + 1] + A[i - W] + A[i + W]) + A[i - W - 1] + A[i - W + 1] + A[i + W - 1] + A[i + W + 1]) / 16; } A = B; } return A; };
+  const a = soften(L, 2), b = soften(a, 6), r2 = (0.27 * W) ** 2; let fine = 0, mid = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if ((x - W / 2) ** 2 + (y - H / 2) ** 2 < r2) { const i = y * W + x; fine += (L[i] - a[i]) ** 2; mid += (a[i] - b[i]) ** 2; }
+  return mid > 0 ? Math.sqrt(fine / mid) : 0;
+}
+async function headFocus(file, w) {
+  const W = 320, H = Math.max(8, Math.round(320 * w.h / w.w)), d = (await cropOf(file, w, W, H)).getContext('2d').getImageData(0, 0, W, H).data, L = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) L[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
+  return focusOf(L, W, H);
+}
+
 export async function sharpness(file, w) {
   const W = 320, H = Math.max(8, Math.round(320 * w.h / w.w)), c = await cropOf(file, w, W, H), g = c.getContext('2d');
   const d = g.getImageData(0, 0, W, H).data, L = new Float32Array(W * H);

@@ -9,7 +9,7 @@ import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from '.
 import { openVideo, videoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=18';
 import { cameraSupported, openCamera } from './capture.js?v=8';
 import { canAsk, askNotes, showProgress, endProgress, tellDone } from './done.js?v=1';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=148';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=149';
 
 const $ = id => document.getElementById(id);
 // Focus rings only while tabbing: opening a sheet or a page moves the focus by script, and the ring then showed seemingly at random (the owner, 2026-12-22)
