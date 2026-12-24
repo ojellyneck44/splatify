@@ -19,7 +19,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   const cam = new pc.Entity('camera');
   cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 60 });
   app.root.addChild(cam);
-  const { mountControls } = await import('./viewer-controls.js?v=22');
+  const { mountControls, roomWalls } = await import('./viewer-controls.js?v=22');
   const controls = mountControls(pc, app, cam, stage, view);
 
   // Drawn only while something changes, and never behind an open sheet: a still splat was drawn over and over, which kept a phone
@@ -48,6 +48,22 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     else if (ms < 22) { slow = 0; if (++fast >= 120 && moving < sharp) { moving = Math.min(sharp, moving / 0.75); fast = 0; ratio(moving); } }
   });
 
+  // A room's floor gets its backing the first time you look from outside or above, and only while you do (js/floor-back.js)
+  const outside = roomWalls(view); let back = null, backer = null, backUrl = null, asked = !/\.ply$/.test(filename) || !view.shape, soon = false;
+  const underFloor = () => {
+    const p = cam.getPosition(), out = outside([p.x, p.y, p.z]).some(w => w.some(Boolean)); if (back && back.enabled !== out) { back.enabled = out; wake(); }
+    if ((out || soon) && !asked) { asked = true; make(); }
+  };
+  const make = () => {
+    backer = new Worker(new URL('./floor-back-worker.js?v=1', import.meta.url), { type: 'module' });
+    backer.onmessage = ({ data }) => {
+      backer.terminate(); if (!data || dead) return; backUrl = URL.createObjectURL(data);
+      const a = new pc.Asset('floor', 'gsplat', { url: backUrl, filename: 'floor.ply' });
+      a.ready(() => { URL.revokeObjectURL(backUrl); if (dead) return; back = new pc.Entity('floor'); back.addComponent('gsplat', { asset: a }); app.root.addChild(back); wake(); }); app.assets.add(a); app.assets.load(a);
+    };
+    backer.postMessage({ url: new URL(sogUrl, location.href).href, shape: view.shape });
+  };
+
   const asset = new pc.Asset('splat', 'gsplat', { url: sogUrl, filename });
   asset.on('error', err => onError?.(err));
   let video = null;
@@ -55,7 +71,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     if (dead) return;
     const e = new pc.Entity('splat');
     e.addComponent('gsplat', { asset });
-    app.root.addChild(e); wake();
+    app.root.addChild(e); wake(); app.on('update', underFloor); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => { soon = true; }, 1500); // a phone waits until it's needed: a big room's file is read a second time
     onReady?.();
     if (!withVideo) return; // no film-making in a frame on someone else's page
     const { orbitVideo, flyVideo, orbitButton } = await import('./orbit-video.js?v=3'), u = new pc.Vec3(...view.up).normalize(), T = controls.state.T, st = controls.state;
@@ -66,5 +82,5 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   app.assets.add(asset);
   app.assets.load(asset);
 
-  return { app, destroy: () => { dead = true; video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
+  return { app, destroy: () => { dead = true; backer?.terminate(); video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
 }
