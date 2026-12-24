@@ -1,10 +1,11 @@
 // A room's model cut into pieces that fit a printer (js/room-pieces.js), each with its colours, and the plan to put them together by.
 // For the mesh worker (js/mesh-worker.js). Sizes in millimetres of the print; mmPer: millimetres for one of the splat's units.
-import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=18';
-import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=6';
+import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=20';
+import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=7';
 import { roomSpans } from './room.js?v=15';
 import { FITS } from './room-joints.js?v=1';
 import { placeMesh, toStl, to3mfTextured, zipSmall } from './mesh.js?v=25';
+import { toGlb } from './model-files.js?v=2';
 import { prepareForPrint, printCheck } from './print.js?v=6';
 import { textureMesh } from './texture.js?v=45';
 
@@ -12,10 +13,10 @@ import { textureMesh } from './texture.js?v=45';
 export const jointOf = ({ material = 'filament', fit = 0 }) => { const J = FITS[material] || FITS.filament; return { ...J, gap: Math.max(0.02, J.gap + fit * (material === 'resin' ? 0.03 : 0.05)) }; };
 
 // { pieces: [{ name, mesh (in the splat's own directions), cut, size, check }], map (a png blob), count }
-export async function cutRoomUp(maps, shape, { mmPer, bed, thicken = false, lines = true, material, fit }, onProgress = () => {}) {
+export async function cutRoomUp(maps, shape, { mmPer, bed, thicken = false, lines = true, material, fit, things }, onProgress = () => {}) {
   const J = jointOf({ material, fit }), { ax } = shape, spans = roomSpans(shape), high = spans[1], long = Math.max(...spans);
   // fine enough for the size, as far as a browser's memory goes: 0.9 mm a cell up to 380 cells
-  const whole = roomMesh(maps, shape, { res: Math.round(Math.max(240, Math.min(380, long * mmPer / 0.9))), wall: J.T / (high * mmPer), keep: true, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: high * mmPer, thicken, hollow: false, stand: false }), onProgress: p => onProgress(0.6 * p) });
+  const whole = roomMesh(maps, shape, { massing: { passes: 3, things }, res: Math.round(Math.max(240, Math.min(380, long * mmPer / 0.9))), wall: J.T / (high * mmPer), keep: true, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: high * mmPer, thicken, hollow: false, stand: false }), onProgress: p => onProgress(0.6 * p) });
   dropLoose(whole.grid); const grid = whole.grid, b = bed.map(v => v / mmPer), costs = cutCosts(grid, whole.room.ends, roomColour(maps, shape, grid.h)); onProgress(0.65);
   if (lines) engrave(grid, costs, whole.room.ends[1][0], 0.6 / mmPer);
   const tree = planCuts(grid, costs, b, (J.reach + 1) / mmPer); onProgress(0.75);
@@ -26,14 +27,51 @@ export async function cutRoomUp(maps, shape, { mmPer, bed, thicken = false, line
     const m = { ...mesh, positions: world, outward: flip ? !mesh.outward : mesh.outward, room: whole.room }, check = printCheck(placeMesh(m, { up: ax[1], along: ax[0], zUp: true, mmPer }));
     return { name, mask, mesh: m, cut, check };
   });
-  const M = piecesMap(grid, costs.rgb, pieces), c = new OffscreenCanvas(M.w, M.h), g = c.getContext('2d'); g.putImageData(new ImageData(M.rgba, M.w, M.h), 0, 0);
-  g.textAlign = 'center'; g.textBaseline = 'middle'; for (const { x, y, text } of M.marks) { const px = Math.max(18, Math.min(44, M.w / 22)); g.font = `700 ${px}px system-ui, sans-serif`; g.lineWidth = px / 4; g.strokeStyle = 'rgba(10,10,9,.85)'; g.fillStyle = '#fff'; g.strokeText(text, x, y); g.fillText(text, x, y); }
+  const map = await drawn(piecesMap(grid, costs.rgb, pieces));
   onProgress(1); delete whole.grid;
-  return { pieces, whole, map: await c.convertToBlob({ type: 'image/png' }), spans };
+  return { pieces, whole, map, spans };
+}
+const drawn = M => {
+  const c = new OffscreenCanvas(M.w, M.h), g = c.getContext('2d'); g.putImageData(new ImageData(M.rgba, M.w, M.h), 0, 0);
+  g.textAlign = 'center'; g.textBaseline = 'middle'; for (const { x, y, text } of M.marks) { const px = Math.max(18, Math.min(44, M.w / 22)); g.font = `700 ${px}px system-ui, sans-serif`; g.lineWidth = px / 4; g.strokeStyle = 'rgba(10,10,9,.85)'; g.fillStyle = '#fff'; g.strokeText(text, x, y); g.fillText(text, x, y); }
+  return c.convertToBlob({ type: 'image/png' });
+};
+
+// What stands in the room, for the page: [{ id, wall, x, z, how, w, d, tall (metres when the room is 2.5 m high), check (its own piece's) }],
+// and the room from above with their numbers. mesh: roomMesh's, with its things.
+export async function thingsOf(mesh, maps, shape, mmPer) {
+  const T = mesh.things; if (!T?.length) return null; const { NX, NZ, lo, h, of, top, floorY } = T, colour = roomColour(maps, shape, h), rgb = Array.from(of, (_, i) => { const x = i % NX, z = (i - x) / NX; return colour(lo[0] + x * h, floorY + Math.min(top[i], 0.8 * roomSpans(shape)[1]), lo[2] + z * h); });
+  const map = await drawn(piecesMap({ NX, NZ }, rgb, T.map(t => ({ name: `${t.id}`, mask: of.map(v => (v === t.id ? 1 : 0)) })), Math.max(2, Math.round(900 / NX)), 0.35));
+  return { map, list: T.map(({ mesh: m, ...t }) => ({ ...t, ...(m ? { check: printCheck(placeMesh({ ...m, positions: m.positions.slice() }, { up: shape.ax[1], along: shape.ax[0], zUp: true, mmPer })) } : {}) })) };
+}
+
+// The ceiling as a flat lid, in as many tiles as the printer needs: { name, mesh }, in the splat's own directions.
+export function lidOf({ ax, ends, wall }, mmPer, bed) {
+  const T = wall, x = [ends[0][0] - T, ends[0][1] + T], z = [ends[2][0] - T, ends[2][1] + T], many = k => (bed ? Math.ceil(((k ? z[1] - z[0] : x[1] - x[0]) * mmPer) / (Math.min(bed[0], bed[1]) - 6)) : 1), n = [many(0), many(1)], out = [];
+  for (let j = 0; j < n[1]; j++) for (let i = 0; i < n[0]; i++) {
+    const X = [i, i + 1].map(v => x[0] + (x[1] - x[0]) * v / n[0]), Z = [j, j + 1].map(v => z[0] + (z[1] - z[0]) * v / n[1]), Y = [ends[1][1], ends[1][1] + T], p = []; for (let k = 0; k < 8; k++) { const q = [X[k & 1], Y[(k >> 1) & 1], Z[k >> 2]]; for (let a = 0; a < 3; a++) p.push(q[0] * ax[0][a] + q[1] * ax[1][a] + q[2] * ax[2][a]); }
+    const flip = dot3(ax[0], [ax[1][1] * ax[2][2] - ax[1][2] * ax[2][1], ax[1][2] * ax[2][0] - ax[1][0] * ax[2][2], ax[1][0] * ax[2][1] - ax[1][1] * ax[2][0]]) < 0;
+    out.push({ name: `ceiling${n[0] * n[1] > 1 ? ` ${out.length + 1}` : ''}`, mesh: { positions: Float32Array.from(p), colors: new Float32Array(24).fill(0.92), indices: Uint32Array.from([0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]), outward: !flip } });
+  }
+  return out;
+}
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+// The furniture chosen as pieces of its own, and the ceiling, as files to go with the room's: [[name, bytes]].
+export async function extraFiles(mesh, { s, cams, up, ax, mmPer, format, safe, ceiling, bed, cache = {} }, onProgress = () => {}) {
+  const parts = [...(mesh.things || []).filter(t => t.mesh).map(t => ({ name: `furniture ${String(t.id).padStart(2, '0')}`, mesh: t.mesh })), ...(ceiling ? lidOf(mesh.room, mmPer, bed) : [])], files = [], plain = format === 'stl' || format === 'obj';
+  if (!plain && parts.some(p => p.mesh.room)) cache.pics ??= textureMesh(s, mesh, cams, { up, size: 1024, picsOnly: true });
+  for (const [i, { name, mesh: m }] of parts.entries()) {
+    const file = `${safe} ${name}`, at = z => placeMesh({ ...m, positions: m.positions.slice() }, { up: ax[1], along: ax[0], zUp: z, mmPer: z ? mmPer : mmPer / 1000 }), ext = plain ? 'stl' : format; let blob;
+    if (plain || !m.room) blob = toStl(at(true), file); // a lid is one colour
+    else { const tex = textureMesh(s, m, cams, { up, pics: cache.pics, atlasSize: 2048 }), c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h); c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0); const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer()); blob = format === 'glb' ? toGlb(at(false), tex.uv, jpeg, file) : await to3mfTextured(at(true), tex.uv, jpeg, file, zipSmall); }
+    files.push([`${file}.${m.room ? ext : 'stl'}`, new Uint8Array(await blob.arrayBuffer())]); onProgress((i + 1) / parts.length);
+  }
+  return files;
 }
 
 // The pieces as one zip: a 3MF each in colour, or an STL each, with the plan. made: cutRoomUp's. cache: { pics }, kept between files.
-export async function piecesZip(made, { s, cams, up, ax, mmPer, format, name, cache = {} }, onProgress = () => {}) {
+export async function piecesZip(made, { s, cams, up, ax, mmPer, format, name, ceiling, bed, cache = {} }, onProgress = () => {}) {
   const files = [], { pieces, whole, map } = made, safe = name.replace(/[^\w .-]/g, '').trim() || 'room', put = async (n, blob) => files.push([n, new Uint8Array(await blob.arrayBuffer())]);
   if (format === '3mf') cache.pics ??= textureMesh(s, whole, cams, { up, size: 1024, picsOnly: true, onProgress: p => onProgress(0.4 * p / 0.75) });
   for (const [i, { name: no, mesh, cut }] of pieces.entries()) {
@@ -45,6 +83,7 @@ export async function piecesZip(made, { s, cams, up, ax, mmPer, format, name, ca
     }
     onProgress((format === 'stl' ? 0 : 0.4) + (format === 'stl' ? 1 : 0.6) * (i + 1) / pieces.length);
   }
+  files.push(...await extraFiles(whole, { s, cams, up, ax, mmPer, format, safe, ceiling, bed, cache }));
   files.push(['plan.png', new Uint8Array(await map.arrayBuffer())]);
   return zipSmall(files);
 }

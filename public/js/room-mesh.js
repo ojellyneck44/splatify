@@ -4,6 +4,7 @@
 // (inside a cabinet, behind a sofa) stays solid, which is how a print wants it, and the result is always one closed piece.
 // The walls come from the camera solve (js/room.js), since a splat's own depth of a plain wall is up to half a metre out.
 import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=25';
+import { wellComposed } from './print.js?v=6';
 import { wallSpots, standing, grids } from './room.js?v=15';
 import { straighten } from './roomsolve.js?v=13';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -133,12 +134,16 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
     }
     let med = top; const win = [];
     for (let pass = 0; pass < (massing.passes ?? 2); pass++) { const src = med, out = new Float32Array(NXZ); for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { const c2 = xi + zi * NX; if (!inside[c2]) continue; win.length = 0; for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const x = xi + dx, z = zi + dz; if (x >= 0 && z >= 0 && x < NX && z < NZ && inside[x + z * NX]) win.push(src[x + z * NX]); } win.sort((a, b) => a - b); out[c2] = win[win.length >> 1]; } med = out; }
-    const found = furniture(med, NX, NZ, h * 2.5 / roomH, roomH / 2.5), choice = massing.things || {}, how = t => (t.wall ? 'in' : choice[t.id] ?? choice.all ?? 'in');
-    things = found.list.map(t => ({ ...t, how: how(t), x: lo[0] + t.x * h, z: lo[2] + t.z * h })); const stays = new Uint8Array(found.list.length + 1); for (const t of things) stays[t.id] = t.how === 'in' ? 1 : 0;
+    const found = furniture(med, NX, NZ, h * 2.5 / roomH, roomH / 2.5), choice = massing.things || {}, how = t => picked.get(t.id) ?? (t.wall ? 'in' : choice.all ?? 'in'), picked = new Map(); // a choice goes with its place: another print size has other cells, and the numbers move
+    things = found.list.map(t => ({ ...t, x: lo[0] + t.x * h, z: lo[2] + t.z * h }));
+    for (const c of choice.at || []) { const [d, t] = things.map(t => [Math.hypot(c.x - t.x, c.z - t.z), t]).sort((a, b) => a[0] - b[0])[0] || []; if (d < 0.12 * roomH) picked.set(t.id, c.how); }
+    for (const t of things) t.how = how(t); const stays = new Uint8Array(found.list.length + 1); for (const t of things) stays[t.id] = t.how === 'in' ? 1 : 0;
+    // a wall goes on up to the block's top, where it does in the room: three quarters up is only where things are told from haze
+    for (let c2 = 0; c2 < NXZ; c2++) { const t = found.of[c2]; if (!t || !things[t - 1].wall || med[c2] < 0.68 * roomH) continue; const x = c2 % NX, z = (c2 - x) / NX; let solid = 0; for (let yi = NY - 1; yi >= 0; yi--) { const Y = lo[1] + yi * h; if (Y > floorY + 0.95 * roomH) continue; if (Y < yMax) break; if (field[x + yi * NX + z * NXY] > 0) solid++; } if (solid * h > 0.6 * 0.2 * roomH) med[c2] = 1.1 * roomH; }
     for (const t of things) if (t.how === 'apart') t.mesh = blockOf(found.of, t.id, med, { NX, NZ, lo, h, floorY });
-    things.of = found.of;
+    Object.assign(things, { of: found.of, top: med, NX, NZ, lo, h, floorY });
     for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { const c2 = xi + zi * NX; if (!inside[c2]) continue; const t = stays[found.of[c2]] ? med[c2] : 0;
-      for (let yi = 0; yi < NY; yi++) { const Y = lo[1] + yi * h; if (Y <= floorY + 0.5 * h) continue; const c = xi + yi * NX + zi * NXY; if (room[c] <= 0) continue; field[c] = Math.max(-tau, Math.min(tau, floorY + t - Y)); } }
+      for (let yi = 0; yi < NY; yi++) { const Y = lo[1] + yi * h; if (Y <= floorY + 0.5 * h) continue; const c = xi + yi * NX + zi * NXY; if (room[c] <= 0) continue; field[c] = Math.max(-tau, Math.min(tau, floorY + t - Y, hi0[1] - Y)); } }
   }
   if (floorPlan) {
     // Architectural floor plan: keep only the flat floor slab and full-height vertical walls (columns solid through the upper
@@ -217,18 +222,25 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
   onProgress(1); return piece;
 }
 
+// Floor seen through a glass table, or in a gap nothing gets into: small places under `low` shut in by things all round take the height of what's round them.
+function closeHoles(top, NX, NZ, low, most) {
+  const seen = new Uint8Array(NX * NZ); for (let i = 0; i < top.length; i++) { if (seen[i] || top[i] >= low) continue; const q = [i], rim = []; let shut = true; seen[i] = 1; for (let k = 0; k < q.length; k++) { const c = q[k], x = c % NX, z = (c - x) / NX; if (!x || !z || x === NX - 1 || z === NZ - 1) { shut = false; continue; } for (const j of [c + 1, c - 1, c + NX, c - NX]) if (top[j] >= low) rim.push(top[j]); else if (!seen[j]) { seen[j] = 1; q.push(j); } } if (shut && q.length <= most) { rim.sort((a, b) => a - b); for (const c of q) top[c] = rim[Math.floor(0.9 * (rim.length - 1))]; } }
+}
 // What stands on the floor, one thing at a time, from the height of what's over each place of it (metres; NX x NZ places, `cell` metres
 // across). Things that only touch, or that a rug or a low clutter joins, come apart: what's left of each when 9 cm is taken off all round
-// is one thing, and every place then goes to the thing nearest it. A wall inside the room (as tall as the block gets, thin and long) is no
-// furniture. Biggest first, so the numbers are the same each time. { of: thing's number per place, 0 none; list: [{ id, wall, x, z (its middle, in places), w, d, tall, area }] }
+// is one thing, and every place then goes to the thing nearest it. Tall and over 1.5 m long is a wall
+// (or a wall of cupboards), and what stands against it is a thing of its own. Biggest first, so the numbers are the same each time. (`top` comes back with its small holes closed.) { of: thing's number per place, 0 none; list: [{ id, wall, x, z (its middle, in places), w, d, tall, area }] }
 export function furniture(top, NX, NZ, cell, unit = 1) {
-  const n = NX * NZ, tall = Float32Array.from(top, v => v / unit), on = Uint8Array.from(tall, v => (v >= 0.04 ? 1 : 0)), high = Math.max(...tall), side = [1, -1, NX, -NX], edge = i => i % NX === 0 || i % NX === NX - 1 || i < NX || i >= n - NX;
+  const n = NX * NZ; closeHoles(top, NX, NZ, 0.04 * unit, 0.6 / (cell * cell));
+  const tall = Float32Array.from(top, v => v / unit), on = Uint8Array.from(tall, v => (v >= 0.04 ? 1 : 0)), high = Math.max(...tall), side = [1, -1, NX, -NX], edge = i => i % NX === 0 || i % NX === NX - 1 || i < NX || i >= n - NX;
   const groups = (ok, id = new Int32Array(n)) => { const list = []; for (let i = 0; i < n; i++) { if (!ok(i) || id[i]) continue; const q = [i]; id[i] = list.length + 1; for (let k = 0; k < q.length; k++) if (!edge(q[k])) for (const d of side) { const j = q[k] + d; if (ok(j) && !id[j]) { id[j] = list.length + 1; q.push(j); } } list.push(q); } return { id, list }; };
   const inside = ok => { const D = new Float32Array(n); let q = []; for (let i = 0; i < n; i++) if (ok(i) && (edge(i) || side.some(d => !ok(i + d)))) { D[i] = 1; q.push(i); } for (let r = 2; q.length; r++) { const next = []; for (const i of q) if (!edge(i)) for (const d of side) if (ok(i + d) && !D[i + d]) { D[i + d] = r; next.push(i + d); } q = next; } return D; }; // how many places in from its edge
   const least = 0.04 / (cell * cell), mark = new Int32Array(n), wall = [0]; let count = 0;
-  const full = i => tall[i] >= 0.93 * high && high > 1.6, F = inside(full);
-  for (const q of groups(full).list) { const thick = 2 * cell * q.reduce((m, i) => Math.max(m, F[i]), 0); if (q.length * cell * cell < 0.12 || q.length * cell / thick < 1 || thick > 0.45 || q.length * cell / thick < 2 * thick) continue; count++; wall[count] = 1; for (const i of q) mark[i] = count; }
-  const D = inside(i => on[i] === 1 && !mark[i] && tall[i] >= 0.15), core = groups(i => D[i] * cell > 0.09); for (const q of core.list) { if (q.length < least / 2) continue; count++; wall[count] = 0; for (const i of q) mark[i] = count; }
+  for (const q of groups(i => high > 1.6 && tall[i] >= 0.75 * high).list) { let a = [1e9, 1e9], b = [0, 0]; for (const i of q) { const x = i % NX, z = (i - x) / NX; a = [Math.min(a[0], x), Math.min(a[1], z)]; b = [Math.max(b[0], x), Math.max(b[1], z)]; } if (Math.max(b[0] - a[0], b[1] - a[1]) * cell < 1.5) continue; count++; wall[count] = 1; for (const i of q) mark[i] = count; }
+  const D = inside(i => on[i] === 1 && !mark[i] && tall[i] >= 0.15), core = { list: [] };
+  const split = (q, deep) => { const id = new Uint8Array(n); for (const i of q) id[i] = 1; for (let k = deep; k <= 0.24; k += 0.03) { const parts = groups(i => id[i] === 1 && D[i] * cell > k).list.filter(p => p.length * cell * cell > 0.12); if (parts.length > 1) { for (const p of parts) split(p, k + 0.03); return; } } core.list.push(q); }; // two things a neck joins
+  for (const q of groups(i => D[i] * cell > 0.09).list) split(q, 0.12);
+  for (const q of core.list) { if (q.length < least / 2) continue; count++; wall[count] = 0; for (const i of q) mark[i] = count; }
   let q = []; for (let i = 0; i < n; i++) if (mark[i]) q.push(i); while (q.length) { const next = []; for (const i of q) if (!edge(i)) for (const d of side) if (on[i + d] && !mark[i + d]) { mark[i + d] = mark[i]; next.push(i + d); } q = next; }
   for (const g of groups(i => on[i] === 1 && !mark[i]).list) if (g.length >= least) { count++; wall[count] = 0; for (const i of g) mark[i] = count; } // low or thin things by themselves
   const all = Array.from({ length: count }, (_, k) => ({ k: k + 1, n: 0, x: 0, z: 0, a: [1e9, 1e9], b: [-1, -1], t: [] })); for (let i = 0; i < n; i++) if (mark[i]) { const t = all[mark[i] - 1], x = i % NX, z = (i - x) / NX; t.n++; t.x += x; t.z += z; t.a = [Math.min(t.a[0], x), Math.min(t.a[1], z)]; t.b = [Math.max(t.b[0], x), Math.max(t.b[1], z)]; t.t.push(tall[i]); }
@@ -242,6 +254,7 @@ function blockOf(of, id, top, { NX, NZ, lo, h, floorY }) {
   for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) { const X = a[0] - pad + x, Z = a[1] - pad + z, i = X + Z * NX; if (X >= 0 && Z >= 0 && X < NX && Z < NZ && of[i] === id) { m[x + z * nx] = 1; t[x + z * nx] = top[i]; } }
   const soft = src => { for (let k = 0; k < 2; k++) { const o = src.slice(); for (let z = 1; z < nz - 1; z++) for (let x = 1; x < nx - 1; x++) { const i = x + z * nx; src[i] = (4 * o[i] + 2 * (o[i - 1] + o[i + 1] + o[i - nx] + o[i + nx]) + o[i - nx - 1] + o[i - nx + 1] + o[i + nx - 1] + o[i + nx + 1]) / 16; } } return src; }; soft(m); soft(t); // the top's height carried a little past the edge, weighted by how much of it is there
   const field = new Float32Array(nx * ny * nz), y0 = floorY - (pad - 0.5) * h; for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) { const i = x + z * nx, H = m[i] > 0.02 ? t[i] / m[i] : 0; for (let y = 0; y < ny; y++) { const up = y0 + y * h - floorY; field[x + y * nx + z * nx * ny] = Math.max(-3 * h, Math.min(3 * h, 4 * h * (m[i] - 0.5), H - up, up)); } }
+  const S = Uint8Array.from(field, v => (v > 0 ? 1 : 0)); wellComposed(S, nx, ny, nz); for (let i = 0; i < S.length; i++) if (S[i] && field[i] <= 0) field[i] = 0.25 * h; // cells that meet only along an edge would pinch
   const at = [lo[0] + (a[0] - pad) * h, y0, lo[2] + (a[1] - pad) * h], { P, T } = surfaceNets(field, nx, ny, nz, at, h, 0, () => [0, 0, 0]), mesh = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) }); mesh.cell = h; mesh.outward = windsOutward(mesh, field, nx, ny, nz, at, h); return mesh;
 }
 

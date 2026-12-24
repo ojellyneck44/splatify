@@ -558,6 +558,14 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .rm-test { display: grid; gap: var(--s2); padding: var(--s3); border-radius: var(--r-row); background: var(--ink-2); }
 .rm-test .muted { font-size: var(--t-sm); }
 .rm-note { font-size: var(--t-sm); color: var(--paper-2); }
+.rm-things { display: grid; gap: var(--s2h); }
+.rm-things[hidden] { display: none; }
+.rm-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s1h); }
+.rm-list li { display: grid; grid-template-columns: 1.75rem minmax(0, 1fr) auto; gap: var(--s2); align-items: center; padding: var(--s2) var(--s2h); border-radius: var(--r-row); background: var(--ink-2); font-variant-numeric: tabular-nums; }
+.rm-list li > span { display: grid; }
+.rm-list .muted { font-size: var(--t-sm); }
+.rm-list select { min-height: 2.75rem; }
+.rm-things details .rm-list { margin-top: var(--s2); }
 .rm-map { width: 100%; max-height: 60vh; object-fit: contain; border-radius: var(--r-row); background: var(--ink-1); }
 .mp-result { display: grid; gap: var(--s3); padding: var(--s3); border-radius: var(--r-row); background: var(--ink-2); }
 .mp-price { display: grid; gap: var(--s1); }

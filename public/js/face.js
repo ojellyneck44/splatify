@@ -19,7 +19,7 @@ export function makeFace(json, buf) {
 // function giving it (called only once the scan is found to be a person, so objects never fetch it). Returns { mesh, report }.
 // photo: (face) -> { cam, img: { w, h, rgba } } or null, the photo the face's colour will come from: its eyes, nostrils and lips say
 // where the face model's go.
-export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, photo = null } = {}) {
+export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, photo = null, views = null } = {}) {
   const report = [];
   // the person stood up 1.75 m tall facing +z, as js/rig.js turns them (its person check throws for anything else)
   const H = 1.75, placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: H });
@@ -71,23 +71,29 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, phot
   const back = unplace(mesh.positions, up, H, R.turn), unit = back.scale; // splat units per metre of the 1.75 m person
   const toSplat = X => { for (let v = 0; v < F.N; v++) { const q = back(X[3 * v], X[3 * v + 1], X[3 * v + 2]); X[3 * v] = q[0]; X[3 * v + 1] = q[1]; X[3 * v + 2] = q[2]; } return X; };
   let X = toSplat(pose(shaped()));
+  const o = back(0, 0, 0), axes = [back(1, 0, 0), back(0, 1, 0), back(0, 0, 1)].map(p => p.map((v, a) => (v - o[a]) / unit ** 2)), into = q => axes.map(c => dot(c, q.map((v, a) => v - o[a])));
+  // One photo can't tell how far off a face is, so its tilt was a guess: Nick's first fit took his glasses for his nose, looked 38 degrees down,
+  // and still matched the photo it was held to, 25 mm too low from everywhere else (2026-12-24). Where the eyes, mouth and nose are in several
+  // close-ups gives their places outright, and the fit is begun again there, upright and with an average face
+  const seen = views && marksFrom(F, await views(whereFace(X, F, unit)).catch(() => []), 0.012 * unit);
+  if (seen) {
+    const marks = seen.marks.map(({ v, to }) => ({ v, to: into(to), known: true })), t = [0, 1, 2].map(a => marks.reduce((m, { v, to }) => m + (to[a] - F.tmpl[3 * v + a]) / marks.length, 0));
+    const f = fitFace(F, P, Nv, grid, use, t, iters, null, { from: { s: 1, rot: [0, 0, 0], beta: new Float32Array(F.M) }, marks, hold: 10 });
+    if (f && f.rms <= 0.015) { /* several photos agreeing outweigh a soft scan with glasses standing out of it */ best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped())); report.push(`features placed from ${seen.views} close-ups, ${(1000 * seen.off / unit).toFixed(1)} mm apart; ${(1000 * rms).toFixed(1)} mm from the scan`); } else report.push(`held to the close-ups it left the scan (${f ? (1000 * f.rms).toFixed(1) + ' mm' : 'lost'})`);
+  }
   // A soft scan holds a face's outline but hardly its eyes, nose and mouth, so the fit could sit a centimetre off with nothing to say so:
   // the owner's Splat 28 had its nose above its painted nostrils and its eyes on its brows (9 mm high, 8 to the side), and looked like
   // someone else from the side (2026-12-22). The photo shows them: found there, and the fit done again held to them, twice
   const pic = photo && await photo(whereFace(X, F, unit)).catch(() => null);
   if (pic) for (let k = 0; k < (pic.points ? 4 : 2); k++) {
     const found = pic.points ? seenMarks(F, X, pic) : findFeatures(F, X, unit, pic); if (!found) { report.push('no features found in the photo'); break; }
-    const o = back(0, 0, 0), ax = [back(1, 0, 0), back(0, 1, 0), back(0, 0, 1)].map(p => p.map((v, a) => (v - o[a]) / unit ** 2)), into = q => ax.map(c => dot(c, q.map((v, a) => v - o[a])));
     const marks = found.marks.map(({ v, to }) => ({ v, to: into(to) })), t = best.t.slice();
     if (pic.points) { // glasses stand out like a nose, and Nick's face was fitted 5 cm low, its nose on his chin (the owner, 2026-12-24): moved to where the photo has it first
-      const Y = pose(shaped()), d = [0, 1, 2].map(a => marks.reduce((m, { v, to }) => m + (to[a] - Y[3 * v + a]) / marks.length, 0)); report.push(`the photo's features ${(1000 * Math.hypot(...d)).toFixed(1)} mm away`);
-      if (k === 0 && Math.hypot(...d) > 0.03) { // that far off, the first fit learnt its tilt and shape from the wrong part of the head (Nick's looked 30 degrees down, 2026-12-24): begun again upright, an average face
-        best = { ...best, rot: [0, 0, 0], beta: new Float32Array(F.M), s: 1 }; const c = marks.map(({ v }) => [0, 1, 2].map(a => F.tmpl[3 * v + a])); d.forEach((_, a) => { t[a] = marks.reduce((m, { to }, i) => m + (to[a] - c[i][a]) / marks.length, 0); });
-      } else d.forEach((x, a) => { t[a] += x; });
+      const Y = pose(shaped()), d = [0, 1, 2].map(a => marks.reduce((m, { v, to }) => m + (to[a] - Y[3 * v + a]) / marks.length, 0)); d.forEach((x, a) => { t[a] += x; }); report.push(`the photo's features ${(1000 * Math.hypot(...d)).toFixed(1)} mm away`);
     } else report.push(`features in the photo: ${Object.entries(found.off).map(([g, o]) => `${g} ${o.join(',')}`).join(' ')} mm off`);
     const eye = into([0, 1, 2].map(a => -dot([pic.cam.R[a], pic.cam.R[3 + a], pic.cam.R[6 + a]], pic.cam.t)));
     const f = fitFace(F, P, Nv, grid, use, t, iters, null, { from: best, marks, eye, hold: pic.points ? 10 : HOLD });
-    if (!f || f.rms > 0.008) { report.push(`held to the photo it left the scan (${f ? (1000 * f.rms).toFixed(1) + ' mm' : 'lost'}): kept as fitted`); break; }
+    if (!f || f.rms > (seen ? 0.015 : 0.008)) { report.push(`held to the photo it left the scan (${f ? (1000 * f.rms).toFixed(1) + ' mm' : 'lost'}): kept as fitted`); break; }
     best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped()));
   }
   const out = drawOnto(mesh, X, F, unit, snap);
@@ -132,15 +138,29 @@ export function findFeatures(F, X, unit, { cam: c, img }) {
 // The same places from the landmark finder (js/landmarks.js; pic.points), which knows a face behind glasses: the corners and middles of the eyes'
 // and mouth's openings, and the nose's tip. Each `to` is on the photo's line of sight at the fitted face's depth.
 const SEEN = { mouth: [78, 13, 308, 14], eyes: [[33, 159, 133, 145], [362, 386, 263, 374]], nose: 1 }; // left, top, right, bottom as the photo shows them
-export function seenMarks(F, X, { cam: c, points }) {
+const markPoints = F => { // which point of the face model is which landmark: [{ g, v, l }]
   const T = F.tmpl, ring = c => { const at = [0, 1].map(a => (Math.max(...c.L.map(v => T[3 * v + a])) + Math.min(...c.L.map(v => T[3 * v + a]))) / 2), end = (a, g) => c.L.reduce((p, v) => { const s = v => g * T[3 * v + a] - (a ? Math.abs(T[3 * v] - at[0]) : 0); return s(v) > s(p) ? v : p; }); return { x: at[0], y: at[1], v: [end(0, -1), end(1, 1), end(0, 1), end(1, -1)] }; };
   const caps = closedFace(F).caps, eyes = caps.filter(c => c.eye).map(ring).sort((p, q) => p.x - q.x), mouth = caps.filter(c => !c.eye).map(ring).sort((p, q) => p.y - q.y)[0]; // nostrils sit higher
-  const marks = [], off = {}, add = (g, v, l) => {
+  return [...eyes.flatMap((e, i) => e.v.map((v, k) => ({ g: 'eyes', v, l: SEEN.eyes[i][k] }))), ...mouth.v.map((v, k) => ({ g: 'mouth', v, l: SEEN.mouth[k] })), { g: 'nose', v: F.nose, l: SEEN.nose }];
+};
+export function seenMarks(F, X, { cam: c, points }) {
+  const marks = [], off = {};
+  for (const { g, v, l } of markPoints(F)) {
     const p = [X[3 * v], X[3 * v + 1], X[3 * v + 2]], z = dot(c.R.slice(6, 9), p) + c.t[2], q = [(points[l][0] - c.cx) / c.f * z, (points[l][1] - c.cy) / (c.fy ?? c.f) * z, z].map((w, a) => w - c.t[a]);
     const to = [0, 1, 2].map(a => c.R[a] * q[0] + c.R[3 + a] * q[1] + c.R[6 + a] * q[2]); marks.push({ v, to }); (off[g] ??= []).push(sub3(to, p));
-  };
-  eyes.forEach((e, i) => e.v.forEach((v, k) => add('eyes', v, SEEN.eyes[i][k]))); mouth.v.forEach((v, k) => add('mouth', v, SEEN.mouth[k])); add('nose', F.nose, SEEN.nose);
+  }
   return { marks, off };
+}
+// The same places in space, from the largest group of photos ([{ cam, points }]) that agree on them to within `far`: a finder of faces sees one
+// on the back of a head now and then, and a close-up whose head had moved is centimetres off. null when no 3 agree.
+export function marksFrom(F, pics, far) {
+  const places = markPoints(F), views = pics.map(({ cam: c, points }) => { const turn = q => [0, 1, 2].map(a => c.R[a] * q[0] + c.R[3 + a] * q[1] + c.R[6 + a] * q[2]); return { e: turn(c.t).map(x => -x), d: places.map(({ l }) => norm(turn([(points[l][0] - c.cx) / c.f, (points[l][1] - c.cy) / (c.fy ?? c.f), 1]))) }; });
+  const meet = some => places.map((_, k) => { const A = zeros(3), b = new Float64Array(3); for (const { e, d: { [k]: d } } of some) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const m = (i === j ? 1 : 0) - d[i] * d[j]; A[i][j] += m; b[i] += m * e[j]; } return Array.from(solve(A, b)); });
+  const off = (at, { e, d }) => at.reduce((m, p, k) => { const x = sub3(p, e), z = dot(x, d[k]); return m + (z > 0 ? Math.sqrt(Math.max(0, dot(x, x) - z * z)) : 1e9) / at.length; }, 0);
+  let best = null; const better = some => { const at = meet(some), agree = views.filter(v => off(at, v) < far), sum = agree.reduce((m, v) => m + off(at, v), 0) / agree.length; if (agree.length > 2 && (!best || agree.length > best.agree.length || (agree.length === best.agree.length && sum < best.sum))) best = { at, agree, sum }; };
+  for (let i = 0; i < views.length; i++) for (let j = i + 1; j < views.length; j++) if (dot(views[i].d[0], views[j].d[0]) < 0.97) better([views[i], views[j]]); // seen from over 14 degrees apart, or their lines hardly cross
+  if (!best) return null; better(best.agree);
+  return { marks: places.map(({ v }, k) => ({ v, to: best.at[k] })), views: best.agree.length, off: best.sum };
 }
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 function boxBlur(A, w, h, r) { // twice, across and down
@@ -153,11 +173,11 @@ function boxBlur(A, w, h, r) { // twice, across and down
 
 // the face model fitted from one start: pose and size, then shape and expression, alternately (point-to-plane, each
 // face point against the scan point nearest it). Returns null when too little of the face finds the scan.
-// held: { from: an earlier fit to go on from, marks: [{ v, to }] the photo's places for these points, eye: the photo's camera, hold: how much they count next to the whole scanned face }: across the
+// held: { from: an earlier fit to go on from, marks: [{ v, to, known: true when `to` is its place in space }] the photo's places for these points, eye: the photo's camera, hold: how much they count next to the whole scanned face }: across the
 // camera's line of sight only (one photo can't tell depth: that stays the scan's)
 function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY, held = null) {
   let s = held?.from.s ?? 1, rot = held?.from.rot.slice() ?? [0, 0, 0], t = t0.slice(), beta = held ? held.from.beta.slice() : new Float32Array(F.M), rms = Infinity, cut = 0.03, found = 0;
-  const lines = held?.marks.flatMap(({ v, to }) => { const d = norm(sub3(to, held.eye)), a = norm(cross(Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], d)); return [a, cross(d, a)].map(n => ({ v, n, to })); }) ?? [];
+  const lines = held?.marks.flatMap(({ v, to, known }) => { if (known) return [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(n => ({ v, n, to })); const d = norm(sub3(to, held.eye)), a = norm(cross(Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], d)); return [a, cross(d, a)].map(n => ({ v, n, to })); }) ?? [];
   const offLine = (X, l) => dot(l.n, [X[3 * l.v] - l.to[0], X[3 * l.v + 1] - l.to[1], X[3 * l.v + 2] - l.to[2]]);
   const shaped = () => { const V = F.tmpl.slice(); for (let m = 0; m < F.M; m++) { const b = beta[m]; if (!b) continue; const o = m * 3 * F.N; for (let i = 0; i < 3 * F.N; i++) V[i] += b * F.B[o + i]; } return V; };
   const pose = V => { const Rm = rotm(rot), out = new Float32Array(V.length); for (let v = 0; v < V.length / 3; v++) for (let a = 0; a < 3; a++) out[3 * v + a] = s * (Rm[3 * a] * V[3 * v] + Rm[3 * a + 1] * V[3 * v + 1] + Rm[3 * a + 2] * V[3 * v + 2]) + t[a]; return out; };

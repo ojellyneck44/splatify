@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { refineFace, findFeatures, seenMarks, makeFace, closedFace } from '../public/js/face.js';
+import { refineFace, findFeatures, seenMarks, marksFrom, makeFace, closedFace } from '../public/js/face.js';
 import { carve } from '../public/js/relief.js';
 
 test('a ball is not a person: unchanged, and the face model is never fetched', async () => {
@@ -58,4 +58,15 @@ test("the landmark finder's eyes, mouth and nose go with the face model's own, l
   for (const [i, [x, y]] of Object.entries(at)) points[i] = [200 + 1000 * n[0] + x, 200 - 1000 * n[1] + y];
   const { marks, off } = seenMarks(F, F.tmpl, { cam, points }); assert.equal(marks.length, 13);
   for (const g in off) for (const o of off[g]) assert.ok(1000 * Math.hypot(...o) < 14, `${g} ${o.map(v => (1000 * v).toFixed(1))}`); // the average face, so within a centimetre or so; the wrong corner is 28 mm or more off
+});
+
+test('the eyes, mouth and nose are placed in space from the photos that agree, and a face seen on the back of a head is left out', () => {
+  const d = new URL('../public/models/face/', import.meta.url), b = readFileSync(new URL('face.bin', d)), F = makeFace(JSON.parse(readFileSync(new URL('face.json', d))), b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  const ls = [33, 159, 133, 145, 362, 386, 263, 374, 78, 13, 308, 14, 1], none = () => Array.from({ length: 478 }, () => [0, 0]);
+  const cam = a => ({ R: [Math.cos(a), 0, Math.sin(a), 0, 1, 0, -Math.sin(a), 0, Math.cos(a)], t: [0, 0, 1], f: 800, cx: 200, cy: 200 }), first = marksFrom(F, [0, 0.4, -0.4].map(a => ({ cam: cam(a), points: none().map(() => [200, 200]) })), 0.012); // which points it asks for, in order
+  assert.equal(first.marks.length, 13);
+  const pics = [0, 0.4, -0.4, 0.8].map(a => { const c = cam(a), points = none(); first.marks.forEach(({ v }, k) => { const p = [0, 1, 2].map(i => F.tmpl[3 * v + i]), q = [0, 1, 2].map(i => c.R[3 * i] * p[0] + c.R[3 * i + 1] * p[1] + c.R[3 * i + 2] * p[2] + c.t[i]); points[ls[k]] = [200 + 800 * q[0] / q[2], 200 + 800 * q[1] / q[2]]; }); return { cam: c, points }; });
+  pics.push({ cam: cam(3), points: none().map((_, i) => [150 + (i * 37) % 100, 150 + (i * 53) % 100]) });
+  const got = marksFrom(F, pics, 0.012); assert.equal(got.views, 4); for (const { v, to } of got.marks) assert.ok(Math.hypot(...to.map((x, a) => x - F.tmpl[3 * v + a])) < 1e-6);
+  assert.equal(marksFrom(F, pics.slice(0, 2), 0.012), null);
 });

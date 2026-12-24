@@ -153,10 +153,10 @@ function apart({ positions: p, indices: t }, least) {
 }
 
 // The plan to put it together by: the room from above, its seams and the pieces' numbers. Returns { w, h, rgba, marks: [{ x, y, text }] }.
-export function piecesMap(grid, rgb, pieces, S = 4) {
+export function piecesMap(grid, rgb, pieces, S = 4, rest = 0) { // rest: how much of the colours to show where there's no piece
   const { NX, NZ } = grid, w = NX * S, h = NZ * S, rgba = new Uint8ClampedArray(4 * w * h), own = new Int16Array(NX * NZ).fill(-1), ids = new Map();
   for (const p of pieces) { if (!ids.has(p.mask)) ids.set(p.mask, { n: ids.size, names: [], s: [0, 0, 0] }); ids.get(p.mask).names.push(p.name); }
   for (const [mask, d] of ids) for (let i = 0; i < mask.length; i++) if (mask[i]) { own[i] = d.n; d.s[0] += i % NX; d.s[1] += (i / NX) | 0; d.s[2]++; }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = ((y / S) | 0) * NX + ((x / S) | 0), o = 4 * (y * w + x), c = rgb[i] || [0.85, 0.84, 0.8]; let edge = false; for (const [a, b] of [[2, 0], [0, 2], [-2, 0], [0, -2]]) { const X = x + a, Y = y + b; if (X < 0 || Y < 0 || X >= w || Y >= h || own[((Y / S) | 0) * NX + ((X / S) | 0)] !== own[i]) edge = true; } for (let a = 0; a < 3; a++) rgba[o + a] = own[i] < 0 ? 12 : edge ? [200, 245, 70][a] : 255 * (0.25 + 0.6 * c[a]); rgba[o + 3] = 255; }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = ((y / S) | 0) * NX + ((x / S) | 0), o = 4 * (y * w + x), c = rgb[i] || [0.85, 0.84, 0.8]; let edge = false; for (const [a, b] of [[2, 0], [0, 2], [-2, 0], [0, -2]]) { const X = x + a, Y = y + b; if (X < 0 || Y < 0 || X >= w || Y >= h || own[((Y / S) | 0) * NX + ((X / S) | 0)] !== own[i]) edge = true; } for (let a = 0; a < 3; a++) rgba[o + a] = own[i] < 0 ? 12 + 255 * rest * c[a] : edge ? [200, 245, 70][a] : 255 * (0.25 + 0.6 * c[a]); rgba[o + 3] = 255; }
   return { w, h, rgba, marks: [...ids.values()].map(d => ({ x: S * d.s[0] / d.s[2], y: S * d.s[1] / d.s[2], text: d.names.join('·') })) };
 }

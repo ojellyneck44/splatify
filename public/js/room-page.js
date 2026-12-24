@@ -13,6 +13,7 @@ export function readLength(text, unit = 'm') {
   return Number.isFinite(v) && v > 0.2 && v < 100 ? v : null;
 }
 // shape: view.json's; side: 0 height, 1 longer side, 2 shorter; metres: that side in the real room; scale: 24 for 1:24.
+const HOW = [['in', 'In the room'], ['apart', 'Its own piece'], ['out', 'Left out']], ALL = [['in', 'In the room, standing on its floor'], ['apart', 'Each its own piece, to place yourself'], ['out', 'Left out: an empty room']];
 // The joints' play, from too tight to too loose.
 const FIT = [[-1, 'Tighter'], [0, 'Usual'], [1, 'Looser']];
 const RESIN = { mars: ['143 × 89 × 165 mm (small resin)', [143, 89, 165]], saturn: ['218 × 123 × 220 mm (medium resin)', [218, 123, 220]], jupiter: ['300 × 165 × 300 mm (large resin)', [300, 165, 300]] };
@@ -35,7 +36,7 @@ export function sidesOf({ planes, ...shape }) {
 
 export function mountRoom(el, j, view, { run, save, toast }) {
   const KEY = `splatlet.real.${j.id}`, read = k => { try { return JSON.parse(localStorage.getItem(k) || '{}'); } catch { return {}; } }, guess = guessHeight(view), home = /-(US|LR|MM)$/i.test(navigator.language) ? 'ft' : 'm';
-  const st = { side: 0, unit: home, scale: 24, printer: 'one', own: [220, 220, 250], thicken: false, floorPlan: false, lines: true, material: 'filament', fit: 0, ...read('splatlet.roomprint'), ...read(KEY) }; st.text ??= ''; const sides = sidesOf(view.shape); if (!sides.some(([s]) => s === +st.side)) { st.side = sides[0]?.[0] ?? 0; st.text = ''; } let made = null, turn = 0;
+  const st = { all: 'in', at: [], ceiling: false, side: 0, unit: home, scale: 24, printer: 'one', own: [220, 220, 250], thicken: false, floorPlan: false, lines: true, material: 'filament', fit: 0, ...read('splatlet.roomprint'), ...read(KEY) }; st.text ??= ''; const sides = sidesOf(view.shape); if (!sides.some(([s]) => s === +st.side)) { st.side = sides[0]?.[0] ?? 0; st.text = ''; } let made = null, turn = 0;
   const f = (m, d = 2) => (st.unit === 'ft' || st.unit === 'in' ? (n => `${Math.floor(n / 12)}′ ${n % 12}″`)(Math.round(m / 0.0254)) : `${m.toFixed(d)} m`);
   el.innerHTML = `
     <h2 id="mp-print-h">Print it</h2>
@@ -56,10 +57,13 @@ export function mountRoom(el, j, view, { run, save, toast }) {
       <div class="rm-row" data-own hidden>${['Width', 'Depth', 'Height'].map((t, i) => `<label class="field"><span>${t}, mm</span><input type="number" min="80" max="1000" data-own-i="${i}"></label>`).join('')}</div>
       <label class="mp-opt"><input type="checkbox" data-k="thicken"><span><b>Thicken thin parts</b><span class="muted">Table legs, lamps and leaves thinner than 1.5 mm grown so they print and don’t snap</span></span></label>
       <label class="mp-opt"><input type="checkbox" data-k="floorPlan"><span><b>Floor plan (walls &amp; floor only)</b><span class="muted">Reduces the export to basic flat geometric walls and floor, leaving out furniture and clutter</span></span></label>
+      <label class="field"><span>Furniture</span><select data-k="all">${ALL.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
+      <label class="mp-opt"><input type="checkbox" data-k="ceiling"><span><b>Add a ceiling</b><span class="muted">A flat lid, as a piece of its own, to lay on top. Left off, you can look in from above</span></span></label>
       <label class="mp-opt"><input type="checkbox" data-k="lines"><span><b>Engrave the floor’s lines</b><span class="muted">Boards, tiles and rugs as fine grooves: they show in one colour, and the seams hide in them</span></span></label></fieldset>
     <p class="rm-note" id="rm-print" aria-live="polite"></p>
     <button class="btn primary big" type="button" data-make>Make the model</button>
     <div class="mp-result" data-out hidden></div>
+    <div class="rm-things" data-things hidden></div>
     <div class="mp-files" data-files hidden></div>`;
   const $ = s => el.querySelector(s), bed = () => (st.printer === 'own' ? st.own.map(Number) : (PRINTERS[st.printer] || RESIN[st.printer])?.[1]);
   const metres = () => readLength(st.text, st.unit), now = () => sizesOf(view.shape, { side: st.text ? +st.side : 0, metres: metres() ?? guess, scale: +st.scale });
@@ -72,15 +76,22 @@ export function mountRoom(el, j, view, { run, save, toast }) {
     const ok = !bad && +st.scale >= 4 && mm[0] >= 40 && mm[0] <= 1500, b = bed(), whole = fits(n.print, b); $('#rm-print').textContent = !(+st.scale >= 4) ? 'Pick a scale.' : mm[0] < 40 ? 'Too small to print at that scale.' : mm[0] > 1500 ? 'Larger than 1.5 m: pick a smaller scale.' : `At 1:${+st.scale} the model is ${mm[0]} × ${mm[1]} mm, ${mm[2]} mm high.${whole ? '' : ' Too large for that printer, so it’s cut into pieces that lock together without glue, with the seams where they show least.'}`;
     const go = $('[data-make]'); go.disabled = !ok; go.textContent = whole ? 'Make the model' : 'Cut it into pieces';
   };
-  const changed = () => { const { text, side, unit, ...rest } = st; localStorage.setItem(KEY, JSON.stringify({ text, side, unit })); localStorage.setItem('splatlet.roomprint', JSON.stringify({ ...rest, unit })); turn++; made = null; $('[data-out]').hidden = $('[data-files]').hidden = true; paint(); };
+  const changed = () => { const { text, side, unit, at, ...rest } = st; localStorage.setItem(KEY, JSON.stringify({ text, side, unit, at })); localStorage.setItem('splatlet.roomprint', JSON.stringify({ ...rest, unit })); turn++; made = null; $('[data-out]').hidden = $('[data-files]').hidden = true; if (st.floorPlan) $('[data-things]').hidden = true; paint(); };
   // a changed fit goes into the files made next, the fit test or the pieces (cut again by themselves): nothing is put away for it
-  el.addEventListener('input', e => { const t = e.target; if (t.dataset.k) st[t.dataset.k] = t.type === 'checkbox' ? t.checked : t.value; else if (t.name === 'rm-scale') st.scale = +t.value; else if (t.name === 'rm-material') st.material = t.value; else if (t.name === 'rm-fit') { st.fit = +t.value; if (made) made = { ...made, fit: st.fit }; const { text, side, ...rest } = st; localStorage.setItem('splatlet.roomprint', JSON.stringify(rest)); return; } else if (t.dataset.ownI) st.own[+t.dataset.ownI] = +t.value || 220; else return; changed(); });
+  el.addEventListener('input', e => { const t = e.target; if (t.dataset.thing) { const { x, z } = things[+t.dataset.thing]; st.at = [...st.at.filter(c => Math.hypot(c.x - x, c.z - z) > 0.12 * roomSpans(view.shape)[1]), { x, z, how: t.value }]; changed(); return; } if (t.dataset.k === 'all') st.at = []; /* one choice for everything takes back the single ones */ if (t.dataset.k) st[t.dataset.k] = t.type === 'checkbox' ? t.checked : t.value; else if (t.name === 'rm-scale') st.scale = +t.value; else if (t.name === 'rm-material') st.material = t.value; else if (t.name === 'rm-fit') { st.fit = +t.value; if (made) made = { ...made, fit: st.fit }; const { text, side, at, ...rest } = st; localStorage.setItem('splatlet.roomprint', JSON.stringify(rest)); return; } else if (t.dataset.ownI) st.own[+t.dataset.ownI] = +t.value || 220; else return; changed(); });
+  // what was found standing in the room: a numbered picture from above, and what to do with each
+  let things = [], url = '';
+  const showThings = (T, b) => {
+    const box = $('[data-things]'); box.hidden = !T; if (!T) return; things = T.list; URL.revokeObjectURL(url); url = URL.createObjectURL(T.map); const per = now().room[2] / 2.5;
+    const big = things.filter(t => t.check && !fits(t.check.size, b)), row = t => `<li><b>${t.id}</b><span>${t.wall ? 'Wall or tall unit' : 'Furniture'}<span class="muted">${f(t.w * per, 1)} × ${f(t.d * per, 1)}, ${f(t.tall * per, 1)} high</span></span><select data-thing="${things.indexOf(t)}" aria-label="What to do with number ${t.id}">${HOW.map(([v, n]) => `<option value="${v}"${v === t.how ? ' selected' : ''}>${n}</option>`).join('')}</select></li>`, main = things.filter(t => t.area >= 0.25), small = things.filter(t => t.area < 0.25);
+    box.innerHTML = `<h3>What’s in the room</h3><p class="muted">Keep each thing in the room, print it as its own piece, or leave it out. Then make the model again.</p><img class="rm-map" alt="The room from above, with ${things.length} numbered things" src="${url}"><ul class="rm-list">${main.map(row).join('')}</ul>${small.length ? `<details><summary>${small.length} small things</summary><ul class="rm-list">${small.map(row).join('')}</ul></details>` : ''}${big.length ? `<p class="rm-note">Too large for your printer as its own piece: ${big.map(t => t.id).join(', ')}.</p>` : ''}`;
+  };
   const line = (good, text) => `<li class="${good ? 'ok' : 'warn'}">${text}</li>`;
   $('[data-make]').addEventListener('click', async () => {
-    const n = now(), b = bed(), pieces = !fits(n.print, b), mine = ++turn, go = $('[data-make]'), out = $('[data-out]'), print = { mmPer: n.mmPer, sizeMm: Math.max(...n.print), thicken: !!st.thicken, floorPlan: !!st.floorPlan, lines: !!st.lines, hollow: false, stand: false, ...(pieces ? { bed: b, material: st.material, fit: st.fit } : {}) };
+    const n = now(), b = bed(), pieces = !fits(n.print, b), mine = ++turn, go = $('[data-make]'), out = $('[data-out]'), print = { mmPer: n.mmPer, sizeMm: Math.max(...n.print), thicken: !!st.thicken, floorPlan: !!st.floorPlan, lines: !!st.lines, ceiling: !!st.ceiling, things: { all: st.all, at: st.at }, hollow: false, stand: false, ...(pieces ? { bed: b, material: st.material, fit: st.fit } : {}) };
     go.disabled = true; out.hidden = false; $('[data-files]').hidden = true; out.innerHTML = `<p class="muted">${pieces ? 'Finding where to cut…' : 'Making the model…'} <span data-p>0%</span></p>`;
     try {
-      const r = await run({ format: 'check', print }, p => { const e = out.querySelector('[data-p]'); if (e && mine === turn) e.textContent = `${Math.round(100 * p)}%`; }); if (mine !== turn) return; made = print;
+      const r = await run({ format: 'check', print }, p => { const e = out.querySelector('[data-p]'); if (e && mine === turn) e.textContent = `${Math.round(100 * p)}%`; }); if (mine !== turn) return; made = print; showThings(r.things, b);
       if (pieces) {
         const bad = r.pieces.filter(p => p.check.openEdges || p.check.pinchedEdges || p.check.pieces !== 1), over = r.pieces.filter(p => { const s = p.check.size; return s[2] > b[2] + 0.5 || Math.max(s[0], s[1]) > Math.max(b[0], b[1]) + 0.5 || Math.min(s[0], s[1]) > Math.min(b[0], b[1]) + 0.5; }), cm3 = r.pieces.reduce((s, p) => s + p.check.volume, 0) / 1000, url = URL.createObjectURL(r.map);
         out.innerHTML = `<img class="rm-map" alt="The room from above, with its ${r.pieces.length} numbered pieces" src="${url}"><ul class="mp-check">${line(!bad.length, bad.length ? `Pieces ${bad.map(p => p.name).join(', ')} need repair in your slicer` : `${r.pieces.length} pieces, each closed and ready to print`)}${over.length ? line(false, `Pieces ${over.map(p => p.name).join(', ')} are a little too large for that printer`) : line(true, 'Every piece fits your printer')}${line(true, `${cm3.toFixed(0)} cm³ in all`)}${line(true, `They lock without glue: puzzle tabs under the floor and hooks inside the walls${st.material === 'resin' ? '' : ', which click'}. Drop each piece straight down into place on a flat table, in the order of the numbers`)}</ul>`;
@@ -90,7 +101,7 @@ export function mountRoom(el, j, view, { run, save, toast }) {
   });
   el.addEventListener('click', async e => {
     const b = e.target.closest('[data-get]'); if (!b || !made) return; const label = b.textContent, format = b.dataset.get, all = el.querySelectorAll('[data-get]'); all.forEach(x => { x.disabled = true; });
-    try { const r = await run({ format, print: made }, p => { b.textContent = `Writing… ${Math.round(100 * p)}%`; }); save(r.blob, format === 'fittest' ? `${j.name} fit test.zip` : `${j.name} 1-${+st.scale}${made.bed ? ` pieces ${format}.zip` : `.${format}`}`); }
+    try { const r = await run({ format, print: made }, p => { b.textContent = `Writing… ${Math.round(100 * p)}%`; }); save(r.blob, r.zipped ? `${j.name} 1-${+st.scale} ${format}.zip` : format === 'fittest' ? `${j.name} fit test.zip` : `${j.name} 1-${+st.scale}${made.bed ? ` pieces ${format}.zip` : `.${format}`}`); }
     catch (x) { if (x.message !== 'stopped') toast(`The file couldn’t be made: ${x.message}`); } finally { all.forEach(x => { x.disabled = false; }); b.textContent = label; }
   });
   paint();
