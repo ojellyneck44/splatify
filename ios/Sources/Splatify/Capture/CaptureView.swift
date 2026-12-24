@@ -1,300 +1,224 @@
-import SwiftUI
-import AVFoundation
-import ARKit
+@preconcurrency import AVFoundation
 import CoreMotion
-import UIKit
+import JavaScriptCore
+import Photos
+import SwiftUI
 
-public struct CapturedScan: Sendable {
-    public let videoURL: URL
-    public let recordedPoses: [(timestamp: Double, R: [Double], t: [Double], f: Double)]
-    public let room: Bool
-}
-
-public struct CaptureView: View {
-    public let room: Bool
-    public let onFinished: (CapturedScan) -> Void
+/// The camera with live advice (js/capture.js): too fast, too dark, too close, blurry, and how far round the walk is. What it advises is decided
+/// by the site's own Judge (js/capture-analysis.js), run here in JavaScriptCore; only reading the picture and the gyroscope is Swift.
+struct CaptureView: View {
+    let use: (URL) -> Void
+    @StateObject private var cam = Camera()
     @Environment(\.dismiss) private var dismiss
-
-    @StateObject private var model = CaptureModel()
-
-    public init(room: Bool, onFinished: @escaping (CapturedScan) -> Void) {
-        self.room = room
-        self.onFinished = onFinished
-    }
-
-    public var body: some View {
-        ZStack {
-            ARCameraPreview(session: model.arSession)
-                .ignoresSafeArea()
-
-            VStack {
-                HStack {
-                    Button {
-                        model.stopSession()
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 40, height: 40)
-                            .background(.black.opacity(0.65), in: Circle())
-                    }
-                    Spacer()
-                    Text(formatTime(model.elapsed))
-                        .font(.system(.callout, design: .monospaced).weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.black.opacity(0.65), in: Capsule())
-                    Spacer()
-                    Text(room ? "Room" : "Lap \(model.lap)/3")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(Color(red: 0.78, green: 1.0, blue: 0.24))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.black.opacity(0.65), in: Capsule())
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
-
-                Text(model.advice.text)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(model.advice.isAlert ? .black : .white)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 9)
-                    .background(
-                        model.advice.isAlert
-                            ? Color(red: 1.0, green: 0.76, blue: 0.22)
-                            : Color.black.opacity(0.68),
-                        in: Capsule()
-                    )
-                    .padding(.top, 12)
-
-                Spacer()
-
-                // 12-sector coverage ring + record button
-                HStack(spacing: 24) {
-                    CoverageRing(sectors: model.sectors)
-                        .frame(width: 64, height: 64)
-
-                    Button {
-                        if model.isRecording {
-                            Task {
-                                if let scan = await model.finishRecording(room: room) {
-                                    dismiss()
-                                    onFinished(scan)
-                                }
-                            }
-                        } else {
-                            model.startRecording(room: room)
-                        }
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .stroke(.white, lineWidth: 4)
-                                .frame(width: 74, height: 74)
-                            if model.isRecording {
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(Color(red: 0.95, green: 0.26, blue: 0.24))
-                                    .frame(width: 30, height: 30)
-                            } else {
-                                Circle()
-                                    .fill(Color(red: 0.78, green: 1.0, blue: 0.24))
-                                    .frame(width: 58, height: 58)
-                            }
-                        }
-                    }
-                    .accessibilityLabel(model.isRecording ? "Stop recording" : "Start recording")
-
-                    Color.clear.frame(width: 64, height: 64)
-                }
-                .padding(.bottom, 28)
-            }
-        }
-        .onAppear { model.startSession(room: room) }
-        .onDisappear { model.stopSession() }
-    }
-
-    private func formatTime(_ sec: Double) -> String {
-        let s = Int(sec)
-        return String(format: "%d:%02d", s / 60, s % 60)
-    }
-}
-
-private struct CoverageRing: View {
-    let sectors: [SectorQuality]
+    @State private var ask = false
+    @State private var saved = false
 
     var body: some View {
-        Canvas { ctx, size in
-            let center = CGPoint(x: size.width / 2, y: size.height / 2)
-            let radius = min(size.width, size.height) / 2 - 4
-            for i in 0..<12 {
-                let start = Angle.degrees(Double(i) * 30 - 90 + 3)
-                let end = Angle.degrees(Double(i + 1) * 30 - 90 - 3)
-                var path = Path()
-                path.addArc(center: center, radius: radius, startAngle: start, endAngle: end, clockwise: false)
-                let col: Color = switch sectors[i] {
-                case .good: Color(red: 0.78, green: 1.0, blue: 0.24)
-                case .weak: Color(red: 1.0, green: 0.76, blue: 0.22)
-                case .none: Color.white.opacity(0.28)
+        ZStack {
+            Color.black.ignoresSafeArea()
+            Preview(session: cam.session).ignoresSafeArea()
+            VStack(spacing: 14) {
+                HStack {
+                    Button { if cam.recording { ask = true } else { dismiss() } } label: { Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Ink.paper).frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle()) }.accessibilityLabel("Close the camera")
+                    Spacer()
+                    if cam.recording { HStack(spacing: 6) { Circle().fill(Ink.signal).frame(width: 8, height: 8); Text(clock(cam.seconds)).font(.mono(15, .medium)).foregroundStyle(Ink.paper) }.padding(.horizontal, 14).frame(minHeight: 36).background(.ultraThinMaterial, in: Capsule()).accessibilityElement(children: .combine).accessibilityLabel("Recording") }
                 }
-                ctx.stroke(path, with: .color(col), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                Text(cam.advice).font(.geist(16, .semibold)).multilineTextAlignment(.center)
+                    .foregroundStyle(cam.level == "warn" ? Ink.lamp : cam.level == "bad" ? .white : Ink.paper)
+                    .padding(.horizontal, 18).padding(.vertical, 12).background(cam.level == "bad" ? AnyShapeStyle(Ink.signal.opacity(0.9)) : AnyShapeStyle(.ultraThinMaterial), in: RoundedRectangle(cornerRadius: 22))
+                    .accessibilityAddTraits(.updatesFrequently).onChange(of: cam.advice) { _, t in UIAccessibility.post(notification: .announcement, argument: t) }
+                Spacer()
+                if cam.clip == nil {
+                    HStack {
+                        Ring(coverage: cam.coverage, around: cam.around).frame(width: 84, height: 84).opacity(cam.recording && cam.gyro ? 1 : 0)
+                        Spacer()
+                        Button { cam.recording ? cam.stop() : cam.record() } label: {
+                            ZStack { Circle().stroke(.white, lineWidth: 4); RoundedRectangle(cornerRadius: cam.recording ? 7 : 29).fill(Ink.signal).frame(width: cam.recording ? 28 : 58, height: cam.recording ? 28 : 58) }.frame(width: 76, height: 76).animation(.easeOut(duration: 0.2), value: cam.recording)
+                        }
+                        .disabled(!cam.ready).opacity(cam.ready ? 1 : 0.4).accessibilityLabel(cam.recording ? "Stop recording" : "Start recording")
+                        Spacer(); Color.clear.frame(width: 84, height: 84)
+                    }
+                }
+                if let clip = cam.clip { review(clip) }
             }
+            .padding(16)
         }
+        .preferredColorScheme(.dark).statusBarHidden()
+        .task { await cam.open() }.onDisappear { cam.close() }
+        .alert("Stop filming and throw this video away?", isPresented: $ask) { Button("Throw it away", role: .destructive) { cam.discard(); dismiss() }; Button("Keep filming", role: .cancel) {} }
+    }
+
+    private func review(_ clip: URL) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(cam.notes.isEmpty ? "Looks good" : "Usable, but…").title(22)
+            ForEach(cam.notes.isEmpty ? ["\(clock(cam.seconds)) long\(cam.around > 0 ? ", \(Int(cam.around))° around" : "")."] : cam.notes, id: \.self) { Text("• \($0)").font(.geist(15)).foregroundStyle(Ink.paper) }
+            Button("Use this video") { cam.clip = nil; dismiss(); use(clip) }.buttonStyle(.big(.primary))
+            Button(saved ? "Saved to Photos" : "Save a copy") { save(clip) }.buttonStyle(.big()).disabled(saved)
+            Button("Record again") { saved = false; cam.discard() }.buttonStyle(.big(.ghost))
+        }
+        .padding(18).background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26))
+    }
+    private func save(_ u: URL) {
+        Task { do { guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else { throw URLError(.noPermissionsToReadFile) }; try await PHPhotoLibrary.shared().performChanges { PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: u) }; saved = true } catch { cam.level = "bad"; cam.advice = "It couldn't be saved. Allow splatify to add to Photos in Settings." } }
+    }
+}
+private func clock(_ s: Double) -> String { String(format: "%d:%02d", Int(s) / 60, Int(s) % 60) }
+
+/// The walk seen from above, an arc for each stretch: grey not filmed yet, green filmed well, amber shaky or blurry.
+private struct Ring: View {
+    let coverage: [String], around: Double
+    var body: some View {
+        Canvas { c, size in
+            let r = size.width / 2 - 8, m = CGPoint(x: size.width / 2, y: size.height / 2), n = max(1, coverage.count)
+            for (k, s) in coverage.enumerated() { let a = Double(k) * 360 / Double(n) - 90; c.stroke(Path { $0.addArc(center: m, radius: r, startAngle: .degrees(a + 1.5), endAngle: .degrees(a + 360 / Double(n) - 1.5), clockwise: false) }, with: .color(s == "good" ? Ink.lime : s == "weak" ? Ink.lamp : .white.opacity(0.3)), lineWidth: 6) }
+            let a = (around.truncatingRemainder(dividingBy: 360) - 90) * .pi / 180; c.fill(Path(ellipseIn: CGRect(x: m.x + r * cos(a) - 5, y: m.y + r * sin(a) - 5, width: 10, height: 10)), with: .color(.white))
+            c.draw(Text(around >= 690 ? "lap 3" : around >= 330 ? "lap 2" : "\(Int(around))°").font(.mono(14, .semibold)).foregroundStyle(.white), at: m)
+        }
+        .background(.black.opacity(0.35), in: Circle()).accessibilityElement().accessibilityLabel("\(Int(around)) degrees round")
     }
 }
 
-private struct ARCameraPreview: UIViewRepresentable {
-    let session: ARSession
-    func makeUIView(context: Context) -> ARSCNView {
-        let v = ARSCNView()
-        v.session = session
-        v.automaticallyUpdatesLighting = false
-        v.rendersContinuously = true
-        return v
+private struct Preview: UIViewRepresentable {
+    let session: AVCaptureSession
+    final class V: UIView { override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self } }
+    func makeUIView(context: Context) -> V { let v = V(); let l = v.layer as! AVCaptureVideoPreviewLayer; l.session = session; l.videoGravity = .resizeAspectFill; return v }
+    func updateUIView(_ v: V, context: Context) {}
+}
+
+/// What the picture says, ten times a second, from a grey copy 96 across (capture-analysis.js toGray, sharpness, projections, shift1d).
+struct Look: Sendable {
+    let t: Double, lum: Double, sharp: Double, center: Double, edge: Double, slide: Double
+    static let w = 96
+    static func mean(_ g: [Float]) -> Double { Double(g.reduce(0, +)) / Double(max(1, g.count)) }
+    static func sharpness(_ g: [Float], _ h: Int, _ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> Double {
+        let xa = max(1, Int(x0)), ya = max(1, Int(y0)), xb = min(w - 1, Int(x1.rounded(.up))), yb = min(h - 1, Int(y1.rounded(.up)))
+        var s = 0.0, s2 = 0.0, n = 0.0
+        if ya < yb, xa < xb { for y in ya..<yb { for x in xa..<xb { let i = y * w + x, l = Double(4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w]); s += l; s2 += l * l; n += 1 } } }
+        return n == 0 ? 0 : s2 / n - (s / n) * (s / n)
     }
-    func updateUIView(_ uiView: ARSCNView, context: Context) {}
+    static func sums(_ g: [Float], _ h: Int) -> (cols: [Float], rows: [Float]) {
+        var c = [Float](repeating: 0, count: w), r = [Float](repeating: 0, count: h)
+        for y in 0..<h { for x in 0..<w { c[x] += g[y * w + x]; r[y] += g[y * w + x] } }
+        return (c.map { $0 / Float(h) }, r.map { $0 / Float(w) })
+    }
+    static func shift(_ a: [Float], _ b: [Float], _ most: Int) -> Int {
+        let ma = a.reduce(0, +) / Float(a.count), mb = b.reduce(0, +) / Float(b.count); var best = 0, bestErr = Float.infinity
+        for s in -most...most {
+            var e: Float = 0, n = 0
+            for i in max(0, s)..<min(a.count, b.count + s) { let d = (b[i] - mb) - (a[i - s] - ma); e += d * d; n += 1 }
+            if n > a.count / 2, e / Float(n) < bestErr { bestErr = e / Float(n); best = s }
+        }
+        return best
+    }
+    init(_ g: [Float], _ h: Int, t: Double, before: (t: Double, cols: [Float], rows: [Float])?, sums s: (cols: [Float], rows: [Float])) {
+        let W = Double(Self.w), H = Double(h), qw = W * 0.25, qh = H * 0.2, f = { Self.sharpness(g, h, $0, $1, $2, $3) }
+        self.t = t; lum = Self.mean(g); sharp = f(1, 1, W - 1, H - 1); center = f(W * 0.3, H * 0.3, W * 0.7, H * 0.7)
+        edge = (f(0, 0, qw, qh) + f(W - qw, 0, W, qh) + f(0, H - qh, qw, H) + f(W - qw, H - qh, W, H)) / 4
+        if let b = before, t > b.t { slide = hypot(Double(Self.shift(b.cols, s.cols, 12)) / W, Double(Self.shift(b.rows, s.rows, 12)) / H) / (t - b.t) } else { slide = 0 }
+    }
 }
 
 @MainActor
-private final class CaptureModel: NSObject, ObservableObject, ARSessionDelegate {
-    let arSession = ARSession()
-    private let motion = CMMotionManager()
-    private var judge = CaptureJudge()
+final class Camera: NSObject, ObservableObject {
+    @Published var advice = "Starting the camera…"
+    @Published var level = ""
+    @Published var ready = false
+    @Published var recording = false
+    @Published var seconds = 0.0
+    @Published var coverage: [String] = []
+    @Published var around = 0.0
+    @Published var gyro = false
+    @Published var clip: URL?
+    @Published var notes: [String] = []
+    let session = AVCaptureSession()
+    private let out = AVCaptureMovieFileOutput(), eyes = Eyes(), motion = CMMotionManager()
+    private let queue = DispatchQueue(label: "splatify.camera")
+    private var js: JSContext?, judge: JSValue?, began = 0.0, thrown = false
 
-    @Published var isRecording = false
-    @Published var elapsed: Double = 0
-    @Published var lap = 1
-    @Published var sectors: [SectorQuality] = Array(repeating: .none, count: 12)
-    @Published var advice = CaptureAdvice(key: "ready", text: "Tap to start filming and walk slowly around", isAlert: false)
-
-    private var writer: AVAssetWriter?
-    private var videoInput: AVAssetWriterInput?
-    private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
-    private var outputURL: URL?
-    private var startTime: Double?
-    private var recordedPoses: [(timestamp: Double, R: [Double], t: [Double], f: Double)] = []
-    private var lastSampleAt: Double = 0
-    private var currentYawRate: Double = 0
-    private let writerQueue = DispatchQueue(label: "splatify.capture.writer")
-    private var pendingStartWidth = 1920
-    private var pendingStartHeight = 1080
-    private var writerStarted = false
-
-    func startSession(room: Bool) {
-        judge = CaptureJudge(room: room)
-        arSession.delegate = self
-        let cfg = ARWorldTrackingConfiguration()
-        cfg.worldAlignment = .gravity
-        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
-            cfg.frameSemantics.insert(.sceneDepth)
+    func open() async {
+        guard await AVCaptureDevice.requestAccess(for: .video) else { level = "bad"; advice = "Camera access is off. Allow it in Settings › Apps › splatify › Camera."; return }
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back), let input = try? AVCaptureDeviceInput(device: device) else { level = "bad"; advice = "There's no camera here."; return }
+        newJudge()
+        session.beginConfiguration(); session.sessionPreset = .inputPriority; session.automaticallyConfiguresCaptureDeviceForWideColor = false
+        if session.canAddInput(input) { session.addInput(input) }
+        if session.canAddOutput(out) { session.addOutput(out) }
+        // 1080p at 60 fps in plain colour: half the blur of 30 fps indoors, and no HDR for the frames to be converted from
+        if let f = device.formats.first(where: { let d = CMVideoFormatDescriptionGetDimensions($0.formatDescription); return d.width == 1920 && d.height == 1080 && $0.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 60 } && CMFormatDescriptionGetMediaSubType($0.formatDescription) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange }), (try? device.lockForConfiguration()) != nil {
+            device.activeFormat = f; if f.supportedColorSpaces.contains(.sRGB) { device.activeColorSpace = .sRGB }
+            device.activeVideoMinFrameDuration = CMTime(value: 1, timescale: 60); device.activeVideoMaxFrameDuration = CMTime(value: 1, timescale: 60); device.unlockForConfiguration()
         }
-        arSession.run(cfg)
+        let data = AVCaptureVideoDataOutput(); data.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange]; data.alwaysDiscardsLateVideoFrames = true
+        eyes.saw = { [weak self] l in Task { @MainActor in self?.judged(l) } }
+        data.setSampleBufferDelegate(eyes, queue: DispatchQueue(label: "splatify.look")); if session.canAddOutput(data) { session.addOutput(data) }
+        session.commitConfiguration()
+        // held upright; stabilisation bends the picture from frame to frame, which the camera solve can't undo
+        if let c = out.connection(with: .video) { if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }; if c.isVideoStabilizationSupported { c.preferredVideoStabilizationMode = .off } }
+        let s = session; queue.async { s.startRunning() }
+        if motion.isDeviceMotionAvailable { motion.deviceMotionUpdateInterval = 0.05; motion.startDeviceMotionUpdates() }
+        UIApplication.shared.isIdleTimerDisabled = true; ready = true
+    }
+    func close() { let s = session; queue.async { s.stopRunning() }; motion.stopDeviceMotionUpdates(); if recording { thrown = true; out.stopRecording() }; UIApplication.shared.isIdleTimerDisabled = false }
 
-        if motion.isDeviceMotionAvailable {
-            motion.deviceMotionUpdateInterval = 1.0 / 30.0
-            motion.startDeviceMotionUpdates(to: .main) { [weak self] dm, _ in
-                guard let dm else { return }
-                self?.currentYawRate = CaptureJudge.yawRate(attitude: dm.attitude, rotationRate: dm.rotationRate)
-            }
+    private func newJudge() {
+        if js == nil, let src = try? String(contentsOf: Store.web.appendingPathComponent("js/capture-analysis.js"), encoding: .utf8) {
+            js = JSContext(); js?.exceptionHandler = { _, e in print("judge:", e?.toString() ?? "") }
+            js?.evaluateScript(src.replacingOccurrences(of: "export ", with: "") + "\nglobalThis.newJudge = () => new Judge({}); globalThis.ask = (j, s) => ({ ...j.push(s), around: j.around, coverage: j.coverage });")
         }
+        judge = js?.objectForKeyedSubscript("newJudge")?.call(withArguments: [])
     }
-
-    func stopSession() {
-        arSession.pause()
-        motion.stopDeviceMotionUpdates()
+    private func judged(_ l: Look) {
+        guard clip == nil, let judge else { return }
+        var s: [String: Any] = ["t": l.t, "lum": l.lum, "sharp": l.sharp, "sharpCenter": l.center, "sharpEdge": l.edge, "slide": l.slide]
+        if let m = motion.deviceMotion {
+            let r = m.rotationRate, g = m.gravity, k = 180 / Double.pi, gl = max(1e-6, sqrt(g.x * g.x + g.y * g.y + g.z * g.z))
+            s["turn"] = sqrt(r.x * r.x + r.y * r.y + r.z * r.z) * k; s["yaw"] = recording ? (r.x * g.x + r.y * g.y + r.z * g.z) / gl * k : 0; gyro = true
+        }
+        guard let a = js?.objectForKeyedSubscript("ask")?.call(withArguments: [judge, s])?.toDictionary() as? [String: Any], let key = a["key"] as? String else { return }
+        // Before recording only the light and the focus matter; while recording, everything
+        if recording || ["dark", "close"].contains(key) { level = a["level"] as? String ?? ""; advice = a["text"] as? String ?? "" }
+        else { level = "good"; advice = "Fit all of it in the frame, with space above a person's head. Then tap record and walk slowly around." }
+        guard recording else { return }
+        seconds = l.t - began; coverage = a["coverage"] as? [String] ?? []; around = (a["around"] as? NSNumber)?.doubleValue ?? 0
+        if seconds >= 180 { stop() }
     }
-
-    func startRecording(room: Bool) {
-        judge = CaptureJudge(room: room)
-        recordedPoses.removeAll()
-        startTime = nil
-        elapsed = 0
-        writerStarted = false
-        outputURL = FileManager.default.temporaryDirectory.appendingPathComponent("scan-\(UUID().uuidString).mov")
-        isRecording = true
+    func record() {
+        guard ready, !recording else { return }
+        newJudge(); began = CACurrentMediaTime(); seconds = 0; around = 0; coverage = []; thrown = false; recording = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        out.startRecording(to: FileManager.default.temporaryDirectory.appendingPathComponent("splatify-\(Int(Date().timeIntervalSince1970)).mov"), recordingDelegate: self)
     }
-
-    private func ensureWriter(width: Int, height: Int, startTS: Double) {
-        guard !writerStarted, let url = outputURL else { return }
-        writerStarted = true
-        try? FileManager.default.removeItem(at: url)
-        guard let w = try? AVAssetWriter(outputURL: url, fileType: .mov) else { return }
-        let settings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: width,
-            AVVideoHeightKey: height,
-        ]
-        let inp = AVAssetWriterInput(mediaType: .video, outputSettings: settings)
-        inp.expectsMediaDataInRealTime = true
-        inp.transform = CGAffineTransform(rotationAngle: .pi / 2)
-        let adp = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: inp, sourcePixelBufferAttributes: nil)
-        if w.canAdd(inp) { w.add(inp) }
-        w.startWriting()
-        w.startSession(atSourceTime: CMTime(seconds: startTS, preferredTimescale: 600))
-        writer = w
-        videoInput = inp
-        adaptor = adp
+    func stop() { if recording { recording = false; out.stopRecording() } }
+    func discard() { if recording { thrown = true; stop() }; if let clip { try? FileManager.default.removeItem(at: clip) }; clip = nil; notes = []; newJudge() }
+    fileprivate func ended(_ u: URL, _ ok: Bool) {
+        recording = false
+        if thrown || !ok { thrown = false; try? FileManager.default.removeItem(at: u); if !ok { level = "bad"; advice = "The video couldn't be saved. Is this phone out of space?" }; return }
+        notes = judge?.invokeMethod("summary", withArguments: [seconds])?.toArray() as? [String] ?? []; clip = u
+        UINotificationFeedbackGenerator().notificationOccurred(notes.isEmpty ? .success : .warning)
     }
-
-    func finishRecording(room: Bool) async -> CapturedScan? {
-        isRecording = false
-        guard let w = writer, let inp = videoInput, let url = outputURL else { return nil }
-        inp.markAsFinished()
-        await w.finishWriting()
-        writer = nil
-        videoInput = nil
-        adaptor = nil
-        writerStarted = false
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        return CapturedScan(videoURL: url, recordedPoses: recordedPoses, room: room)
+}
+extension Camera: AVCaptureFileOutputRecordingDelegate {
+    nonisolated func fileOutput(_ o: AVCaptureFileOutput, didFinishRecordingTo u: URL, from c: [AVCaptureConnection], error: Error?) {
+        let ok = error == nil || (error as NSError?)?.userInfo[AVErrorRecordingSuccessfullyFinishedKey] as? Bool == true
+        Task { @MainActor in self.ended(u, ok) }
     }
+}
 
-    nonisolated func session(_ session: ARSession, didUpdate frame: ARFrame) {
-        let pb = frame.capturedImage
-        let wPx = CVPixelBufferGetWidth(pb)
-        let hPx = CVPixelBufferGetHeight(pb)
-        let ts = frame.timestamp
-        let cam = frame.camera
-        let transform = cam.transform
-        let intr = cam.intrinsics
-        let imgRes = cam.imageResolution
-
-        Task { @MainActor [weak self] in
-            guard let self, self.isRecording else { return }
-            if self.startTime == nil {
-                self.startTime = ts
-                self.ensureWriter(width: wPx, height: hPx, startTS: ts)
-            }
-            if let inp = self.videoInput, let adp = self.adaptor, inp.isReadyForMoreMediaData {
-                adp.append(pb, withPresentationTime: CMTime(seconds: ts, preferredTimescale: 600))
-            }
-            let relT = ts - (self.startTime ?? ts)
-            self.elapsed = relT
-
-            if relT - self.lastSampleAt >= 0.15 {
-                self.lastSampleAt = relT
-                let c2w = transform
-                let right = SIMD3<Double>(Double(c2w.columns.0.x), Double(c2w.columns.0.y), Double(c2w.columns.0.z))
-                let down = SIMD3<Double>(-Double(c2w.columns.1.x), -Double(c2w.columns.1.y), -Double(c2w.columns.1.z))
-                let fwd = SIMD3<Double>(-Double(c2w.columns.2.x), -Double(c2w.columns.2.y), -Double(c2w.columns.2.z))
-                let C = SIMD3<Double>(Double(c2w.columns.3.x), Double(c2w.columns.3.y), Double(c2w.columns.3.z))
-                let R: [Double] = [
-                    right.x, -right.y, right.z,
-                    down.x,  -down.y,  down.z,
-                    fwd.x,   -fwd.y,   fwd.z,
-                ]
-                let Cw = SIMD3<Double>(C.x, -C.y, C.z)
-                let t: [Double] = [-simd_dot(right, Cw), -simd_dot(down, Cw), -simd_dot(fwd, Cw)]
-                let f = Double(intr.columns.0.x) * (960.0 / max(1.0, Double(imgRes.width)))
-                self.recordedPoses.append((relT, R, t, f))
-
-                let adv = self.judge.push(t: relT, luma: 120, sharp: 40, slide: 0.2, yawDegPerSec: self.currentYawRate)
-                self.advice = adv
-                self.lap = self.judge.lap
-                self.sectors = self.judge.sectors
-            }
-        }
+/// Reads the camera's frames on its own queue: a small upright grey picture, ten times a second.
+private final class Eyes: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
+    var saw: @Sendable (Look) -> Void = { _ in }
+    private var last: (t: Double, cols: [Float], rows: [Float])?
+    func captureOutput(_ o: AVCaptureOutput, didOutput b: CMSampleBuffer, from c: AVCaptureConnection) {
+        let t = CACurrentMediaTime(); guard t - (last?.t ?? 0) >= 0.1, let p = CMSampleBufferGetImageBuffer(b) else { return }
+        CVPixelBufferLockBaseAddress(p, .readOnly); defer { CVPixelBufferUnlockBaseAddress(p, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddressOfPlane(p, 0)?.assumingMemoryBound(to: UInt8.self) else { return }
+        // the sensor's picture lies on its side: its rows are the upright picture's columns, from the right
+        let W = CVPixelBufferGetWidthOfPlane(p, 0), H = CVPixelBufferGetHeightOfPlane(p, 0), row = CVPixelBufferGetBytesPerRowOfPlane(p, 0), w = Look.w, h = w * W / H, k = Double(H) / Double(w), box = max(1, Int(k) / 3)
+        var g = [Float](repeating: 0, count: w * h)
+        for y in 0..<h { let sx = min(W - 3 * box, Int(Double(y) * k)); for x in 0..<w {
+            let sy = max(0, H - 3 * box - Int(Double(x) * k)); var s = 0 // nine samples to a cell: one alone would shimmer
+            for j in 0..<3 { for i in 0..<3 { s += Int(base[(sy + j * box) * row + sx + i * box]) } }
+            g[y * w + x] = Float(s) / 9
+        } }
+        let sums = Look.sums(g, h); let l = Look(g, h, t: t, before: last, sums: sums); last = (t, sums.cols, sums.rows); saw(l)
     }
 }

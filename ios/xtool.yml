@@ -4,3 +4,5 @@ product: Splatify
 infoPath: App-Info.plist
 iconPath: Resources/AppIcon.png
 entitlementsPath: Splatify.entitlements
+resources:
+  - Resources/PrivacyInfo.xcprivacy

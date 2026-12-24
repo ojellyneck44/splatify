@@ -1,0 +1,23 @@
+# The App Store build: `cd ios && node bundle-web.mjs && xcodegen && open Splatify.xcodeproj`, then Product > Archive.
+# xtool (xtool.yml) is quicker for trying the app, but App Store Connect wants the icon in an asset catalog and an Xcode archive.
+name: Splatify
+options: { bundleIdPrefix: net.splatify, deploymentTarget: { iOS: "17.0" }, createIntermediateGroups: true }
+settings: { SWIFT_VERSION: "6.0", MARKETING_VERSION: "1.0.0", CURRENT_PROJECT_VERSION: "1", CODE_SIGN_STYLE: Automatic }
+targets:
+  Splatify:
+    type: application
+    platform: iOS
+    sources:
+      - { path: Sources/Splatify, excludes: [Web, Resources] }
+      - { path: Sources/Splatify/Web, type: folder, buildPhase: resources }
+      - { path: Sources/Splatify/Resources, buildPhase: resources }
+      - { path: Resources/PrivacyInfo.xcprivacy, buildPhase: resources }
+      - Assets.xcassets
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: net.splatify.app
+      INFOPLIST_FILE: App-Info.plist
+      GENERATE_INFOPLIST_FILE: YES
+      INFOPLIST_KEY_UILaunchScreen_Generation: YES
+      ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+      CODE_SIGN_ENTITLEMENTS: Splatify.entitlements
+      TARGETED_DEVICE_FAMILY: "1,2"

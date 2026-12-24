@@ -18,19 +18,15 @@ let package = Package(
             path: "Sources/Splatify",
             resources: [
                 .process("Resources"),
+                .copy("Web"), // the site's engine: node bundle-web.mjs
             ],
             linkerSettings: [
-                .linkedFramework("Metal"),
-                .linkedFramework("MetalKit"),
-                .linkedFramework("ARKit"),
                 .linkedFramework("AVFoundation"),
+                .linkedFramework("WebKit"),
+                .linkedFramework("JavaScriptCore"),
                 .linkedFramework("CoreMotion"),
-                .linkedFramework("CoreImage"),
-                .linkedFramework("Accelerate"),
-                .linkedFramework("Vision"),
                 .linkedFramework("AuthenticationServices"),
                 .linkedFramework("PhotosUI"),
-                .linkedFramework("BackgroundTasks"),
             ]
         ),
     ]

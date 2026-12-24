@@ -8,3 +8,6 @@ DerivedData/
 .netrc
 
 /xtool
+Sources/Splatify/Web/
+.web-cache/
+/Splatify.xcodeproj

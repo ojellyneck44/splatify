@@ -1,0 +1,61 @@
+// What a screen of the app shows in 3D, and the model maker behind it: the site's own viewer, model view and pose view, with its worker
+// (js/mesh-worker.js) making the solid. Swift draws everything round it. The page goes when the screen does, and its memory with it.
+const stage = document.getElementById('stage'), json = { 'content-type': 'application/json' };
+let worker = null, reject = null, queue = Promise.resolve(), turn = 0, view = null, made = null, pose = null;
+const ply = id => `/api/jobs/${id}/splat.ply?r=2`, viewJson = id => `/api/jobs/${id}/view.json`;
+
+// One request at a time, as on the site's model page: the worker's answer belongs to the request in front
+function run(id, name, msg) {
+  const asked = turn, p = queue.then(() => new Promise((res, rej) => {
+    if (asked !== turn) return rej(new Error('stopped'));
+    reject = rej; worker ??= new Worker('/js/mesh-worker.js', { type: 'module' });
+    worker.onerror = e => stop(e.message || 'this phone ran out of room for it');
+    worker.onmessage = ({ data }) => { if (data.progress != null) return say('making', { progress: data.progress }); if (data.debug) return; reject = null; data.error ? rej(new Error(data.error)) : res(data); };
+    worker.postMessage({ url: ply(id), viewUrl: viewJson(id), name, ...msg });
+  }));
+  queue = p.catch(() => {}); return p;
+}
+function stop(why = 'stopped') { worker?.terminate(); worker = null; turn++; queue = Promise.resolve(); const r = reject; reject = null; r?.(new Error(why)); }
+const save = async (blob, file) => { const r = await fetch(`/local/exports/${encodeURIComponent(file)}`, { method: 'PUT', body: blob }); if (!r.ok) throw new Error('the file couldn’t be saved'); return file; };
+const plain = x => JSON.parse(JSON.stringify(x ?? null));
+const asked = (url, init) => fetch(url, init).then(r => r.json().then(b => ({ ok: r.ok, b })));
+
+const engine = window.engine = {
+  // The splat, with the site's own controls (turning by itself, speed, clear view, a film of it, reset)
+  async splat({ id, name, ext }) {
+    const { mountViewer } = await import('/js/viewer.js');
+    view = await mountViewer(stage, { sogUrl: `/api/jobs/${id}/splat.${ext}?r=2`, filename: `splat.${ext}`, name, say: text => say('toast', { text }), viewUrl: viewJson(id), onReady: () => say('shown'), onError: () => say('unshown') });
+  },
+  coverage: async ({ id }) => { const { coverage } = await import('/js/coverage.js'), v = await fetch(viewJson(id)).then(r => (r.ok ? r.json() : null)), c = coverage(v); return { room: !!v?.room, top: c?.top ?? null, sides: c?.sides ?? null }; },
+  // print: the model page's choices; keep: held on to for its price and an order; file: written for sharing
+  async model({ id, name, msg, keep, file }) { const r = await run(id, name, msg); if (keep) made = r.blob; if (file) await save(r.blob, file); return { check: plain(r.check), file: file || null }; },
+  stop: () => stop(),
+  async show({ front }) { const { mountModel } = await import('/js/model-view.js'); view?.destroy(); view = null; view = await mountModel(stage, made, front || 0); say('shown'); },
+  hide() { view?.destroy(); view = null; },
+  // The figurines page's three people turning (js/hero-trio.js); nothing with reduced motion on: the picture stays
+  async trio() { const { mountHeroTrio } = await import('/js/hero-trio.js'), end = await mountHeroTrio(stage); view = { destroy: end }; if (stage.querySelector('.ready')) say('shown'); },
+  look: ({ where }) => view?.look(where),
+  // Otto's price for the model page, asked as js/print-page.js does; null: the estimate stays
+  async price({ id, name, opts, mm, msg }) {
+    const q = `/api/print/price?job=${id}&opts=${opts}&mm=${mm}`; let r = await asked(q);
+    if (r.b.status === 'no_key') return null;
+    if (r.b.status === 'not_sent') { const m = await run(id, name, msg); r = await asked(q, { method: 'POST', body: m.blob }); }
+    for (let k = 0; k < 40 && r.b.status === 'processing'; k++) { await new Promise(res => setTimeout(res, 6000)); r = await asked(q); }
+    return r.b.status === 'ready' ? r.b.prices[0].usd : null;
+  },
+  // The model just looked at, sent for its exact price: the one sent is the one printed (js/figurine.js price)
+  async quote({ id, mm, longest }) {
+    let r = await asked(`/api/orders?job=${id}&mm=${mm}&longest=${longest}`, { method: 'POST', headers: { 'content-type': 'model/gltf-binary' }, body: made });
+    if (!r.ok) throw new Error(r.b.error || 'Something went wrong. Try again.');
+    const oid = r.b.id; for (let k = 0; k < 100; k++) { r = await asked(`/api/orders/${oid}`); if (r.b.status !== 'pricing') return r.b; await new Promise(res => setTimeout(res, 4000)); }
+    throw new Error('The price is taking longer than it should. Go back and try again.');
+  },
+  async pose({ id, name }) {
+    const { pose: F } = await run(id, name, { format: 'pose' }); if (!F?.ok) return { ok: false, why: F?.why || [] };
+    const { mountPose } = await import('/js/pose-page.js'); pose = F; view = await mountPose(stage, F, b => say('picked', { bone: b })); say('shown');
+    return { ok: true, joints: F.joints.map(j => j.name), fixed: [...(F.fixed || [])], kept: F.kept || [] };
+  },
+  setPose({ pose: p, pick }) { view.play(null); view.setPose(p); view.highlight(pick); },
+  async play({ clip }) { const { retarget } = await import('/js/retarget.js'), c = await fetch(`/anims/${clip}.json`).then(r => r.json()); view.play(retarget(pose.joints, c)); view.highlight(null); },
+};
+say('ready');

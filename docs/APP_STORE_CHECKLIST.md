@@ -1,33 +1,32 @@
-# App Store Publishing Checklist (iOS Native App)
+# App Store checklist (the iPhone app, `ios/`)
 
-Based on Apple App Store Review Guidelines and [hirbod's App/Play Store checklist](https://gist.github.com/hirbod/0bce8482d1282cd7cfa6d6ff97d9c222).
+From Apple's App Review Guidelines (read 2026-12-24) and [hirbod's checklist](https://gist.github.com/hirbod/0bce8482d1282cd7cfa6d6ff97d9c222).
 
-## Implemented in `ios/`
-1. **Native Engine (No Website-in-a-Box / No `WKWebView`):**
-   - `Engine/FrameExtractor.swift`: `AVAssetImageGenerator` + `Accelerate`/Laplacian sharpness selection + static black-border cropping.
-   - `Engine/NativeSfM.swift`: `ARKit` 6-DoF pose tracking for in-app capture + `Vision` (`VNTranslationalImageRegistrationRequest`) + triangulated point cloud + `sceneUp` / `lookTarget` for imported videos.
-   - `Engine/NativeTrainer.swift` + `Resources/SplatShaders.txt`: Native Metal compute pipeline (`trainAccumulateGrad` + `adamStep`) optimizing Gaussian positions, log-scales, logit-opacity, and RGB on the iPhone GPU, with thermal-state throttling.
-   - `Engine/MetalSplatViewer.swift` + `Engine/PlyIO.swift`: Real-time Metal 3DGS renderer (GPU bitonic depth sort + alpha-blended Gaussian quads) reading/writing `splatify.net` Morton-chunked compressed `.ply` and `view.json`.
-   - `Capture/CaptureView.swift` + `Capture/CaptureJudge.swift`: Native `AVCaptureSession` / `ARSession` + `CoreMotion` 60 Hz IMU + 12-sector live coverage ring + 3-lap/room guidance + haptics.
-2. **Permissions (`ios/App-Info.plist`):**
-   - Detailed user-value descriptions for `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSPhotoLibraryUsageDescription`, `NSPhotoLibraryAddUsageDescription`, and `NSMotionUsageDescription`.
-   - Native system permission prompts only (no closable pre-prompt dialogs).
-3. **Apple Privacy Manifest (`ios/Sources/Splatify/Resources/PrivacyInfo.xcprivacy`):**
-   - Declares Required Reason APIs: `UserDefaults` (`CA92.1`), `FileTimestamp` (`C617.1`), `DiskSpace` (`E174.1`), `SystemBootTime` (`35F9.1`).
-   - Declares non-tracking account data (`EmailAddress`, `UserID`, `PhotosorVideos` for App Functionality, `NSPrivacyTracking = false`).
-4. **Sign in with Apple + Account Deletion (`ios/Sources/Splatify/App/AccountView.swift`, `ios/Splatify.entitlements`):**
-   - Includes `SignInWithAppleButton` (`com.apple.developer.applesignin`) alongside Google/GitHub/Email (Guideline 4.8).
-   - Includes in-app **Delete Account** (`POST /api/auth/delete`) with confirmation (Guideline 5.1.1(v)).
-   - Links to Privacy Policy and Terms of Service.
-5. **User-Generated Content (UGC) Safety (`ios/Sources/Splatify/App/SplatDetailView.swift`):**
-   - **Report / Hide** menu on shared splats (`Report inappropriate content`, `Hide from my list`), persisting hidden IDs locally.
-6. **App Metadata & Size (`ios/xtool.yml`, `ios/App-Info.plist`, `ios/Resources/AppIcon.png`):**
-   - Version `1.0.0` (build `1`), no "beta" / "alpha" / "test" labels.
-   - `1024x1024` opaque PNG AppIcon (no alpha channel).
-   - Zero bundled media bloat; splats and models are fetched on-demand via `URLSession` (`https://splatify.net`, IPv6-compatible via Cloudflare).
+## How the app is built
+- **Native screens, the website's engine.** Every screen, button, sheet and the camera is SwiftUI. What makes a splat, draws it, makes the 3D model and
+  poses it is the site's own code, inside the app (`ios/bundle-web.mjs` copies it; `ios/Engine/`), run in a web view that shows only the 3D picture.
+  One engine means an app scan and a website scan are the same scan. The first version's own trainer was a stand-in and its splats were unusable.
+- **Two builds.** `xtool` for trying it. For the App Store: `cd ios && node bundle-web.mjs && xcodegen`, open `Splatify.xcodeproj`, Product > Archive
+  (App Store Connect needs the icon in an asset catalog, which only the Xcode build has).
 
-## Remaining Before App Store Connect Submission
-1. **Sign & Deploy to Physical iPhone:** Run `xtool auth login` (your Apple Developer account + 2FA), then `cd ios && xtool dev run` with your iPhone unlocked and connected.
-2. **Backend `/api/auth/apple`:** Add Apple identity-token JWT verification (`https://appleid.apple.com/auth/keys`) in `functions/api/auth/[[route]].js` so Sign in with Apple completes server-side session creation.
-3. **UGC Moderation Endpoint:** Wire the "Report inappropriate content" button in `SplatDetailView.swift` to a backend `/api/jobs/<id>/report` endpoint (and review reports within 24 hours).
-4. **App Store Connect:** Prepare iPhone 6.7"/6.5" and iPad screenshots (no Android devices, no "beta" text, no unshipped features), set App Privacy answers matching `PrivacyInfo.xcprivacy`, and publish live `/privacy` and `/terms` pages on `splatify.net`.
+## Rules, and how the app meets them
+| Rule | What it asks | Here |
+|---|---|---|
+| 1.2 Other people's work | a filter, report, block, contact | Only splats whose link someone was given can be opened; Report (POST /api/jobs/ID/report emails the owner) and Hide on each that isn't yours; Contact on the home page. **Answer reports within 24 hours.** |
+| 2.1 Complete | no placeholders, a way in for the reviewer | No account is needed to try everything. In the review notes: say so, and give a link to a finished splat. |
+| 2.4.2 Heat and battery | don't strain the phone | The person is told it gets warm; training pauses in the background. |
+| 2.5.1 / 2.5.2 | public APIs only; no code downloaded | All JavaScript, WebAssembly and models ship in the app; the site is only asked for data. |
+| 2.5.4 Background | only for what it's meant for | No background modes are declared. |
+| 2.5.14 Recording | clearly shown | The camera shows a red dot and a clock. No sound is recorded, so no microphone permission. |
+| 3.1.3(e), 3.1.5 | things used outside the app are paid for outside in-app purchase | Figurines are paid for on Stripe's page. |
+| 4.2 More than a website | native features | Native camera with live advice from the gyroscope, Photos picker, share sheet, haptics, native navigation. The biggest risk: say it in the review notes. |
+| 4.8 Sign in | Sign in with Apple beside Google and GitHub | Done, first in the list. |
+| 5.1.1 | purpose strings that say why; no account forced; delete in the app | Camera, motion, add to Photos. Account sheet > Delete account removes the list and the kept videos. |
+| 5.1.2 | say who gets the data | Privacy page; frames go to splatify's server only so the splat can be shared. |
+
+## Before sending it in
+1. **The owner:** an Apple Developer account, `Splatify.xcodeproj` signed with it, and a run on a real iPhone (the Simulator can't train).
+2. Sign in with Apple switched on for the App ID net.splatify.app in the developer account (the server already accepts that id).
+3. App Store Connect: 6.9" iPhone and 13" iPad screenshots of the app itself, the privacy answers as in `PrivacyInfo.xcprivacy`, the age rating (people share
+   their own scans), support address https://splatify.net/contact, privacy https://splatify.net/privacy.
+4. Not "beta" anywhere. Say in the description that making splats needs iOS 26; older iPhones can film, send, view, share and order.
