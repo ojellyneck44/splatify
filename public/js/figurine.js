@@ -57,6 +57,7 @@ export function renderFigurine(el, j, { room }) {
   const good = c => c.pieces === 1 && !c.openEdges && !c.pinchedEdges && c.facePhoto !== false;
   el.innerHTML = `<div class="pass"><h1 class="mp-title">${esc(j.name)} as a figurine</h1><div id="fg-bar"></div></div><div class="stage fg-stage" id="fg-stage" role="group" aria-label="Your figurine in 3D. Drag to turn it, pinch or scroll to zoom, or use the buttons."><div class="loading" id="fg-load"></div></div><section class="mp-card" id="fg-panel" aria-live="polite"></section>`;
 
+  let more = false; // the options stay open while one is changed
   async function show() { // the model at the options chosen, on the stage
     const want = key();
     if (view && shownKey !== want) { view.destroy(); view = null; } // hide/destroy old model before showing progress
@@ -78,11 +79,12 @@ export function renderFigurine(el, j, { room }) {
     else if (step === 0) {
       const w = warnings(c);
       p.innerHTML = `<h2 tabindex="-1">Is this how you want it?</h2><p class="muted">What you see here is what gets printed.</p>
-        <fieldset class="mp-opts fg-opts"><legend>How it’s made</legend>${OPT.map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${opts[k] ? ' checked' : ''}${m ? '' : ' disabled'}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}</fieldset>
-        ${c && !opts.thicken && c.prep?.thinCells ? '<p class="callout warn">Some parts are thinner than the printer can make strong, so they may break. “Thicken thin parts” fixes that.</p>' : ''}
         <div class="fg-look" role="group" aria-label="Look at">${[['front', 'Front'], ['face', 'Face'], ['back', 'Back'], ['top', 'Top']].map(([k, t]) => `<button class="btn" type="button" data-look="${k}"${m ? '' : ' disabled'}>${t}</button>`).join('')}</div>
+        <details class="drop" id="fg-more"${more ? ' open' : ''}><summary><span class="day-name">How it’s made</span><span class="day-count">${OPT.filter(([k]) => opts[k]).map(x => x[1]).join(', ')}</span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary><div class="mp-opts" role="group" aria-label="How it’s made">${OPT.map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${opts[k] ? ' checked' : ''}${m ? '' : ' disabled'}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}</div></details>
+        ${c && !opts.thicken && c.prep?.thinCells ? '<p class="callout warn">Some parts are thinner than the printer can make strong, so they may break. “Thicken thin parts” fixes that.</p>' : ''}
         ${w.map(t => `<p class="callout warn">${t}</p>`).join('')}
         <div class="actions"><button class="btn big primary" type="button" id="fg-next"${m && good(c) ? '' : ' disabled'}>It looks right</button><a class="btn big ghost" href="#/figurine">Not right? Film it again</a></div>`;
+      q('#fg-more').addEventListener('toggle', e => { more = e.target.open; });
       p.querySelectorAll('[data-look]').forEach(b => b.addEventListener('click', () => view?.look(b.dataset.look))); p.querySelectorAll('[data-opt]').forEach(i => i.addEventListener('change', () => { opts[i.dataset.opt] = i.checked; order = null; try { localStorage.setItem(OPTS, JSON.stringify({ ...opts, grass: undefined, costume: undefined })); } catch {} if (made.has(key())) { show(); } else { paint(); show(); } })); q('#fg-next').addEventListener('click', () => go(1));
     } else if (step === 1) {
       p.innerHTML = `<h2 tabindex="-1">How big?</h2><fieldset class="method"><legend>Height${opts.stand ? ', stand included' : ''}</legend>${SIZES.map(([v, t, d]) => `<label class="method-opt"><input type="radio" name="fg-size" value="${v}"${v === mm ? ' checked' : ''}><span class="m-title">${t}, ${v / 10} cm</span><span class="m-eta">${made.size ? `about ${usd(guess(made, v, tag()))}` : ''}</span><span class="m-note">${d[0].toUpperCase() + d.slice(1)}</span></label>`).join('')}</fieldset>

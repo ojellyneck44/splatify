@@ -10,7 +10,7 @@ function run(id, name, msg) {
     if (asked !== turn) return rej(new Error('stopped'));
     reject = rej; worker ??= new Worker('/js/mesh-worker.js', { type: 'module' });
     worker.onerror = e => stop(e.message || 'this phone ran out of room for it');
-    worker.onmessage = ({ data }) => { if (data.progress != null) { filling?.progress(data.progress); if (data.ghost) filling?.points(data.ghost); return say('making', { progress: data.progress }); } if (data.debug) return; reject = null; empty(); data.error ? rej(new Error(data.error)) : res(data); };
+    worker.onmessage = ({ data }) => { if (data.progress != null) { filling?.progress(data.progress); if (data.ghost) filling?.points(data.ghost); return say('making', { progress: data.progress }); } if (data.debug) return; reject = null; data.error ? (empty(), rej(new Error(data.error))) : (full(), res(data)); };
     if (!view) fill();
     worker.postMessage({ url: ply(id), viewUrl: viewJson(id), name, ...msg });
   }));
@@ -19,6 +19,9 @@ function run(id, name, msg) {
 // While it's made, the model stands on the stage in grey and fills up with green from the feet (js/ghost.js); the words are Swift's
 let filling = null, wanted = 0;
 async function fill() { const n = ++wanted, { mountGhost } = await import('/js/ghost.js'); if (n === wanted && reject) filling = mountGhost(stage); }
+// Made: it stands there all green until the real one is drawn over it (half a second of empty box before)
+let drawn = () => {};
+function full() { const f = filling; wanted++; filling = null; if (!f) return; f.progress(1); say('making', { progress: 1 }); drawn = () => f.end(); setTimeout(drawn, 3000); }
 function empty() { wanted++; filling?.end(); filling = null; }
 function stop(why = 'stopped') { empty(); worker?.terminate(); worker = null; turn++; queue = Promise.resolve(); const r = reject; reject = null; r?.(new Error(why)); }
 const save = async (blob, file) => { const r = await fetch(`/local/exports/${encodeURIComponent(file)}`, { method: 'PUT', body: blob }); if (!r.ok) throw new Error('the file couldn’t be saved'); return file; };
@@ -45,7 +48,7 @@ const engine = window.engine = {
     return plain({ ...s, high: roomSpans(v.shape)[1], sides: sidesOf(v.shape).map(([id, name]) => ({ id, name })), bad: !!text && !metres });
   },
   stop: () => stop(),
-  async show({ front }) { const { mountModel } = await import('/js/model-view.js'); view?.destroy(); view = null; view = await mountModel(stage, made, front || 0); say('shown'); },
+  async show({ front }) { const { mountModel } = await import('/js/model-view.js'); view?.destroy(); view = null; view = await mountModel(stage, made, front || 0); drawn(); say('shown'); },
   hide() { view?.destroy(); view = null; },
   // The figurines page's three people turning (js/hero-trio.js); nothing with reduced motion on: the picture stays
   async trio() { const { mountHeroTrio } = await import('/js/hero-trio.js'), end = await mountHeroTrio(stage); view = { destroy: end }; if (stage.querySelector('.ready')) say('shown'); },

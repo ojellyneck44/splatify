@@ -62,6 +62,7 @@ struct FigurinePage: View {
     @State private var order: Order?
     @State private var agreed = false
     @State private var looked = false
+    @State private var more = false
     @State private var ahead = true
     @State private var note = ""
     @State private var paying: URL?
@@ -154,10 +155,12 @@ struct FigurinePage: View {
     @ViewBuilder private var look: some View {
         Text("Is this how you want it?").title(20)
         Text("What you see here is what gets printed.").muted()
-        Text("How it’s made").legend()
-        ForEach(choices) { c in Tick(title: c.title, note: c.note, on: on(c.id)) { opts[c.id] = !on(c.id); UserDefaults.standard.set(["hollow": on("hollow"), "thicken": on("thicken"), "stand": on("stand")], forKey: "figurine"); show() } }
-        if !on("thicken"), (now?.check.prep?.thinCells ?? 0) > 0 { Callout("Some parts are thinner than the printer can make strong, so they may break. “Thicken thin parts” fixes that.", kind: .warn) }
         HStack(spacing: 8) { ForEach([("front", "Front"), ("face", "Face"), ("back", "Back"), ("top", "Top")], id: \.0) { k, t in Button { let s = stage; Task { _ = try? await s?.engine.call("look", ["where": k]) } } label: { Text(t).font(.geist(14, .semibold)).foregroundStyle(Ink.paper).frame(maxWidth: .infinity, minHeight: 44).background(Ink.raised, in: Capsule()) }.buttonStyle(.plain) } }
+        VStack(alignment: .leading, spacing: 14) {
+            DropHead(title: "How it’s made", side: choices.filter { on($0.id) }.map(\.title).joined(separator: ", "), open: more) { withAnimation(.spring(duration: 0.38, bounce: 0.08)) { more.toggle() } }.background(Ink.card).zIndex(1)
+            if more { ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in Tick(title: c.title, note: c.note, on: on(c.id)) { opts[c.id] = !on(c.id); UserDefaults.standard.set(["hollow": on("hollow"), "thicken": on("thicken"), "stand": on("stand")], forKey: "figurine"); show() }.drops(i) } }
+        }.clipped()
+        if !on("thicken"), (now?.check.prep?.thinCells ?? 0) > 0 { Callout("Some parts are thinner than the printer can make strong, so they may break. “Thicken thin parts” fixes that.", kind: .warn) }
         ForEach(warnings, id: \.self) { Callout($0, kind: .warn) }
         Button("It looks right") { go(1) }.buttonStyle(.big(.primary)).disabled(!good)
         Button("Not right? Film it again") { store.path = [.figurines] }.buttonStyle(.big(.ghost))

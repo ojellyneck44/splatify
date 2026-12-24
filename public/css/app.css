@@ -520,8 +520,6 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .mp-sizes .method-opt, .models-scope .method-opt { grid-template-columns: 1fr; column-gap: 0; justify-items: center; text-align: center; padding: var(--s2) var(--s1); }
 .mp-sizes .m-title { white-space: nowrap; }
 .mm-head { display: none; }
-.fg-opts { border: 0; padding: 0; margin: var(--s3) 0; display: grid; gap: var(--s2); min-width: 0; }
-.fg-opts legend { padding: 0; margin-bottom: var(--s2); font: 600 var(--t-sm)/1 var(--font-text); color: var(--paper-2); }
 .mp-opts { display: grid; gap: var(--s2); }
 .drop > .mp-opts { padding-top: var(--s3); }
 .drop .day-count { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
