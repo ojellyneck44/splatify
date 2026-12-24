@@ -351,6 +351,8 @@ async function run() {
     R.psnrHead = crops.length ? +avg(crops).toFixed(2) : null; R.headTestFrames = crops.length;
     test.frames = whole; test.psnr = avg(whole);
   }
+  // refine=1: each held-out picture again after its own camera is fitted to the splat (150 steps): a big gain means cameras are the limit, not training
+  if (test && q.get('refine') === '1') { R.fitPer = []; for (const f of test.frames) R.fitPer.push([s.frames[f.imgIdx].name, +(await s.trainer.evalCamPsnr(f.cam)).toFixed(2), +(await s.trainer.evalCamPsnrRefined(f.cam, 150)).toFixed(2)]); const m = k => +(R.fitPer.reduce((a, x) => a + x[k], 0) / R.fitPer.length).toFixed(2); R.asPlaced = m(1); R.fitted = m(2); }
   Object.assign(R, {
     placedPct: Math.round(100 * R.registered / R.frames), splats: end.splats,
     testPer: test ? test.frames.map(f => [s.frames?.[f.imgIdx]?.name, +f.psnr.toFixed(2)]) : null, // each held-out frame's score, to compare runs on a subset
