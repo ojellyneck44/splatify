@@ -22,10 +22,10 @@ export function sizesOf(shape, { side, metres, scale }) {
   const [a, up, b] = roomSpans(shape), u = [Math.max(a, b), Math.min(a, b), up], per = metres / [up, u[0], u[1]][side], room = u.map(v => v * per);
   return { mmPer: 1000 * per / scale, room, print: room.map(v => 1000 * v / scale) };
 }
-// The height a phone is usually held at while filming, about 1.5 m over the floor, says roughly how big the room is until it's measured.
+// The height a phone is held at on the eye-level lap (the top quarter of the filming: half of a room's is done at knee height, which made one 4 m high), about 1.5 m over the floor, says roughly how big the room is until it's measured.
 export function guessHeight(view) {
   const { ax, planes } = view.shape, floor = planes.find(p => p.axis === 1 && p.side < 0)?.at, hs = (view.cams || []).map(({ R, t }) => [0, 1, 2].reduce((s, i) => s - ax[1][i] * (R[i] * t[0] + R[3 + i] * t[1] + R[6 + i] * t[2]), 0)).sort((x, y) => x - y);
-  const eye = floor == null || !hs.length ? 0 : hs[hs.length >> 1] - floor, m = eye > 0 ? 1.5 / eye * roomSpans(view.shape)[1] : 2.5; return Math.round(20 * Math.min(6, Math.max(1.8, m))) / 20;
+  const eye = floor == null || !hs.length ? 0 : hs[Math.floor(0.75 * (hs.length - 1))] - floor, m = eye > 0 ? 1.5 / eye * roomSpans(view.shape)[1] : 2.5; return Math.round(20 * Math.min(6, Math.max(1.8, m))) / 20;
 }
 
 // The sides that can be measured: those with a surface found at both ends (a ceiling with nothing on it may not be). [[side, words]]

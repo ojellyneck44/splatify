@@ -71,7 +71,7 @@ struct ModelPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(job.name).title(); Text("3D model, printing and files").muted()
-                if room { Callout("To print a room, open this splat on a computer: it can be cut into pieces that lock together there. Its files for 3D apps are below.") } else { printCard }
+                if room { if let stage { RoomCard(job: job, stage: stage, files: files) } } else { printCard }
                 download
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32)

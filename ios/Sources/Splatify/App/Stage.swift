@@ -31,16 +31,17 @@ final class Stage: ObservableObject {
     func hold(_ on: Bool) { if on != held { held = on; store?.busyMaking += on ? 1 : -1 }; if !on { making = nil } }
     func stop() async { _ = try? await engine.call("stop"); hold(false) }
 
-    struct Made { var check: Check?; var file: URL? }
+    struct Made { var check: Check?; var file: URL?; var pieces: [RoomPiece]?; var things: [RoomThing]? }
     /// A model from the site's worker: checked (and kept for its price or an order), written to a file, or both.
     func model(_ j: Job, _ msg: [String: Any], keep: Bool = false, file: String? = nil) async throws -> Made {
         hold(true); defer { hold(false) }
         var a: [String: Any] = ["id": j.id, "name": j.name, "msg": msg, "keep": keep]
         let safe = file?.replacingOccurrences(of: "/", with: "-"); if let safe { a["file"] = safe }
         let o = try await engine.call("model", a) as? [String: Any]
-        let check = (o?["check"] as? [String: Any]).flatMap { try? JSONSerialization.data(withJSONObject: $0) }.flatMap { try? JSONDecoder().decode(Check.self, from: $0) }
-        return Made(check: check, file: safe.map { store!.work.appendingPathComponent("exports/\($0)") })
+        return Made(check: read(o?["check"]), file: (o?["file"] as? String).map(export), pieces: read(o?["pieces"]), things: read(o?["things"]))
     }
+    func export(_ name: String) -> URL { store!.work.appendingPathComponent("exports/\(name)") }
+    func read<T: Decodable>(_ v: Any?) -> T? { guard let v, JSONSerialization.isValidJSONObject(v) else { return nil }; return (try? JSONSerialization.data(withJSONObject: v)).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
 }
 
 /// What the maker measured (js/print.js): whether it prints, how big it is, what was done to it.

@@ -30,3 +30,11 @@ From Apple's App Review Guidelines (read 2026-12-24) and [hirbod's checklist](ht
 3. App Store Connect: 6.9" iPhone and 13" iPad screenshots of the app itself, the privacy answers as in `PrivacyInfo.xcprivacy`, the age rating (people share
    their own scans), support address https://splatify.net/contact, privacy https://splatify.net/privacy.
 4. Not "beta" anywhere. Say in the description that making splats needs iOS 26; older iPhones can film, send, view, share and order.
+5. Description, keywords and screenshots name no other app, and never Android or another platform (guideline 2.3.10).
+6. **EU trader status** (Digital Services Act): figurines are sold, so the app counts as a trader's, and App Store Connect shows an address, phone and
+   email to everyone in the EU. Use a business address or a PO box and a separate number, not a home one; or leave the EU out at first.
+7. **App Store Small Business Program**: 15% instead of 30%, but only once applied for (developer.apple.com/app-store/small-business-program). Nothing
+   is sold through Apple today; apply anyway, before anything is.
+8. **Nominate it for featuring** in App Store Connect (Nominations), at least 3 weeks before the release date.
+9. The update screen is in the first version already (`GET /api/app`): set the Pages variable `APP_MIN` to the oldest version still allowed, and
+   `APP_URL` to the App Store address once there is one.

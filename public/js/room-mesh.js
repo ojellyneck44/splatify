@@ -231,8 +231,8 @@ function closeHoles(top, NX, NZ, low, most) {
 // is one thing, and every place then goes to the thing nearest it. Tall and over 1.5 m long is a wall
 // (or a wall of cupboards), and what stands against it is a thing of its own. Biggest first, so the numbers are the same each time. (`top` comes back with its small holes closed.) { of: thing's number per place, 0 none; list: [{ id, wall, x, z (its middle, in places), w, d, tall, area }] }
 export function furniture(top, NX, NZ, cell, unit = 1) {
-  const n = NX * NZ; closeHoles(top, NX, NZ, 0.04 * unit, 0.6 / (cell * cell));
-  const tall = Float32Array.from(top, v => v / unit), on = Uint8Array.from(tall, v => (v >= 0.04 ? 1 : 0)), high = Math.max(...tall), side = [1, -1, NX, -NX], edge = i => i % NX === 0 || i % NX === NX - 1 || i < NX || i >= n - NX;
+  const n = NX * NZ; closeHoles(top, NX, NZ, 0.15 * unit, 0.6 / (cell * cell));
+  const tall = Float32Array.from(top, v => v / unit), on = Uint8Array.from(tall, v => (v >= 0.04 ? 1 : 0)), high = tall.reduce((m, v) => Math.max(m, v), 0), side = [1, -1, NX, -NX], edge = i => i % NX === 0 || i % NX === NX - 1 || i < NX || i >= n - NX;
   const groups = (ok, id = new Int32Array(n)) => { const list = []; for (let i = 0; i < n; i++) { if (!ok(i) || id[i]) continue; const q = [i]; id[i] = list.length + 1; for (let k = 0; k < q.length; k++) if (!edge(q[k])) for (const d of side) { const j = q[k] + d; if (ok(j) && !id[j]) { id[j] = list.length + 1; q.push(j); } } list.push(q); } return { id, list }; };
   const inside = ok => { const D = new Float32Array(n); let q = []; for (let i = 0; i < n; i++) if (ok(i) && (edge(i) || side.some(d => !ok(i + d)))) { D[i] = 1; q.push(i); } for (let r = 2; q.length; r++) { const next = []; for (const i of q) if (!edge(i)) for (const d of side) if (ok(i + d) && !D[i + d]) { D[i + d] = r; next.push(i + d); } q = next; } return D; }; // how many places in from its edge
   const least = 0.04 / (cell * cell), mark = new Int32Array(n), wall = [0]; let count = 0;
