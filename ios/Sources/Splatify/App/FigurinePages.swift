@@ -72,7 +72,7 @@ struct FigurinePage: View {
     private var tag: String { choices.map { on($0.id) ? "1" : "0" }.joined() }
     private var now: (base: Int, check: Check)? { held == tag ? made[tag] : nil }
     private var good: Bool { now.map { $0.check.closed && $0.check.facePhoto != false } ?? false }
-    private var longest: Double { now.map { $0.check.longestMm * Double(mm) / Double($0.base) } ?? 0 }
+    private var longest: Double { now.map { ($0.check.longestMm ?? 0) * Double(mm) / Double($0.base) } ?? 0 }
     /// The estimate with 15% on top, so the exact price comes in at or under it (js/figurine.js).
     private func guess(_ v: Int) -> String {
         guard let m = made[tag] else { return "" }

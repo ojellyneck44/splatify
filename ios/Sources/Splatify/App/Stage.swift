@@ -50,7 +50,8 @@ struct Check: Decodable, Equatable {
     struct Stand: Decodable, Equatable { var diameter: Double? }
     struct Prep: Decodable, Equatable { var hollow: Hollow?; var grownCells: Double?; var thinCells: Double?; var standMm: Stand? }
     struct Pose: Decodable, Equatable { var ok: Bool? }
-    var pieces = 1, openEdges = 0, pinchedEdges = 0, size: [Double] = [], volume = 0.0, estimateUsd = 0.0, longestMm = 0.0, triangles = 0
+    var pieces = 1, openEdges = 0, pinchedEdges = 0, size: [Double] = [], volume = 0.0, triangles = 0
+    var estimateUsd: Double?, longestMm: Double? // not for a room's pieces and furniture
     var prep: Prep?, pose: Pose?, facePhoto: Bool?, front: Double?
     var closed: Bool { pieces == 1 && openEdges == 0 && pinchedEdges == 0 }
 }

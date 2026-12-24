@@ -111,7 +111,7 @@ struct ModelPage: View {
 
     @ViewBuilder private func result(_ c: Check) -> some View {
         if sold.contains(mm) {
-            let ours = max(49, Int((((usd ?? c.estimateUsd) * 1.6 + 25) / 10).rounded(.up)) * 10 - 1)
+            let ours = max(49, Int((((usd ?? c.estimateUsd ?? 0) * 1.6 + 25) / 10).rounded(.up)) * 10 - 1)
             VStack(alignment: .leading, spacing: 2) { Text("\(usd == nil ? "about " : "")$\(ours)").font(.geist(26, .semibold)).foregroundStyle(Ink.paper); Text("Printed in full colour and posted to you, US shipping included").font(.geist(14)).foregroundStyle(Ink.paper2) }.accessibilityElement(children: .combine)
             NavigationLink(value: Page.figurine(job.id)) { Text("Order it") }.buttonStyle(.big(.primary))
         } else { NavigationLink(value: Page.figurine(job.id)) { Text("Figurines come in 7.5, 10, 15 cm: order one.").font(.geist(14)).foregroundStyle(Ink.lime).frame(minHeight: 44) } }
@@ -188,7 +188,7 @@ struct ModelPage: View {
                 guard sold.contains(size) else { return }
                 let key = "\(size)-" + [("hollow", "h"), ("thicken", "t"), ("stand", "s"), ("fine", "f"), ("grass", "g"), ("costume", "c"), ("relief", "r")].map { on($0.0) ? $0.1 : "" }.joined()
                 // the exact price, when it comes: what's shown until then is a guess
-                let q = try? await stage.engine.call("price", ["id": job.id, "name": job.name, "opts": key, "mm": min(200, max(30, Int(c.longestMm.rounded()))), "msg": ["format": "glb", "print": p]])
+                let q = try? await stage.engine.call("price", ["id": job.id, "name": job.name, "opts": key, "mm": min(200, max(30, Int((c.longestMm ?? 0).rounded()))), "msg": ["format": "glb", "print": p]])
                 if mine == turn { usd = (q as? NSNumber)?.doubleValue }
             } catch { if mine == turn, error.localizedDescription != "stopped" { problem = error.localizedDescription } }
         }

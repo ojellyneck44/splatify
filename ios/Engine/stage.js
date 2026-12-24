@@ -17,6 +17,8 @@ function run(id, name, msg) {
 }
 function stop(why = 'stopped') { worker?.terminate(); worker = null; turn++; queue = Promise.resolve(); const r = reject; reject = null; r?.(new Error(why)); }
 const save = async (blob, file) => { const r = await fetch(`/local/exports/${encodeURIComponent(file)}`, { method: 'PUT', body: blob }); if (!r.ok) throw new Error('the file couldn’t be saved'); return file; };
+// Swift's dictionaries come in any order, and the worker knows a model it already made by its options as text
+const inOrder = x => (Array.isArray(x) ? x.map(inOrder) : x && typeof x === 'object' ? Object.fromEntries(Object.keys(x).sort().map(k => [k, inOrder(x[k])])) : x);
 const plain = x => JSON.parse(JSON.stringify(x ?? null));
 const asked = (url, init) => fetch(url, init).then(r => r.json().then(b => ({ ok: r.ok, b })));
 
@@ -28,7 +30,7 @@ const engine = window.engine = {
   },
   coverage: async ({ id }) => { const { coverage } = await import('/js/coverage.js'), v = await fetch(viewJson(id)).then(r => (r.ok ? r.json() : null)), c = coverage(v); return { room: !!v?.room, top: c?.top ?? null, sides: c?.sides ?? null }; },
   // print: the model page's choices; keep: held on to for its price and an order; file: written for sharing
-  async model({ id, name, msg, keep, file }) { const r = await run(id, name, msg); if (keep) made = r.blob; if (r.zipped) file = file?.replace(/\.(\w+)$/, ' $1.zip'); if (file) await save(r.blob, file);
+  async model({ id, name, msg, keep, file }) { const r = await run(id, name, inOrder(msg)); if (keep) made = r.blob; if (r.zipped) file = file?.replace(/\.(\w+)$/, ' $1.zip'); if (file) await save(r.blob, file);
     if (r.map) await save(r.map, 'room-pieces.png'); if (r.things) await save(r.things.map, 'room-things.png'); // a room: pictures from above, its pieces and what stands in it
     return { check: plain(r.check), file: file || null, pieces: plain(r.pieces), things: plain(r.things?.list) }; },
   // A room's real size and its size in print, from one measured side (js/room-page.js); null: its walls weren't found
@@ -47,7 +49,7 @@ const engine = window.engine = {
   async price({ id, name, opts, mm, msg }) {
     const q = `/api/print/price?job=${id}&opts=${opts}&mm=${mm}`; let r = await asked(q);
     if (r.b.status === 'no_key') return null;
-    if (r.b.status === 'not_sent') { const m = await run(id, name, msg); r = await asked(q, { method: 'POST', body: m.blob }); }
+    if (r.b.status === 'not_sent') { const m = await run(id, name, inOrder(msg)); r = await asked(q, { method: 'POST', body: m.blob }); }
     for (let k = 0; k < 40 && r.b.status === 'processing'; k++) { await new Promise(res => setTimeout(res, 6000)); r = await asked(q); }
     return r.b.status === 'ready' ? r.b.prices[0].usd : null;
   },
