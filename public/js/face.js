@@ -80,7 +80,10 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, phot
     const o = back(0, 0, 0), ax = [back(1, 0, 0), back(0, 1, 0), back(0, 0, 1)].map(p => p.map((v, a) => (v - o[a]) / unit ** 2)), into = q => ax.map(c => dot(c, q.map((v, a) => v - o[a])));
     const marks = found.marks.map(({ v, to }) => ({ v, to: into(to) })), t = best.t.slice();
     if (pic.points) { // glasses stand out like a nose, and Nick's face was fitted 5 cm low, its nose on his chin (the owner, 2026-12-24): moved to where the photo has it first
-      const Y = pose(shaped()), d = [0, 1, 2].map(a => marks.reduce((m, { v, to }) => m + (to[a] - Y[3 * v + a]) / marks.length, 0)); d.forEach((x, a) => { t[a] += x; }); report.push(`the photo's features ${(1000 * Math.hypot(...d)).toFixed(1)} mm away`);
+      const Y = pose(shaped()), d = [0, 1, 2].map(a => marks.reduce((m, { v, to }) => m + (to[a] - Y[3 * v + a]) / marks.length, 0)); report.push(`the photo's features ${(1000 * Math.hypot(...d)).toFixed(1)} mm away`);
+      if (k === 0 && Math.hypot(...d) > 0.03) { // that far off, the first fit learnt its tilt and shape from the wrong part of the head (Nick's looked 30 degrees down, 2026-12-24): begun again upright, an average face
+        best = { ...best, rot: [0, 0, 0], beta: new Float32Array(F.M), s: 1 }; const c = marks.map(({ v }) => [0, 1, 2].map(a => F.tmpl[3 * v + a])); d.forEach((_, a) => { t[a] = marks.reduce((m, { to }, i) => m + (to[a] - c[i][a]) / marks.length, 0); });
+      } else d.forEach((x, a) => { t[a] += x; });
     } else report.push(`features in the photo: ${Object.entries(found.off).map(([g, o]) => `${g} ${o.join(',')}`).join(' ')} mm off`);
     const eye = into([0, 1, 2].map(a => -dot([pic.cam.R[a], pic.cam.R[3 + a], pic.cam.R[6 + a]], pic.cam.t)));
     const f = fitFace(F, P, Nv, grid, use, t, iters, null, { from: best, marks, eye, hold: pic.points ? 10 : HOLD });
