@@ -156,6 +156,16 @@ export async function onRequest({ request, env, params, waitUntil }) {
       return json({ ok: true });
     }
 
+    if (sub === 'report' && m === 'POST') { // someone says this splat shouldn't be here (the iPhone app's Report; Apple asks for one): emails the owner
+      if (!env.DB || !env.RESEND_API_KEY || !env.OWNER_EMAIL) return err(503, 'Reports can’t be sent just now. Please try again later.');
+      const b = await request.json().catch(() => ({})), reason = String(b?.reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), note = String(b?.note ?? '').trim().slice(0, 1000);
+      if (!reason) return err(400, 'Say what’s wrong with it.');
+      const db = await authDb(env);
+      if (!(await rateOk(db, `report-ip:${request.headers.get('cf-connecting-ip') || 'unknown'}`, 10, 3600000)) || !(await rateOk(db, 'report-all', 200, 86400000))) return err(429, 'That’s a lot of reports. Please try again in an hour.');
+      const r = await fetch(env.RESEND_API || 'https://api.resend.com/emails', { method: 'POST', headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ from: env.EMAIL_FROM || 'splatify <hello@splatify.net>', to: [env.OWNER_EMAIL], subject: 'splatify: a splat was reported', text: `${reason}${note ? `\n\n${note}` : ''}\n\nThe splat: https://splatify.net/s/${id}\n\nLook at it within a day. Signed in as the owner, you can delete it from its page.` }) }).catch(() => null);
+      return r?.ok ? json({ ok: true }) : err(502, 'That didn’t send. Please try again in a minute.');
+    }
     if (sub === 'frames' && m === 'PUT') {
       const i = Number(n), len = Number(request.headers.get('content-length') || 0);
       if (job.status !== 'uploading') return err(409, 'This splat is already sent.');

@@ -23,3 +23,13 @@ test('paused: no new scans or prices, and only the owner can switch it', async (
   R2.set(PAUSED, ''); assert.equal((await scan('3.3.3.3')).status, 503);
   const p = await price({ env, request: new Request(`https://splatify.test/api/print/price?job=${'b'.repeat(22)}&opts=x&mm=100`, { method: 'POST', body: 'x'.repeat(200) }) }); assert.equal(p.status, 429);
 });
+test('a reported splat reaches the owner by email, a few times an hour from one address', async () => {
+  const mails = [], real = globalThis.fetch, id = 'b'.repeat(22), e = { ...env, RESEND_API_KEY: 'r', OWNER_EMAIL: 'owner@example.com' };
+  const report = (body, { ip = '9', env: x = e, job = id } = {}) => onRequest({ env: x, params: { path: ['jobs', job, 'report'] }, request: new Request(`https://splatify.test/api/jobs/${job}/report`, { method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip }, body: JSON.stringify(body) }) }).then(r => r.status);
+  globalThis.fetch = async (u, i) => { mails.push(JSON.parse(i.body)); return new Response('{}'); };
+  try {
+    assert.equal(await report({ reason: 'It shows a child', note: 'Please look' }), 200); assert.equal(mails[0].to[0], 'owner@example.com'); assert.match(mails[0].text, new RegExp(`It shows a child[^]*Please look[^]*/s/${id}`));
+    assert.equal(await report({}), 400); assert.equal(await report(null), 400); assert.equal(await report({ reason: 'x' }, { job: 'z'.repeat(22) }), 404); assert.equal(await report({ reason: 'x' }, { env }), 503); assert.equal(mails.length, 1);
+    for (let i = 0; i < 9; i++) await report({ reason: 'x' }); assert.equal(await report({ reason: 'x' }), 429);
+  } finally { globalThis.fetch = real; }
+});
