@@ -327,17 +327,17 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       }
     }
     for (let f = 0; f < nt; f++) {
-      const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2]; let seen = 0;
+      const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2]; let seen = 0, nearly = 0;
       for (const v of [a, b, c]) { // each corner (nudged a third of the way to the middle) in front of whatever else is there
         const u = (2 * proj[o + 2 * v] + proj[o + 2 * a] / 3 + proj[o + 2 * b] / 3 + proj[o + 2 * c] / 3) / 3, w = (2 * proj[o + 2 * v + 1] + proj[o + 2 * a + 1] / 3 + proj[o + 2 * b + 1] / 3 + proj[o + 2 * c + 1] / 3) / 3;
-        if (zv[v] < 1e-3 || u < 1 || w < 1 || u >= q.w - 1 || w >= q.h - 1) { seen = -9; break; }
+        if (zv[v] < 1e-3 || u < 1 || w < 1 || u >= q.w - 1 || w >= q.h - 1) { seen = nearly = -9; break; }
         const zc = (2 * zv[v] + (zv[a] + zv[b] + zv[c]) / 3) / 3, zz = zb[((w * ds) | 0) * DW + ((u * ds) | 0)], zs = q.depth[(w | 0) * q.w + (u | 0)];
         // and in front of what the splat itself drew there, by a wide margin: the mesh's arms come out thinner than the
         // splat's, so the shirt beside an arm passed the mesh's own test in pictures where the arm covers it (skin painted
         // down the shirt's sides, 2026-12-03); the margin is wide because a smoothed face sits a little off the splat's
-        if (zc <= zz + eps && !(zs > 0 && zs < zc - front * eps)) seen++;
+        if (zc <= zz + eps) { if (!(zs > 0 && zs < zc - front * eps)) seen++; if (!(zs > 0 && zs < zc - 3 * eps)) nearly++; }
       }
-      if (seen < 2) continue;
+      if (nearly < 2) continue;
       const toCam = norm(sub(q.C, [G[3 * f], G[3 * f + 1], G[3 * f + 2]])), cos = N[3 * f] * toCam[0] + N[3 * f + 1] * toCam[1] + N[3 * f + 2] * toCam[2];
       if (cos < 0.15) continue;
       const ax = proj[o + 2 * a], ay = proj[o + 2 * a + 1];
@@ -345,11 +345,15 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       // face-on counts twice (a slanted view smears the texture); the extra cameras above and below only fill in what the
       // filming cameras never saw: the mesh is never quite the splat's surface, so a picture from a direction nobody
       // looks from lands a little off (a face went to them and came out scrambled, 2026-12-03)
-      score[f * pics.length + k] = area * cos * cos * (q.extra ? 0.05 : 1);
+      score[f * pics.length + k] = area * cos * cos * (q.extra ? 0.05 : 1) * (seen < 2 ? -1 : 1); // below 0: nearly seen, for the pass below
       // head free (a body photo as two views, its frame's pose and its head's): each on its own part, the head ball
       if (q.part && inHeadBall && (q.part === 'head') !== inHeadBall(f)) score[f * pics.length + k] = 0;
     }
   });
+  // where the solid came out sunk behind the splat's own surface (phone scans' foreheads and throats), the margin above hid it from every
+  // picture and it was painted one flat patch (the owner's hoodie scan, 2026-12-23). A triangle no picture sees takes those that nearly do,
+  // and the face photo counts wherever it nearly does: beside it the body photos' paler skin and second eyebrow showed
+  for (let f = 0, V = pics.length; f < nt; f++) { let any = false; for (let k = 0; k < V && !any; k++) any = score[f * V + k] > 0; for (let k = 0; k < V; k++) if (score[f * V + k] < 0) score[f * V + k] = any && !pics[k].face ? 0 : -score[f * V + k]; }
   const sees = score.slice(); // which pictures see each triangle at all, before the face's rules: the seams blend between them (feathered seams, below)
   // the face from its photo alone wherever the photo sees it, and nothing else from the photo; the photo's colours scaled
   // to the splat's around it (each channel's mean over the face), so no seam shows where the face meets the head
