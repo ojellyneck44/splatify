@@ -66,7 +66,7 @@ export function renderFigurine(el, j, { room }) {
     try {
       const m = await make((p, ghost) => { showProgress(p, `${j.name} figurine`); wait.update(p, ghost); }); if (!alive || want !== key()) return;
       shownKey = want; tellDone(`${j.name}’s figurine is ready to look at`, location.hash);
-      if (!view) { const { mountModel } = await import('./model-view.js?v=1'); const v = await mountModel(q('#fg-stage'), m.blob, m.check.front); if (!alive) return v.destroy(); view = v; }
+      if (!view) { const { mountModel } = await import('./model-view.js?v=2'); const v = await mountModel(q('#fg-stage'), m.blob, m.check.front); if (!alive) return v.destroy(); view = v; }
       wait.end(); q('#fg-load')?.remove(); paint();
     } catch (e) { if (e.message === 'stopped' || !alive) return; endProgress(); wait.end(); q('#fg-load').innerHTML = `<div class="pose-wait"><p class="error">The figurine couldn’t be made: ${esc(e.message)}</p><button class="btn" type="button" id="fg-retry">Try again</button></div>`; q('#fg-retry').addEventListener('click', show); }
   }
