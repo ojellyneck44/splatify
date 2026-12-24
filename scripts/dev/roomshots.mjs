@@ -28,6 +28,7 @@ try {
     window.__at = (k, kind) => { const c = v.cams[k], O = C[k], X = [c.R[0], c.R[1], c.R[2]], Y = [c.R[3], c.R[4], c.R[5]], Z = [c.R[6], c.R[7], c.R[8]], s = ${SHIFT} * size;
       const P = kind === 1 ? V(O, X, -s) : kind === 2 ? V(O, X, s) : kind === 3 ? V(O, Z, -2 * s) : kind === 4 ? V(O, Y, -s) : O;
       pose = { P, T: V(P, Z, 1), U: Y.map(x => -x), fov: kind === 5 ? 90 : 2 * Math.atan(c.h / 2 / c.fy) * 180 / Math.PI }; };
+    setInterval(() => { app.renderNextFrame = true; }, 50); // the viewer draws only while something changes
     app.on('prerender', () => { if (!pose) return; cam.camera.horizontalFov = false; cam.camera.fov = pose.fov; cam.setPosition(...pose.P); cam.lookAt(new pc.Vec3(...pose.T), new pc.Vec3(...pose.U)); });
     return v.cams.length;
   })()`);

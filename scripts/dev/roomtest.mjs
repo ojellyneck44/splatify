@@ -99,7 +99,7 @@ try {
     await p.js(`(async () => { localStorage.setItem('splatlet.clear', '0'); localStorage.setItem('splatlet.orbit', '0'); const pc = await import('${PC}'), { mountViewer } = await import(new URL('js/viewer.js', location.origin + '/').href);
       document.body.innerHTML = '<div id="S" style="position:fixed;inset:0;width:${W}px;height:${H}px"></div>'; const S = document.getElementById('S');
       await new Promise((res, rej) => mountViewer(S, { sogUrl: '/api/jobs/${ID}/splat.ply?r=2', filename: 'splat.ply', viewUrl: '/api/jobs/${ID}/view.json', onReady: res, onError: rej }).catch(rej)); S.insertAdjacentHTML('afterbegin', '<style>#S > :not(canvas) { display: none !important; }</style>');
-      const app = pc.Application.getApplication(), cam = app.root.findByName('camera'); let pose = null; window.__at = p => { pose = p; }; app.on('prerender', () => { if (!pose) return; cam.camera.fov = ${T.FOV}; cam.setPosition(...pose[0]); cam.lookAt(new pc.Vec3(...pose[1]), new pc.Vec3(...pose[2])); }); })()`);
+      const app = pc.Application.getApplication(), cam = app.root.findByName('camera'); let pose = null; window.__at = p => { pose = p; }; setInterval(() => { app.renderNextFrame = true; }, 50); /* the viewer draws only while something changes */ app.on('prerender', () => { if (!pose) return; cam.camera.fov = ${T.FOV}; cam.setPosition(...pose[0]); cam.lookAt(new pc.Vec3(...pose[1]), new pc.Vec3(...pose[2])); }); })()`);
     const db = [], rows = [];
     if (process.env.DEBUG) console.log(await p.js(`JSON.stringify([...document.querySelectorAll('canvas')].map(c => [c.width, c.height, c.getBoundingClientRect().toJSON()]).concat([[innerWidth, innerHeight, document.documentElement.scrollWidth]]))`));
     for (const [i, u] of T.unfilmed.entries()) {

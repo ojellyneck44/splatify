@@ -797,23 +797,23 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const o = await dropStrays(raw, m, R); if (o.kept < o.of && o.kept >= 0.75 * o.of) { raw = o.blob; keepLog(`dropped ${o.of - o.kept} stray splats far from the scene`); }
         }
       } catch (e) { keepLog(`strays not dropped: ${e.message}`); }
-      else try { // room: drop spiky needles, translucent haze, foreground clouds, lens-hugging floaters, and far strays
+      else try { // room: drop spiky needles, lens-hugging floaters, and far strays
         const { filterPly } = await import('./isolate.js?v=10'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
         if (C.length >= 4) {
           const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(0.5, ...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));
           // how far the room reaches: its solve points (98th percentile from the walk's middle). Filmed in a loop round the middle, the
           // walk is a metre across and 2x its radius cut off the far walls, the blinds and the kitchen beyond (2026-12-19)
           const pd = (recon?.points || []).map(q => Math.hypot(q.X[0] - m[0], q.X[1] - m[1], q.X[2] - m[2])).sort((a, b) => a - b), D = pd.length > 100 ? pd[Math.floor(0.98 * pd.length)] : 0, ref = Math.max(R, D / 2);
-          const maxR2 = Math.max(2.0 * R, 1.2 * D) ** 2, camR2 = (0.05 * R) ** 2, hugeS = Math.log(0.06 * ref), needleS = Math.log(0.015 * ref);
+          const maxR2 = Math.max(2.0 * R, 1.2 * D) ** 2, camR2 = (0.05 * R) ** 2, needleS = Math.log(0.015 * ref);
           const o = await filterPly(raw, (d, n, st, x, names) => {
             const s0 = names.indexOf('scale_0'), keep = new Uint8Array(n);
             for (let i = 0; i < n; i++) {
               const p = i * st, px = d[p + x], py = d[p + x + 1], pz = d[p + x + 2];
               if ((px - m[0]) ** 2 + (py - m[1]) ** 2 + (pz - m[2]) ** 2 > maxR2) continue;
               if (s0 >= 0) {
-                const a = d[p + s0], b = d[p + s0 + 1], c = d[p + s0 + 2], ms = Math.max(a, b, c), mn = Math.min(a, b, c);
-                if (ms > hugeS) continue;
-                if (ms > needleS && ms - mn > 2.4) continue; // drop extreme spiky needles (ratio > ~11x)
+                const [, mid, ms] = [d[p + s0], d[p + s0 + 1], d[p + s0 + 2]].sort((a, b) => a - b);
+                // nothing is dropped for being big: big is what a plain wall or floor is made of. From 2026-12-18 to 24 those went, and rooms were full of holes
+                if (ms > needleS && ms - mid > 2.4) continue; // spikes: 11x longer than they are wide (not thick: a disc on a wall is thin)
               }
               let nearCam = false;
               for (let k = 0; k < C.length; k++) { const c = C[k]; if ((px - c[0]) ** 2 + (py - c[1]) ** 2 + (pz - c[2]) ** 2 < camR2) { nearCam = true; break; } }
@@ -821,7 +821,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             }
             return keep;
           });
-          if (o.kept < o.of && o.kept >= 50000) { raw = o.blob; keepLog(`room cleanup: kept ${o.kept} of ${o.of} (dropped ${o.of - o.kept} floaters/needles/fog)`); }
+          if (o.kept < o.of && o.kept >= 50000) { raw = o.blob; keepLog(`room cleanup: kept ${o.kept} of ${o.of} (dropped ${o.of - o.kept} floaters and needles)`); }
           else keepLog(`room cleanup skipped: kept ${o.kept} of ${o.of}`);
         }
       } catch (e) { keepLog(`room cleanup: ${e.message}`); }
