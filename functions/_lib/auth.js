@@ -51,12 +51,10 @@ export const providers = env => ({
 
 // At most `max` tries per key in `windowMs`.
 export async function rateOk(db, key, max, windowMs) {
-  const now = Date.now();
-  const row = await db.prepare('SELECT count, reset_at FROM rate WHERE key = ?').bind(key).first();
-  if (!row || row.reset_at < now) { await db.prepare('INSERT OR REPLACE INTO rate (key, count, reset_at) VALUES (?, 1, ?)').bind(key, now + windowMs).run(); return true; }
-  if (row.count >= max) return false;
-  await db.prepare('UPDATE rate SET count = count + 1 WHERE key = ?').bind(key).run();
-  return true;
+  // counted in one statement: read first and written after, a hundred requests sent at once all passed
+  const now = Date.now(), row = await db.prepare(`INSERT INTO rate (key, count, reset_at) VALUES (?1, 1, ?2) ON CONFLICT (key) DO UPDATE SET
+    count = CASE WHEN reset_at < ?3 THEN 1 ELSE count + 1 END, reset_at = CASE WHEN reset_at < ?3 THEN ?2 ELSE reset_at END RETURNING count`).bind(key, now + windowMs, now).first();
+  return row.count <= max;
 }
 
 /* ── Cookies ── */
@@ -155,7 +153,7 @@ export async function emailStart(env, rawEmail, ip) {
   const email = String(rawEmail || '').trim().toLowerCase();
   if (!EMAIL_RE.test(email)) throw { status: 400, error: 'invalid_email' };
   const db = await authDb(env);
-  if (!(await rateOk(db, `login-ip:${ip}`, 10, 3600000)) || !(await rateOk(db, `login-email:${email}`, 5, 3600000))) throw { status: 429, error: 'rate_limited' };
+  if (!(await rateOk(db, `login-ip:${ip}`, 10, 3600000)) || !(await rateOk(db, `login-email:${email}`, 5, 3600000)) || !(await rateOk(db, 'login-all', 1000, 86400000))) throw { status: 429, error: 'rate_limited' };
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
   await db.prepare('INSERT OR REPLACE INTO login_codes (email, code_hash, expires_at, attempts) VALUES (?, ?, ?, 0)')
     .bind(email, await sha256(`${email}:${code}`), Date.now() + 10 * 60000).run();
@@ -167,12 +165,10 @@ export async function emailVerify(env, rawEmail, rawCode) {
   const email = String(rawEmail || '').trim().toLowerCase();
   const code = String(rawCode || '').replace(/\D/g, '');
   const db = await authDb(env);
-  const row = await db.prepare('SELECT * FROM login_codes WHERE email = ?').bind(email).first();
-  if (!row || row.expires_at < Date.now() || row.attempts >= 5) throw { status: 400, error: 'code_expired' };
-  if (row.code_hash !== (await sha256(`${email}:${code}`))) {
-    await db.prepare('UPDATE login_codes SET attempts = attempts + 1 WHERE email = ?').bind(email).run();
-    throw { status: 400, error: 'wrong_code' };
-  }
+  // the try is counted before the code is looked at, so guesses sent all at once are still only five
+  const row = await db.prepare('UPDATE login_codes SET attempts = attempts + 1 WHERE email = ? AND expires_at > ? AND attempts < 5 RETURNING code_hash').bind(email, Date.now()).first();
+  if (!row) throw { status: 400, error: 'code_expired' };
+  if (row.code_hash !== (await sha256(`${email}:${code}`))) throw { status: 400, error: 'wrong_code' };
   await db.prepare('DELETE FROM login_codes WHERE email = ?').bind(email).run();
   const user = await findOrCreateUser(db, { email });
   const sess = await startSessionRaw(db, user.id);
@@ -233,7 +229,7 @@ export async function appleSignIn(env, body) {
   const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64url(parts[2]), new TextEncoder().encode(`${parts[0]}.${parts[1]}`));
   if (!ok) throw { status: 401, error: 'invalid_apple_signature' };
   const db = await authDb(env);
-  const verifiedEmail = claims.email_verified === true || claims.email_verified === 'true' ? claims.email : (body?.email || null);
+  const verifiedEmail = claims.email_verified === true || claims.email_verified === 'true' ? claims.email : null; // never an address the app sends: anyone could name someone else's and be let into their account
   const user = await findOrCreateUser(db, { appleSub: String(claims.sub), email: verifiedEmail, name: String(body?.name || '') });
   const sess = await startSessionRaw(db, user.id);
   return { user, setCookie: sess.setCookie, token: sess.token };

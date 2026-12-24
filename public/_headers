@@ -2,7 +2,14 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(self), microphone=(), geolocation=()
+  ! Access-Control-Allow-Origin
+  Strict-Transport-Security: max-age=31536000
+  Content-Security-Policy: default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/ https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ 'sha256-P5dFeQpCP78TVfsdQJ82dv//hSG/sdgSa+ltJpOyGdE=' 'sha256-kFyOoluLWvTj/u2aVyqhCQSSwkd4V53mZPpwbbUDqlg=' 'sha256-K5eD30jzdSgw8S5oJ/2sQwtLod8eohNfg9fsN0n4rpE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob: https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/ https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'
 
+# Made to be put in other people's sites
+/embed*
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/ https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ 'sha256-P5dFeQpCP78TVfsdQJ82dv//hSG/sdgSa+ltJpOyGdE=' 'sha256-kFyOoluLWvTj/u2aVyqhCQSSwkd4V53mZPpwbbUDqlg=' 'sha256-K5eD30jzdSgw8S5oJ/2sQwtLod8eohNfg9fsN0n4rpE='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob: https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/ https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors *
 /fonts/*
   Cache-Control: public, max-age=31536000, immutable
 /vendor/*
@@ -13,6 +20,7 @@
 /css/*
   Cache-Control: no-cache
 /lab/*
+  ! Content-Security-Policy
   X-Robots-Tag: noindex
   Cache-Control: no-cache
 # Splat.js is vendored but edited here (exposure, head crops: 2026-12-05/06) and imported without versions: a year's

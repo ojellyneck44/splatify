@@ -65,6 +65,8 @@ final class Store: ObservableObject {
     @Published var uploading: [String: Double] = [:]
     @Published var orders: [Order] = []
     @Published private(set) var hidden: Set<String> = []
+    /// Where to get a newer app, once this one is too old for the server (functions/api: APP_MIN).
+    @Published var update: URL?
 
     enum Sheet: Identifiable, Equatable { case new, guide, account, film; var id: Self { self } }
     struct Sending: Equatable { var label = "Getting ready…", progress = 0.0, left = 0.0, film: [Data] = [], error: String?, id: String?, name = "", done = false }
@@ -91,6 +93,7 @@ final class Store: ObservableObject {
 
     private func start() async {
         async let account: Void = refreshAccount()
+        Task { await checkVersion() }
         await unfinishedSend()
         if let c = try? await engine.call("caps") as? [String: Any] {
             for k in ["stamp", "chisel"] { minutes[k] = c[k] as? [String: Int] }
@@ -102,7 +105,14 @@ final class Store: ObservableObject {
         while !Task.isCancelled { try? await Task.sleep(for: .seconds(15)); if UIApplication.shared.applicationState == .active { await refresh() } }
     }
 
+    private struct Wanted: Decodable { var min: String; var url: URL }
+    private func checkVersion() async {
+        guard let w: Wanted = try? await get("app"), let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String else { return }
+        update = v.compare(w.min, options: .numeric) == .orderedAscending ? w.url : nil
+    }
+
     func refresh() async {
+        await sendDeletes()
         for s in splats where s.status != "ready" && s.status != "failed" && running?.id != s.id { _ = try? await job(s.id) }
         await refreshQueue()
         await runPending()
@@ -116,8 +126,12 @@ final class Store: ObservableObject {
         if let d = try? Data(contentsOf: listFile), let k = try? JSONDecoder().decode(Kept.self, from: d) { rooms = k.rooms ?? []; gone = k.gone ?? []; splats = k.splats }
         deleteKeys = defaults.dictionary(forKey: "deleteKeys") as? [String: String] ?? [:]
         hidden = Set(defaults.stringArray(forKey: "hidden") ?? [])
+        if let d = try? Data(contentsOf: jobsFile), let l = try? JSONDecoder().decode([Job].self, from: d) { jobs = Dictionary(l.map { ($0.id, $0) }) { a, _ in a } }
         if let d = defaults.data(forKey: "orders") { orders = (try? JSONDecoder().decode([Order].self, from: d)) ?? [] }
     }
+    // Finished splats as the server last told them, so their pages open at once, and without a signal
+    private var jobsFile: URL { work.deletingLastPathComponent().appendingPathComponent("jobs.json") }
+    private func keepJobs() { try? JSONEncoder().encode(jobs.values.filter { $0.status == "ready" && entry($0.id) != nil }).write(to: jobsFile, options: .atomic) }
     private func keepList() {
         try? JSONEncoder().encode(Kept(splats: splats, rooms: rooms, gone: gone)).write(to: listFile, options: .atomic)
         guard user != nil else { return }
@@ -174,7 +188,7 @@ final class Store: ObservableObject {
     func job(_ id: String) async throws -> Job? {
         do {
             let j: Job = try await get("jobs/\(id)")
-            if running?.id != id { jobs[id] = j }
+            if running?.id != id, jobs[id] != j { jobs[id] = j; if j.status == "ready" { keepJobs() } }
             if entry(id) != nil { remember(j) }
             return j
         } catch let e as APIError where e.status == 404 { if entry(id) != nil { forget(id) }; return nil }
@@ -372,19 +386,28 @@ final class Store: ObservableObject {
     private func nextInQueue() async { if !queueRun.isEmpty { queueRun.removeFirst() }; await refreshQueue(); await startQueueItem() }
 
     // ── Deleting ──
+    /// Deleted with no signal: off the list at once, and off the server when it can be reached again. [id: its delete key]
+    private func sendDeletes() async {
+        for (id, key) in defaults.dictionary(forKey: "deletes") as? [String: String] ?? [:] {
+            do { try await raw("jobs/\(id)", "DELETE", headers: key.isEmpty ? [:] : ["x-delete-key": key]) } catch let e as APIError where e.status < 500 && e.status != 429 {} catch { return }
+            var left = defaults.dictionary(forKey: "deletes") as? [String: String] ?? [:]; left[id] = nil; defaults.set(left, forKey: "deletes")
+        }
+    }
     func delete(_ list: [Splat]) async {
-        var failed = 0
+        var failed = 0, later = false
         for s in list {
             if running?.id == s.id { _ = try? await engine.call("stop", ["id": s.id]) }
             if s.saved != true {
                 do { try await raw("jobs/\(s.id)", "DELETE", headers: deleteKeys[s.id].map { ["x-delete-key": $0] } ?? [:]) }
                 catch let e as APIError where e.status == 404 {}
                 catch let e as APIError where e.status == 403 && list.count == 1 { if let i = splats.firstIndex(where: { $0.id == s.id }) { splats[i].saved = true }; return say("Only the device or account that made this can delete it. You can still take it off your list.") }
+                catch is URLError { var d = defaults.dictionary(forKey: "deletes") as? [String: String] ?? [:]; d[s.id] = deleteKeys[s.id] ?? ""; defaults.set(d, forKey: "deletes"); later = true }
                 catch { failed += 1; if list.count == 1 { return say(error.localizedDescription) }; continue }
             }
             try? FileManager.default.removeItem(at: video(of: s.id)); forget(s.id)
         }
-        say(list.count == 1 ? "Deleted" : failed > 0 ? "Deleted \(list.count - failed); \(failed) couldn't be deleted" : "Deleted \(list.count)")
+        if later { say("Deleted. It goes from the server when you’re back online.") }
+        else { say(list.count == 1 ? "Deleted" : failed > 0 ? "Deleted \(list.count - failed); \(failed) couldn't be deleted" : "Deleted \(list.count)") }
         if list.count == 1 { path = [] }
     }
 
@@ -434,7 +457,6 @@ final class Store: ObservableObject {
     func apple(_ c: ASAuthorizationAppleIDCredential) async throws {
         var b = ["identityToken": c.identityToken.flatMap { String(data: $0, encoding: .utf8) } ?? ""]
         if let n = c.fullName, let g = n.givenName { b["name"] = [g, n.familyName ?? ""].joined(separator: " ").trimmingCharacters(in: .whitespaces) }
-        if let e = c.email { b["email"] = e }
         do { let d = try await send("auth/apple", "POST", b); await signedIn(try JSONDecoder().decode(Signed.self, from: d).token) } catch { throw Self.words(error) }
     }
     func web(_ provider: String) async throws {

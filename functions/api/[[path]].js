@@ -6,7 +6,7 @@
 //   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
 //   mac.json            (the worker's last heartbeat)
 //   samples/<id>.json, samples/<id>.<ext>  (whole test videos sent from a phone in sample mode, for the developer)
-import { newId, frameKey, queueKey, validateCreate, publicJob, versionOf, macState, canClaim, mayDelete, macMayTake, LIMITS, PAUSED, ABANDONED_MS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
+import { newId, frameKey, queueKey, validateCreate, publicJob, cleanProgress, isJpeg, versionOf, macState, canClaim, mayDelete, macMayTake, LIMITS, PAUSED, ABANDONED_MS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
 import { repackOldRotations } from '../../public/js/ply-rot.js';
 import { authDb, currentUser, isOwner, rateOk, sameOrigin } from '../_lib/auth.js';
 
@@ -72,6 +72,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
       if (!status || Date.now() - status.at > 10_000) status = { at: Date.now(), body: { mac: await getMac(B), queue: (await listAll(B, 'queue/')).length, live: await liveCount(B) } };
       return json(status.body);
     }
+    // The iPhone app asks at launch: older than min, it shows only "Update splatify" (npx wrangler pages secret put APP_MIN, APP_URL)
+    if (p[0] === 'app' && m === 'GET') return json({ min: env.APP_MIN || '0', url: env.APP_URL || 'https://splatify.net' });
     if (p[0] === 'pause') { // the owner's switch: no new scans, kept videos or price requests until it's turned back
       if (!isOwner(env, await currentUser(env, request).catch(() => null))) return err(404, 'Not found');
       if (m === 'PUT') { if (!sameOrigin(request)) return err(403, 'forbidden'); const { on } = await request.json().catch(() => ({})); await (on ? B.put(PAUSED, '') : B.delete(PAUSED)); return json({ paused: !!on }); }
@@ -172,7 +174,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
       if (!Number.isInteger(i) || i < 0 || i >= job.frames) return err(400, 'Frame number out of range.');
       if (!len || len > LIMITS.frameBytes) return err(413, 'Each frame must be under 6 MB.');
       if (!/^image\/jpeg/.test(request.headers.get('content-type') || '')) return err(415, 'Frames must be JPEG.');
-      await B.put(frameKey(id, i), request.body, { httpMetadata: { contentType: 'image/jpeg' } });
+      const bytes = new Uint8Array(await request.arrayBuffer()); if (bytes.length > LIMITS.frameBytes || !isJpeg(bytes)) return err(415, 'Frames must be JPEG.');
+      await B.put(frameKey(id, i), bytes, { httpMetadata: { contentType: 'image/jpeg' } });
       return json({ ok: true });
     }
 
@@ -230,7 +233,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (sub === 'progress' && m === 'POST') {
       if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
       const u = await request.json().catch(() => ({}));
-      for (const k of ['stage', 'progress', 'eta', 'detail']) if (k in u) job[k] = u[k];
+      Object.assign(job, cleanProgress(u));
       if (u.status === 'failed') {
         Object.assign(job, { status: 'failed', error: String(u.error || 'Something went wrong making the splat.').slice(0, 300) });
         job.hasLog = typeof u.log === 'string' && u.log.length > 0; // Splat.js's log from the phone, for working out why
@@ -248,7 +251,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
       const len = Number(request.headers.get('content-length') || 0);
       if (!len || len > (sub.startsWith('body') ? 4 : 2) * 1048576) return err(413, 'That photo is too big.');
       if (!/^image\/jpeg/.test(request.headers.get('content-type') || '')) return err(415, 'Photos must be JPEG.');
-      await B.put(`jobs/${id}/${sub}`, request.body, { httpMetadata: { contentType: 'image/jpeg' } });
+      const bytes = new Uint8Array(await request.arrayBuffer()); if (!isJpeg(bytes)) return err(415, 'Photos must be JPEG.');
+      await B.put(`jobs/${id}/${sub}`, bytes, { httpMetadata: { contentType: 'image/jpeg' } });
       return json({ ok: true });
     }
     if (sub === 'log.txt' && m === 'PUT') { // the run's log, kept with a finished splat too
@@ -264,6 +268,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
       if (sub === 'splat.ply' && len < 4096) return err(422, 'That splat is empty.'); // its frames would go with it
       await B.put(`jobs/${id}/${sub}`, request.body, { httpMetadata: { contentType: sub === 'view.json' ? 'application/json' : 'application/octet-stream' } });
       if (sub === 'splat.ply') {
+        const head = await B.get(`jobs/${id}/${sub}`, { range: { offset: 0, length: 3 } }).then(o => o?.text()); // looked at once it's stored: too big to hold on the way in
+        if (head !== 'ply') { await B.delete(`jobs/${id}/${sub}`); return err(415, 'That isn’t a splat.'); }
         Object.assign(job, { status: 'ready', stage: 'ready', progress: 1, eta: 0, finishedAt: Date.now(), size: len, format: 'ply', phoneToken: null });
         await putJob(B, job);
         await dropFrames(B, job);
@@ -332,9 +338,9 @@ async function videos(request, env, [vid, sub]) {
     let kept = 0, cursor; do { const l = await B.list({ prefix: 'videos/', cursor }); for (const o of l.objects) kept += o.size; cursor = l.truncated ? l.cursor : null; } while (cursor);
     if (kept + size > LIMITS.videosAll || await B.head(PAUSED)) return err(413, 'splatify can’t keep any more videos right now. Your splat isn’t affected.');
     while (total + size > LIMITS.videoCap && all.length) { const v = all.shift(); total -= v.size || 0; await dropVideo(B, u.id, v.id, null); }
-    const id = newId(), key = `videos/${u.id}/${id}.${ext(b.type || '')}`;
-    const up = await B.createMultipartUpload(key, { httpMetadata: { contentType: b.type || 'video/mp4' } });
-    await B.put(videoMetaKey(u.id, id), JSON.stringify({ id, key, name: String(b.name || 'video').slice(0, 120), type: b.type || 'video/mp4', size, jobs: [job.id], status: 'uploading', uploadId: up.uploadId, createdAt: Date.now() }));
+    const type = /^video\/[\w.+-]{1,40}$/.test(b.type || '') ? b.type : 'video/mp4', id = newId(), key = `videos/${u.id}/${id}.${ext(type)}`;
+    const up = await B.createMultipartUpload(key, { httpMetadata: { contentType: type } });
+    await B.put(videoMetaKey(u.id, id), JSON.stringify({ id, key, name: String(b.name || 'video').slice(0, 120), type, size, jobs: [job.id], status: 'uploading', uploadId: up.uploadId, createdAt: Date.now() }));
     job.video = id; await putJob(B, job);
     return json({ id, uploadId: up.uploadId });
   }
@@ -342,6 +348,7 @@ async function videos(request, env, [vid, sub]) {
   if (!v) return err(404, 'That video is no longer kept.');
   if (m === 'PUT' && /^\d+$/.test(sub || '')) {
     if (v.status !== 'uploading' || url.searchParams.get('u') !== v.uploadId) return err(409, 'This video is already sent.');
+    if (+sub < 1 || +sub > Math.ceil(v.size / 5e6) + 1) return err(413, 'That’s more than the video’s size.');
     const part = await B.resumeMultipartUpload(v.key, v.uploadId).uploadPart(+sub, request.body);
     return json({ etag: part.etag });
   }
@@ -349,6 +356,8 @@ async function videos(request, env, [vid, sub]) {
     if (v.status === 'kept') return json({ ok: true });
     const b = await request.json().catch(() => ({}));
     await B.resumeMultipartUpload(v.key, v.uploadId).complete((b.parts || []).map(x => ({ partNumber: +x.partNumber, etag: String(x.etag) })));
+    const real = (await B.head(v.key))?.size || 0; // the limits go by the size it said
+    if (real > v.size * 1.01 + 1e6) { await dropVideo(B, u.id, vid, null); return err(413, 'That video is bigger than it said.'); }
     const { uploadId, ...rest } = v; await B.put(videoMetaKey(u.id, vid), JSON.stringify({ ...rest, status: 'kept', keptAt: Date.now() }));
     return json({ ok: true });
   }

@@ -35,6 +35,13 @@ export function validateCreate(b) {
 }
 
 const PUBLIC = ['score', 'id', 'name', 'kind', 'frames', 'status', 'stage', 'progress', 'eta', 'error', 'detail', 'createdAt', 'queuedAt', 'startedAt', 'finishedAt', 'size', 'worker', 'format', 'updatedAt', 'pick', 'hasLog', 'keepFrames', 'prefer', 'method', 'isolate', 'room', 'renderQueue', 'video', 'phoneTries'];
+// What the device making a splat may say about it, kept to its kind and size.
+export function cleanProgress(u) {
+  const out = {}; for (const [k, n] of [['stage', 40], ['detail', 300]]) if (typeof u?.[k] === 'string') out[k] = u[k].slice(0, n);
+  for (const [k, hi] of [['progress', 1], ['eta', 86400]]) if (Number.isFinite(u?.[k])) out[k] = Math.min(hi, Math.max(0, u[k])); else if (u?.[k] === null) out[k] = null;
+  return out;
+}
+export const isJpeg = b => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
 export const publicJob = j => Object.fromEntries(PUBLIC.filter(k => j[k] !== undefined).map(k => [k, j[k]]));
 
 export function macState(hb, now) {

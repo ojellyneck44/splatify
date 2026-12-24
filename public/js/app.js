@@ -16,6 +16,8 @@ const $ = id => document.getElementById(id);
 document.documentElement.classList.add('no-ring');
 addEventListener('keydown', e => { if (e.key === 'Tab') document.documentElement.classList.remove('no-ring'); }, true);
 addEventListener('pointerdown', () => document.documentElement.classList.add('no-ring'), true);
+document.querySelector('link[media="print"]')?.setAttribute('media', 'all'); // animations, not waited for by the first paint
+addEventListener('error', e => { if (e.target.matches?.('img.thumb')) e.target.removeAttribute('src'); }, true); // a missing picture leaves its plain box
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const ICON = {
   cube: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/></svg>',
@@ -96,6 +98,16 @@ const saveMine = list => { localStorage.setItem(KEY, JSON.stringify(list)); push
 const remember = job => { const old = mine().find(j => j.id === job.id); saveMine([{ id: job.id, name: job.name, createdAt: job.createdAt, status: job.status, saved: job.saved ?? old?.saved, ...(job.renderQueue || old?.renderQueue ? { renderQueue: true, prefer: 'link' } : {}) }, ...mine().filter(j => j.id !== job.id)]); };
 const entry = id => mine().find(j => j.id === id);
 const isSaved = id => !!entry(id)?.saved;
+// Deleted with no signal: off the list at once, and off the server when it can be reached again
+const LATER = 'splatlet.deletes', later = () => JSON.parse(localStorage.getItem(LATER) || '[]');
+const deleteLater = id => { localStorage.setItem(LATER, JSON.stringify([...later().filter(x => x.id !== id), { id, key: localStorage.getItem(`splatlet.d.${id}`) }])); };
+async function sendDeletes() {
+  for (const { id, key } of later()) {
+    try { await api(`jobs/${id}`, { method: 'DELETE', headers: key ? { 'x-delete-key': key } : {} }); } catch (e) { if (!e.status || e.status >= 500 || e.status === 429) return; }
+    localStorage.setItem(LATER, JSON.stringify(later().filter(x => x.id !== id)));
+  }
+}
+addEventListener('online', sendDeletes); addEventListener('splatify-account', sendDeletes); setTimeout(sendDeletes, 3000);
 const forget = id => { localStorage.removeItem(`splatlet.d.${id}`); localStorage.removeItem(`splatlet.dk.${id}`); saveMine(mine().filter(j => j.id !== id)); removedFromAccount(id); };
 const final = s => s === 'ready' || s === 'failed';
 
@@ -305,7 +317,7 @@ function rowHtml(j) {
   const [text, cls] = statusLine(statusCache.get(j.id) || j);
   return `<li data-key="${j.id}"><a class="row-link" href="#/s/${j.id}" data-id="${j.id}">
     <input type="checkbox" class="pick" tabindex="-1" aria-hidden="true"${picked.has(j.id) ? ' checked' : ''}>
-    <img class="thumb" src="/api/jobs/${j.id}/pic.jpg" alt="" loading="lazy" onerror="this.removeAttribute('src')">
+    <img class="thumb" src="/api/jobs/${j.id}/pic.jpg" alt="" loading="lazy">
     <span class="row-text"><strong>${esc(j.name)}</strong><span class="status ${cls}">${esc(text)}${j.saved ? ' · saved' : ''}${scoreTag(statusCache.get(j.id) || j)}</span></span>${ICON.chev}</a></li>`;
 }
 // Your splats by day, newest first, each day a folding section: the newest open, the rest folded until opened
@@ -717,15 +729,21 @@ function offline(page, id) {
   addEventListener('online', again); $('retry-now').addEventListener('click', again); tick();
 }
 
+// Each splat's first picture, 24 pixels wide (about 700 bytes), kept on this device: shown at once behind the 3D view while it loads
+const BLUR = 'splatlet.blur', blurs = () => { try { return JSON.parse(localStorage.getItem(BLUR) || '{}'); } catch { return {}; } };
+function keepBlur(id, url) {
+  const { [id]: _, ...rest } = blurs(); try { localStorage.setItem(BLUR, JSON.stringify(Object.fromEntries([...Object.entries(rest).slice(-99), [id, url]]))); } catch {}
+  const l = $('stage-loading'); if (l && shownId === id) { l.classList.remove('skeleton'); l.style.backgroundImage = `url(${url})`; }
+}
 function renderSplat(page, j) {
   const aura = $('aura-img');
   if (aura.dataset.id !== j.id) { // blurred once here, by drawing it tiny and letting it be stretched: Safari blurring it live (60 px) cost an iPhone most of a second each time it came back into view
     aura.classList.remove('on'); aura.dataset.id = j.id; const id = j.id, im = new Image();
-    im.onload = () => { if (aura.dataset.id !== id) return; const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = 24; c.height = Math.max(1, Math.round(24 * im.height / im.width)); x.filter = 'saturate(1.4)'; x.drawImage(im, 0, 0, c.width, c.height); aura.onload = () => aura.classList.add('on'); aura.src = c.toDataURL(); };
+    im.onload = () => { if (aura.dataset.id !== id) return; const c = document.createElement('canvas'), x = c.getContext('2d'); c.width = 24; c.height = Math.max(1, Math.round(24 * im.height / im.width)); x.filter = 'saturate(1.4)'; x.drawImage(im, 0, 0, c.width, c.height); keepBlur(id, c.toDataURL('image/jpeg', 0.6)); aura.onload = () => aura.classList.add('on'); aura.src = c.toDataURL(); };
     im.src = `/api/jobs/${j.id}/thumb.jpg`;
   }
   const date = new Date(j.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  const head = `<div class="pass-head"><img class="thumb" src="/api/jobs/${j.id}/pic.jpg" alt="" onerror="this.removeAttribute('src')">
+  const head = `<div class="pass-head"><img class="thumb" src="/api/jobs/${j.id}/pic.jpg" alt="">
     <div><h1>${esc(j.name)}</h1><p class="meta">${date} · ${j.frames} frames${j.method ? ` · ${j.method}` : ''}${j.keepFrames ? ' · frames kept for testing' : ''}${j.size ? ` · ${(j.size / 1048576).toFixed(1)} MB` : ''}${scoreTag(j)}</p></div></div>`;
 
   if (j.status === 'ready') {
@@ -735,7 +753,7 @@ function renderSplat(page, j) {
     page.innerHTML = `
       <div class="pass">${head}</div>
       <div class="stage" id="stage" role="group" aria-label="3D view of ${esc(j.name)}. Drag to turn it, pinch to zoom, double-tap to reset; the bar below has auto-orbit and Clear view.">
-        <div class="loading skeleton" id="stage-loading"><span>Loading the splat…</span></div>
+        <div class="loading${blurs()[j.id] ? '' : ' skeleton'}" id="stage-loading"${blurs()[j.id] ? ` style="background-image:url(${esc(blurs()[j.id])})"` : ''}><span>Loading the splat…</span></div>
         <button class="icon-btn glass fs-btn" id="fs" aria-label="Full screen">${ICON.expand}</button>
       </div>
       <div class="tools">
@@ -948,7 +966,7 @@ $('confirm-yes').addEventListener('click', async () => {
     let failed = 0;
     for (const x of j) {
       if (running?.id === x.id) running.stop();
-      if (!x.saved) try { await api(`jobs/${x.id}`, { method: 'DELETE' }); } catch (e) { if (e.status !== 404) { failed++; continue; } }
+      if (!x.saved) try { await api(`jobs/${x.id}`, { method: 'DELETE' }); } catch (e) { if (!e.status) deleteLater(x.id); else if (e.status !== 404) { failed++; continue; } }
       forget(x.id);
     }
     selecting(false); renderHome();
@@ -958,6 +976,7 @@ $('confirm-yes').addEventListener('click', async () => {
   try { await api(`jobs/${j.id}`, { method: 'DELETE' }); }
   catch (e) {
     if (e.status === 403) { remember({ ...j, saved: true }); swapOwn(j); return toast('Only the device or account that made this can delete it. You can still take it off your list.'); }
+    if (!e.status) { deleteLater(j.id); forget(j.id); location.hash = '#/'; return toast('Deleted. It goes from the server when you’re back online.'); }
     if (e.status !== 404) return toast(e.message);
   }
   forget(j.id); toast('Deleted'); location.hash = '#/';
@@ -1091,7 +1110,7 @@ async function showModelPage(id) {
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });
 }
 let lastHash = location.hash;
-addEventListener('beforeunload', e => { if (window.__splatifyGenerating) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', e => { if (window.__splatifyGenerating || sending) { e.preventDefault(); e.returnValue = ''; } });
 addEventListener('hashchange', () => {
   if (window.__splatifyGenerating && location.hash !== lastHash) {
     if (!confirm('A 3D model is still being made. Are you sure you want to leave?')) { history.pushState(null, '', lastHash); return; }

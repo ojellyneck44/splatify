@@ -18,7 +18,7 @@ export async function onRequestGet({ request, params, env }) {
     `<meta property="og:url" content="${esc(`${url.origin}/s/${id}`)}">`,
     ...(job ? [`<meta property="og:image" content="${esc(`${url.origin}/api/jobs/${id}/thumb.jpg`)}">`] : []),
     `<meta name="twitter:card" content="${job ? 'summary_large_image' : 'summary'}">`,
-    `<script>history.replaceState(null, '', '/#/s/${id}'); document.title = 'splatify'</script>`, // the title's for previews only: the app keeps one title
+    `<script>history.replaceState(null, '', '/#/s/' + location.pathname.split('/')[2]); document.title = 'splatify'</script>`, // the same words for every splat: public/_headers allows it by its hash; the title's for previews only: the app keeps one title
   ].join('');
   const res = new HTMLRewriter()
     .on('meta[name="twitter:card"], meta[name="description"], link[rel="canonical"], script[type="application/ld+json"]', { element: e => { e.remove(); } }) // the home page's too

@@ -28,6 +28,7 @@ export async function onRequest({ request, env }) {
   if (rec?.prices) return json({ status: 'ready', prices: rec.prices });
   if (!rec) {
     if (request.method !== 'POST') return json({ status: 'not_sent' }, 404);
+    const from = request.headers.get('origin'); if (from && from !== new URL(request.url).origin) return json({ error: 'forbidden' }, 403); // our printer account, our page
     const db = env.DB && await authDb(env), ip = request.headers.get('cf-connecting-ip') || 'unknown'; // the page keeps its own estimate when it's refused
     if (await env.BUCKET.head(PAUSED) || (db && (!(await rateOk(db, `price-ip:${ip}`, LIMITS.pricesIp, 3600000)) || !(await rateOk(db, 'price-all', LIMITS.pricesAll, 86400000))))) return json({ status: 'failed', reason: 'busy' }, 429);
     const bytes = new Uint8Array(await request.arrayBuffer());

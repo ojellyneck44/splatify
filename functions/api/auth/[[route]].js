@@ -10,6 +10,9 @@ import { providers, currentUser, renewSession, publicUser, emailStart, emailVeri
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const withCookie = (res, c) => { res.headers.append('set-cookie', c); return res; };
 
+// The iPhone app keeps its session token itself . A page never gets it (every browser says Sec-Fetch-Site, and no script can stop it): there the cookie is HttpOnly, out of any script's reach.
+const appToken = (request, token) => (request.headers.get('sec-fetch-site') ? {} : { token });
+
 export async function onRequest({ request, env, params }) {
   const route = (params.route || []).join('/'), method = request.method;
   try {
@@ -38,11 +41,11 @@ export async function onRequest({ request, env, params }) {
     if (route === 'email/start') return json(await emailStart(env, body.email, request.headers.get('cf-connecting-ip') || 'unknown'));
     if (route === 'email/verify') {
       const { user, setCookie, token } = await emailVerify(env, body.email, body.code);
-      return withCookie(json({ user: publicUser(user), token }), setCookie);
+      return withCookie(json({ user: publicUser(user), ...appToken(request, token) }), setCookie);
     }
     if (route === 'apple') {
       const { user, setCookie, token } = await appleSignIn(env, body);
-      return withCookie(json({ user: publicUser(user), token }), setCookie);
+      return withCookie(json({ user: publicUser(user), ...appToken(request, token) }), setCookie);
     }
     if (route === 'logout') { await signOut(env, request); return withCookie(json({ ok: true }), clearCookie()); }
     if (route === 'delete') {

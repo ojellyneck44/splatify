@@ -46,7 +46,7 @@ private struct Head: View {
             Thumb(url: Store.api("jobs/\(job.id)/pic.jpg"), size: 64)
             VStack(alignment: .leading, spacing: 4) {
                 Text(job.name).title(24)
-                Text(meta).font(.mono(12)).foregroundStyle(Ink.paper2)
+                Text(meta).font(.geist(13)).monospacedDigit().foregroundStyle(Ink.paper2)
             }
         }
     }
@@ -117,7 +117,7 @@ private struct ReadySplat: View {
     var body: some View {
         Head(job: job)
         Group {
-            if let stage { Shown(stage: stage, name: job.name) } else { RoundedRectangle(cornerRadius: 22).fill(Ink.card).aspectRatio(4 / 5, contentMode: .fit) }
+            if let stage { Shown(stage: stage, id: job.id, name: job.name) } else { RoundedRectangle(cornerRadius: 22).fill(Ink.card).aspectRatio(4 / 5, contentMode: .fit) }
         }
         .task {
             guard stage == nil else { return }
@@ -155,11 +155,14 @@ private struct ReadySplat: View {
 
 private struct Shown: View {
     @ObservedObject var stage: Stage
-    let name: String
+    let id: String, name: String
     var body: some View {
         StageBox(stage: stage, label: "3D view of \(name). Drag to turn it, pinch to zoom, double-tap to reset; the bar below has auto-orbit and Clear view.") {
             if stage.failed { Text("This splat couldn't be shown here. Its file is under 3D model and printing: open it in another app instead.").font(.geist(14)).foregroundStyle(Ink.paper2).multilineTextAlignment(.center).padding(28) }
-            else if !stage.shown { VStack(spacing: 10) { ProgressView(); Text("Loading the splat…").font(.geist(14)).foregroundStyle(Ink.paper2) } }
+            else if !stage.shown { // its own picture at once, blurred, instead of an empty box
+                Color.clear.overlay { AsyncImage(url: Store.api("jobs/\(id)/thumb.jpg")) { $0.resizable().scaledToFill() } placeholder: { Ink.card }.blur(radius: 22, opaque: true) }.clipped().accessibilityHidden(true)
+                HStack(spacing: 10) { ProgressView().tint(Ink.paper); Text("Loading the splat…").font(.geist(14)).foregroundStyle(Ink.paper) }.padding(.horizontal, 16).padding(.vertical, 10).background(Ink.bg.opacity(0.72), in: Capsule())
+            }
         }
     }
 }

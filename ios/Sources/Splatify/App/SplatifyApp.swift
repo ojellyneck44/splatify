@@ -45,6 +45,7 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: store.toast)
+        .overlay { if let u = store.update { UpdateScreen(url: u) } }
         .sheet(item: $store.sheet) { s in
             switch s {
             case .new: NewSplatSheet()
@@ -55,6 +56,20 @@ struct RootView: View {
         }
         .onChange(of: phase) { _, p in if p == .active { Task { await store.refresh() } } }
         .onAppear { if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-open"), let u = URL(string: ProcessInfo.processInfo.arguments[i + 1]) { store.open(u) } }
+    }
+}
+
+/// This version is too old for the server: nothing else works, so nothing else shows.
+private struct UpdateScreen: View {
+    let url: URL
+    @Environment(\.openURL) private var open
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Update splatify").title()
+            Text("This version is too old to work with splatify any more. Your splats are safe: they’ll be here after the update.").muted()
+            Button("Get the update") { open(url) }.buttonStyle(.big(.primary))
+        }
+        .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).background(Ink.bg.ignoresSafeArea()).accessibilityAddTraits(.isModal)
     }
 }
 

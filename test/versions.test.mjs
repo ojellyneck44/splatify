@@ -26,3 +26,7 @@ assert.equal(versionOf('v2fast'), 'chisel', 'old jobs read as the new names');
 assert.equal(validateCreate({ name: 'a', kind: 'video', frames: 40, method: 'v1' }), null, 'an app still open on the old names can still send');
 assert.ok(validateCreate({ name: 'a', kind: 'video', frames: 40, method: 'Stamp' }), 'names are case sensitive');
 console.log('versions match');
+
+// Every script reads as a script: a comment that swallowed the end of a line in app.js passed all the other tests (2026-12-24)
+import { execFileSync as run } from 'node:child_process'; import { readdirSync as ls } from 'node:fs';
+{ const dir = new URL('../public/js/', import.meta.url); for (const f of ls(dir).filter(f => f.endsWith('.js'))) run(process.execPath, ['--check', new URL(f, dir).pathname], { stdio: 'pipe' }); }

@@ -114,7 +114,7 @@ struct HomeView: View {
                 Button { withAnimation(.easeOut(duration: 0.22)) { folds[key] = !open } } label: {
                     HStack(spacing: 10) {
                         Text(label(d.day)).font(.geist(16, .semibold)).foregroundStyle(Ink.paper)
-                        Text("\(d.items.count)").font(.mono(12, .medium)).foregroundStyle(Ink.paper2).padding(.horizontal, 8).padding(.vertical, 3).background(Ink.track, in: Capsule())
+                        Text("\(d.items.count)").font(.geist(12, .medium)).monospacedDigit().foregroundStyle(Ink.paper2).padding(.horizontal, 8).padding(.vertical, 3).background(Ink.track, in: Capsule())
                         Spacer(); Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.paper).rotationEffect(.degrees(open ? 90 : 0))
                     }
                     .padding(.horizontal, 12).frame(minHeight: 44).background(open ? Ink.raised : Ink.card, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(open ? Ink.lineStrong : Ink.line, lineWidth: 1)).contentShape(Rectangle())

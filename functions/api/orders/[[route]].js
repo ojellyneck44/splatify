@@ -29,7 +29,8 @@ export async function onRequest({ request, env, params }) {
     if (id === 'stripe' && m === 'POST') {
       const body = await request.text(); if (!(await stripeSigned(body, request.headers.get('stripe-signature'), env.STRIPE_WEBHOOK_SECRET))) return err(400, 'bad signature');
       const e = JSON.parse(body), s = e.data?.object; if (!/^checkout\.session\.(completed|async_payment_succeeded)$/.test(e.type) || s?.payment_status !== 'paid') return json({ ok: true });
-      const db = await ordersDb(env), o = ID.test(s.client_reference_id || '') && await get(db, s.client_reference_id); if (!o) return json({ ok: true });
+      const db = await ordersDb(env), o = ID.test(s.client_reference_id || '') && await get(db, s.client_reference_id);
+      if (!o) { await mail(env, env.OWNER_EMAIL, 'splatify: a payment without an order', [`Stripe took $${(s.amount_total / 100).toFixed(2)} for order ${s.client_reference_id || '(none)'}, which isn't here any more. Refund it, or write to the buyer.`, `Payment: ${s.payment_intent}`]); return json({ ok: true }); }
       // once only, whatever Stripe repeats
       const done = await db.prepare("UPDATE orders SET status = 'paid', payment = ?, email = ?, updated_at = ? WHERE id = ? AND status = 'quoted'").bind(s.payment_intent || null, s.customer_details?.email || null, Date.now(), o.id).run();
       if (done.meta.changes) { const link = `${url.origin}/#/order/${o.id}`;
@@ -48,7 +49,7 @@ export async function onRequest({ request, env, params }) {
       const len = Number(request.headers.get('content-length') || 0); if (len > MODEL_BYTES) return err(413, 'That model is too big to send.');
       const bytes = new Uint8Array(await request.arrayBuffer()); if (bytes.length < 100 || bytes.length > MODEL_BYTES || new TextDecoder().decode(bytes.subarray(0, 4)) !== 'glTF') return err(400, 'That model isn’t one we can read.');
       // drafts nobody paid for are dropped, their models with them
-      const old = await db.prepare("SELECT id, otto_model FROM orders WHERE status IN ('pricing', 'quoted', 'failed') AND updated_at < ? LIMIT 10").bind(Date.now() - DRAFT_MS).all(); for (const o of old.results) { await env.BUCKET.delete(modelKey(o.id)); await otto(env, `/models/${o.otto_model}`, { method: 'DELETE' }).catch(() => {}); await db.prepare('DELETE FROM orders WHERE id = ?').bind(o.id).run(); }
+      const old = await db.prepare("SELECT id, otto_model FROM orders WHERE status IN ('pricing', 'quoted', 'failed') AND updated_at < ? AND (session_at IS NULL OR session_at < ?) LIMIT 10").bind(Date.now() - DRAFT_MS, Date.now() - 14 * 86400000).all(); for (const o of old.results) { await env.BUCKET.delete(modelKey(o.id)); await otto(env, `/models/${o.otto_model}`, { method: 'DELETE' }).catch(() => {}); await db.prepare('DELETE FROM orders WHERE id = ?').bind(o.id).run(); }
       const oid = newId(), now = Date.now(); await env.BUCKET.put(modelKey(oid), bytes, { httpMetadata: { contentType: 'model/gltf-binary' } });
       const f = await otto(env, '/files', { method: 'POST', body: JSON.stringify({ filename: `${oid}.glb`, size_bytes: bytes.length }) }); if (!f.ok) { await env.BUCKET.delete(modelKey(oid)); return err(502, 'The printer’s price didn’t come back. Try again in a minute.'); }
       const form = new FormData(); for (const [k, v] of Object.entries(f.body.upload.fields)) form.append(k, v); form.append('file', new Blob([bytes], { type: 'model/gltf-binary' }), `${oid}.glb`);
