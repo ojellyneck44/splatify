@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { refineFace, findFeatures, makeFace, closedFace } from '../public/js/face.js';
+import { refineFace, findFeatures, seenMarks, makeFace, closedFace } from '../public/js/face.js';
 import { carve } from '../public/js/relief.js';
 
 test('a ball is not a person: unchanged, and the face model is never fetched', async () => {
@@ -48,4 +48,14 @@ test("the face model's eyes, lips and nostrils are closed, and the eyes sit on t
   for (const [q, n] of e) { assert.ok(n <= 2); if (n === 1) assert.ok(F.mask[+q.split(',')[0]] < 0.3, `open at ${q}`); } // only the neck's edge is open
   assert.equal(K.caps.length, 5); assert.equal(K.caps.filter(c => c.eye).length, 2);
   for (const c of K.caps) if (c.eye) { const end = c.first + 4 * c.L.length, z = A[3 * end + 2]; assert.ok(z > 0.03, `an eye's middle at ${z}`); } // a socket's back is at 1 cm or less
+});
+
+test("the landmark finder's eyes, mouth and nose go with the face model's own, left and right, up and down", () => {
+  const d = new URL('../public/models/face/', import.meta.url), b = readFileSync(new URL('face.bin', d)), F = makeFace(JSON.parse(readFileSync(new URL('face.json', d))), b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+  const cam = { R: [1, 0, 0, 0, -1, 0, 0, 0, -1], t: [0, 0, 1], f: 1000, cx: 200, cy: 200 }, points = Array.from({ length: 478 }, () => [NaN, NaN]), n = [0, 1].map(a => F.tmpl[3 * F.nose + a]);
+  // a face as a photo shows it (x right, y down, mm from the nose's tip), seen by a camera 1 m in front
+  const at = { 1: [0, 0], 33: [-45, -32], 133: [-17, -31], 159: [-31, -37], 145: [-31, -27], 263: [45, -32], 362: [17, -31], 386: [31, -37], 374: [31, -27], 78: [-23, 36], 308: [23, 36], 13: [0, 35], 14: [0, 37] };
+  for (const [i, [x, y]] of Object.entries(at)) points[i] = [200 + 1000 * n[0] + x, 200 - 1000 * n[1] + y];
+  const { marks, off } = seenMarks(F, F.tmpl, { cam, points }); assert.equal(marks.length, 13);
+  for (const g in off) for (const o of off[g]) assert.ok(1000 * Math.hypot(...o) < 14, `${g} ${o.map(v => (1000 * v).toFixed(1))}`); // the average face, so within a centimetre or so; the wrong corner is 28 mm or more off
 });

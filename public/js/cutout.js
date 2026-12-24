@@ -5,12 +5,12 @@
 // pick something else in the room.
 // BiRefNet-lite (MIT, 115 MB) was tried first, 2026-12-02: Chrome on a Mac allows 10 storage buffers per shader and
 // onnxruntime builds one of 11 for it; on the CPU it ran out of memory. U2-Net-p fits (0.5 s a frame on the GPU, 1 s CPU).
-const ORT_VER = '1.31.1', ORT = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
+const ORT_VER = '1.31.1'; export const ORT = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
 export const MODEL_URL = '/models/u2netp.onnx';
 const SIZE = 320, MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225]; // U2-Net-p's input: 320 x 320, ImageNet-normalised
 
 // The model's bytes, from the browser's cache when it has them. onProgress(fraction) while downloading.
-async function modelBytes(url, onProgress) {
+export async function modelBytes(url, onProgress) {
   const cache = await caches.open('splatify-models').catch(() => null);
   const hit = await cache?.match(url);
   if (hit) return new Uint8Array(await hit.arrayBuffer());
@@ -119,7 +119,7 @@ export async function cutoutFrames(frames, cams, boxAlpha, { url, onProgress, on
 
 // The same for phones: { imgIdx: alpha } for these frames, from js/cutout-worker.js. Gives what it has after `most` ms.
 export async function cutoutsApart(frames, cams, { most = 90000, onProgress } = {}) {
-  const w = new Worker(new URL('./cutout-worker.js?v=1', import.meta.url), { type: 'module' }), out = {}, end = performance.now() + most; let late, why = null;
+  const w = new Worker(new URL('./cutout-worker.js?v=2', import.meta.url), { type: 'module' }), out = {}, end = performance.now() + most; let late, why = null;
   try {
     for (const [n, c] of cams.entries()) {
       const im = frames[c.imgIdx]; if (!im?.rgb) continue;

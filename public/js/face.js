@@ -75,13 +75,16 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, phot
   // the owner's Splat 28 had its nose above its painted nostrils and its eyes on its brows (9 mm high, 8 to the side), and looked like
   // someone else from the side (2026-12-22). The photo shows them: found there, and the fit done again held to them, twice
   const pic = photo && await photo(whereFace(X, F, unit)).catch(() => null);
-  if (pic) for (let k = 0; k < 2; k++) {
-    const found = findFeatures(F, X, unit, pic); if (!found) { report.push('no features found in the photo'); break; }
-    report.push(`features in the photo: ${Object.entries(found.off).map(([g, o]) => `${g} ${o.join(',')}`).join(' ')} mm off`);
+  if (pic) for (let k = 0; k < (pic.points ? 4 : 2); k++) {
+    const found = pic.points ? seenMarks(F, X, pic) : findFeatures(F, X, unit, pic); if (!found) { report.push('no features found in the photo'); break; }
     const o = back(0, 0, 0), ax = [back(1, 0, 0), back(0, 1, 0), back(0, 0, 1)].map(p => p.map((v, a) => (v - o[a]) / unit ** 2)), into = q => ax.map(c => dot(c, q.map((v, a) => v - o[a])));
+    const marks = found.marks.map(({ v, to }) => ({ v, to: into(to) })), t = best.t.slice();
+    if (pic.points) { // glasses stand out like a nose, and Nick's face was fitted 5 cm low, its nose on his chin (the owner, 2026-12-24): moved to where the photo has it first
+      const Y = pose(shaped()), d = [0, 1, 2].map(a => marks.reduce((m, { v, to }) => m + (to[a] - Y[3 * v + a]) / marks.length, 0)); d.forEach((x, a) => { t[a] += x; }); report.push(`the photo's features ${(1000 * Math.hypot(...d)).toFixed(1)} mm away`);
+    } else report.push(`features in the photo: ${Object.entries(found.off).map(([g, o]) => `${g} ${o.join(',')}`).join(' ')} mm off`);
     const eye = into([0, 1, 2].map(a => -dot([pic.cam.R[a], pic.cam.R[3 + a], pic.cam.R[6 + a]], pic.cam.t)));
-    const f = fitFace(F, P, Nv, grid, use, best.t, iters, null, { from: best, marks: found.marks.map(({ v, to }) => ({ v, to: into(to) })), eye });
-    if (!f || f.rms > 0.008) { report.push('held to the photo it left the scan: kept as fitted'); break; }
+    const f = fitFace(F, P, Nv, grid, use, t, iters, null, { from: best, marks, eye, hold: pic.points ? 10 : HOLD });
+    if (!f || f.rms > 0.008) { report.push(`held to the photo it left the scan (${f ? (1000 * f.rms).toFixed(1) + ' mm' : 'lost'}): kept as fitted`); break; }
     best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped()));
   }
   const out = drawOnto(mesh, X, F, unit, snap);
@@ -123,6 +126,19 @@ export function findFeatures(F, X, unit, { cam: c, img }) {
   }
   return { marks, off, score: best.s };
 }
+// The same places from the landmark finder (js/landmarks.js; pic.points), which knows a face behind glasses: the corners and middles of the eyes'
+// and mouth's openings, and the nose's tip. Each `to` is on the photo's line of sight at the fitted face's depth.
+const SEEN = { mouth: [78, 13, 308, 14], eyes: [[33, 159, 133, 145], [362, 386, 263, 374]], nose: 1 }; // left, top, right, bottom as the photo shows them
+export function seenMarks(F, X, { cam: c, points }) {
+  const T = F.tmpl, ring = c => { const at = [0, 1].map(a => (Math.max(...c.L.map(v => T[3 * v + a])) + Math.min(...c.L.map(v => T[3 * v + a]))) / 2), end = (a, g) => c.L.reduce((p, v) => { const s = v => g * T[3 * v + a] - (a ? Math.abs(T[3 * v] - at[0]) : 0); return s(v) > s(p) ? v : p; }); return { x: at[0], y: at[1], v: [end(0, -1), end(1, 1), end(0, 1), end(1, -1)] }; };
+  const caps = closedFace(F).caps, eyes = caps.filter(c => c.eye).map(ring).sort((p, q) => p.x - q.x), mouth = caps.filter(c => !c.eye).map(ring).sort((p, q) => p.y - q.y)[0]; // nostrils sit higher
+  const marks = [], off = {}, add = (g, v, l) => {
+    const p = [X[3 * v], X[3 * v + 1], X[3 * v + 2]], z = dot(c.R.slice(6, 9), p) + c.t[2], q = [(points[l][0] - c.cx) / c.f * z, (points[l][1] - c.cy) / (c.fy ?? c.f) * z, z].map((w, a) => w - c.t[a]);
+    const to = [0, 1, 2].map(a => c.R[a] * q[0] + c.R[3 + a] * q[1] + c.R[6 + a] * q[2]); marks.push({ v, to }); (off[g] ??= []).push(sub3(to, p));
+  };
+  eyes.forEach((e, i) => e.v.forEach((v, k) => add('eyes', v, SEEN.eyes[i][k]))); mouth.v.forEach((v, k) => add('mouth', v, SEEN.mouth[k])); add('nose', F.nose, SEEN.nose);
+  return { marks, off };
+}
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 function boxBlur(A, w, h, r) { // twice, across and down
   for (let it = 0; it < 2; it++) for (const [d, n, st, m] of [[1, w, w, h], [w, h, 1, w]]) {
@@ -134,7 +150,7 @@ function boxBlur(A, w, h, r) { // twice, across and down
 
 // the face model fitted from one start: pose and size, then shape and expression, alternately (point-to-plane, each
 // face point against the scan point nearest it). Returns null when too little of the face finds the scan.
-// held: { from: an earlier fit to go on from, marks: [{ v, to }] the photo's places for these points, eye: the photo's camera }: across the
+// held: { from: an earlier fit to go on from, marks: [{ v, to }] the photo's places for these points, eye: the photo's camera, hold: how much they count next to the whole scanned face }: across the
 // camera's line of sight only (one photo can't tell depth: that stays the scan's)
 function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY, held = null) {
   let s = held?.from.s ?? 1, rot = held?.from.rot.slice() ?? [0, 0, 0], t = t0.slice(), beta = held ? held.from.beta.slice() : new Float32Array(F.M), rms = Infinity, cut = 0.03, found = 0;
@@ -157,7 +173,7 @@ function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY, held = null) {
     // into the scan's soft blob of a face, down to 0.72)
     { const A = zeros(7), b = new Float64Array(7), k = pairs.length;
       for (const p of pairs) { const x = [X[3 * p.v] - t[0], X[3 * p.v + 1] - t[1], X[3 * p.v + 2] - t[2]], c = cross(x, p.n), row = [c[0], c[1], c[2], p.n[0], p.n[1], p.n[2], dot(p.n, x)]; addRow(A, b, row, -p.r, p.w); }
-      for (const l of lines) { const x = [X[3 * l.v] - t[0], X[3 * l.v + 1] - t[1], X[3 * l.v + 2] - t[2]], c = cross(x, l.n); addRow(A, b, [c[0], c[1], c[2], l.n[0], l.n[1], l.n[2], dot(l.n, x)], -offLine(X, l), HOLD * k / lines.length); }
+      for (const l of lines) { const x = [X[3 * l.v] - t[0], X[3 * l.v + 1] - t[1], X[3 * l.v + 2] - t[2]], c = cross(x, l.n); addRow(A, b, [c[0], c[1], c[2], l.n[0], l.n[1], l.n[2], dot(l.n, x)], -offLine(X, l), held.hold * k / lines.length); }
       for (let q = 0; q < 3; q++) A[q][q] += 1e-3 * k;
       if (noseAnchorY != null) { A[4][4] += 5e-3 * k; b[4] += 5e-3 * k * (noseAnchorY - X[3 * F.nose + 1]); }
       A[6][6] += 2e-3 * k; b[6] += 2e-3 * k * (1 - s);
@@ -172,7 +188,7 @@ function fitFace(F, P, Nv, grid, use, t0, iters, noseAnchorY, held = null) {
         for (let m = 0; m < F.M; m++) { const o = m * 3 * F.N + 3 * v; row[m] = Rn[0] * F.B[o] + Rn[1] * F.B[o + 1] + Rn[2] * F.B[o + 2]; }
         addRow(A, b, row, -rr, p.w);
       }
-      for (const l of lines) { const Rn = [0, 1, 2].map(a => s * (Rm2[a] * l.n[0] + Rm2[3 + a] * l.n[1] + Rm2[6 + a] * l.n[2])); for (let m = 0; m < F.M; m++) { const o = m * 3 * F.N + 3 * l.v; row[m] = Rn[0] * F.B[o] + Rn[1] * F.B[o + 1] + Rn[2] * F.B[o + 2]; } addRow(A, b, row, -offLine(X2, l), HOLD * pairs.length / lines.length); }
+      for (const l of lines) { const Rn = [0, 1, 2].map(a => s * (Rm2[a] * l.n[0] + Rm2[3 + a] * l.n[1] + Rm2[6 + a] * l.n[2])); for (let m = 0; m < F.M; m++) { const o = m * 3 * F.N + 3 * l.v; row[m] = Rn[0] * F.B[o] + Rn[1] * F.B[o + 1] + Rn[2] * F.B[o + 2]; } addRow(A, b, row, -offLine(X2, l), held.hold * pairs.length / lines.length); }
       const lam = (it < 6 ? 4 : 1) * 2e-5 * pairs.length; // shortcut: one fixed prior weight, tuned on Gabe, Thomas and Nick
       for (let m = 0; m < F.M; m++) { A[m][m] += lam * (m < F.K ? 1 : 10); b[m] -= lam * (m < F.K ? 1 : 10) * beta[m]; }
       const d = solve(A, b); for (let m = 0; m < F.M; m++) beta[m] = Math.max(-3, Math.min(3, beta[m] + d[m])); }
@@ -217,7 +233,7 @@ export function closedFace(F) {
 }
 
 // the scan's face made finer (edges split twice where the fitted face is near) and pulled onto the fitted face
-const SNAP = 0.6, HOLD = 1; // HOLD: the photo's features together count as much as the whole scanned face
+const SNAP = 0.6, HOLD = 1; // HOLD: the photo's features together count as much as the whole scanned face (10 times that from the landmark finder: glasses leave the scan's own face shapeless)
 function drawOnto(mesh, X, F, unit, snap = SNAP) {
   const fv = []; for (let v = 0; v < F.N; v++) if (F.mask[v] > 0.02) fv.push(v);
   const near = hashPoints(X, fv, 0.02 * unit), reach = 0.02 * unit;

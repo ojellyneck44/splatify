@@ -524,7 +524,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // Phones as well since the model got small (BiRefNet-lite was 115 MB); if it fails, the box's outline stays.
           if (isoBox) {
             try {
-              const { cutoutFrames } = await import('./cutout.js?v=3');
+              const { cutoutFrames } = await import('./cutout.js?v=4');
               set({ stage: 'cameras', detail: 'Getting the cut-out model ready' }, true);
               ({ cutouts } = await cutoutFrames(session.frames, recon.cams, boxAlphas(session.frames, recon.cams, looseBox(isoBox)), {
                 onDownload: f => set({ detail: `Downloading the cut-out model (once): ${Math.round(f * 100)}%` }),
@@ -547,14 +547,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const asOutline = (c, alpha) => { const im = session.frames[c.imgIdx]; if (im && alpha) outlines.push({ crop: isHead(c), i: c.imgIdx, R: c.R, t: c.t, f: c.f, fy: c.fy, cx: c.cx, cy: c.cy, fw: im.fw, fh: im.fh, tw: im.tw, th: im.th, alpha }); };
         const heads = recon.cams.filter(isHead);
         if ((PHONE || headForTrain?.tracked) && !isolate && !room && tries < 3 && heads.length >= 12 && localStorage.getItem('splatlet.air') !== '0') try {
-          const { cutoutsApart, withWhole } = await import('./cutout.js?v=3'), t0 = Date.now(), name = c => (session.frames[c.imgIdx]?.name || '').replace(/-head(?=\.\w+$)/, ''), whole = new Map(frameCams().map(c => [name(c), c]));
+          const { cutoutsApart, withWhole } = await import('./cutout.js?v=4'), t0 = Date.now(), name = c => (session.frames[c.imgIdx]?.name || '').replace(/-head(?=\.\w+$)/, ''), whole = new Map(frameCams().map(c => [name(c), c]));
           const some = heads.filter((_, i) => Math.floor(i * 16 / heads.length) !== Math.floor((i - 1) * 16 / heads.length)), both = some.flatMap(c => whole.has(name(c)) ? [whole.get(name(c)), c] : []);
           set({ detail: 'Finding the outline' }, true); const { cutouts, why } = await cutoutsApart(session.frames, both, { onProgress: (d, n) => set({ detail: `Finding the outline: ${d} of ${n}` }) });
           for (const c of some) { const w = whole.get(name(c)), a = cutouts[c.imgIdx], b = w && cutouts[w.imgIdx]; if (a && b) { asOutline(w, b); asOutline(c, withWhole(a, session.frames[c.imgIdx], c, session.frames[w.imgIdx], w, b)); } }
           keepLog(`outlines: ${outlines.length} in ${((Date.now() - t0) / 1000).toFixed(0)} s${why ? `, then ${why}` : ''}`);
         } catch (e) { keepLog(`air: no outlines (${e.message})`); }
         else if (!isolate && !room && !IOS && localStorage.getItem('splatlet.air') !== '0') try {
-          const { cutoutFrames } = await import('./cutout.js?v=3'), fc = frameCams(), want = PHONE ? 12 : 24, some = fc.filter((_, i) => i % Math.max(1, Math.ceil(fc.length / want)) === 0);
+          const { cutoutFrames } = await import('./cutout.js?v=4'), fc = frameCams(), want = PHONE ? 12 : 24, some = fc.filter((_, i) => i % Math.max(1, Math.ceil(fc.length / want)) === 0);
           set({ detail: 'Finding the subject’s outline' }, true); const { cutouts } = await cutoutFrames(session.frames, some, null, {});
           for (const c of some) asOutline(c, cutouts[c.imgIdx]);
         } catch (e) { keepLog(`air: no outlines (${e.message})`); }
@@ -769,7 +769,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         };
         await score('frame', session.testCams.filter(i => !t.camMeta[i].crop), 100); await score('head and wall', crops, 200);
         // again on the person's own pixels: a close-up's camera that follows the head sees the wall behind it shifted, which says nothing about the face
-        const { cutoutsApart } = await import('./cutout.js?v=3'), { cutouts, why } = await cutoutsApart(session.frames, crops.map(i => t.camMeta[i]), { most: 300000 }); if (why) keepLog(`held out: outlines stopped (${why})`);
+        const { cutoutsApart } = await import('./cutout.js?v=4'), { cutouts, why } = await cutoutsApart(session.frames, crops.map(i => t.camMeta[i]), { most: 300000 }); if (why) keepLog(`held out: outlines stopped (${why})`);
         const cut = crops.filter(i => cutouts[t.camMeta[i].imgIdx]);
         for (const i of cut) {
           const m = t.camMeta[i], { rgb } = session.frames[m.imgIdx], a = cutouts[m.imgIdx], r = Math.max(m.w, m.h) / 2.8, px = new Uint32Array(m.w * m.h);
