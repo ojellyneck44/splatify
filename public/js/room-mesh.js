@@ -127,19 +127,23 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
   // under 4 cm or smaller than ~0.04 m² of floor, and is solid from the floor to it. Walls and floor stay as carved.
   let things = null;
   if (massing && !floorPlan) {
-    const floorY = ends[1][0], roomH = hi0[1] - floorY, yMax = floorY + 0.75 * roomH, NXZ = NX * NZ, top = new Float32Array(NXZ), inside = new Uint8Array(NXZ);
+    const floorY = ends[1][0], roomH = hi0[1] - floorY, yMax = floorY + 0.75 * roomH, NXZ = NX * NZ, top = new Float32Array(NXZ), inside = new Uint8Array(NXZ), rim = []; // rim: right at a wall, too near it to tell a thing from the wall's own roughness
     for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) {
-      const c2 = xi + zi * NX, mid = xi + Math.min(NY - 1, Math.max(0, Math.round((floorY + 0.5 * roomH - lo[1]) / h))) * NX + zi * NXY; if (!(room[mid] > 2 * h)) continue; inside[c2] = 1;
+      const c2 = xi + zi * NX, mid = xi + Math.min(NY - 1, Math.max(0, Math.round((floorY + 0.5 * roomH - lo[1]) / h))) * NX + zi * NXY; if (!(room[mid] > 2 * h)) { if (room[mid] > 0) rim.push(c2); continue; } inside[c2] = 1;
       for (let yi = Math.min(NY - 1, Math.floor((yMax - lo[1]) / h)); yi >= 0; yi--) { const Y = lo[1] + yi * h; if (Y <= floorY) break; if (field[xi + yi * NX + zi * NXY] > 0) { top[c2] = Y - floorY; break; } }
     }
     let med = top; const win = [];
     for (let pass = 0; pass < (massing.passes ?? 2); pass++) { const src = med, out = new Float32Array(NXZ); for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { const c2 = xi + zi * NX; if (!inside[c2]) continue; win.length = 0; for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) { const x = xi + dx, z = zi + dz; if (x >= 0 && z >= 0 && x < NX && z < NZ && inside[x + z * NX]) win.push(src[x + z * NX]); } win.sort((a, b) => a - b); out[c2] = win[win.length >> 1]; } med = out; }
     const found = furniture(med, NX, NZ, h * 2.5 / roomH, roomH / 2.5), choice = massing.things || {}, how = t => picked.get(t.id) ?? (t.wall ? 'in' : choice.all ?? 'in'), picked = new Map(); // a choice goes with its place: another print size has other cells, and the numbers move
+    for (let k = 0, left = rim; k < 6 && left.length; k++) { const now = []; left = left.filter(c => { const j = [c + 1, c - 1, c + NX, c - NX].find(j => inside[j]); if (j == null) return true; now.push([c, j]); return false; }); for (const [c, j] of now) { found.of[c] = found.of[j]; med[c] = med[j]; } for (const [c] of now) inside[c] = 1; } // it goes with what stands beside it: a sofa taken out left a paper-thin rind on the wall
     things = found.list.map(t => ({ ...t, x: lo[0] + t.x * h, z: lo[2] + t.z * h }));
     for (const c of choice.at || []) { const [d, t] = things.map(t => [Math.hypot(c.x - t.x, c.z - t.z), t]).sort((a, b) => a[0] - b[0])[0] || []; if (d < 0.12 * roomH) picked.set(t.id, c.how); }
     for (const t of things) t.how = how(t); const stays = new Uint8Array(found.list.length + 1); for (const t of things) stays[t.id] = t.how === 'in' ? 1 : 0;
     // a wall goes on up to the block's top, where it does in the room: three quarters up is only where things are told from haze
-    for (let c2 = 0; c2 < NXZ; c2++) { const t = found.of[c2]; if (!t || !things[t - 1].wall || med[c2] < 0.68 * roomH) continue; const x = c2 % NX, z = (c2 - x) / NX; let solid = 0; for (let yi = NY - 1; yi >= 0; yi--) { const Y = lo[1] + yi * h; if (Y > floorY + 0.95 * roomH) continue; if (Y < yMax) break; if (field[x + yi * NX + z * NXY] > 0) solid++; } if (solid * h > 0.6 * 0.2 * roomH) med[c2] = 1.1 * roomH; }
+    // only patches as thick as a wall, their gaps closed: one place at a time it left needles
+    let up = new Uint8Array(NXZ); const isWall = c2 => found.of[c2] && things[found.of[c2] - 1].wall;
+    for (let c2 = 0; c2 < NXZ; c2++) { if (!isWall(c2) || med[c2] < 0.68 * roomH) continue; const x = c2 % NX, z = (c2 - x) / NX; let solid = 0; for (let yi = NY - 1; yi >= 0; yi--) { const Y = lo[1] + yi * h; if (Y > floorY + 0.95 * roomH) continue; if (Y < yMax) break; if (field[x + yi * NX + z * NXY] > 0) solid++; } if (solid * h > 0.6 * 0.2 * roomH) up[c2] = 1; }
+    up = widen(widen(up, 2, NX, NZ), -2, NX, NZ); up = widen(widen(up, -1, NX, NZ), 1, NX, NZ); for (let c2 = 0; c2 < NXZ; c2++) if (up[c2] && isWall(c2)) med[c2] = 1.1 * roomH;
     for (const t of things) if (t.how === 'apart') t.mesh = blockOf(found.of, t.id, med, { NX, NZ, lo, h, floorY });
     Object.assign(things, { of: found.of, top: med, NX, NZ, lo, h, floorY });
     for (let zi = 0; zi < NZ; zi++) for (let xi = 0; xi < NX; xi++) { const c2 = xi + zi * NX; if (!inside[c2]) continue; const t = stays[found.of[c2]] ? med[c2] : 0;
@@ -222,6 +226,11 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
   onProgress(1); return piece;
 }
 
+// A flat mask made r places wider all round, or narrower (r under 0).
+function widen(a, r, NX, NZ) {
+  const v = r > 0 ? 1 : 0; for (let k = 0; k < Math.abs(r); k++) { const b = a.slice(); for (let z = 0; z < NZ; z++) for (let x = 0; x < NX; x++) { const c = x + z * NX; if (a[c] !== v && ((x && a[c - 1] === v) || (x < NX - 1 && a[c + 1] === v) || (z && a[c - NX] === v) || (z < NZ - 1 && a[c + NX] === v))) b[c] = v; } a = b; }
+  return a;
+}
 // Floor seen through a glass table, or in a gap nothing gets into: small places under `low` shut in by things all round take the height of what's round them.
 function closeHoles(top, NX, NZ, low, most) {
   const seen = new Uint8Array(NX * NZ); for (let i = 0; i < top.length; i++) { if (seen[i] || top[i] >= low) continue; const q = [i], rim = []; let shut = true; seen[i] = 1; for (let k = 0; k < q.length; k++) { const c = q[k], x = c % NX, z = (c - x) / NX; if (!x || !z || x === NX - 1 || z === NZ - 1) { shut = false; continue; } for (const j of [c + 1, c - 1, c + NX, c - NX]) if (top[j] >= low) rim.push(top[j]); else if (!seen[j]) { seen[j] = 1; q.push(j); } } if (shut && q.length <= most) { rim.sort((a, b) => a - b); for (const c of q) top[c] = rim[Math.floor(0.9 * (rim.length - 1))]; } }
@@ -231,7 +240,7 @@ function closeHoles(top, NX, NZ, low, most) {
 // is one thing, and every place then goes to the thing nearest it. Tall and over 1.5 m long is a wall
 // (or a wall of cupboards), and what stands against it is a thing of its own. Biggest first, so the numbers are the same each time. (`top` comes back with its small holes closed.) { of: thing's number per place, 0 none; list: [{ id, wall, x, z (its middle, in places), w, d, tall, area }] }
 export function furniture(top, NX, NZ, cell, unit = 1) {
-  const n = NX * NZ; closeHoles(top, NX, NZ, 0.15 * unit, 0.6 / (cell * cell));
+  const n = NX * NZ; for (const low of [0.15, 0.25, 0.35, 0.5]) closeHoles(top, NX, NZ, low * unit, 0.6 / (cell * cell)); /* down to the floor or to a shelf under the glass; a sink is higher than that and stays */
   const tall = Float32Array.from(top, v => v / unit), on = Uint8Array.from(tall, v => (v >= 0.04 ? 1 : 0)), high = tall.reduce((m, v) => Math.max(m, v), 0), side = [1, -1, NX, -NX], edge = i => i % NX === 0 || i % NX === NX - 1 || i < NX || i >= n - NX;
   const groups = (ok, id = new Int32Array(n)) => { const list = []; for (let i = 0; i < n; i++) { if (!ok(i) || id[i]) continue; const q = [i]; id[i] = list.length + 1; for (let k = 0; k < q.length; k++) if (!edge(q[k])) for (const d of side) { const j = q[k] + d; if (ok(j) && !id[j]) { id[j] = list.length + 1; q.push(j); } } list.push(q); } return { id, list }; };
   const inside = ok => { const D = new Float32Array(n); let q = []; for (let i = 0; i < n; i++) if (ok(i) && (edge(i) || side.some(d => !ok(i + d)))) { D[i] = 1; q.push(i); } for (let r = 2; q.length; r++) { const next = []; for (const i of q) if (!edge(i)) for (const d of side) if (ok(i + d) && !D[i + d]) { D[i + d] = r; next.push(i + d); } q = next; } return D; }; // how many places in from its edge

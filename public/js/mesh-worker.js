@@ -10,10 +10,10 @@ import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=7';
 import { ringCams, textureMesh, pickFace } from './texture.js?v=45';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
 import { modelBox } from './isolate.js?v=11';
-import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=21';
+import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=22';
 import { roomSpans } from './room.js?v=15';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=23';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=25';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -64,7 +64,9 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       else { splat.pics ??= {}; postMessage({ blob: await piecesZip(M, { s, cams, up: view.up, ax: view.shape.ax, mmPer: print.mmPer, format, name, ceiling: print.ceiling, bed: print.bed, cache: splat.pics }, report(0, 1)) }); }
       return;
     }
-    if (!made.has(key)) {
+    // a room's check and its STL need only the shape: painting it from the photos takes minutes, and waits for a colour file
+    const shapeOnly = asRoom && print && !print.floorPlan && (format === 'check' || format === 'stl'), bare = made.get(key)?.tex === null ? made.get(key).mesh : null;
+    if (!made.has(key) || (bare && !shapeOnly)) {
       if (asRoom) made.clear(); // keep only one room mesh in RAM so switching Floor Plan / Thicken never stalls the worker
       postMessage({ progress: 0.02 });
       const all = view.cams?.length >= 8 ? view.cams : view.target && view.eye ? ringCams(view) : null, cams = all && asRoom && all.length > 240 ? Array.from({ length: 240 }, (_, i) => all[Math.round(i * (all.length - 1) / 239)]) : all; // rooms keep up to 900 cameras now (js/roomsolve.js): 240 views are plenty
@@ -77,11 +79,11 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       }
       const mapKey = `${url} ${scope}`;
       let mesh;
-      if (asRoom) {
+      if (bare) mesh = bare; else if (asRoom) {
         let maps = mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) }));
         // the size chosen is the longest side; walls and floor 2.5 mm thick on the print
         const spans = roomSpans(view.shape), high = spans[1], long = Math.max(...spans);
-        mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3, things: print.things } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + 0.1 * p }) });
+        mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3, things: print.things } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + (shapeOnly ? 0.75 : 0.1) * p }) });
         const ground = view.shape.planes.find(p => p.axis === 1 && p.side < 0); if (ground) box = { c: [0, 0, 0], up: view.shape.ax[1], floor: ground.at }; // for its real height
       } else mesh = tsdfMesh(s, cams, { box, up: view.box?.up || view.up || [0, -1, 0], floorPlane: view.box?.plane ?? null, grass, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => mapsCache.set(mapKey, m), res: fine ? 400 : 300, /* fine: the model page's High detail (2026-12-22): a third finer grid, about twice the triangles (Splat 24: 219,642 -> 399,162) */ smooth: 12,
         // a sparse splat (a phone's: ~100k splats against 600-900k from a computer) draws noisy depth, and its models came out gouged
@@ -147,7 +149,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.94 })).arrayBuffer());
         made.set(key, { mesh: { ...mesh, colors, outward: true }, tex: { uv, colors, outward: true, atlas: { w: 256, h: 16 } }, jpeg, box, photo: null });
         postMessage({ progress: 0.96 });
-      } else {
+      } else if (shapeOnly) made.set(key, { mesh, tex: null, box, photo: null });
+      else {
         if (asRoom) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
         let tex = textureMesh(s, mesh, tcams, { pics: asRoom ? splat.pics.pics : null, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos ? 8192 : 4096, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) });
         postMessage({ progress: 0.93, debug: { ...(face ? { faceMatch: face.matches, soft: face.soft } : {}), photos: tex.views?.filter(v => v.photo).map(v => +(v.matched ?? 0).toFixed(2)), stats: tex.stats } }); // for scripts/dev/e2e-model.mjs: how well each face photo agreed with the splat
@@ -180,7 +183,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       if (asRoom && format === 'check') things = await thingsOf(mesh, mapsCache.get(`${url} ${scope}`) || roomViews(s, view.cams), view.shape, mmPer);
       if (asRoom && blob) { // furniture as pieces of its own, and a ceiling: files of their own beside the room's
         const safe = name.replace(/[^\w .-]/g, '').trim() || 'room', more = await extraFiles(mesh, { s, cams: view.cams, up: view.up, ax: view.shape.ax, mmPer, format, safe, ceiling: print.ceiling, cache: (splat.pics ??= {}) });
-        if (more.length) { blob = zipSmall([[`${safe}.${format}`, new Uint8Array(await blob.arrayBuffer())], ...more]); zipped = true; }
+        if (more.length) { blob = await zipSmall([[`${safe}.${format}`, new Uint8Array(await blob.arrayBuffer())], ...more]); zipped = true; }
       }
       postMessage({ blob, check, things, zipped });
       return;

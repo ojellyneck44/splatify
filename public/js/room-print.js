@@ -1,6 +1,6 @@
 // A room's model cut into pieces that fit a printer (js/room-pieces.js), each with its colours, and the plan to put them together by.
 // For the mesh worker (js/mesh-worker.js). Sizes in millimetres of the print; mmPer: millimetres for one of the splat's units.
-import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=21';
+import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=22';
 import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=7';
 import { roomSpans } from './room.js?v=15';
 import { FITS } from './room-joints.js?v=1';
@@ -46,12 +46,13 @@ export async function thingsOf(mesh, maps, shape, mmPer) {
 }
 
 // The ceiling as a flat lid, in as many tiles as the printer needs: { name, mesh }, in the splat's own directions.
+const BOX = Uint32Array.from([0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]); // corners counted x, then y, then z
 export function lidOf({ ax, ends, wall }, mmPer, bed) {
   const T = wall, x = [ends[0][0] - T, ends[0][1] + T], z = [ends[2][0] - T, ends[2][1] + T], many = k => (bed ? Math.ceil(((k ? z[1] - z[0] : x[1] - x[0]) * mmPer) / (Math.min(bed[0], bed[1]) - 6)) : 1), n = [many(0), many(1)], out = [];
   for (let j = 0; j < n[1]; j++) for (let i = 0; i < n[0]; i++) {
     const X = [i, i + 1].map(v => x[0] + (x[1] - x[0]) * v / n[0]), Z = [j, j + 1].map(v => z[0] + (z[1] - z[0]) * v / n[1]), Y = [ends[1][1], ends[1][1] + T], p = []; for (let k = 0; k < 8; k++) { const q = [X[k & 1], Y[(k >> 1) & 1], Z[k >> 2]]; for (let a = 0; a < 3; a++) p.push(q[0] * ax[0][a] + q[1] * ax[1][a] + q[2] * ax[2][a]); }
     const flip = dot3(ax[0], [ax[1][1] * ax[2][2] - ax[1][2] * ax[2][1], ax[1][2] * ax[2][0] - ax[1][0] * ax[2][2], ax[1][0] * ax[2][1] - ax[1][1] * ax[2][0]]) < 0;
-    out.push({ name: `ceiling${n[0] * n[1] > 1 ? ` ${out.length + 1}` : ''}`, mesh: { positions: Float32Array.from(p), colors: new Float32Array(24).fill(0.92), indices: Uint32Array.from([0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]), outward: !flip } });
+    out.push({ name: `ceiling${n[0] * n[1] > 1 ? ` ${out.length + 1}` : ''}`, mesh: { positions: Float32Array.from(p), colors: new Float32Array(24).fill(0.92), indices: flip ? Uint32Array.from(BOX).reverse() : BOX, outward: true } });
   }
   return out;
 }
