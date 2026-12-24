@@ -16,7 +16,7 @@
   --font-display: "Geist", ui-sans-serif, system-ui, sans-serif; /* one family since 2026-11-30: Geist for everything, Geist Mono for times and counts */
   --font-text: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --t-xs: 12px; --t-sm: 14px; --t-md: 16px; --t-lg: 20px; --t-xl: 26px; --t-2xl: 34px;
+  --rem: 1rem; --t-xs: calc(.75 * var(--rem)); --t-sm: calc(.875 * var(--rem)); --t-md: var(--rem); --t-lg: calc(1.25 * var(--rem)); --t-xl: calc(1.625 * var(--rem)); --t-2xl: calc(2.125 * var(--rem)); /* they follow the reader's own text size */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
   --r-art: 5px; --r-field: 9px; --r-row: 10px; --r-card: 22px; --r-sheet: 26px; --r-full: 999px;
   --ease-out: cubic-bezier(.23, 1, .32, 1); --dur-fast: 150ms; --dur: 200ms;
@@ -36,6 +36,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
+@supports (-webkit-touch-callout: none) { html { font: -apple-system-body; } :root { --rem: calc(1rem * 16 / 17); } } /* iPhone: Settings > Text Size, which is 17px as it comes */
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: var(--ink-0); overscroll-behavior: none; scrollbar-width: none; }
 body {
   margin: 0; min-height: 100dvh; background: var(--ink-0); color: var(--paper);
@@ -86,7 +87,7 @@ svg { width: var(--icon); height: var(--icon); fill: none; stroke: currentColor;
   position: sticky; top: calc(var(--safe-t) + var(--s2)); z-index: 20; margin: var(--s2) var(--s3) 0; margin-top: calc(var(--safe-t) + var(--s2));
   display: flex; align-items: center; gap: var(--s2); padding: var(--s1h) var(--s1h) var(--s1h) var(--s3h); border-radius: var(--r-full); min-height: var(--bar-h);
 }
-.brand { display: flex; align-items: center; gap: var(--s2); color: var(--paper); text-decoration: none; font: 700 var(--t-lg)/1 var(--font-display); letter-spacing: -.03em; margin-right: auto; min-height: var(--control); }
+.brand { display: flex; align-items: center; gap: var(--s2); color: var(--paper); text-decoration: none; font: 700 min(var(--t-lg), 28px)/1 var(--font-display); letter-spacing: -.03em; margin-right: auto; min-height: var(--control); }
 .brand img { border-radius: var(--r-mark); }
 .icon-btn { width: var(--control); height: var(--control); display: grid; place-items: center; border: 0; border-radius: var(--r-full); background: transparent; color: var(--paper); cursor: pointer; }
 .icon-btn:active { background: var(--line); }

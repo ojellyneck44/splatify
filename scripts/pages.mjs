@@ -166,7 +166,7 @@ const PAGES = [
       <p class="error" id="contact-say" role="alert"></p><button class="btn big primary" type="submit">Send</button>
     </form>
     <noscript><p class="callout">This form needs JavaScript turned on.</p></noscript>
-    <script type="module" src="/js/contact.js?v=1"></script>
+    <script type="module" src="/js/contact.js?v=2"></script>
     <p class="fine">You can delete a scan yourself: open it and choose Delete. See <a href="/privacy">Privacy</a> and <a href="/terms">Terms and refunds</a>.</p>`, faq: [] },
   ...GUIDES.map(g => ({ ...g, html: g.html.replace('__SHOP__', shop).replace('__DEMO__', demo) })),
 ];
@@ -215,7 +215,7 @@ ${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta 
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=42">
+<link rel="stylesheet" href="/css/app.css?v=51">
 <script type="module" src="/js/visit.js?v=1"></script>
 </head>
 <body data-view="doc">
