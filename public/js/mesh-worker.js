@@ -5,7 +5,7 @@
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
 import { readSplats, tsdfMesh, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=25';
-import { headOf } from './thumb.js?v=4';
+import { headOf } from './thumb.js?v=5';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=7';
 import { ringCams, textureMesh, pickFace } from './texture.js?v=45';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=2';
