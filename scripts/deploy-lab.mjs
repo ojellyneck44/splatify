@@ -3,6 +3,7 @@
 // git-ignored), with every "?v=N" in the app's script and style links swapped for the current commit: splatify.net's
 // Cloudflare zone tells browsers to cache scripts for 4 hours whatever public/_headers says, so phones would keep
 // running the old app after a deploy unless the URLs change.
+import { createHash } from 'node:crypto';
 import { cpSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, sep } from 'node:path';
@@ -36,6 +37,10 @@ let stamped = 0;
     if (t !== s) { writeFileSync(p, t); stamped++; }
   }
 })(join(out, 'vendor', 'splatjs-a84620c'));
+// The security rules (public/_headers) let a page's own inline scripts run by their fingerprint, and the stamp above changed some: worked
+// out again from the pages as they go up (2026-12-24: the turning figures on /figurines were blocked on the live site only)
+const prints = new Set(); for (const name of readdirSync(out)) if (name.endsWith('.html')) for (const [, attrs, code] of readFileSync(join(out, name), 'utf8').matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) if (!/\bsrc=|ld\+json/.test(attrs)) prints.add(`'sha256-${createHash('sha256').update(code).digest('base64')}'`);
+{ const p = join(out, '_headers'), s = readFileSync(p, 'utf8'), t = s.replace(/'sha256-[^']+'(?: 'sha256-[^']+')*/g, [...prints].join(' ')); if (!prints.size || !t.includes([...prints][0])) throw new Error('public/_headers has no fingerprints to replace'); writeFileSync(p, t); }
 console.log(`deploying ${branch} at ${rev} (${stamped} files stamped)`);
 try {
   execSync(`npx wrangler pages deploy "${out}" --branch ${branch} --commit-dirty=true`, { stdio: 'inherit' });
