@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict'; import { emptyAir, headAir } from '../public/js/air.js';
+import assert from 'node:assert/strict'; import { emptyAir, headAir, trimTips } from '../public/js/air.js';
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], norm = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
 const cams = Array.from({ length: 40 }, (_, i) => { const a = i / 40 * 2 * Math.PI, C = [3 * Math.cos(a), 1.4, 3 * Math.sin(a)], z = norm([-C[0], -0.4, -C[2]]), x = norm(cross([0, -1, 0], z)), y = cross(z, x), R = [...x, ...y, ...z]; return { R, t: [0, 1, 2].map(k => -(R[3 * k] * C[0] + R[3 * k + 1] * C[1] + R[3 * k + 2] * C[2])) }; });
 let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -14,4 +14,8 @@ const at = [0, 1.7, 0], shut = cams.slice(0, 40).map(k => { const tw = 80, th = 
 const lamp = Array.from({ length: 30 }, () => [0.3 + 0.02 * rnd(), 1.72 + 0.02 * rnd(), 0.02 * rnd()]), round = headAir(shut, { c: at, r: 0.2 }, [0, 1, 0], []), kept = headAir(shut, { c: at, r: 0.2 }, [0, 1, 0], lamp);
 assert.ok(round(0.3, 1.73, 0.01), 'a speck beside the face goes'); assert.ok(!round(0.15, 1.7, 0) && !round(0, 1.88, 0), 'the head stays'); assert.ok(!kept(0.31, 1.73, 0.01), 'a real thing beside it stays'); assert.ok(!round(1.5, 1.7, 0), 'the room stays');
 assert.equal(headAir(shut.slice(0, 4), { c: at, r: 0.2 }, [0, 1, 0], []), null);
+// a long splat on the face pointing out of it is pulled in; turned a quarter to lie along the head, or short, it stays as it was
+const names = ['x', 'y', 'z', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3'], h = Math.SQRT1_2, big = Math.log(0.12), small = Math.log(0.01);
+const ply = new Float32Array([0.12, 1.7, 0, big, small, small, 1, 0, 0, 0, /* turned to point up z */ 0, 1.7, 0.12, big, small, small, h, 0, -h, 0, 0, 1.7, 0, small, small, small, 1, 0, 0, 0]);
+assert.equal(trimTips(ply, 3, 10, names, round), 2); assert.ok(ply[3] < big - 0.3 && ply[13] < big - 0.3 && Math.abs(ply[23] - small) < 1e-6 && Math.abs(ply[4] - small) < 1e-6, 'only the axes that reach out');
 console.log('air ok');

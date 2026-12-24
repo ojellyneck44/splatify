@@ -57,6 +57,22 @@ export function headAir(outlines, head, up, points, { share = 0.25, followed = f
   return (x, y, z) => outside(x, y, z) && !(real.get(key(x, y, z)) >= 3);
 }
 
+// A long splat can sit on the lips and still reach out into the air, a pale spike from the chin seen from the side (the owner's Splat 32,
+// 2026-12-23). Each axis is shortened until both its ends, 1.5 sigma out, are out of the air. d: the .ply's floats, changed in place.
+export function trimTips(d, n, st, names, air) {
+  const [x, sc, ro] = ['x', 'scale_0', 'rot_0'].map(k => names.indexOf(k)); let trimmed = 0;
+  for (let i = 0; i < n; i++) {
+    const o = i * st, p = [d[o + x], d[o + x + 1], d[o + x + 2]], q = [0, 1, 2, 3].map(k => d[o + ro + k]), l = Math.hypot(...q) || 1, [w, a, b, c] = q.map(v => v / l); let cut = false;
+    const axes = [[1 - 2 * (b * b + c * c), 2 * (a * b + w * c), 2 * (a * c - w * b)], [2 * (a * b - w * c), 1 - 2 * (a * a + c * c), 2 * (b * c + w * a)], [2 * (a * c + w * b), 2 * (b * c - w * a), 1 - 2 * (a * a + b * b)]];
+    for (const [k, e] of axes.entries()) {
+      const s = 1.5 * Math.exp(d[o + sc + k]), clear = f => ![-1, 1].some(g => air(p[0] + g * f * s * e[0], p[1] + g * f * s * e[1], p[2] + g * f * s * e[2]));
+      const f = [1, 0.7, 0.5, 0.35, 0.25].find(clear) ?? 0.18; if (f < 1) { d[o + sc + k] += Math.log(f); cut = true; }
+    }
+    if (cut) trimmed++;
+  }
+  return trimmed;
+}
+
 // an outline grown by n pixels each way (the brightest nearby), so a hair's width of error cuts nothing
 function spread(a, w, h, n) {
   for (const [step, next, N, M] of [[1, w, w, h], [w, 1, h, w]]) {

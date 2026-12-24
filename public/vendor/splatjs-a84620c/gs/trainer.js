@@ -304,7 +304,11 @@ export class GSTrainer {
     // Never without close-ups to learn it from: the owner's iPhone trained 50 of them unflagged (Splat 27, 2026-12-22), so the
     // disc was cut out of them too and the head was in no picture at all
     const hm = this.camMeta.some((m) => m.crop) ? this.opts.headMask : null, headDisc = meta => {
-      const own = this.opts.cropHead; // splatify (2026-12-23): close-ups teach only the head, `cropHead` times its radius with the middle raised to the hair, and whole frames all but it. The two overlap a little: a ring neither taught grew a pale horn over Nick's head
+      // tests (opts.testNames, held-out pictures): the same pixels whatever the settings, or two runs can't be compared: the head in a close-up
+      // (cut 1.4 head radii each side of its middle), all but the head in a whole frame
+      const test = hm && this.opts.testNames?.includes(images[meta.imgIdx].name);
+      if (test && meta.crop) { const r = Math.max(meta.w, meta.h) / 2.8; return { u: meta.w / 2, v: meta.h - 1.4 * r - 0.3 * r, r2: (1.05 * r) ** 2 }; }
+      const own = !test && this.opts.cropHead; // splatify (2026-12-23): close-ups teach only the head, `cropHead` times its radius with the middle raised to the hair, and whole frames all but it. The two overlap a little: a ring neither taught grew a pale horn over Nick's head
       if (!hm || (meta.crop && !own)) return null;
       const { R, t, C } = { R: meta.R, t: meta.t, C: own && hm.up ? hm.C.map((x, i) => x + 0.3 * hm.r * hm.up[i]) : hm.C }, z = R[6] * C[0] + R[7] * C[1] + R[8] * C[2] + t[2];
       if (z <= 0) return null;
