@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict'; import { emptyAir, headAir, trimTips } from '../public/js/air.js';
+import assert from 'node:assert/strict'; import { emptyAir, headAir, trimTips, walkVeil } from '../public/js/air.js';
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], norm = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
 const cams = Array.from({ length: 40 }, (_, i) => { const a = i / 40 * 2 * Math.PI, C = [3 * Math.cos(a), 1.4, 3 * Math.sin(a)], z = norm([-C[0], -0.4, -C[2]]), x = norm(cross([0, -1, 0], z)), y = cross(z, x), R = [...x, ...y, ...z]; return { R, t: [0, 1, 2].map(k => -(R[3 * k] * C[0] + R[3 * k + 1] * C[1] + R[3 * k + 2] * C[2])) }; });
 let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -18,4 +18,8 @@ assert.equal(headAir(shut.slice(0, 4), { c: at, r: 0.2 }, [0, 1, 0], []), null);
 const names = ['x', 'y', 'z', 'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3'], h = Math.SQRT1_2, big = Math.log(0.12), small = Math.log(0.01);
 const ply = new Float32Array([0.12, 1.7, 0, big, small, small, 1, 0, 0, 0, /* turned to point up z */ 0, 1.7, 0.12, big, small, small, h, 0, -h, 0, 0, 1.7, 0, small, small, small, 1, 0, 0, 0]);
 assert.equal(trimTips(ply, 3, 10, names, round), 2); assert.ok(ply[3] < big - 0.3 && ply[13] < big - 0.3 && Math.abs(ply[23] - small) < 1e-6 && Math.abs(ply[4] - small) < 1e-6, 'only the axes that reach out');
+// a huge soft splat of background whose edge hangs over the path goes; the same one lying on the floor, far off, faint, or by something real stays
+const veil = walkVeil(cams, [...floor, ...body]), flat = [3, 0.02, 3], id = [1, 0, 0, 0];
+assert.ok(veil(5, 1, 0, [2, 2, 2], id, 0.5), 'a veil'); assert.ok(!veil(0, 0, 0, flat, id, 0.9), 'the floor'); assert.ok(veil(0, 0, 0, flat, [Math.SQRT1_2, 0, 0, Math.SQRT1_2], 0.9), 'but not stood on its side');
+assert.ok(!veil(12, 1, 0, [2, 2, 2], id, 0.9) && !veil(5, 1, 0, [2, 2, 2], id, 0.03) && !veil(1.9, 1, 0, [0.05, 0.05, 0.05], id, 0.9), 'far off, faint or small'); assert.equal(walkVeil(cams.slice(0, 3), body), null);
 console.log('air ok');

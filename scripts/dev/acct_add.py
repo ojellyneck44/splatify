@@ -18,6 +18,9 @@ job = json.load(open(files[f'jobs/{jid}/job.json']))
 if os.environ.get('SCORE'):
   db_, fr_ = (os.environ['SCORE'].split(':') + ['0'])[:2]; job['score'] = {'db': round(float(db_), 2), 'frames': int(fr_)}
   tmp = f'/tmp/acct-{jid}-job.json'; json.dump(job, open(tmp, 'w')); files[f'jobs/{jid}/job.json'] = tmp
+# NAME=...: shown under this name instead (bench runs are called things like floor1-realign)
+if os.environ.get('NAME'):
+  job['name'] = os.environ['NAME']; tmp = f'/tmp/acct-{jid}-job.json'; json.dump(job, open(tmp, 'w')); files[f'jobs/{jid}/job.json'] = tmp
 if job.get('status') != 'ready': print(json.dumps({'id': jid, 'error': f"status {job.get('status')}"})); sys.exit(1)
 put = lambda k: subprocess.run([PUT, k, files[k]], cwd=ROOT, capture_output=True, text=True).stdout.strip()
 with ThreadPoolExecutor(8) as ex: res = list(ex.map(put, [k for k in files if not k.endswith('/job.json')]))

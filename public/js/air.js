@@ -73,6 +73,27 @@ export function trimTips(d, n, st, names, air) {
   return trimmed;
 }
 
+// Veils (2026-12-24): a few huge splats of far background, as big as the person, spread their soft edges through the air the camera walked
+// through and laid a grey haze over the back of the head from some sides: 8 of the owner's 115,576. Their centres are far off, so the rules
+// here that go by a centre missed them. Returns (x, y, z, scales, quaternion wxyz, opacity) => whether it shows (over 4%) anywhere between the
+// subject and the cameras, off the ground; places with 3 or more points of the solve by them are something real and don't count.
+export function walkVeil(cams, points) {
+  const box = isolationBox(cams, points); if (!box) return null;
+  const { c, up, r, top } = box, lo = box.plane ?? box.floor ?? -r, H = top - lo; if (!(H > 0)) return null;
+  const R = cams.map(k => { const v = center(k).map((x, i) => x - c[i]), h = dot(v, up); return Math.hypot(v[0] - h * up[0], v[1] - h * up[1], v[2] - h * up[2]); }).sort((a, b) => a - b), ring = R[R.length >> 2], g = 0.1 * ring;
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], e = cross(up, Math.abs(up[0]) < 0.7 ? [1, 0, 0] : [0, 1, 0]), l = Math.hypot(...e), e0 = e.map(v => v / l), e1 = cross(up, e0), spots = [];
+  for (let k = 0; k < 24; k++) for (const f of [0.45, 0.65, 0.85]) for (const h of [0.25, 0.5, 0.75, 1]) {
+    if (f * ring < 1.2 * r) continue; const a = k * Math.PI / 12, p = [0, 1, 2].map(i => c[i] + up[i] * (lo + h * H) + f * ring * (e0[i] * Math.cos(a) + e1[i] * Math.sin(a)));
+    let n = 0; for (const q of points) if (Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2]) < g && ++n > 2) break; if (n < 3) spots.push(p);
+  }
+  return (x, y, z, s, q, o) => {
+    if (o < 0.04 || Math.max(...s) < g) return false;
+    const n = Math.hypot(...q) || 1, [w, a, b, d] = q.map(v => v / n), far = 2 * Math.log(o / 0.04);
+    const ax = [[1 - 2 * (b * b + d * d), 2 * (a * b + w * d), 2 * (a * d - w * b)], [2 * (a * b - w * d), 1 - 2 * (a * a + d * d), 2 * (b * d + w * a)], [2 * (a * d + w * b), 2 * (b * d - w * a), 1 - 2 * (a * a + b * b)]];
+    return spots.some(p => { const v = [p[0] - x, p[1] - y, p[2] - z]; return ax.reduce((t, e, i) => t + (dot(v, e) / s[i]) ** 2, 0) < far; });
+  };
+}
+
 // an outline grown by n pixels each way (the brightest nearby), so a hair's width of error cuts nothing
 function spread(a, w, h, n) {
   for (const [step, next, N, M] of [[1, w, w, h], [w, 1, h, w]]) {

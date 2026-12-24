@@ -22,6 +22,7 @@ import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { carve } from './relief.js?v=1';
 import { faceLandmarks } from './landmarks.js?v=1';
+import { hairOnto } from './hair.js?v=1';
 import { makeFace, refineFace } from './face.js?v=11';
 
 const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
@@ -99,6 +100,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       } catch { /* the face stays as scanned */ }
       // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
       if (mesh.face && mesh.faceW && view.faces?.length) try { face ??= await photo(mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ } else face = null;
+      // a person's hair: the close-ups' locks raised on it (js/hair.js)
+      if (mesh.face && !costume && view.faces?.length >= 6) try { postMessage({ progress: 0.33 }); const near = await closeUps(url, view.faces); mesh = hairOnto(mesh, s, cams, near, view.up || [0, -1, 0], { keep: (splat.hair ??= {}), tall: print?.sizeMm || 0, log: l => postMessage({ progress: 0.33, debug: { hair: l } }) }); } catch (e) { postMessage({ progress: 0.33, debug: { hair: String(e) } }); /* the hair stays smooth */ }
       // the body photos (kept with the splat since 2026-12-05, view.bodies): their fine detail on the splat's colour, drawn
       // at the photos' own resolution into a larger texture (the letters on the user's track pants)
       // head free: a body photo with its head's pose (view.bodies hR/ht) is two views, the body with the frame's pose and
@@ -238,6 +241,17 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
 
 // The photo of the face (view.faces: crops of the head with their cameras) that looks at it most face-on; of those within
 // about 15° of the best, the sharpest (most fine detail in its middle). { cam, img: { w, h, rgba } } or null.
+// The close-ups as pixels at their cameras' size, at most 24 of them, evenly round.
+async function closeUps(url, faces) {
+  const some = faces.length > 24 ? Array.from({ length: 24 }, (_, i) => faces[Math.round(i * (faces.length - 1) / 23)]) : faces, out = [];
+  for (const c of some) {
+    const r = await fetch(url.replace(/splat\.\w+(\?.*)?$/, c.file)); if (!r.ok) continue;
+    const bm = await createImageBitmap(await r.blob()), cv = new OffscreenCanvas(c.w, c.h), g = cv.getContext('2d'); g.drawImage(bm, 0, 0, c.w, c.h); bm.close();
+    out.push({ ...c, rgba: g.getImageData(0, 0, c.w, c.h).data });
+  }
+  return out;
+}
+
 async function facePhoto(url, faces, { centre, forward }) {
   const on = faces.map(c => { const R = c.R, t = c.t, C = [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])), d = norm(C.map((v, a) => v - centre[a])); return { c, d, cos: d[0] * forward[0] + d[1] * forward[1] + d[2] * forward[2] }; });
   const best = Math.max(...on.map(o => o.cos)); if (best < 0.7) return null; // nobody filmed the face from the front

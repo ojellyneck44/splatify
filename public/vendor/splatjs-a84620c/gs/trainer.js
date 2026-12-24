@@ -389,7 +389,7 @@ export class GSTrainer {
     this.bufTileCursor = buf(this.maxTiles * 4, B.STORAGE | B.COPY_SRC, 'tileCursor');
     this.bufEntries = buf(this.entriesCap * 2 * 4, B.STORAGE | B.COPY_SRC, 'entries');
     this.bufOut = buf(maxPix * ssq * 4 * 4, B.STORAGE | B.COPY_SRC, 'outImg');
-    this.bufTarget = buf(Math.max(16, total * 4), B.STORAGE | B.COPY_DST, 'targets');
+    this.bufTarget = buf(Math.max(16, total * 4), B.STORAGE | B.COPY_DST | B.COPY_SRC, 'targets');
     // in 8 MB pieces (splatify, 2026-12-22): one write of every frame needs a staging copy as big as them all, and at 960 px an
     // iPhone's tab died right there (77 frames: 160 MB on the GPU, in the page and staged at once)
     for (let o = 0; o < total; o += 1 << 21) d.queue.writeBuffer(this.bufTarget, o * 4, targetData, o, Math.min(1 << 21, total - o));
@@ -2017,7 +2017,7 @@ export class GSTrainer {
       const b = i * STRIDE;
       const o = sig(params[b + 13]);
       const out = !!hullKill && hullKill(params[b], params[b + 1], params[b + 2],
-        Math.exp(Math.max(params[b + 3], params[b + 4], params[b + 5])));
+        Math.exp(Math.max(params[b + 3], params[b + 4], params[b + 5])), params, b); // params, b: its shape too (splatify, js/air.js walkVeil)
       if (out) outside++;
       if (prot && i >= prot.from && i < prot.to) continue;
       if (o < deadThr || out) { deadAll++; if (canReloc) dead.push(i); }

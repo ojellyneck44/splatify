@@ -53,11 +53,11 @@ export function renderPosePage(el, j, { toast }) {
       <div class="mp-apps">${FORMATS.map(([f, t, d]) => `<button class="btn mp-app" type="button" data-out="${f}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
     </section>`;
   const stage = el.querySelector('#pose-stage'), $$ = s => el.querySelectorAll(s);
-  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=103', import.meta.url), { type: 'module' });
+  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=104', import.meta.url), { type: 'module' });
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
   let queue = Promise.resolve(), release = null;
   const run = (msg, onProgress) => { const p = queue.then(() => new Promise((res, rej) => {
-    const unhold = hold(), make = () => new Worker(new URL('./mesh-worker.js?v=103', import.meta.url), { type: 'module' }); release = unhold;
+    const unhold = hold(), make = () => new Worker(new URL('./mesh-worker.js?v=104', import.meta.url), { type: 'module' }); release = unhold;
     worker ??= make(); worker.onerror = e => { unhold(); worker?.terminate(); worker = null; rej(new Error(e.message || 'this device ran out of room for it')); }; // it died: without this the page waited for ever
     worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress); return; } unhold(); data.error ? rej(new Error(data.error)) : res(data); };
     worker.postMessage({ url, viewUrl, name: j.name, ...msg });
@@ -134,7 +134,7 @@ export function renderPosePage(el, j, { toast }) {
 // The surface drawn with PlayCanvas and bent on the CPU each time the pose or the animation's frame changes: each point
 // is its rest place about each of its two bones, turned and moved with them, blended by its weights. Drag turns the
 // view, a tap picks the part under it (the nearest drawn point there), the wheel or a pinch zooms.
-async function mountPose(stage, F, onPick) {
+export async function mountPose(stage, F, onPick) {
   const pc = await import(PC), canvas = document.createElement('canvas'); stage.prepend(canvas);
   const app = new pc.Application(canvas, { graphicsDeviceOptions: { antialias: true, alpha: false } });
   app.setCanvasFillMode(pc.FILLMODE_NONE); app.setCanvasResolution(pc.RESOLUTION_AUTO); app.graphicsDevice.maxPixelRatio = Math.min(devicePixelRatio, 2);

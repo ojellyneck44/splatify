@@ -23,7 +23,7 @@ export async function mountHeroTrio(wrap) {
 
     const cam = new pc.Entity('camera');
     cam.addComponent('camera', { clearColor: new pc.Color(0.11, 0.098, 0.086, 1), fov: 26, nearClip: 0.01, farClip: 10 });
-    cam.setPosition(0, 0.082, 0.42);
+    cam.setPosition(0, 0.082, 0.46);
     cam.lookAt(new pc.Vec3(0, 0.075, 0));
     app.root.addChild(cam);
 

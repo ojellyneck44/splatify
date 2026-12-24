@@ -178,7 +178,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 // `names`: what the solve called them. Fetched back they're numbered afresh, which gave cameras and close-ups the wrong frames (2026-12-22).
 async function prepared(files, { lens, windows = [], names }) {
   files = files.map((f, i) => new File([f], names[i], { type: f.type, lastModified: f.lastModified }));
-  const { straighten } = await import('./colmap.js?v=77'), { cutWindows } = await import('./head.js?v=10');
+  const { straighten } = await import('./colmap.js?v=78'), { cutWindows } = await import('./head.js?v=10');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -409,7 +409,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=77');
+          const { appCameras } = await import('./colmap.js?v=78');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -508,7 +508,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // Isolate the object: the model's cut-outs mask every frame before seeding (js/cutout.js, then
       // js/isolate.js maskFrames), so training spends its splats on the object and treats the rest as empty. Everywhere,
       // the crop after training removes what's left outside the object's box.
-      let isoBox, cutDone = false, air = null, roundHead = null;
+      let isoBox, cutDone = false, air = null, roundHead = null, veil = null;
       // the cameras of whole frames (head crops are cameras too, with their principal point moved off the frame's middle)
       const frameCams = () => recon.cams.filter(c => !/-head\.jpg$/.test(session?.frames?.[c.imgIdx]?.name || ''));
       const isHead = c => /-head\.\w+$/.test(session?.frames?.[c.imgIdx]?.name || '');
@@ -564,14 +564,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         else await session.seed();
         // nothing grows in the empty air over the subject (js/air.js); splatlet.air = 0 turns it off for tests
         if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
-          const { emptyAir, headAir } = await import('./air.js?v=5'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
-          let round = null; roundHead = null;
+          const { emptyAir, headAir, walkVeil } = await import('./air.js?v=6'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
+          let round = null; roundHead = veil = null;
           if (outlines.some(o => o.crop)) {
             const { isolationBox } = await import('./isolate.js?v=10'), { headOf } = await import('./thumb.js?v=4'), up = isolationBox(frameCams(), solved)?.up;
             for (const o of outlines) if (o.crop) { const m = session.trainer?.camMeta.find(m => m.imgIdx === o.i); if (m) Object.defineProperties(o, { R: { get: () => m.R }, t: { get: () => m.t } }); }
             if (up) round = headAir(outlines, headOf(outlines.filter(o => o.crop).map(o => ({ ...o, w: o.fw, h: o.fh }))), up, solved, { followed: !!headForTrain?.tracked }); if (round) keepLog(`air: kept clear round the head (${outlines.length} outlines)`);
           }
-          roundHead = round; air = over && round ? (x, y, z) => over(x, y, z) || round(x, y, z) : over || round; if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
+          roundHead = round; veil = walkVeil(frameCams(), solved); const e = Math.exp; air = over || round || veil ? (x, y, z, m, P, b) => !!(over?.(x, y, z) || round?.(x, y, z) || (P && veil?.(x, y, z, [e(P[b + 3]), e(P[b + 4]), e(P[b + 5])], [P[b + 6], P[b + 7], P[b + 8], P[b + 9]], 1 / (1 + e(-P[b + 13]))))) : null; if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
         } catch (e) { keepLog(`air: ${e.message}`); }
         // a phone's splats spent on the subject (trainer focus): its hair and hood were a dozen big blobs (the owner's Splat 28). 4 with 70% of the splits
         // (focusSplit) and growing every 1000 steps: twice the splats on the person, three times on the head. Stronger (8, 90%, every 700)
@@ -762,17 +762,22 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const { compressPlyBlob } = await import('./ply-compress.js?v=4');
       if (session.testCams?.length) { // tests (SESSION evalFrames): held-out pictures scored as placed, and after their own camera is fitted to the splat
         const t = session.trainer, crops = session.testCams.filter(i => t.camMeta[i].crop);
+        const { sameSize, drawing, photo } = await import('./ruler.js?v=1');
         const score = async (what, cams, steps) => {
-          const L = []; for (const i of cams) L.push({ n: session.frames[t.camMeta[i].imgIdx].name.slice(0, 4), was: await t.evalCamPsnr(i), fit: await t.evalCamPsnrRefined(i, steps) });
-          if (!L.length) return; const avg = f => (L.reduce((a, x) => a + x[f], 0) / L.length).toFixed(3); keepLog(`held out ${what}: ${L.length}, as placed ${avg('was')} dB, fitted ${avg('fit')} dB`);
+          const L = []; for (const i of cams) {
+            const m = t.camMeta[i], F = session.frames[m.imgIdx], was = await t.evalCamPsnr(i), fit = await t.evalCamPsnrRefined(i, steps);
+            L.push({ n: F.name.slice(0, 4), was, fit, same: sameSize(await drawing(t, m), await photo(t, m), m.w, m.h, m.crop ? 224 : 640) });
+          }
+          if (!L.length) return; const S = L.map(x => x.same).filter(Boolean), of = k => (S.reduce((a, x) => a + x[k], 0) / S.length).toFixed(4); if (S.length) keepLog(`held out ${what} at the same size: ${S.length}, ${of('db')} dB, ssim ${of('ssim')}`); const avg = f => (L.reduce((a, x) => a + x[f], 0) / L.length).toFixed(3); keepLog(`held out ${what}: ${L.length}, as placed ${avg('was')} dB, fitted ${avg('fit')} dB`);
           for (let i = 0; i < L.length; i += 12) keepLog(`held out each ${what}: ${L.slice(i, i + 12).map(x => `${x.n}/${x.was.toFixed(2)}/${x.fit.toFixed(2)}`).join(' ')}`);
         };
         await score('frame', session.testCams.filter(i => !t.camMeta[i].crop), 100); await score('head and wall', crops, 200);
         // again on the person's own pixels: a close-up's camera that follows the head sees the wall behind it shifted, which says nothing about the face
+        for (const i of crops) session.frames[t.camMeta[i].imgIdx].rgb ??= await photo(t, t.camMeta[i]); // phones have let go of it
         const { cutoutsApart } = await import('./cutout.js?v=4'), { cutouts, why } = await cutoutsApart(session.frames, crops.map(i => t.camMeta[i]), { most: 300000 }); if (why) keepLog(`held out: outlines stopped (${why})`);
         const cut = crops.filter(i => cutouts[t.camMeta[i].imgIdx]);
         for (const i of cut) {
-          const m = t.camMeta[i], { rgb } = session.frames[m.imgIdx], a = cutouts[m.imgIdx], r = Math.max(m.w, m.h) / 2.8, px = new Uint32Array(m.w * m.h);
+          const m = t.camMeta[i], rgb = await photo(t, m), a = cutouts[m.imgIdx], r = Math.max(m.w, m.h) / 2.8, px = new Uint32Array(m.w * m.h);
           for (let p = 0; p < px.length; p++) if (rgb[p * 3] >= 0 && a[p] > 128 && (p % m.w + 0.5 - m.w / 2) ** 2 + (Math.floor(p / m.w) + 0.5 - m.h + 1.7 * r) ** 2 < (1.05 * r) ** 2) px[p] = (255 << 24 | Math.round(rgb[p * 3 + 2] * 255) << 16 | Math.round(rgb[p * 3 + 1] * 255) << 8 | Math.round(rgb[p * 3] * 255)) >>> 0;
           t.device.queue.writeBuffer(t.bufTarget, m.offset * 4, px);
         }
@@ -821,7 +826,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         }
       } catch (e) { keepLog(`room cleanup: ${e.message}`); }
       let trimmed = 0; if (air) try { // what drifted over the subject after the last clear-out
-        const { filterPly } = await import('./isolate.js?v=10'), { trimTips } = await import('./air.js?v=5'), o = await filterPly(raw, (d, n, st, x, names) => { if (roundHead) { trimmed = trimTips(d, n, st, names, roundHead); keepLog(`air: ${trimmed} splats reaching out from the head trimmed`); } const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = air(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; return keep; });
+        const { filterPly } = await import('./isolate.js?v=10'), { trimTips } = await import('./air.js?v=6'), o = await filterPly(raw, (d, n, st, x, names) => { if (roundHead) { trimmed = trimTips(d, n, st, names, roundHead); keepLog(`air: ${trimmed} splats reaching out from the head trimmed`); } const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = air(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; if (veil) { let v = 0; const [sc, ro, op] = ['scale_0', 'rot_0', 'opacity'].map(k => names.indexOf(k)), e = Math.exp; for (let i = 0, b = 0; i < n; i++, b += st) if (keep[i] && veil(d[b + x], d[b + x + 1], d[b + x + 2], [e(d[b + sc]), e(d[b + sc + 1]), e(d[b + sc + 2])], [d[b + ro], d[b + ro + 1], d[b + ro + 2], d[b + ro + 3]], 1 / (1 + e(-d[b + op])))) { keep[i] = 0; v++; } keepLog(`air: ${v} veils of background dropped`); } return keep; });
         if (trimmed) raw = o.blob; if (o.kept < o.of) { raw = o.blob; keepLog(`air: ${o.of - o.kept} splats ${room ? 'behind the walls' : 'over the subject'} dropped`); }
       } catch (e) { keepLog(`air: ${e.message}`); }
       const ply = await compressPlyBlob(raw);

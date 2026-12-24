@@ -116,7 +116,7 @@ struct FigurinePage: View {
                 }
                 .accessibilityElement(children: .combine).accessibilityAddTraits(i == step ? .isSelected : [])
             }
-        }
+        }.dynamicTypeSize(...DynamicTypeSize.xLarge) // three side by side: any bigger and they're cut off
     }
 
     private func show() {
