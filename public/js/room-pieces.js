@@ -5,7 +5,7 @@
 // All on the model's voxel grid (js/room-mesh.js `grid`), so every piece is a closed solid of its own.
 import { wellComposed } from './print.js?v=9';
 import { makeJoints } from './room-joints.js?v=1';
-import { surfaceNets, taubin, windsOutward } from './mesh.js?v=30';
+import { surfaceNets, taubin, windsOutward } from './mesh.js?v=31';
 
 // Specks of haze hanging in the room, off everything, emptied from the grid: only what hangs together with the room is kept.
 export function dropLoose({ field, NX, NY, NZ, h }) {

@@ -3,7 +3,7 @@
 // (the owner's first floor). Flat discs go under those layers, only where the floor is thin and inside its edges, each in the colour the
 // floor has there. The viewer shows them only from outside or above the room (viewer.js): from where it was filmed, a piano's foot
 // and a wall's base are thin too, and the backing came through them. The splat's own file is unchanged.
-import { covariances, renderView } from './mesh.js?v=30';
+import { covariances, renderView } from './mesh.js?v=31';
 const SH_C0 = 0.28209479177387814;
 
 // s: as readSplats gives it, shape: { ax: [side, up, side], planes }. Returns { at: [[x, y, z]], rgb: [[r, g, b]], rot (w x y z), wide, thin } or null.

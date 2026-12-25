@@ -1,5 +1,5 @@
 // What a person stands on comes off their model; plain ground changes nothing.
-import { test } from 'node:test'; import assert from 'node:assert'; import { standsOn } from '../public/js/mesh.js';
+import { test } from 'node:test'; import assert from 'node:assert'; import { standsOn, shoeColours } from '../public/js/mesh.js';
 let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const scene = mat => { // 10 tall, y up: two blue legs, white shoes, green ground, a square mat with a corner bent up behind
   const P = [], C = [], K = [], put = (k, x, y, z, c) => { P.push(x, y, z); C.push(...c.map(v => v * (0.8 + 0.4 * rnd()))); K.push(k); };
@@ -20,3 +20,8 @@ test('a mat the colour of the trousers comes off, the trousers and shoes stay', 
 });
 test('grass a shade off where they stand: nothing', () => { const { s } = scene(null); for (let i = 0; i < 6000; i++) if (Math.hypot(s.pos[3 * i], s.pos[3 * i + 2]) < 2.5) s.rgb[3 * i + 2] *= 0.8; assert.equal(standsOn(s, box), null); });
 test('no floor known: nothing', () => assert.equal(standsOn(scene([0.8, 0.2, 0.2]).s, { ...box, plane: null }), null));
+
+test("a shoe's colours: found under the legs, without the cushion's", () => {
+  const { K, s } = scene([0.7, 0.15, 0.1]), i = K.indexOf('shoe'), shoe = [0, 1, 2].map(a => s.rgb[3 * i + a]), near = (c, d) => Math.hypot(...c.map((v, a) => v - d[a])) < 0.1;
+  const got = shoeColours(s, box, standsOn(s, box).all); assert.ok(got.some(c => near(c, shoe))); assert.ok(!got.some(c => near(c, [0.7, 0.15, 0.1])));
+});

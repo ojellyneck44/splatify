@@ -327,6 +327,17 @@ export function clearNeck(s, cams, head, box, { near = 0.25, share = 0.6, from =
   const alpha = s.alpha.slice(); for (const i of gone) alpha[i] = 0; return { ...s, alpha };
 }
 
+// The main colours of a person's shoes: what's 2 to 6% of their height up, straight under the legs.
+export function shoeColours(s, { c, up: u, r, plane, top }, mat = []) { // mat: hues of what they stand on, and -1 for its black creases
+  const H = top - plane, g = 0.02 * H, a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm([a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]]), z = [u[1] * x[2] - u[2] * x[1], u[2] * x[0] - u[0] * x[2], u[0] * x[1] - u[1] * x[0]];
+  const legs = new Set(), low = []; for (let i = 0; i < s.n; i++) {
+    if (s.alpha[i] < 0.3) continue; const v = [s.pos[3 * i] - c[0], s.pos[3 * i + 1] - c[1], s.pos[3 * i + 2] - c[2]], h = (dot(v, u) - plane) / H; if (h < 0.02 || h > 0.2) continue;
+    const X = dot(v, x), Z = dot(v, z), k = `${Math.round(X / g)},${Math.round(Z / g)}`; if (Math.hypot(X, Z) > r) continue; if (h > 0.1) legs.add(k); else if (h < 0.06 && !mat.includes(hueOf(s.rgb[3 * i], s.rgb[3 * i + 1], s.rgb[3 * i + 2]))) low.push([i, k]);
+  }
+  const n = new Map(); let all = 0; for (const [i, k] of low) if (legs.has(k)) { const q = [0, 1, 2].map(a => Math.round(20 * s.rgb[3 * i + a])).join(); n.set(q, (n.get(q) || 0) + 1); all++; }
+  return all < 30 ? [] : [...n].filter(([, m]) => m > 0.01 * all).map(([q]) => q.split(',').map(v => v / 20));
+}
+
 // A colour's hue, in steps of 5% of its brightness; -1 near black, which has none.
 export const hueOf = (R, G, B) => { const t = R + G + B; return t < 0.3 ? -1 : Math.round(20 * R / t) * 32 + Math.round(20 * G / t); };
 // What a person stands on, if it isn't the ground: a cushion or a mat: { of (1 for each of its splats), hues }, or null. Known by hues common on the ground a
@@ -366,7 +377,7 @@ export function standsOn(s, { c, up: u, r, plane, top }) {
   for (const [i, , , , , solid] of low) if (solid) { const k = at(i, [0, 0, 0]), q = cells.get(k) || [0, 0], w = area(i); q[0] += w; if (out[i]) q[1] += w; cells.set(k, q); }
   const more = []; for (const [i, h] of low) { if (out[i] || h < 0) continue; let all = 0, its = 0; for (const d of round) { const q = cells.get(at(i, d)); if (q) { all += q[0]; its += q[1]; } } if (its > 0.5 * all) more.push(i); }
   for (const i of more) out[i] = 1;
-  return { of: out, hues: [...mat].filter(k => !worn.has(k)) };
+  return { of: out, all: [...mat], hues: [...mat].filter(k => !worn.has(k)) };
 }
 
 // { positions, colors, indices } from the splat and its filming cameras. res: cells along the longest side; views: how
@@ -426,11 +437,14 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
     if (foot.size > 20) underSubject = i => { const [h, x, y] = at(i); if (h >= nearFloor) return true; const gx = Math.floor(x / cell), gy = Math.floor(y / cell); for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (foot.has(`${gx + dx},${gy + dy}`)) return true; return false; };
   }
   const mat = fine && box ? standsOn(s, box) : null; // fine: a person
+  // a person's shoes can be the floor's colour, and went with it (pale trainers on a pale mat, 2026-12-24): what's nearer the colours right under the legs stays
+  const shoes = fine && floorRGB && box ? shoeColours(s, box, mat ? [-1, ...mat.all] : []) : [], off = (i, c) => Math.hypot(s.rgb[3 * i] - c[0], s.rgb[3 * i + 1] - c[1], s.rgb[3 * i + 2] - c[2]);
   const floorLike = i => {
     if (mat?.of[i]) return true;
     if (underSubject && !underSubject(i)) return true;
     if (!floorRGB) return false; const c = box.c, u = box.up, h = (s.pos[3 * i] - c[0]) * u[0] + (s.pos[3 * i + 1] - c[1]) * u[1] + (s.pos[3 * i + 2] - c[2]) * u[2];
-    return h < nearFloor && floorRGB.some(c => Math.hypot(s.rgb[3 * i] - c[0], s.rgb[3 * i + 1] - c[1], s.rgb[3 * i + 2] - c[2]) < 0.1);
+    if (h >= nearFloor) return false; const d = Math.min(...floorRGB.map(c => off(i, c)));
+    return d < 0.1 && !shoes.some(c => off(i, c) < d);
   };
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2])) && !floorLike(i)) ids.push(i);
   if (ids.length < 50) throw new Error('Too few splats to make a mesh from');
