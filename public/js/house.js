@@ -20,14 +20,15 @@ export function houseShape(maps, shape, { log = () => {}, tell = () => {} } = {}
 }
 
 // The floor and the ceiling from the frames' depth where the solve's points couldn't tell (js/room.js guesses then: n is 0): the heights most of what faces up, and down, is at. House 2's floor had
-// been put 40 cm too low and its ceiling a metre.
+// been put 40 cm too low and its ceiling a metre. Also where they were sure of a height far from it: 703 points held house 1's floor a metre under the real one, and its furniture was drawn from the wrong heights.
 function levels(maps, shape, log) {
-  const up = shape.ax[1], c = 0.05, UP = new Map(), DOWN = new Map(), guess = s => shape.planes.some(p => p.axis === 1 && p.side === s && p.n < 15); if (!guess(-1) && !guess(1)) return shape;
+  const up = shape.ax[1], c = 0.05, UP = new Map(), DOWN = new Map(), was = s => shape.planes.find(p => p.axis === 1 && p.side === s);
   for (const m of maps) { const M = [m.R.slice(0, 3), m.R.slice(3, 6), m.R.slice(6, 9)].map(r => dot(r, up)), cy = -dot(M, m.t), r = 4, at = (x, y) => { const z = m.depth[y * m.w + x]; return [z * (x + 0.5 - m.cx) / m.fx, z * (y + 0.5 - m.cy) / m.fy, z]; }; for (let y = r; y < m.h - r; y += 6) for (let x = r; x < m.w - r; x += 6) { const l = at(x - r, y), q = at(x + r, y), t = at(x, y - r), b = at(x, y + r), p = at(x, y), A = q.map((v, i) => v - l[i]), B = b.map((v, i) => v - t[i]), n = [A[1] * B[2] - A[2] * B[1], A[2] * B[0] - A[0] * B[2], A[0] * B[1] - A[1] * B[0]], L = Math.hypot(...n); if (!L || !(p[2] > 0)) continue; let e = dot(n, M) / L; if (dot(n, p) > 0) e = -e; if (Math.abs(e) < 0.95) continue; const H = e > 0 ? UP : DOWN, k = Math.round((cy + dot(p, M)) / c); H.set(k, (H.get(k) || 0) + 1 / (1 + dot(p, p) / 9)); } }
   // the ceiling is the highest of the well-seen heights, as cupboards hang under it
   const mode = (H, lo, hi, highest) => { const V = [...H.keys()].filter(i => i * c >= lo && i * c <= hi).map(i => { let v = 0; for (let j = -3; j <= 3; j++) v += (4 - Math.abs(j)) * (H.get(i + j) || 0); return [i, v]; }).sort((a, b) => b[1] - a[1]); if (!V.length) return null; const k = highest ? V.filter(([i, v]) => v > 0.5 * V[0][1] && !V.some(([j, w]) => Math.abs(i - j) < 5 && w > v)).sort((a, b) => b[0] - a[0])[0] : V[0]; return k[0] * c; };
-  const eye = maps.map(m => -dot([m.R.slice(0, 3), m.R.slice(3, 6), m.R.slice(6, 9)].map(r => dot(r, up)), m.t)).sort((a, b) => a - b)[maps.length >> 1], floor = guess(-1) ? mode(UP, -Infinity, eye) : null, base = floor ?? shape.planes.find(p => p.axis === 1 && p.side < 0).at, over = guess(1) ? mode(DOWN, base + 1.4 * (eye - base), Infinity, true) : null; log(`levels from depth: floor ${floor?.toFixed(2)}, ceiling ${over?.toFixed(2)}`);
-  return { ...shape, planes: shape.planes.map(p => (p.axis !== 1 ? p : p.side < 0 ? (floor == null ? p : { ...p, at: floor }) : over == null ? p : { ...p, at: over })) };
+  const eye = maps.map(m => -dot([m.R.slice(0, 3), m.R.slice(3, 6), m.R.slice(6, 9)].map(r => dot(r, up)), m.t)).sort((a, b) => a - b)[maps.length >> 1], pick = (p, v, far) => (v != null && (!(p.n >= 15) || Math.abs(v - p.at) > far) ? v : p.at), low = mode(UP, -Infinity, eye), floor = pick(was(-1), low, 0.25 * (eye - (low ?? eye))), high = mode(DOWN, floor + 1.4 * (eye - floor), Infinity, true), over = pick(was(1), high, 0.25 * (eye - floor));
+  log(`levels: floor ${floor.toFixed(2)} (points ${was(-1).at.toFixed(2)}, depth ${low?.toFixed(2)}), ceiling ${over.toFixed(2)} (points ${was(1).at.toFixed(2)}, depth ${high?.toFixed(2)})`);
+  return { ...shape, planes: shape.planes.map(p => (p.axis !== 1 ? p : { ...p, at: p.side < 0 ? floor : over })) };
 }
 
 // What stands in it: by what the frames show where they were looked at (m.see, js/seen.js), or else by its height alone.
