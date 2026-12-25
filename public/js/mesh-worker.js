@@ -4,16 +4,16 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=27';
-import { headOf } from './thumb.js?v=6';
-import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=8';
-import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=47';
-import { toGlb, toObjZip, toUsdz } from './model-files.js?v=3';
+import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=28';
+import { headOf } from './thumb.js?v=7';
+import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=9';
+import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=48';
+import { toGlb, toObjZip, toUsdz } from './model-files.js?v=4';
 import { modelBox } from './isolate.js?v=12';
-import { roomViews, roomMesh, roomOutside } from './room-mesh.js?v=23';
+import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=24';
 import { roomSpans } from './room.js?v=15';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=27';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=28';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -22,14 +22,15 @@ import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { carve } from './relief.js?v=1';
 import { faceLandmarks } from './landmarks.js?v=1';
-import { hairOnto, hairBase, lockJobs } from './hair.js?v=3';
-import { hands } from './hands.js?v=1';
-import { makeFace, refineFace } from './face.js?v=13';
+import { hairOnto, hairBase, lockJobs } from './hair.js?v=4';
+import { hands } from './hands.js?v=2';
+import { makeFace, refineFace } from './face.js?v=14';
 
 // A phone's browser is closed by its system when a page holds too much: a 8192 px texture and 2048 px photos took 2.6 GB on a computer's scan.
 // Print files carry 4096 px at most anyway
 const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent);
 const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
+const lean = PHONE ? LEAN : {}, fewer = (all, n) => (all.length > n ? Array.from({ length: n }, (_, i) => all[Math.round(i * (all.length - 1) / (n - 1))]) : all); // a room's views
 let splat = null, made = new Map(), mapsCache = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
 
 // print: { sizeMm, hollow, thicken, stand } for a model made ready to print at that height (js/print.js): its own mesh,
@@ -61,8 +62,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       return;
     }
     if (asRoom && print?.bed) { // in pieces for a printer: 'check' cuts them and sends the plan, '3mf' or 'stl' the files
-      const cams = view.cams, mapKey = `${url} scene`, report = (a, b) => p => postMessage({ progress: a + (b - a) * p });
-      let maps = mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { onProgress: report(0, 0.4) }));
+      const cams = fewer(view.cams, 240), mapKey = `${url} scene`, report = (a, b) => p => postMessage({ progress: a + (b - a) * p });
+      let maps = mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { ...lean, onProgress: report(0, 0.4) }));
       if (!made.has(key)) { for (const k of made.keys()) if (k.includes('"bed"')) made.delete(k); made.set(key, await cutRoomUp(maps, view.shape, print, report(0.4, 1))); } // one cutting kept: each is hundreds of MB
       const M = made.get(key);
       if (format === 'check') postMessage({ pieces: M.pieces.map(({ name, check }) => ({ name, check })), map: M.map, things: M.things ??= await thingsOf(M.whole, maps, view.shape, print.mmPer) });
@@ -74,7 +75,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
     if (!made.has(key) || (bare && !shapeOnly)) {
       if (asRoom) made.clear(); // keep only one room mesh in RAM so switching Floor Plan / Thicken never stalls the worker
       postMessage({ progress: 0.02 });
-      const all = view.cams?.length >= 8 ? view.cams : view.target && view.eye ? ringCams(view) : null, cams = all && asRoom && all.length > 240 ? Array.from({ length: 240 }, (_, i) => all[Math.round(i * (all.length - 1) / 239)]) : all; // rooms keep up to 900 cameras now (js/roomsolve.js): 240 views are plenty
+      const all = view.cams?.length >= 8 ? view.cams : view.target && view.eye ? ringCams(view) : null, cams = all && asRoom ? fewer(all, 240) : all; // rooms keep up to 900 cameras now (js/roomsolve.js): 240 views are plenty
       if (!cams) throw new Error('This splat has no cameras to make a model from');
       let box = null;
       if (scope === 'subject') {
@@ -90,7 +91,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       const heads = !asRoom && scope === 'subject' && !costume && view.faces?.length >= 6 ? closeUps(url, view.faces) : null; heads?.catch(() => {});
       const lookAt = (img, first) => crew.all({ fn: 'marks', jobs: [{ w: img.w, h: img.h, rgba: img.rgba }] }, { first: first === true, within: 2 /* each loads the face finder */ }).then(o => o[0]).catch(() => faceLandmarks(img)), marks = heads?.then(L => L.map(lookAt)); marks?.catch(() => {});
       if (bare) mesh = bare; else if (asRoom) {
-        let maps = mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) }));
+        let maps = mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { ...lean, onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) }));
         // the size chosen is the longest side; walls and floor 2.5 mm thick on the print
         const spans = roomSpans(view.shape), high = spans[1], long = Math.max(...spans);
         mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3, things: print.things } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + (shapeOnly ? 0.75 : 0.1) * p }) });
@@ -193,7 +194,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       else if (format === 'glb') blob = toGlb(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: false, heightMm: heightMm / 1000, mmPer: mmPer && mmPer / 1000 }), tex.uv, printJpeg, name);
       if (format === 'check' && !asRoom) check.pose = poseCheck(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: 1000 }).positions);
       let things = null, zipped = false;
-      if (asRoom && format === 'check') things = await thingsOf(mesh, mapsCache.get(`${url} ${scope}`) || roomViews(s, view.cams), view.shape, mmPer);
+      if (asRoom && format === 'check') things = await thingsOf(mesh, mapsCache.get(`${url} ${scope}`) || roomViews(s, fewer(view.cams, 240), lean), view.shape, mmPer);
       if (asRoom && blob) { // furniture as pieces of its own, and a ceiling: files of their own beside the room's
         const safe = name.replace(/[^\w .-]/g, '').trim() || 'room', more = await extraFiles(mesh, { s, cams: view.cams, up: view.up, ax: view.shape.ax, mmPer, format, safe, ceiling: print.ceiling, cache: (splat.pics ??= {}) });
         if (more.length) { blob = await zipSmall([[`${safe}.${format}`, new Uint8Array(await blob.arrayBuffer())], ...more]); zipped = true; }

@@ -699,29 +699,29 @@ const crc32 = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = 
 export function zip(files, type = 'application/zip', align = 0) {
   const enc = new TextEncoder(), out = [], dir = []; let off = 0;
   for (const [name, text, from] of files) { // from: { size, crc } of what `text` was before it was deflated (zipSmall)
-    const nb = enc.encode(name), data = typeof text === 'string' ? enc.encode(text) : text, crc = from ? from.crc : crc32(data), size = from ? from.size : data.length, how = from ? 8 : 0;
+    const nb = enc.encode(name), data = typeof text === 'string' ? enc.encode(text) : text, crc = from ? from.crc : crc32(data), long = data.size ?? data.length, size = from ? from.size : long, how = from ? 8 : 0;
     let pad = align ? (align - ((off + 30 + nb.length) % align)) % align : 0;
     if (pad && pad < 4) pad += align;
     const h = new DataView(new ArrayBuffer(30 + pad));
-    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(8, how, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, size, true); h.setUint16(26, nb.length, true); h.setUint16(28, pad, true);
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(8, how, true); h.setUint32(14, crc, true); h.setUint32(18, long, true); h.setUint32(22, size, true); h.setUint16(26, nb.length, true); h.setUint16(28, pad, true);
     if (pad) { h.setUint16(30, 0x1986, true); h.setUint16(32, pad - 4, true); }
     const head = new Uint8Array(h.buffer), before = head.subarray(0, 30), extra = head.subarray(30);
     out.push(before, nb, extra, data);
     const d = new DataView(new ArrayBuffer(46));
-    d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); d.setUint16(6, 20, true); d.setUint16(10, how, true); d.setUint32(16, crc, true); d.setUint32(20, data.length, true); d.setUint32(24, size, true); d.setUint16(28, nb.length, true); d.setUint32(42, off, true);
+    d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); d.setUint16(6, 20, true); d.setUint16(10, how, true); d.setUint32(16, crc, true); d.setUint32(20, long, true); d.setUint32(24, size, true); d.setUint16(28, nb.length, true); d.setUint32(42, off, true);
     dir.push(new Uint8Array(d.buffer), nb);
-    off += 30 + nb.length + pad + data.length;
+    off += 30 + nb.length + pad + long;
   }
   const size = dir.reduce((s, b) => s + b.length, 0), e = new DataView(new ArrayBuffer(22));
   e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
   return new Blob([...out, ...dir, new Uint8Array(e.buffer)], { type });
 }
 // The same, its files deflated (a room's 3MF: 260 MB of XML, a sixth of that like this).
+export async function squeezed(name, text) {
+  if (text.length < 1e5 || /\.(jpg|png|3mf)$/.test(name)) return [name, text]; // small, or squeezed already
+  const data = typeof text === 'string' ? new TextEncoder().encode(text) : text; return [name, await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate-raw'))).blob(), { size: data.length, crc: crc32(data) }]; // a blob: the browser can keep it out of the page's memory
+}
 export async function zipSmall(files, type) {
-  const enc = new TextEncoder(), out = [];
-  for (const [name, text] of files) {
-    if (text.length < 1e5 || /\.(jpg|png|3mf)$/.test(name)) { out.push([name, text]); continue; } // small, or squeezed already
-    const data = typeof text === 'string' ? enc.encode(text) : text, small = new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); out.push([name, small, { size: data.length, crc: crc32(data) }]);
-  }
+  const out = []; for (const f of files) out.push(f[2] ? f : await squeezed(f[0], f[1]));
   return zip(out, type);
 }

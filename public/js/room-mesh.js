@@ -3,8 +3,8 @@
 // a solid block the size of the room, with every place the filming cameras saw through taken out of it. What no camera saw
 // (inside a cabinet, behind a sofa) stays solid, which is how a print wants it, and the result is always one closed piece.
 // The walls come from the camera solve (js/room.js), since a splat's own depth of a plain wall is up to half a metre out.
-import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=27';
-import { wellComposed } from './print.js?v=8';
+import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=28';
+import { wellComposed } from './print.js?v=9';
 import { wallSpots, standing, grids } from './room.js?v=15';
 import { straighten } from './roomsolve.js?v=13';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -20,10 +20,13 @@ function openOf(p) {
 
 const apart = (a, o, c) => Math.max(Math.abs(a[o] - c[0]), Math.abs(a[o + 1] - c[1]), Math.abs(a[o + 2] - c[2]));
 // Each filming camera's drawing of the splat, at most `size` pixels on its long side.
+// 240 of them held 1.1 GB, and an iPhone closed the page (2026-12-24): colours at half precision, and nothing kept that no one reads. lean: a phone's.
+export const LEAN = { size: 480 }; // smaller, not fewer: with 120 views stretches of wall came out open
+const Half = globalThis.Float16Array || Float32Array;
 export function roomViews(s, cams, { size = 640, onProgress = () => {} } = {}) {
   const ids = []; for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.35) ids.push(i);
   const cov = covariances(s, ids);
-  return cams.map((c, n) => { const k = size / Math.max(c.w, c.h), w = Math.round(c.w * k), m = renderView(s, ids, cov, { R: c.R, t: c.t, f: c.f * k, fy: (c.fy ?? c.f) * k, cx: c.cx * k, cy: c.cy * k, w, h: c.h * k }, w, { opaque: 0.5, maxRad: size / 14 }); onProgress((n + 1) / cams.length); return m; });
+  return cams.map((c, n) => { const k = size / Math.max(c.w, c.h), w = Math.round(c.w * k), m = renderView(s, ids, cov, { R: c.R, t: c.t, f: c.f * k, fy: (c.fy ?? c.f) * k, cx: c.cx * k, cy: c.cy * k, w, h: c.h * k }, w, { opaque: 0.5, maxRad: size / 14 }); onProgress((n + 1) / cams.length); m.rgb = Half.from(m.rgb); delete m.T; return m; });
 }
 
 // A view's depth with the places measured by matching frames (js/stereo.js, x y z ...) put in: each covers the pixels about it, the nearest
@@ -71,7 +74,7 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
     cloud = { ...cloud, pos };
   }
   // 1. each view's depth, with the wall's own where the view shows bare wall
-  const views = maps.map(m => {
+  let views = maps.map(m => {
     const C = [0, 1, 2].map(a => -(m.R[a] * m.t[0] + m.R[3 + a] * m.t[1] + m.R[6 + a] * m.t[2])), c = ax.map(a => dot(a, C)), M = ax.map(a => [dot(m.R.slice(0, 3), a), dot(m.R.slice(3, 6), a), dot(m.R.slice(6, 9), a)]), depth = m.depth.slice(), sure = new Uint8Array(depth.length); // M: camera direction -> room's
     if (cloud) { const md = measured(m, cloud, size); for (let o = 0; o < depth.length; o++) if (md[o] > 0) depth[o] = md[o]; }
     const b = m.w / 24, near = new Float32Array(24 * Math.ceil(m.h / b)).fill(Infinity); for (let i = 0; i < n; i++) { if (err[i] > 0.008 * size) continue; const X = pts[i], z = m.R[6] * X[0] + m.R[7] * X[1] + m.R[8] * X[2] + m.t[2]; if (z <= 0) continue; const u = Math.floor((m.fx * (m.R[0] * X[0] + m.R[1] * X[1] + m.R[2] * X[2] + m.t[0]) / z + m.cx) / b), v = Math.floor((m.fy * (m.R[3] * X[0] + m.R[4] * X[1] + m.R[5] * X[2] + m.t[1]) / z + m.cy) / b); if (u >= 0 && u < 24 && v >= 0 && 24 * v + u < near.length) near[24 * v + u] = Math.min(near[24 * v + u], z); }
@@ -117,6 +120,7 @@ export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even
     }
     onProgress(0.2 + 0.6 * (zi + 1) / NZ);
   }
+  if (!floorPlan) views = null; // hundreds of MB, not needed again
   // strip isolated mid-air floater blobs before extruding things down to the floor (otherwise a floating cloud becomes a floor-to-ceiling pillar)
   joinUp({ field, NX, NY, NZ, h }, 1.2e-4 * field.length, 0, 0);
   // things stand on the floor: from the top down, a place no view saw is empty until something solid is met, and solid under it

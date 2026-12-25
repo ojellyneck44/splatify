@@ -1,13 +1,13 @@
 // A room's model cut into pieces that fit a printer (js/room-pieces.js), each with its colours, and the plan to put them together by.
 // For the mesh worker (js/mesh-worker.js). Sizes in millimetres of the print; mmPer: millimetres for one of the splat's units.
-import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=23';
-import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=8';
+import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=24';
+import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=9';
 import { roomSpans } from './room.js?v=15';
 import { FITS } from './room-joints.js?v=1';
-import { placeMesh, toStl, to3mfTextured, zipSmall } from './mesh.js?v=27';
-import { toGlb } from './model-files.js?v=3';
-import { prepareForPrint, printCheck } from './print.js?v=8';
-import { textureMesh } from './texture.js?v=47';
+import { placeMesh, toStl, to3mfTextured, zipSmall, squeezed } from './mesh.js?v=28';
+import { toGlb } from './model-files.js?v=4';
+import { prepareForPrint, printCheck } from './print.js?v=9';
+import { textureMesh } from './texture.js?v=48';
 
 // looser or tighter than usual: what the fit test piece is for (clearance on each face of a joint, mm)
 export const jointOf = ({ material = 'filament', fit = 0 }) => { const J = FITS[material] || FITS.filament; return { ...J, gap: Math.max(0.02, J.gap + fit * (material === 'resin' ? 0.03 : 0.05)) }; };
@@ -23,8 +23,8 @@ export async function cutRoomUp(maps, shape, { mmPer, bed, thicken = false, line
   const cut = roomPieces(grid, tree, { ends: Object.assign([...whole.room.ends], { top: whole.room.top }), mm: mmPer, J, least: 9000, onProgress: p => onProgress(0.75 + 0.2 * p) });
   const flip = ax[0][0] * (ax[1][1] * ax[2][2] - ax[1][2] * ax[2][1]) + ax[0][1] * (ax[1][2] * ax[2][0] - ax[1][0] * ax[2][2]) + ax[0][2] * (ax[1][0] * ax[2][1] - ax[1][1] * ax[2][0]) < 0;
   const pieces = cut.map(({ name, mesh, mask, cut }) => {
-    const p = mesh.positions, world = new Float32Array(p.length); for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) world[i + k] = p[i] * ax[0][k] + p[i + 1] * ax[1][k] + p[i + 2] * ax[2][k];
-    const m = { ...mesh, positions: world, outward: flip ? !mesh.outward : mesh.outward, room: whole.room }, check = printCheck(placeMesh(m, { up: ax[1], along: ax[0], zUp: true, mmPer }));
+    const p = mesh.positions; for (let i = 0; i < p.length; i += 3) { const x = p[i], y = p[i + 1], z = p[i + 2]; for (let k = 0; k < 3; k++) p[i + k] = x * ax[0][k] + y * ax[1][k] + z * ax[2][k]; }
+    const m = { ...mesh, outward: flip ? !mesh.outward : mesh.outward, room: whole.room }, check = printCheck(placeMesh(m, { up: ax[1], along: ax[0], zUp: true, mmPer }));
     return { name, mask, mesh: m, cut, check };
   });
   const map = await drawn(piecesMap(grid, costs.rgb, pieces));
@@ -73,7 +73,7 @@ export async function extraFiles(mesh, { s, cams, up, ax, mmPer, format, safe, c
 
 // The pieces as one zip: a 3MF each in colour, or an STL each, with the plan. made: cutRoomUp's. cache: { pics }, kept between files.
 export async function piecesZip(made, { s, cams, up, ax, mmPer, format, name, ceiling, bed, cache = {} }, onProgress = () => {}) {
-  const files = [], { pieces, whole, map } = made, safe = name.replace(/[^\w .-]/g, '').trim() || 'room', put = async (n, blob) => files.push([n, new Uint8Array(await blob.arrayBuffer())]);
+  const files = [], { pieces, whole, map } = made, safe = name.replace(/[^\w .-]/g, '').trim() || 'room', put = async (n, blob) => files.push(await squeezed(n, new Uint8Array(await blob.arrayBuffer()))); // each packed as it's made: 37 pieces of STL are 750 MB
   if (format === '3mf') cache.pics ??= textureMesh(s, whole, cams, { up, size: 1024, picsOnly: true, onProgress: p => onProgress(0.4 * p / 0.75) });
   for (const [i, { name: no, mesh, cut }] of pieces.entries()) {
     const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up: ax[1], along: ax[0], zUp: true, mmPer }), file = `${safe} piece ${no.padStart(2, '0')}`;

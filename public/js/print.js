@@ -11,7 +11,7 @@
 // Squared Euclidean distance to the nearest `true` cell, for every cell (Felzenszwalb and Huttenlocher's separable
 // transform, three 1D passes). INF where the set is empty.
 export function distance2(set, NX, NY, NZ) {
-  const n = NX * NY * NZ, INF = 1e20, D = new Float64Array(n);
+  const n = NX * NY * NZ, INF = 1e20, D = new Float32Array(n); // whole numbers, so nothing is lost; three of these are held at once
   for (let i = 0; i < n; i++) D[i] = set[i] ? 0 : INF;
   const M = Math.max(NX, NY, NZ), f = new Float64Array(M), d = new Float64Array(M), v = new Int32Array(M), z = new Float64Array(M + 1);
   const pass = (len, idx) => { // 1D lower envelope of parabolas along one line, over its finite cells only
@@ -200,9 +200,9 @@ function drains(S, NX, NY, NZ, from) {
 // The printed model's checks: pieces (by shared vertices), edges used by one triangle (holes) or more than two (a
 // pinched surface), volume (mm³ when the model is in mm) and size.
 export function printCheck({ positions: p, indices: t }) {
-  const nv = p.length / 3, nt = t.length / 3, edges = new Map();
-  for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) { const a = t[3 * f + j], b = t[3 * f + (j + 1) % 3], k = a < b ? a * nv + b : b * nv + a; edges.set(k, (edges.get(k) || 0) + 1); }
-  let open = 0, pinched = 0; for (const c of edges.values()) { if (c === 1) open++; else if (c > 2) pinched++; }
+  const nv = p.length / 3, nt = t.length / 3, edges = new Float64Array(3 * nt);
+  for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) { const a = t[3 * f + j], b = t[3 * f + (j + 1) % 3]; edges[3 * f + j] = a < b ? a * nv + b : b * nv + a; } edges.sort();
+  let open = 0, pinched = 0; for (let i = 0; i < edges.length;) { let k = i + 1; while (edges[k] === edges[i]) k++; if (k - i === 1) open++; else if (k - i > 2) pinched++; i = k; }
   const parent = Int32Array.from({ length: nv }, (_, i) => i), find = a => { while (parent[a] !== a) a = parent[a] = parent[parent[a]]; return a; };
   for (let f = 0; f < nt; f++) { const a = find(t[3 * f]); parent[find(t[3 * f + 1])] = a; parent[find(t[3 * f + 2])] = a; }
   const roots = new Set(); for (let f = 0; f < nt; f++) roots.add(find(t[3 * f]));

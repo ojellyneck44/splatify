@@ -55,7 +55,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     if ((out || soon) && !asked) { asked = true; make(); }
   };
   const make = () => {
-    backer = new Worker(new URL('./floor-back-worker.js?v=2', import.meta.url), { type: 'module' });
+    backer = new Worker(new URL('./floor-back-worker.js?v=3', import.meta.url), { type: 'module' });
     backer.onmessage = ({ data }) => {
       backer.terminate(); if (!data || dead) return; backUrl = URL.createObjectURL(data);
       const a = new pc.Asset('floor', 'gsplat', { url: backUrl, filename: 'floor.ply' });
