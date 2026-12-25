@@ -17,7 +17,7 @@ const row = (attr, [f, t, d]) => `<button class="mp-file" type="button" ${attr}=
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
-const WORKER = './mesh-worker.js?v=141', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
+const WORKER = './mesh-worker.js?v=142', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
 // the export's version in each price's key (functions/api/print/price.js keeps a price for good): a price made before the export
 // changed is never shown for the model it makes now (Splat 23 kept the $135.19 of the ground disc its old model was, 2026-12-22)
 const MADE_BY = `m${(WORKER.match(/v=([\w-]+)/)?.[1] || '0').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24)}`; // the deploy turns ?v=81 into ?v=<commit>-<stamp> (it crashed the page on the live site when read as digits, 2026-12-22)
@@ -157,6 +157,6 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     finally { b.innerHTML = html; ready(true); }
   }));
   if (whole) ready(true);
-  if (whole) import('./room-page.js?v=30').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
+  if (whole) import('./room-page.js?v=31').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
   else prepare();
 }
