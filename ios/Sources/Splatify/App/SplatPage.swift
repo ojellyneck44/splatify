@@ -160,7 +160,7 @@ private struct Shown: View {
     @ObservedObject var stage: Stage
     let id: String, name: String
     var body: some View {
-        StageBox(stage: stage, label: "3D view of \(name). Drag to turn it, pinch to zoom, double-tap to reset; the bar below has auto-orbit and Clear view.") {
+        StageBox(stage: stage, label: "3D view of \(name). Drag to turn it, pinch to zoom; the bar below has auto-orbit, Clear view and back to the start.") {
             if stage.failed { Text("This splat couldn't be shown here. Its file is under 3D model and printing: open it in another app instead.").font(.geist(14)).foregroundStyle(Ink.paper2).multilineTextAlignment(.center).padding(28) }
             else if !stage.shown { // its own picture at once, blurred, instead of an empty box
                 Color.clear.overlay { AsyncImage(url: Store.api("jobs/\(id)/thumb.jpg")) { $0.resizable().scaledToFill() } placeholder: { Ink.card }.blur(radius: 22, opaque: true) }.clipped().accessibilityHidden(true)

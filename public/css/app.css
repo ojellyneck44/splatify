@@ -548,8 +548,9 @@ dialog.cam::backdrop { background: var(--ink-0); }
 .ghost-wait { display: grid; justify-items: center; gap: var(--s2); width: 100%; height: 100%; grid-template-rows: 1fr auto; padding: var(--s4); box-sizing: border-box; text-align: center; }
 .ghost-wait:has(.fine) { grid-template-rows: 1fr auto auto; }
 .ghost-box { position: relative; width: 100%; min-height: 12rem; }
-.ghost { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .5s var(--ease-out); }
-.ghost.in { opacity: 1; }
+/* canvas.: a bare .ghost also hit every quiet button (.btn.ghost), and an unseen Select covered the whole dashboard (2026-12-24) */
+canvas.ghost { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity .5s var(--ease-out); }
+canvas.ghost.in { opacity: 1; }
 .ghost-words { color: var(--paper-2); font-size: var(--t-sm); } .ghost-words b { color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums; display: inline-block; min-width: 2.6em; text-align: left; }
 .mp-result .ghost-box { min-height: 20rem; }
 .skel-price { height: var(--s6); width: 38%; border-radius: var(--r-row); }

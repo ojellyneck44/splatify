@@ -1,7 +1,7 @@
 // Camera controls for a splat viewer (PlayCanvas). Shared by the app (viewer.js) and the scans page.
 //   Desktop: drag to orbit · right-drag or Shift-drag to pan · scroll to zoom · W A S D / arrows to move · Q E down and
-//            up · double-click to reset.
-//   Touch:   one finger orbits · two fingers pinch to zoom and drag to pan · double-tap resets.
+//            up.
+//   Touch:   one finger orbits · two fingers pinch to zoom and drag to pan.
 //   Bar:     auto-orbit on/off and its speed, "Clear view" (hides splats close to the camera, so floaters in front of
 //            the subject stop covering it), and reset.
 // The camera orbits a target point; panning and moving shift the target, so you can go anywhere in the scene and
@@ -247,16 +247,13 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   app.on('update', onUpdate); place();
 
   // ── Pointer: orbit, pan, pinch ──
-  const pts = new Map(); let pinch = 0, mid = null, lastTap = 0, panning = false;
+  const pts = new Map(); let pinch = 0, mid = null, panning = false;
   const stopAuto = () => { if (st.auto) setAuto(false); st.vaz = st.vel = 0; };
   const onDown = e => {
     if (drive || e.target.closest('button, input, .sv-bar, .sv-panel')) return; // the 360° video has the view: nothing moves it till it's done
     stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, e); stopAuto();
     panning = e.button === 2 || e.button === 1 || e.shiftKey;
     if (pts.size === 2) { const [p, q] = [...pts.values()]; pinch = Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY); mid = [(p.clientX + q.clientX) / 2, (p.clientY + q.clientY) / 2]; }
-    const now = performance.now();
-    if (pts.size === 1 && e.pointerType !== 'mouse' && now - lastTap < 300) home();
-    lastTap = now;
   };
   const onMove = e => {
     const prev = pts.get(e.pointerId); if (!prev) return;
@@ -276,7 +273,6 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   };
   const onEnd = e => { pts.delete(e.pointerId); pinch = 0; mid = null; if (!pts.size) panning = false; };
   const onWheel = e => { e.preventDefault(); e.stopPropagation(); if (drive) return; stopAuto(); zoom(Math.exp(e.deltaY * 0.0012)); };
-  const onDbl = e => { if (!drive && !e.target.closest('.sv-bar, .sv-panel')) home(); };
   const noMenu = e => e.preventDefault();
   stage.addEventListener('pointerdown', onDown); stage.addEventListener('pointermove', onMove);
   stage.addEventListener('pointerup', onEnd); stage.addEventListener('pointercancel', onEnd);
@@ -284,7 +280,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // A host page that sizes this page to its content (an artifact frame) scrolls itself on the wheel: claim the wheel
   // over the viewer before anything else sees it, and keep scroll from chaining out of the viewer.
   const guard = e => { if (stage.contains(e.target)) e.preventDefault(); };
-  addEventListener('wheel', guard, { capture: true, passive: false }); stage.style.overscrollBehavior = 'contain'; stage.addEventListener('dblclick', onDbl); stage.addEventListener('contextmenu', noMenu);
+  addEventListener('wheel', guard, { capture: true, passive: false }); stage.style.overscrollBehavior = 'contain'; stage.addEventListener('contextmenu', noMenu);
   // Keys only while the pointer is over the viewer or it has focus, so typing elsewhere on the page is left alone.
   if (!stage.hasAttribute('tabindex')) stage.tabIndex = 0;
   stage.dataset.viewer = ''; // no focus ring on it (app.css): the arrow keys turn it, and the green outline drew round the 3D view
@@ -323,7 +319,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   let tip = null;
   if (help) {
     const touch = matchMedia('(pointer: coarse)').matches;
-    tip = Object.assign(document.createElement('div'), { className: 'sv-help', textContent: touch ? 'Drag to turn · two fingers to zoom and move · double-tap to reset' : 'Drag to turn · right-drag to move · scroll to zoom · W A S D to fly · Q E down/up' });
+    tip = Object.assign(document.createElement('div'), { className: 'sv-help', textContent: touch ? 'Drag to turn · two fingers to zoom and move' : 'Drag to turn · right-drag to move · scroll to zoom · W A S D to fly · Q E down/up' });
     stage.append(tip); setTimeout(() => { tip.style.opacity = '0'; }, 6000);
   }
 
@@ -336,7 +332,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     setAuto: on => setAuto(on),
     destroy: () => {
       app.off('update', onUpdate);
-      for (const [t, f] of [['pointerdown', onDown], ['pointermove', onMove], ['pointerup', onEnd], ['pointercancel', onEnd], ['wheel', onWheel], ['dblclick', onDbl], ['contextmenu', noMenu], ['pointerenter', enter], ['pointerleave', leave]]) stage.removeEventListener(t, f);
+      for (const [t, f] of [['pointerdown', onDown], ['pointermove', onMove], ['pointerup', onEnd], ['pointercancel', onEnd], ['wheel', onWheel], ['contextmenu', noMenu], ['pointerenter', enter], ['pointerleave', leave]]) stage.removeEventListener(t, f);
       removeEventListener('wheel', guard, { capture: true });
       removeEventListener('keydown', onKey); removeEventListener('keyup', onKey); removeEventListener('blur', leave);
       ui?.remove(); tip?.remove(); unfilmed?.remove();
