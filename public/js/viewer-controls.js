@@ -71,13 +71,13 @@ const ICONS = {
 // room you see in, not the walls' unfilmed backs as white spikes (Gabe inside, 2026-12-05). The ground is never cut
 // (sv_floor: the subject's floor plus a tenth of its height): it hid the grass outside the walk as a black crescent seen
 // from above (you, outside, 2026-12-06). Rooms have no floor saved, so their cut is as before.
-// sv_wall0/1/2: a room's own, from outside or above it (roomWalls below).
+// sv_wall0/1/2: a room's own, from outside or above it (roomWalls below); sv_plan: the same by the house's real outline (houseMask).
 function patchNearCut(pc, device) {
   for (const [lang, decl, declAdd, anchor, line] of [
-    [pc.SHADERLANGUAGE_GLSL, 'uniform mat4 matrix_view;', 'uniform vec4 sv_sky;\nuniform float sv_eyeh;\nuniform vec4 sv_ring;\nuniform vec3 sv_eye;\nuniform float sv_floor;\nuniform vec4 sv_wall0;\nuniform vec4 sv_wall1;\nuniform vec4 sv_wall2;', 'vec4 centerView = modelView * vec4(modelCenter, 1.0);',
-      'if (max(max(abs(dot(modelCenter, sv_wall0.xyz) - sv_wall0.w), abs(dot(modelCenter, sv_wall1.xyz) - sv_wall1.w)), abs(dot(modelCenter, sv_wall2.xyz) - sv_wall2.w)) > 1.0) { return false; }\n\tif (camera_params.w != 1.0 && -centerView.z < camera_params.z) { return false; }\n\tfloat svH = dot(modelCenter, sv_sky.xyz); if (svH > sv_sky.w && svH < sv_eyeh) { return false; }\n\tvec3 svQ = modelCenter - sv_ring.xyz; vec3 svP = svQ - dot(svQ, sv_sky.xyz) * sv_sky.xyz; vec3 svE = sv_eye - sv_ring.xyz; svE -= dot(svE, sv_sky.xyz) * sv_sky.xyz; float svR = length(svP); if (svR > sv_ring.w && svH > sv_floor && dot(svP, svE) > svR * svR) { return false; }'],
-    [pc.SHADERLANGUAGE_WGSL, 'uniform matrix_view: mat4x4f;', 'uniform sv_sky: vec4f;\nuniform sv_eyeh: f32;\nuniform sv_ring: vec4f;\nuniform sv_eye: vec3f;\nuniform sv_floor: f32;\nuniform sv_wall0: vec4f;\nuniform sv_wall1: vec4f;\nuniform sv_wall2: vec4f;', 'let centerView: vec4f = modelView * vec4f(modelCenter, 1.0);',
-      'if (max(max(abs(dot(modelCenter, uniform.sv_wall0.xyz) - uniform.sv_wall0.w), abs(dot(modelCenter, uniform.sv_wall1.xyz) - uniform.sv_wall1.w)), abs(dot(modelCenter, uniform.sv_wall2.xyz) - uniform.sv_wall2.w)) > 1.0) { return false; }\n\tif (uniform.camera_params.w != 1.0 && -centerView.z < uniform.camera_params.z) { return false; }\n\tlet svH: f32 = dot(modelCenter, uniform.sv_sky.xyz); if (svH > uniform.sv_sky.w && svH < uniform.sv_eyeh) { return false; }\n\tlet svQ: vec3f = modelCenter - uniform.sv_ring.xyz; let svP: vec3f = svQ - dot(svQ, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; var svE: vec3f = uniform.sv_eye - uniform.sv_ring.xyz; svE = svE - dot(svE, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; let svR: f32 = length(svP); if (svR > uniform.sv_ring.w && svH > uniform.sv_floor && dot(svP, svE) > svR * svR) { return false; }'],
+    [pc.SHADERLANGUAGE_GLSL, 'uniform mat4 matrix_view;', 'uniform vec4 sv_sky;\nuniform float sv_eyeh;\nuniform vec4 sv_ring;\nuniform vec3 sv_eye;\nuniform float sv_floor;\nuniform vec4 sv_wall0;\nuniform vec4 sv_wall1;\nuniform vec4 sv_wall2;\nuniform highp sampler2D sv_plan;\nuniform vec4 sv_planx;\nuniform vec4 sv_planz;', 'vec4 centerView = modelView * vec4(modelCenter, 1.0);',
+      'if (max(max(abs(dot(modelCenter, sv_wall0.xyz) - sv_wall0.w), abs(dot(modelCenter, sv_wall1.xyz) - sv_wall1.w)), abs(dot(modelCenter, sv_wall2.xyz) - sv_wall2.w)) > 1.0) { return false; }\n\tif (camera_params.w != 1.0 && -centerView.z < camera_params.z) { return false; }\n\tfloat svH = dot(modelCenter, sv_sky.xyz); if (svH > sv_sky.w && svH < sv_eyeh) { return false; }\n\tvec3 svQ = modelCenter - sv_ring.xyz; vec3 svP = svQ - dot(svQ, sv_sky.xyz) * sv_sky.xyz; vec3 svE = sv_eye - sv_ring.xyz; svE -= dot(svE, sv_sky.xyz) * sv_sky.xyz; float svR = length(svP); if (svR > sv_ring.w && svH > sv_floor && dot(svP, svE) > svR * svR) { return false; }\n\tif (dot(sv_planx.xyz, sv_planx.xyz) > 0.0) { vec2 svG = vec2(dot(modelCenter, sv_planx.xyz) + sv_planx.w, dot(modelCenter, sv_planz.xyz) + sv_planz.w); vec4 svM = texelFetch(sv_plan, ivec2(clamp(svG, 0.0, 127.0)), 0); vec2 svO = vec2(dot(sv_eye, sv_planx.xyz) + sv_planx.w, dot(sv_eye, sv_planz.xyz) + sv_planz.w); if (svM.r > 0.5 || (svM.a > 0.5 && svH > sv_floor && dot(svM.gb - 0.5, svO - svG) > 0.0)) { return false; } }'],
+    [pc.SHADERLANGUAGE_WGSL, 'uniform matrix_view: mat4x4f;', 'uniform sv_sky: vec4f;\nuniform sv_eyeh: f32;\nuniform sv_ring: vec4f;\nuniform sv_eye: vec3f;\nuniform sv_floor: f32;\nuniform sv_wall0: vec4f;\nuniform sv_wall1: vec4f;\nuniform sv_wall2: vec4f;\nvar sv_plan: texture_2d<f32>;\nuniform sv_planx: vec4f;\nuniform sv_planz: vec4f;', 'let centerView: vec4f = modelView * vec4f(modelCenter, 1.0);',
+      'if (max(max(abs(dot(modelCenter, uniform.sv_wall0.xyz) - uniform.sv_wall0.w), abs(dot(modelCenter, uniform.sv_wall1.xyz) - uniform.sv_wall1.w)), abs(dot(modelCenter, uniform.sv_wall2.xyz) - uniform.sv_wall2.w)) > 1.0) { return false; }\n\tif (uniform.camera_params.w != 1.0 && -centerView.z < uniform.camera_params.z) { return false; }\n\tlet svH: f32 = dot(modelCenter, uniform.sv_sky.xyz); if (svH > uniform.sv_sky.w && svH < uniform.sv_eyeh) { return false; }\n\tlet svQ: vec3f = modelCenter - uniform.sv_ring.xyz; let svP: vec3f = svQ - dot(svQ, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; var svE: vec3f = uniform.sv_eye - uniform.sv_ring.xyz; svE = svE - dot(svE, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; let svR: f32 = length(svP); if (svR > uniform.sv_ring.w && svH > uniform.sv_floor && dot(svP, svE) > svR * svR) { return false; }\n\tif (dot(uniform.sv_planx.xyz, uniform.sv_planx.xyz) > 0.0) { let svG: vec2f = vec2f(dot(modelCenter, uniform.sv_planx.xyz) + uniform.sv_planx.w, dot(modelCenter, uniform.sv_planz.xyz) + uniform.sv_planz.w); let svM: vec4f = textureLoad(sv_plan, vec2i(clamp(svG, vec2f(0.0), vec2f(127.0))), 0); let svO: vec2f = vec2f(dot(uniform.sv_eye, uniform.sv_planx.xyz) + uniform.sv_planx.w, dot(uniform.sv_eye, uniform.sv_planz.xyz) + uniform.sv_planz.w); if (svM.r > 0.5 || (svM.a > 0.5 && svH > uniform.sv_floor && dot(svM.gb - 0.5, svO - svG) > 0.0)) { return false; } }'],
   ]) {
     const chunks = pc.ShaderChunks?.get(device, lang), src = chunks?.get('gsplatCenterVS');
     if (!src || src.includes('svNearCut') || !src.includes(anchor) || !src.includes(decl)) continue; // another PlayCanvas version: Clear view and the sky cut just do nothing
@@ -110,6 +110,20 @@ export function roomCeiling(view) {
 // Looked at from outside or above, a room shows no further than its walls and floor: what's half a metre behind them is streaks and stray blobs, drawn
 // for what the filming saw through a window or past a wall's edge. And the walls the eye is behind are hidden, so you look in. From
 // inside, nothing is hidden. eye => three [x, y, z, w], along, up and across: a splat at p is hidden where |p.xyz - w| > 1 (all 0: none).
+// A scan that knows its house (view.shape.house, js/house.js) is cut at its real outline, not a box round it: from outside or above, what's beyond the outer
+// walls is hidden, and those walls themselves where the eye is behind them. { rgba (128 x 128: beyond, the way out of the nearest wall, by a wall), x, z (plan to pixels) } or null.
+export function houseMask(shape) {
+  const H = shape?.house, n = 128; if (!H?.cells?.length || !H.edges?.length) return null;
+  const F = shape.planes.find(p => p.axis === 1 && p.side < 0)?.at, T = shape.planes.find(p => p.axis === 1 && p.side > 0)?.at, m = (T - F) / 2.5, E = H.edges; if (!(m > 0)) return null;
+  const lo = [0, 1].map(k => Math.min(...E.flatMap(e => [e[k], e[k + 2]])) - m), hi = [0, 1].map(k => Math.max(...E.flatMap(e => [e[k], e[k + 2]])) + m), c = Math.max(hi[0] - lo[0], hi[1] - lo[1]) / n, rgba = new Uint8Array(4 * n * n);
+  const inside = (x, z) => H.cells.some(P => { let q = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > z) !== (P[j][1] > z) && x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) q = !q; return q; });
+  const out = E.map(e => { const dx = e[2] - e[0], dz = e[3] - e[1], l = Math.hypot(dx, dz) || 1, N = [dz / l, -dx / l], a = [(e[0] + e[2]) / 2, (e[1] + e[3]) / 2]; return inside(a[0] + 0.05 * m * N[0], a[1] + 0.05 * m * N[1]) ? N.map(v => -v) : N; });
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = lo[0] + (i + 0.5) * c, z = lo[1] + (j + 0.5) * c, on = inside(x, z); let d = Infinity, w = 0; E.forEach((e, k) => { const dx = e[2] - e[0], dz = e[3] - e[1], t = Math.max(0, Math.min(1, ((x - e[0]) * dx + (z - e[1]) * dz) / (dx * dx + dz * dz || 1))), q = Math.hypot(x - e[0] - t * dx, z - e[1] - t * dz); if (q < d) { d = q; w = k; } });
+    rgba.set([!on && d > 0.6 * m ? 255 : 0, Math.round(127.5 + 127 * out[w][0]), Math.round(127.5 + 127 * out[w][1]), !on || d < 0.2 * m ? 255 : 0], 4 * (j * n + i));
+  }
+  return { rgba, n, x: [...shape.ax[0].map(v => v / c), -lo[0] / c], z: [...shape.ax[2].map(v => v / c), -lo[1] / c], floor: F + 0.15 * m };
+}
 export function roomWalls(view) {
   const none = [0, 1, 2].map(() => [0, 0, 0, 0]), metre = roomMetre(view), ceil = roomCeiling(view), ax = view.shape?.ax, at = (a, s) => view.shape?.planes?.find(p => p.axis === a && p.side === s)?.at;
   if (!ceil || !ax || [0, 1, 2].some(a => at(a, -1) == null || at(a, 1) == null)) return () => none;
@@ -203,6 +217,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
 
   const walls = roomWalls(view), wallU = [0, 1, 2].map(i => app.graphicsDevice.scope.resolve(`sv_wall${i}`));
 
+  const mask = houseMask(view.shape), planT = new pc.Texture(app.graphicsDevice, { width: 128, height: 128, format: pc.PIXELFORMAT_RGBA8, mipmaps: false, minFilter: pc.FILTER_NEAREST, magFilter: pc.FILTER_NEAREST, levels: [mask?.rgba || new Uint8Array(4 * 128 * 128)] }), planU = ['sv_plan', 'sv_planx', 'sv_planz'].map(n => app.graphicsDevice.scope.resolve(n));
   const place = () => {
     const ce = Math.cos(st.el), p = st.T.clone()
       .add(a.clone().mulScalar(Math.cos(st.az) * ce * st.dist))
@@ -217,8 +232,9 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     cam.camera.farClip = (metre ? 100 * metre : dist0 * 80) + 2 * p.distance(T0); // a room's opening distance is a step: 80 of them cut off a big room's far end
     const eyeH = p.dot(skyUp);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < (ceil ? ceil.eye : sky) ? -1e30 : ceil ? 1e30 : eyeH); // eye below the sky line: nothing hidden; over a room, all of its ceiling is
-    eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(floorH);
-    walls(eyeP).forEach((w, i) => wallU[i].setValue(new Float32Array(all ? 4 : w)));
+    eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(mask ? mask.floor : floorH);
+    const W = walls(eyeP), cut = mask && !all && W.some(w => w.some(Boolean)); W.forEach((w, i) => wallU[i].setValue(new Float32Array(all ? 4 : w)));
+    planU[0].setValue(planT); planU[1].setValue(new Float32Array(cut ? mask.x : 4)); planU[2].setValue(new Float32Array(cut ? mask.z : 4));
     if (unfilmed) { const up = st.el > elTop, down = st.el < elLow; unfilmed.classList.toggle('is-visible', up || down); if (up || down) unfilmed.textContent = up ? 'Not filmed from this high: the top may look thin' : 'Not filmed from this low'; }
   };
   // Shift the target in the camera's own right / up / forward directions (in units of the current distance).
