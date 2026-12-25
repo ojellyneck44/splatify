@@ -2,7 +2,7 @@
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
 import { housePlan, lineUp } from './houseplan.js?v=3';
 import { heights, things, inBlock } from './housethings.js?v=1';
-import { looker, trimmed, worktops } from './houselook.js?v=3';
+import { looker, trimmed, worktops, phantoms } from './houselook.js?v=4';
 import { flatten } from './flatten.js?v=2';
 import { label, anchor, furnish, tidy, whole } from './houseseen.js?v=4';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
@@ -39,7 +39,7 @@ function furniture(maps, shape, plan, look, log) {
   const housed = L => L.map(t => { if (t.blocks.some(b => b.p) || t.name === 'Tree' /* its branches reach into the corner it stands in */) return t; const R = t.blocks.map(b => { const c = Math.abs(Math.cos(b.turn)), s = Math.abs(Math.sin(b.turn)), w = (b.w * c + b.d * s) / 2, d = (b.w * s + b.d * c) / 2; return [b.x - w, b.z - d, b.x + w, b.z + d]; }), B = [0, 1, 2, 3].map(k => (k < 2 ? Math.min : Math.max)(...R.map(r => r[k]))), out = (x, z) => !rooms.some(c => poly(c.p, x, z) >= -0.01 * u), side = (k, o) => { let n = 0; for (let i = 0; i < 7; i++) { const a = 0.1 + 0.8 * i / 6; if (k % 2 ? out(B[0] + a * (B[2] - B[0]), B[k] + o) : out(B[k] + o, B[1] + a * (B[3] - B[1]))) n++; } return n > 3; };
     const to = [0, 0]; for (const k of [0, 1, 2, 3]) { const in1 = k < 2 ? 1 : -1; for (let o = 0; o <= 0.6 * u; o += 0.04 * u) if (!side(k, in1 * o)) { to[k % 2] += in1 * o; break; } } if (!to[0] && !to[1]) return t; return { ...t, x: t.x + to[0], z: t.z + to[1], blocks: t.blocks.map(b => ({ ...b, x: b.x + to[0], z: b.z + to[1] })) }; });
   if (some.length >= 12) try {
-    const L = some.map(m => label(m, m.see)); anchor(L, { log }); const tops = heights(L.map(whole), shape, plan), F = furnish(L, shape, plan, tops, { log }); plan.join(); const all = trim([...F, ...tidy(things(tops, plan, { log, seen: true }), F, plan)]);
+    const L = some.map(m => label(m, m.see)); anchor(L, { log }); const tops = heights(L.map(whole), shape, plan), F = furnish(L, shape, plan, tops, { log }); plan.join(); const all = trim([...phantoms(look, F, u, log), ...tidy(things(tops, plan, { log, seen: true }), F, plan)]);
     const rest = all.filter(t => t.name !== 'Counter'), W = F.counter ? worktops(look, tops, rest.filter(t => t.name !== 'Sideboard'), F.counter, plan, log) : []; // a sideboard that turns out to be part of a counter goes with it
     return number(housed(W.length ? [...rest.filter(t => t.name !== 'Sideboard' || !W.some(w => inBlock(w.blocks[0], t.x, t.z))), ...W] : all));
   } catch (e) { log(`furniture found by its height alone: ${e.message}`); }

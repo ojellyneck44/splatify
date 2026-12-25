@@ -22,6 +22,12 @@ function lookIn(S, shape, { u, floor, yaw }, slack) {
 const places = (look, B, ys, u, n) => Array.from({ length: n * n }, (_, k) => { const a = ((k % n) + 0.5) / n - 0.5, b = (Math.floor(k / n) + 0.5) / n - 0.5, cs = Math.cos(B.turn), sn = Math.sin(B.turn), x = B.x + a * B.w * cs - b * B.d * sn, z = B.z + a * B.w * sn + b * B.d * cs; let e = 0, m = 0; for (const y of ys) { const [t, s] = look(x, y, z); if (t + s < 0.5) continue; m++; if (t > s) e++; } return m ? e / m : NaN; });
 const mean = a => { const v = a.filter(x => x === x); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : 0; };
 
+// Loose chairs nobody would have to walk round: the frames look straight through them. Asked only where the same question finds this scan's couches solid; where its passes lie apart, everything looks empty.
+export function phantoms(look, L, u, log = () => {}) {
+  const empty = t => mean(places(look, t.blocks[0], [0.1, 0.25, 0.4], u, 6)), sure = L.filter(t => t.kind === 'couch' && t.frames > 4).map(empty).sort((a, b) => a - b); if (!sure.length || sure[sure.length >> 1] > 0.5) return L;
+  return L.filter(t => { if (t.kind !== 'chair' || t.seat || t.frames > 4 || empty(t) < 0.9) return true; log(`a chair at ${(t.x / u).toFixed(1)}, ${(t.z / u).toFixed(1)}: looked through, left out`); return false; });
+}
+
 // A table, cupboard or counter cut back to what is really there, or null if nothing is. A table by its top alone (one sees under it), the rest all the way up.
 export function trimmed(look, t, u, log = () => {}, free = () => true) { // free(x, z): inside the house, off its walls and off everything else in it
   if (t.name === 'Fridge') return slid(look, t, u, log, free); if (t.name === 'Stairs') return climbed(look, t, u, log); if (t.blocks.length === 1 && t.blocks[0].slab > 0) return tabled(look, t, u, log, free);
