@@ -133,7 +133,7 @@ async function houseOf(c, info, log, see, files) {
     if (o.shape) { info.shape = o.shape; info.air = o.air; has.forEach((k, i) => { const x = c.depths.get(k.name); x.d = o.depths[i].map(v => v / x.k); }); await keepPhotos().catch(e => log(`house: its frames not kept: ${e.message}`)); }
     // up to 240 of the frames, small, for its 3D model's colours (js/housepaint.js)
     async function keepPhotos() {
-      const { packPhotos, PHOTOS } = await import('./housepaint.js?v=4'), n = Math.min(PHOTOS, maps.length), L = [];
+      const { packPhotos, PHOTOS } = await import('./housepaint.js?v=5'), n = Math.min(PHOTOS, maps.length), L = [];
       for (let k = 0; k < n; k++) { const i = Math.round(k * (maps.length - 1) / Math.max(1, n - 1)), m = maps[i], f = files.find(f => f.name === has[i].name); if (!f) continue; const b = await createImageBitmap(f), s = Math.min(1, 1280 / Math.max(b.width, b.height)), g = new OffscreenCanvas(Math.round(b.width * s), Math.round(b.height * s)); const q = g.getContext('2d'); q.imageSmoothingQuality = 'high'; q.drawImage(b, 0, 0, g.width, g.height); b.close();
         L.push({ R: m.R, t: m.t, fx: m.fx / m.w, fy: m.fy / m.h, cx: m.cx / m.w, cy: m.cy / m.h, depth: o.depths[i], dw: m.w, dh: m.h, jpeg: new Uint8Array(await (await g.convertToBlob({ type: 'image/jpeg', quality: 0.75 })).arrayBuffer()) }); }
       info.photos = packPhotos(L, info.shape.house.u); log(`house: ${L.length} frames kept for its 3D model, ${(info.photos.length / 1e6).toFixed(1)} MB`);
