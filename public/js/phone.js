@@ -127,13 +127,13 @@ async function houseOf(c, info, log, see, files) {
   const maps = has.map(k => { const { d, w, h, k: scale } = c.depths.get(k.name), W = k.width ?? k.w, H = k.height ?? k.h, fx = k.fx * w / W, fy = (k.fy ?? k.fx) * h / H; return { R: [...k.R], t: [...k.t], w, h, fx, fy, cx: (k.cx ?? W / 2) * w / W, cy: (k.cy ?? H / 2) * h / H, depth: Float32Array.from(d, v => v * scale), seen: seen.get(k.name), see: see?.get(k.name) }; });
   if (!maps.every(m => m.fx > 0 && m.cx > 0)) throw new Error('a camera without its size');
   if (localStorage.getItem('splatlet.roomdump') === '1') { const head = new TextEncoder().encode(JSON.stringify({ shape: info.shape, maps: maps.map(({ depth, see, ...m }) => ({ ...m, see: see && { ...see, of: [...see.of] } })) })), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint32Array.of(head.length), head, new Uint8Array((4 - head.length % 4) % 4), ...maps.map(m => m.depth)])); a.download = 'house.bin'; a.click(); } // for trying js/house.js in Node
-  const w = new Worker(new URL('./house-worker.js?v=14', import.meta.url), { type: 'module' });
+  const w = new Worker(new URL('./house-worker.js?v=15', import.meta.url), { type: 'module' });
   try {
     const o = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ maps, shape: info.shape }, maps.map(m => m.depth.buffer)); }); for (const l of o.log) if (!/^round/.test(l)) log(`house: ${l}`);
     if (o.shape) { info.shape = o.shape; info.air = o.air; has.forEach((k, i) => { const x = c.depths.get(k.name); x.d = o.depths[i].map(v => v / x.k); }); await keepPhotos().catch(e => log(`house: its frames not kept: ${e.message}`)); }
     // up to 240 of the frames, small, for its 3D model's colours (js/housepaint.js)
     async function keepPhotos() {
-      const { packPhotos, PHOTOS } = await import('./housepaint.js?v=6'), n = Math.min(PHOTOS, maps.length), L = [];
+      const { packPhotos, PHOTOS } = await import('./housepaint.js?v=7'), n = Math.min(PHOTOS, maps.length), L = [];
       for (let k = 0; k < n; k++) { const i = Math.round(k * (maps.length - 1) / Math.max(1, n - 1)), m = maps[i], f = files.find(f => f.name === has[i].name); if (!f) continue; const b = await createImageBitmap(f), s = Math.min(1, 1280 / Math.max(b.width, b.height)), g = new OffscreenCanvas(Math.round(b.width * s), Math.round(b.height * s)); const q = g.getContext('2d'); q.imageSmoothingQuality = 'high'; q.drawImage(b, 0, 0, g.width, g.height); b.close();
         L.push({ R: m.R, t: m.t, fx: m.fx / m.w, fy: m.fy / m.h, cx: m.cx / m.w, cy: m.cy / m.h, depth: o.depths[i], dw: m.w, dh: m.h, jpeg: new Uint8Array(await (await g.convertToBlob({ type: 'image/jpeg', quality: 0.75 })).arrayBuffer()) }); }
       info.photos = packPhotos(L, info.shape.house.u); log(`house: ${L.length} frames kept for its 3D model, ${(info.photos.length / 1e6).toFixed(1)} MB`);
@@ -385,9 +385,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // A fresh session on cameras already solved, for a run carried on after a closed tab or a lost GPU. The frames are
       // decoded again: on a phone (lowMem) Splat.js drops their pixels once training starts, so the old ones are gone.
       let recon = kept?.recon || null;
+      const sameTint = async () => { if (colmapInfo?.tint) (await import('./tint.js?v=2')).evened(session.frames, colmapInfo.tint); }; // frames read again are evened as they were
       async function reload() {
         session = newSession();
-        await session.load(files); check();
+        await session.load(files); check(); await sameTint();
         session.useReconstruction(recon);
         undistortFrames(session.frames, session.recon);
         if (PHONE) for (const f of session.frames) f.gray = null; // solve-only, as lowMem frees after a solve
@@ -420,7 +421,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (kept?.cams && !recon) {
         await sizeFor(kept.cams);
         session = newSession();
-        await session.load(files); check();
+        await session.load(files); check(); await sameTint();
         recon = session.useKnownCameras(kept.cams, { points: kept.points });
       }
       if (!recon && localStorage.getItem('splatlet.solver') !== 'splatjs') {
@@ -473,6 +474,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             await sizeFor(c.cams);
             session = newSession();
             await session.load(files); check();
+            if (room && localStorage.getItem('splatlet.tint') !== '0') try { const { tintsOf, evened } = await import('./tint.js?v=2'), T = tintsOf(session.frames, c.cams, c.points); if (T) { evened(session.frames, T.by); colmapInfo.tint = T.by; } keepLog(T ? `colours: each frame evened to the others, the same place ${Math.round(100 * (Math.exp(T.was) - 1))}% apart before, ${Math.round(100 * (Math.exp(T.now) - 1))}% after` : 'colours: left as filmed'); } catch (e) { keepLog(`colours: ${e.message}`); }
             // rooms: each frame's depth (js/roomsolve.js) trains alongside its colours, so what floats in front of a wall seen from
             // the filming places stops smearing across views from anywhere else (trainer depthW; splatlet.depthw to test, 0 = off)
             // a room COLMAP placed has no depth from the room solve: each training frame's is measured now and scaled to the scene against

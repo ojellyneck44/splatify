@@ -83,7 +83,7 @@ public final class SplatEngine: NSObject {
             if let error = out?["error"] as? String { throw EngineError(message: error) }
             return out?["ok"]
         } catch let e as EngineError { throw e } catch {
-            throw EngineError(message: died ? "iOS closed the engine for memory. Try again." : error.localizedDescription)
+            throw EngineError(message: died ? "Your iPhone ran out of memory. Close your other apps, then try again." : error.localizedDescription)
         }
     }
 

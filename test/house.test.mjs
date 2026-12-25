@@ -70,3 +70,10 @@ test('a counter hidden in part is still as deep at one end as at the other, and 
   const r = ribbon(e, nx, nz, [0, nx - 1, 0, nz - 1], m), p = band(r.line, r.w); let both = 0, any = 0; for (let i = 0; i < e.length; i++) { const a = inPoly(true_, i % nx + 0.5, ((i / nx) | 0) + 0.5), b = inPoly(p, i % nx + 0.5, ((i / nx) | 0) + 0.5); if (a && b) both++; if (a || b) any++; }
   assert.equal(r.line.length, 4); assert.ok(both / any > 0.9, `${both / any}`);
 });
+
+test('a scrap of colour in a part nobody filmed is left out, and what was filmed keeps its own', async () => {
+  const { paintHouse } = await import('../public/js/housepaint.js'), W = 200, H = 100, mesh = { positions: Float32Array.from([-2, 1, 2, 2, 1, 2, 2, -1, 2, -2, -1, 2]), indices: Uint32Array.from([0, 1, 2, 0, 2, 3]), outward: true, room: { ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], ends: [[-2, 2], [-1, 1], [0, 2]], house: { u: 1, edges: [[-2, 2, 2, 2]], things: [] } } };
+  const view = x0 => { const depth = new Float32Array(W * H), rgb = new Uint8Array(3 * W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x, red = x > 170 && x < 178 && y > 46 && y < 54; if (x < 110 || red) depth[i] = 2; rgb.set(red ? [250, 0, 0] : [200, 180, 150], 3 * i); } return { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [x0, 0, 0], fx: 0.5, fy: 1, cx: 0.5 - x0 / 4, cy: 0.5, depth, dw: W, dh: H, load: async () => ({ rgb, w: W, h: H }) }; };
+  const paint = async () => { const r = await paintHouse(mesh, [view(0), view(0.02)], { atlasSize: 1024 }), d = r.atlas.rgba; let red = 0, beige = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 150 && d[i + 1] < 90) red++; if (Math.abs(d[i] - 200) < 12 && Math.abs(d[i + 1] - 180) < 12 && Math.abs(d[i + 2] - 150) < 12) beige++; } return { red, beige }; }, { red, beige } = await paint();
+  assert.equal(red, 0); assert.ok(beige > 50000, `${beige} beige`);
+});

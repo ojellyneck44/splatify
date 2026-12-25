@@ -2,9 +2,9 @@
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
 import { housePlan, lineUp } from './houseplan.js?v=3';
 import { heights, things, inBlock } from './housethings.js?v=1';
-import { looker, trimmed, worktops, phantoms } from './houselook.js?v=6';
+import { looker, trimmed, worktops, phantoms } from './houselook.js?v=7';
 import { flatten } from './flatten.js?v=2';
-import { label, anchor, furnish, tidy, whole } from './houseseen.js?v=4';
+import { label, anchor, furnish, tidy, whole } from './houseseen.js?v=5';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 
 // From the filming frames' measured depth: { shape } with `house` in it, its directions along the walls and its planes round the whole of it, or null when there's too little to go by.

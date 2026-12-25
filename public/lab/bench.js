@@ -274,7 +274,7 @@ async function run() {
   }
   await s.load(frames); mark('decoded');
   let recon;
-  if (KNOWN) { const j = await fetch(`_bench/${IMAGES}/cameras.json`).then(r => r.json()); recon = s.useKnownCameras(parseCameras(j), { points: j.points });
+  if (KNOWN) { const j = await fetch(`_bench/${IMAGES}/cameras.json`).then(r => r.json()); if (q.get('tint') === '1') { const { tintsOf, evened } = await import('/js/tint.js'), t0 = Date.now(), t = tintsOf(s.frames, parseCameras(j).map((c, i) => ({ ...c, name: j.cameras[i].image, fx: j.cameras[i].fx, fy: j.cameras[i].fy, cx: j.cameras[i].cx, cy: j.cameras[i].cy })), j.points); if (t) evened(s.frames, t.by); log(`tint: ${t ? [t.spread, t.was, t.now].map(v => v.toFixed(3)) : 'none'}, ${Date.now() - t0} ms`); } recon = s.useKnownCameras(parseCameras(j), { points: j.points });
     if (q.has('depthw')) { // depth in training (rooms): each frame's metric depth, its scale against the set's points seen in it
       const { loadDepth, estimateMetric } = await import('/js/depth.js'), model = await loadDepth('metric'), byName = new Map(j.cameras.map(c => [c.image, c])), P = j.points.filter((_, i) => i % 7 === 0).map(p => p.X);
       for (let i = 0; i < s.frames.length; i++) {
