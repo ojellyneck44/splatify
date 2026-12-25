@@ -1,10 +1,10 @@
 // A house as a clean solid (2026-12-25): the walls and things js/houseplan.js and js/housethings.js found, as exact shapes. A model carved from depth
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
-import { housePlan, lineUp } from './houseplan.js?v=3';
+import { housePlan, lineUp } from './houseplan.js?v=4';
 import { heights, things, inBlock } from './housethings.js?v=1';
 import { looker, trimmed, worktops, phantoms } from './houselook.js?v=7';
 import { flatten } from './flatten.js?v=2';
-import { label, anchor, furnish, tidy, whole } from './houseseen.js?v=5';
+import { label, anchor, furnish, tidy, whole, places } from './houseseen.js?v=5';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 
 // From the filming frames' measured depth: { shape } with `house` in it, its directions along the walls and its planes round the whole of it, or null when there's too little to go by.
@@ -39,7 +39,7 @@ function furniture(maps, shape, plan, look, log) {
   const housed = L => L.map(t => { if (t.blocks.some(b => b.p) || t.name === 'Tree' /* its branches reach into the corner it stands in */) return t; const R = t.blocks.map(b => { const c = Math.abs(Math.cos(b.turn)), s = Math.abs(Math.sin(b.turn)), w = (b.w * c + b.d * s) / 2, d = (b.w * s + b.d * c) / 2; return [b.x - w, b.z - d, b.x + w, b.z + d]; }), B = [0, 1, 2, 3].map(k => (k < 2 ? Math.min : Math.max)(...R.map(r => r[k]))), out = (x, z) => !rooms.some(c => poly(c.p, x, z) >= -0.01 * u), side = (k, o) => { let n = 0; for (let i = 0; i < 7; i++) { const a = 0.1 + 0.8 * i / 6; if (k % 2 ? out(B[0] + a * (B[2] - B[0]), B[k] + o) : out(B[k] + o, B[1] + a * (B[3] - B[1]))) n++; } return n > 3; };
     const to = [0, 0]; for (const k of [0, 1, 2, 3]) { const in1 = k < 2 ? 1 : -1; for (let o = 0; o <= 0.6 * u; o += 0.04 * u) if (!side(k, in1 * o)) { to[k % 2] += in1 * o; break; } } if (!to[0] && !to[1]) return t; return { ...t, x: t.x + to[0], z: t.z + to[1], blocks: t.blocks.map(b => ({ ...b, x: b.x + to[0], z: b.z + to[1] })) }; });
   if (some.length >= 12) try {
-    const L = some.map(m => label(m, m.see)); anchor(L, { log }); const tops = heights(L.map(whole), shape, plan), F = furnish(L, shape, plan, tops, { log }); plan.join(); const all = trim([...phantoms(look, F, u, log), ...tidy(things(tops, plan, { log, seen: true }), F, plan)]);
+    const L = some.map(m => label(m, m.see)); anchor(L, { log }); const tops = heights(L.map(whole), shape, plan), F = furnish(L, shape, plan, tops, { log }); plan.join(); const all = trim([...phantoms(look, F, u, log), ...bare(tidy(things(tops, plan, { log, seen: true }), F, plan), L, shape, plan, log)]);
     const rest = all.filter(t => t.name !== 'Counter'), W = F.counter ? worktops(look, tops, rest.filter(t => t.name !== 'Sideboard'), F.counter, plan, log) : []; // a sideboard that turns out to be part of a counter goes with it
     return number(housed(W.length ? [...rest.filter(t => t.name !== 'Sideboard' || !W.some(w => inBlock(w.blocks[0], t.x, t.z))), ...W] : all));
   } catch (e) { log(`furniture found by its height alone: ${e.message}`); }
@@ -101,6 +101,13 @@ export function crisp(solid, lo, h) {
 
 // ---- the model ----
 // What a thing most likely is, from its size alone (metres); the page shows it with a picture, so a wrong guess can be seen.
+// A swell in a long walk's floor stands 30 cm high to the depth, and house 1's hall got a bed 3 m long. Low things found by their height alone are left out where the frames say floor or rug.
+const GROUND = [118, 190, 200];
+export function bare(T, maps, shape, plan, log) {
+  const low = T.filter(t => !t.name && t.tall < 0.5), n = low.map(() => [0, 0]); if (!low.length) return T;
+  places(maps, shape, plan, (x, z, y, g, f, w, k) => { if (y < 0.7) low.forEach((t, i) => { if (t.blocks.some(b => inBlock(b, x, z))) n[i][GROUND.includes(maps[f].segs[w].k) ? 0 : 1] += k; }); }, 3);
+  return T.filter(t => { const v = n[low.indexOf(t)]; if (!v || v[0] <= v[1]) return true; log(`nothing at ${t.w.toFixed(1)}x${t.d.toFixed(1)}x${t.tall.toFixed(2)}: the frames see floor there (${Math.round(v[0])} to ${Math.round(v[1])})`); return false; });
+}
 export function nameOf({ name, blocks, tall, area, w, d }) {
   if (name) return name; // made out in the frames (js/houseseen.js)
   const long = Math.max(w, d), wide = area / Math.max(0.1, long), low = Math.min(...blocks.map(b => b.h));

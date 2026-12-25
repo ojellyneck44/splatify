@@ -47,5 +47,5 @@ err.sort((a, b) => a - b); console.log(`reprojection: ${r.points.length} points,
 const NS = +process.env.SUBSET || P.length, keep = P.slice(0, NS), Cs = keep.map(im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2])));
 const near = X => Cs.some(c => (X[0] - c[0]) ** 2 + (X[1] - c[1]) ** 2 + (X[2] - c[2]) ** 2 < 25);
 writeFileSync(join(DIR, 'cameras.json'), JSON.stringify({ cameras: keep.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: Array.from(im.t), fx: f, fy: f, cx: meta.w / 2, cy: meta.h / 2, width: meta.w, height: meta.h })),
-  points: r.points.filter(p => NS === P.length || near(p.xyz)).map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255) })).concat(r.seeds.filter(s => NS === P.length || near(s.X)).map(s => ({ X: s.X, rgb: s.rgb }))) }));
+  points: r.points.filter(p => NS === P.length || near(p.xyz)).map(p => ({ X: p.xyz, rgb: p.color.map(c => c / 255), v: p.track.map(([i]) => names[i]) })).concat(r.seeds.filter(s => NS === P.length || near(s.X)).map(s => ({ X: s.X, rgb: s.rgb }))) }));
 writeFileSync(join(DIR, 'list.txt'), names.slice(0, NS).join('\n') + '\n'); console.log('wrote', join(DIR, 'cameras.json'));

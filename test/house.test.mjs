@@ -1,6 +1,7 @@
 // A made-up house, drawn as depth from places walked through it: its walls, its furniture and the solid made of them (js/house.js), and its empty air (js/houseair.js).
+import { mostlySeen } from '../public/js/houseplan.js';
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { surfaceNets, windsOutward } from '../public/js/mesh.js'; import { houseShape, houseMesh } from '../public/js/house.js'; import { houseAir, inAir, floorField, floorAt } from '../public/js/houseair.js'; import { printCheck } from '../public/js/print.js';
+import { surfaceNets, windsOutward } from '../public/js/mesh.js'; import { houseShape, houseMesh, bare } from '../public/js/house.js'; import { houseAir, inAir, floorField, floorAt } from '../public/js/houseair.js'; import { printCheck } from '../public/js/print.js';
 const H = 2.5, WALLS = [[0, 0, 10, 0], [10, 0, 10, 4], [10, 4, 6, 4], [6, 4, 6, 5], [6, 5, 0, 5], [0, 5, 0, 0], [6, 0, 6, 1.5], [6, 2.7, 6, 4]], BOX = [2, 1.8, 3.6, 2.6, 0.75]; // two rooms and the wall between them, with a doorway; a table
 const cast = (o, d) => { let best = 1e9; const y = d[1] > 0 ? (H - o[1]) / d[1] : -o[1] / d[1]; if (y > 0) best = y; for (const [a, b, c, e] of WALLS) { const dx = c - a, dz = e - b, k = d[0] * dz - d[2] * dx; if (Math.abs(k) < 1e-9) continue; const s = ((a - o[0]) * dz - (b - o[2]) * dx) / k, v = ((a - o[0]) * d[2] - (b - o[2]) * d[0]) / k; if (s > 1e-6 && v >= 0 && v <= 1) best = Math.min(best, s); }
   let n = 0, f = 1e9; [[0, BOX[0], BOX[2]], [1, 0, BOX[4]], [2, BOX[1], BOX[3]]].forEach(([k, l, h]) => { const p = (l - o[k]) / d[k], q = (h - o[k]) / d[k]; n = Math.max(n, Math.min(p, q)); f = Math.min(f, Math.max(p, q)); }); return n < f && n > 1e-6 ? Math.min(best, n) : best; };
@@ -28,6 +29,15 @@ test('a floor that sags in the scan is followed: its splats stay, what hangs ove
   const pts = []; for (let x = x0; x < x1; x += 0.12 * u) for (let z = z0; z < z1; z += 0.12 * u) pts.push(at(x, sag(x), z)); const floor = floorField(pts, S), over = floorAt(floor), z = (z0 + z1) / 2, lo = x0 + 0.2 * (x1 - x0), hi = x0 + 0.8 * (x1 - x0);
   assert.ok(Math.abs(over(lo, z) / u) < 0.02 && Math.abs(over(hi, z) / u + 0.12) < 0.02); const A = { ...houseAir(maps, S), floor }, now = inAir(A, S), last = inAir(A, S, { last: true });
   assert.ok(!now(...at(hi, -0.22, z)) && now(...at(lo, -0.22, z)) && now(...at(hi, -0.35, z))); assert.ok(!last(...at(lo, -0.35, z)) && !last(...at(hi, 0.05, z))); assert.ok(last(4.5, 1.3, 2.4));
+});
+test('a slanted wall is drawn only as far as most of it was seen', () => {
+  assert.ok(mostlySeen([{ a: 0, b: 1.4 }], 0, 1.6)); assert.ok(mostlySeen([{ a: 0, b: 0.6 }, { a: 1, b: 1.6 }], 0, 2)); assert.ok(!mostlySeen([{ a: 1, b: 1.6 }], 0, 3.5)); assert.ok(!mostlySeen([{ a: 4, b: 6 }], 0, 1));
+});
+test('a low thing found by its height alone goes where the frames say floor, and stays where they say anything else', () => {
+  // one camera 2 m up, looking straight down on a flat floor labelled k
+  const see = k => ({ w: 40, h: 40, fx: 40, fy: 40, cx: 20, cy: 20, R: [1, 0, 0, 0, 0, 1, 0, -1, 0], t: [0, 0, 2], depth: new Float32Array(1600).fill(1.9), what: new Uint8Array(1600).fill(12), who: new Uint8Array(1600), segs: [{ k, sure: 1 }] });
+  const ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], plan = { u: 1, floor: 0, yaw: 0 }, low = { tall: 0.3, w: 1, d: 1, blocks: [{ x: 0, z: 0, w: 1, d: 1, h: 0.3, turn: 0, r: 0 }] }, left = (k, t) => bare([t], [see(k)], { ax }, plan, () => {}).length;
+  assert.equal(left(118, low), 0); assert.equal(left(63, low), 1); assert.equal(left(118, { ...low, name: 'Coffee table' }), 1); assert.equal(left(118, { ...low, tall: 0.7 }), 1);
 });
 test('told what the frames show, it makes the table a table, once', () => {
   const see = m => { const of = new Uint8Array(m.w * m.h); m.depth.forEach((d, i) => { const c = [(i % m.w + 0.5 - m.cx) / m.fx, (Math.floor(i / m.w) + 0.5 - m.cy) / m.fy, 1], p = [0, 1, 2].map(k => m.C[k] + d * (m.R[k] * c[0] + m.R[3 + k] * c[1] + m.R[6 + k] * c[2])); of[i] = p[0] > BOX[0] - 0.02 && p[0] < BOX[2] + 0.02 && p[2] > BOX[1] - 0.02 && p[2] < BOX[3] + 0.02 && p[1] > 0.03 && p[1] < 0.8 ? 1 : 0; }); return { w: m.w, h: m.h, of, segs: [{ k: 199, sure: 1 }, { k: 67, sure: 1 }] }; };

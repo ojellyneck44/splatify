@@ -1,5 +1,5 @@
 // The walls and furniture of a scanned house (js/house.js), off the page's own thread: it takes some 10 s. In: { maps, shape }; out: { shape, depths, air, log }.
-import { houseShape, ontoPlanes } from './house.js?v=16';
+import { houseShape, ontoPlanes } from './house.js?v=17';
 import { bend } from './housebend.js?v=1';
 import { houseAir, floorField, floorAt } from './houseair.js?v=2';
 onmessage = ({ data: { maps, shape } }) => {

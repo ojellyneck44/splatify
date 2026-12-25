@@ -1,0 +1,20 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { tighten } from '../public/js/tighten.js';
+
+// a room walked round twice, cameras facing across it: every pose knocked off, one match in ten wrong
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, g = () => rnd() + rnd() + rnd() + rnd() - 2;
+const f = 1000, cx = 500, cy = 500, N = 48, pts = Array.from({ length: 1500 }, () => { const p = [6 * rnd() - 3, 3 * rnd() - 1.5, 6 * rnd() - 3]; p[[0, 2][Math.floor(2 * rnd())]] = rnd() < 0.5 ? -3 : 3; return p; });
+const look = (a, y) => { const c = [2 * Math.cos(a), y, 2 * Math.sin(a)], z = [-Math.cos(a), 0, -Math.sin(a)], x = [z[2], 0, -z[0]], R = [...x, 0, 1, 0, ...z]; return { R, t: [0, 1, 2].map(r => -(R[3 * r] * c[0] + R[3 * r + 1] * c[1] + R[3 * r + 2] * c[2])) }; };
+const centre = (R, t) => [0, 1, 2].map(k => -(R[k] * t[0] + R[3 + k] * t[1] + R[6 + k] * t[2])), true_ = Array.from({ length: N }, (_, i) => look((4 * Math.PI * i) / N, i < N / 2 ? 0.3 : -0.4)), sees = true_.map(({ R, t }) => { const m = new Map(); pts.forEach((p, k) => { const q = [0, 1, 2].map(r => R[3 * r] * p[0] + R[3 * r + 1] * p[1] + R[3 * r + 2] * p[2] + t[r]), u = f * q[0] / q[2] + cx, v = f * q[1] / q[2] + cy; if (q[2] > 0.3 && u > 0 && v > 0 && u < 1000 && v < 1000) m.set(k, [u + 0.3 * g(), v + 0.3 * g()]); }); return m; });
+const kp = sees.map(m => Float32Array.from([...m.values()].flatMap(([u, v]) => [u, v, 1, 0, 0, 1]))), ix = sees.map(m => new Map([...m.keys()].map((k, i) => [k, i])));
+const matches = []; for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) { if (b - a > 3 && b - a !== N / 2) continue; const ia = [], ib = []; for (const [k, i] of ix[a]) if (ix[b].has(k)) { ia.push(i); ib.push(rnd() < 0.1 ? Math.floor(rnd() * ix[b].size) : ix[b].get(k)); } if (ia.length > 8) matches.push({ a, b, ia, ib }); }
+const knock = ({ R, t }, s) => { const w = [g() * 0.03 * s, g() * 0.03 * s, g() * 0.03 * s], E = [1, -w[2], w[1], w[2], 1, -w[0], -w[1], w[0], 1], Q = Array(9); for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) Q[3 * r + c] = E[3 * r] * R[c] + E[3 * r + 1] * R[3 + c] + E[3 * r + 2] * R[6 + c]; const n = r => Math.hypot(Q[r], Q[r + 1], Q[r + 2]); /* square again */ let a = [0, 1, 2].map(k => Q[k] / n(0)), d = a[0] * Q[3] + a[1] * Q[4] + a[2] * Q[5], b = [0, 1, 2].map(k => Q[3 + k] - d * a[k]); const l = Math.hypot(...b); b = b.map(v => v / l); const c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], C = centre(R, t).map(v => v + 0.08 * s * g()), R2 = [...a, ...b, ...c]; return { R: R2, t: [0, 1, 2].map(r => -(R2[3 * r] * C[0] + R2[3 * r + 1] * C[1] + R2[3 * r + 2] * C[2])) }; };
+const steps = P => P.slice(1).map((p, i) => Math.hypot(...centre(p.R, p.t).map((v, k) => v - centre(P[i].R, P[i].t)[k]) )).map((d, i) => Math.abs(d - Math.hypot(...centre(true_[i + 1].R, true_[i + 1].t).map((v, k) => v - centre(true_[i].R, true_[i].t)[k])))).sort((a, b) => a - b)[N >> 1];
+
+test('cameras knocked off are brought back to agree, wrong matches and all', () => {
+  const bad = true_.map(p => knock(p, 1)), r = tighten({ R: bad.map(p => p.R), T: bad.map(p => p.t), f, cx, cy, kp, matches }), now = r.R.map((R, i) => ({ R, t: r.T[i] }));
+  assert.ok(steps(now) < 0.01 && steps(now) < steps(bad) / 5, `steps off by ${steps(bad).toFixed(3)} -> ${steps(now).toFixed(4)} m`); assert.ok(r.points.length > 800); assert.ok(r.points.every(p => p.track.length > 1 && new Set(p.track.map(([i]) => i)).size === p.track.length));
+});
+test('a frame no point holds keeps its step from the one beside it', () => {
+  const bad = true_.map(p => knock(p, 0.3)), alone = 5, r = tighten({ R: bad.map(p => p.R), T: bad.map(p => p.t), f, cx, cy, kp, matches: matches.filter(m => m.a !== alone && m.b !== alone) }), d = (P, a, b) => Math.hypot(...centre(P[a].R, P[a].t).map((v, k) => v - centre(P[b].R, P[b].t)[k])), now = r.R.map((R, i) => ({ R, t: r.T[i] }));
+  assert.equal(r.seen[alone], 0); assert.ok(Math.abs(d(now, 4, 5) - d(bad, 4, 5)) < 0.01);
+});

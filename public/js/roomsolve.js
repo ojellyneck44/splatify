@@ -14,6 +14,7 @@
 // Returns COLMAP's shape ({ camera, images, points }) so everything after works as before.
 const GEOM = '/vendor/splatjs-a84620c/sfm/geometry.js';
 
+import { tightened } from './tighten.js?v=2';
 const BACK = 6, LOOP_EVERY = 2, LOOP_GAP = 60, SEED_EVERY = 4;
 
 // depthOf(i): { d (metres, w x h), w, h, rgb (RGBA at w x h) } for frame i; by default the metric model on files[i] (tests give their own).
@@ -196,7 +197,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     const pick = features.map(x => { const K = x.keypoints, m = K.length / 6, sc = k => Math.abs(K[6 * k + 2] * K[6 * k + 5] - K[6 * k + 3] * K[6 * k + 4]); return m <= 1500 ? [...Array(m).keys()] : [...Array(m).keys()].sort((a, b) => sc(b) - sc(a)).slice(0, 1500); });
     const sub = features.map((x, i) => { const d = new Uint8Array(128 * pick[i].length); pick[i].forEach((k, j) => d.set(x.descriptors.subarray(128 * k, 128 * k + 128), 128 * j)); return d; });
     // a screen at that size keeps about a tenth of a pair's matches, so the bar is low; what passes is matched again in full
-    const pass = (await matcher.match(sub, cand)).filter(m => m.ia.length >= 8).sort((x, y) => y.ia.length - x.ia.length).slice(0, 400).map(m => [m.a, m.b]);
+    const pass = (await matcher.match(sub, cand)).filter(m => m.ia.length >= 8).sort((x, y) => y.ia.length - x.ia.length).slice(0, 1500).map(m => [m.a, m.b]);
     if (pass.length) { onProgress(0.68, `Checking ${pass.length} places seen twice`); for (const m of await matcher.match(features.map(x => x.descriptors), pass)) if (m.ia.length >= 40) raw.set(m.a * n + m.b, m); }
     log(`room solve: ${cand.length} pairs screened for places seen twice, ${pass.length} matched in full`);
   }
@@ -294,13 +295,20 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     if (last != null) log(`room solve: walls joined over ${used} of ${n} frames, 4 in 5 within ${(100 * first).toFixed(0)} -> ${(100 * last).toFixed(0)} cm of the same wall from another pass`);
   } catch (e) { log(`room solve: walls not joined (${e.message})`); }
 
+  // 4d. every place two frames both saw, held to the pixel (js/tighten.js): the graph above knows only each pair's best guess, and left passes centimetres to decimetres apart.
+  let tight = null; if (globalThis.localStorage?.getItem('splatlet.tighten') !== '0') try {
+    onProgress(0.88, 'Fine-tuning the cameras');
+    const good = new Set(keptLoops.map(e => e.a * n + e.b)), ms = [...checked.values()].filter(p => p && (Math.abs(p.b - p.a) < LOOP_GAP || good.has(Math.min(p.a, p.b) * n + Math.max(p.a, p.b)))) /* not the look-alikes the graph threw out */, r = await tightened({ R: P.R, T: P.T, f, cx, cy, kp: features.map(x => x.keypoints), matches: ms, log: s => log(`room solve: tighten ${s}`), onProgress: k => onProgress(0.88 + 0.02 * k, 'Fine-tuning the cameras') }), held = r.seen.filter(v => v >= 12).length;
+    if (held > n / 2) { tight = r; P.R = r.R; P.T = r.T; r.seen.forEach((v, i) => { if (v >= 12) weak[i] = 0; }); } else log(`room solve: cameras left as they were (points hold only ${held} of ${n})`);
+  } catch (e) { log(`room solve: cameras not tightened (${e.message})`); }
+
   // 5. tracks over the checked matches (frames near each other, and the loops), triangulated
   const parent = new Map(), find = x => { while (parent.has(x) && parent.get(x) !== x) { const p = parent.get(x); parent.set(x, parent.get(p) ?? p); x = p; } return x; };
   const id = (i, k) => i * 1e6 + k, join = (x, y) => { const a = find(x), b = find(y); if (a !== b) parent.set(a, b); };
   for (const p of checked.values()) if (p) for (let k = 0; k < p.ia.length; k++) { const x = id(p.a, p.ia[k]), y = id(p.b, p.ib[k]); if (!parent.has(x)) parent.set(x, x); if (!parent.has(y)) parent.set(y, y); join(x, y); }
   const groups = new Map(); for (const x of parent.keys()) { const r = find(x); let g = groups.get(r); if (!g) groups.set(r, (g = [])); g.push(x); }
-  const points = [];
-  for (const g of groups.values()) {
+  const points = tight ? tight.points.map(p => { const [i, k] = p.track[0], c = colors[i]; return { ...p, color: [c[3 * k], c[3 * k + 1], c[3 * k + 2]] }; }) : [];
+  if (!tight) for (const g of groups.values()) {
     if (g.length < 2) continue;
     const seen = new Map(); for (const x of g) { const i = Math.floor(x / 1e6); if (!seen.has(i)) seen.set(i, x - i * 1e6); } // one keypoint per frame
     if (seen.size < 2) continue;
@@ -309,15 +317,19 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     if (!ok) continue;
     const [i0, k0] = tr[0], c = colors[i0]; points.push({ xyz: X, color: [c[3 * k0], c[3 * k0 + 1], c[3 * k0 + 2]], track: tr });
   }
+  // each frame's depth against the points placed in it: the model's metres drift from frame to frame. Only with the cameras tightened: before that, scales from the
+  // (mostly two-frame) tracks made depth agree worse across frames (9.4% -> 14.3%, house 2 replay, 2026-12-19).
+  const depthK = new Array(n).fill(1); if (tight) { const ratios = Array.from({ length: n }, () => []); for (const p of points) for (const [i, k] of p.track) { const z = P.R[i][6] * p.xyz[0] + P.R[i][7] * p.xyz[1] + P.R[i][8] * p.xyz[2] + P.T[i][2], d = depthAt(i, k); if (d > 0 && z > 0) ratios[i].push(z / d); }
+    const own = ratios.map(r => (r.length >= 20 ? r.sort((a, b) => a - b)[r.length >> 1] : null)); for (let i = 0; i < n; i++) { let d = 0; while (d < n && own[i - d] == null && own[i + d] == null) d++; depthK[i] = own[i - d] ?? own[i + d] ?? 1; } const v = [...depthK].sort((a, b) => a - b); log(`room solve: depth scaled frame by frame, ${v[Math.floor(0.1 * n)].toFixed(2)} to ${v[Math.floor(0.9 * n)].toFixed(2)} (middle ${v[n >> 1].toFixed(2)})`); }
   // 6. seeds for training on every surface a camera saw, from depth: plain walls, the ceiling and the floor have no features, so no
   // triangulated points, and training started them from nothing (see-through walls, no ceiling). One per 8 cm cube; not on depth edges.
   const seeds = [], taken = new Set(), cube = 0.08;
   for (const [i, s] of seedMaps) {
     const Rt = m3t(P.R[i]);
     for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
-      const z = s.d[y * s.w + x]; if (!(z > 0.2 && z < 8) || x === 0 || y === 0 || x === s.w - 1 || y === s.h - 1) continue;
+      const z = s.d[y * s.w + x] * depthK[i]; if (!(z > 0.2 && z < 8) || x === 0 || y === 0 || x === s.w - 1 || y === s.h - 1) continue;
       // not on a depth edge: there the model blends near and far, and the point floats in the air between them (speckle)
-      const o = y * s.w + x; if (Math.max(Math.abs(s.d[o - 1] - z), Math.abs(s.d[o + 1] - z), Math.abs(s.d[o - s.w] - z), Math.abs(s.d[o + s.w] - z)) > 0.05 * z) continue;
+      const o = y * s.w + x; if (Math.max(Math.abs(s.d[o - 1] - s.d[o]), Math.abs(s.d[o + 1] - s.d[o]), Math.abs(s.d[o - s.w] - s.d[o]), Math.abs(s.d[o + s.w] - s.d[o])) > 0.05 * s.d[o]) continue;
       const u = ((x + 0.5) * width / s.w - cx) / f, v = ((y + 0.5) * height / s.h - cy) / f, X = m3mulv(Rt, [u * z - P.T[i][0], v * z - P.T[i][1], z - P.T[i][2]]);
       const key = `${Math.round(X[0] / cube)},${Math.round(X[1] / cube)},${Math.round(X[2] / cube)}`; if (taken.has(key)) continue; taken.add(key);
       seeds.push({ X, rgb: [s.c[3 * (y * s.w + x)] / 255, s.c[3 * (y * s.w + x) + 1] / 255, s.c[3 * (y * s.w + x) + 2] / 255] });
@@ -325,10 +337,6 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   }
   let plan = null; try { plan = floorPlan(seedMaps, P, { f, width, height, m3t, m3mulv }); if (plan) log(`room solve: floor plan ${plan.nx} x ${plan.nz} cells of ${plan.cell * 100} cm, room ${(plan.ceil - plan.floor).toFixed(2)} m high`); } catch (e) { log(`room solve: no floor plan (${e.message})`); }
   log(`room solve: ${points.length} points, ${seeds.length} seeds from depth, ${((performance.now() - t0) / 1000).toFixed(0)} s in all`);
-  // each frame's depth for training (k: its scale against the points triangulated in it; the model's metres drift frame to frame)
-  const ratios = Array.from({ length: n }, () => []);
-  for (const p of points) for (const [i, k] of p.track) { const z = P.R[i][6] * p.xyz[0] + P.R[i][7] * p.xyz[1] + P.R[i][8] * p.xyz[2] + P.T[i][2], d = depthAt(i, k); if (d > 0 && z > 0) ratios[i].push(z / d); }
-  const depthK = ratios.map(() => 1); // per-frame scales from the (mostly two-frame) tracks made depth agree worse across frames: 9.4% -> 14.3% (house 2 replay, 2026-12-19)
   onProgress(0.9, 'Cameras placed');
   return { camera: { focal: f, cx, cy, width, height }, images: files.map((file, i) => ({ name: file.name, R: P.R[i], t: P.T[i], registered: true, depth: { ...D[i], k: depthK[i] } })), points, seeds, plan, weak: [...weak] };
 }
