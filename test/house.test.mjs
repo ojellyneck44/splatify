@@ -44,6 +44,20 @@ test('told what the frames show, it makes the table a table, once', () => {
   const F = houseShape(maps.map(m => ({ ...m, depth: m.depth.slice(), see: see(m) })), shape, {}), T = F.house.things.filter(t => t.x > 1.5 && t.x < 4.1 && t.z > 1.3 && t.z < 3.1); assert.equal(T.length, 1); assert.match(T[0].name, /able/); const [a, b] = [T[0].w, T[0].d].sort((p, q) => q - p); assert.ok(Math.abs(a - 1.6) < 0.25 && Math.abs(b - 0.8) < 0.25, `${a} × ${b}`);
   const c = printCheck(houseMesh(F, { surfaceNets, windsOutward }, { res: 220, wall: 0.06 })); assert.deepEqual([c.pieces, c.openEdges, c.pinchedEdges], [1, 0, 0]);
 });
+test('a screen low on a wall is a TV on a stand', () => {
+  const see = m => { const of = new Uint8Array(m.w * m.h); m.depth.forEach((d, i) => { const c = [(i % m.w + 0.5 - m.cx) / m.fx, (Math.floor(i / m.w) + 0.5 - m.cy) / m.fy, 1], p = [0, 1, 2].map(k => m.C[k] + d * (m.R[k] * c[0] + m.R[3 + k] * c[1] + m.R[6 + k] * c[2])); of[i] = p[0] > BOX[0] - 0.02 && p[0] < BOX[2] + 0.02 && Math.abs(p[2] - BOX[1]) < 0.02 && p[1] > 0.1 && p[1] < 0.8 ? 1 : 0; }); return { w: m.w, h: m.h, of, segs: [{ k: 199, sure: 1 }, { k: 72, sure: 1 }] }; };
+  const T = houseShape(maps.map(m => ({ ...m, depth: m.depth.slice(), see: see(m) })), shape, {}).house.things.filter(t => t.name === 'TV'); assert.equal(T.length, 1); assert.ok(Math.abs(T[0].w - 1.6) < 0.3 && T[0].blocks[1].h > T[0].blocks[0].h, JSON.stringify(T[0]));
+});
+test('a table as high as a worktop that nobody can look under is a kitchen island', async () => {
+  const { filled } = await import('../public/js/houselook.js'), t = { kind: 'table', blocks: [{ x: 0, z: 0, w: 1.1, d: 1.1, h: 0.86, turn: 0, r: 0 }] };
+  assert.equal(filled(() => [0.4, 2], t, 1), true); assert.equal(filled(() => [2, 0.4], t, 1), false); assert.equal(filled(() => [0, 0], t, 1), false); assert.equal(filled(() => [0.4, 2], { ...t, blocks: [{ ...t.blocks[0], h: 0.74 }] }, 1), false);
+});
+test('chairs come along when their table is cut back, one to a short end, and stay at an island', async () => {
+  const { reseat } = await import('../public/js/houselook.js'), box = (x, z, w, d, h) => ({ x, z, w, d, h, turn: 0, r: 0 }), table = (w, d) => ({ kind: 'table', x: 0, z: 0, blocks: [box(0, 0, w, d, 0.86)] }), chair = (x, z) => ({ kind: 'chair', seat: true, x, z, blocks: [box(x, z, 0.45, 0.45, 0.45)] });
+  const L = [table(1.4, 3), chair(-0.75, 1), chair(-0.4, 1.55), chair(0.4, 1.55)], now = [table(0.9, 1.8), ...L.slice(1)], open = () => [2, 0.2], shut = () => [0.2, 2];
+  const C = reseat(open, L, now, 1).filter(t => t?.seat); assert.equal(C.length, 2); assert.ok(Math.abs(C[0].x + 0.5) < 1e-6 && Math.abs(C[0].z) < 0.7 && C[0].blocks[0].x === C[0].x); assert.ok(Math.abs(C[1].x) < 1e-6 && Math.abs(C[1].z - 0.95) < 1e-6);
+  assert.deepEqual(reseat(shut, L, now, 1).filter(t => t?.seat).map(t => t.x), [-0.75, -0.4, 0.4]);
+});
 test('a house with a sharp corner has no gaps in it', () => {
   const p = [[0, 0], [10, 0], [0, 5]], c = printCheck(houseMesh({ ...shape, house: { u: 1, cells: [p], edges: p.map((a, i) => [...a, ...p[(i + 1) % 3]]), inner: [], things: [] } }, { surfaceNets, windsOutward }, { res: 220, wall: 0.25 })); assert.deepEqual([c.pieces, c.openEdges, c.pinchedEdges], [1, 0, 0]);
 });
