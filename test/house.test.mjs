@@ -56,3 +56,10 @@ test('seen from outside, a house is cut at its own outline: kept inside, hidden 
   for (const p of [[4, 1.5], [1.5, 5], [3.3, 5]]) assert.equal(at(...p)[0], 0, `${p} is hidden`); for (const p of [[6, 5], [-0.8, 3], [8.8, 1]]) assert.equal(at(...p)[0], 255, `${p} shows`); // an L: the yard in its corner is outside
   assert.equal(at(4, 1.5)[3], 0); const w = at(2.95, 5); assert.ok(w[3] === 255 && w[1] > 250 && Math.abs(w[2] - 128) < 3, `the wall's way out: ${w}`); assert.equal(houseMask({ planes: [] }), null);
 });
+test('a corner sofa is told from plain ones, and its corner is the one away from the person filming', async () => {
+  const { cornerOf } = await import('../public/js/houseseen.js'), nx = 120, nz = 120, m = 0.05, patch = (...R) => { const q = new Set(); for (const [a, b, c, d] of R) for (let z = b; z < d; z++) for (let x = a; x < c; x++) q.add(z * nx + x); return [...q]; };
+  const arms = [[20, 30, 39, 85], [39, 66, 70, 85]], L = cornerOf([patch(...arms)], [[20, 30, 70, 85]], [60, 40], nx, nz, m); // along the left and the far side, filmed from the open quarter
+  assert.ok(L && L.share > 0.8, JSON.stringify(L)); assert.deepEqual([L.sx, L.sz], [1, -1]); assert.ok(Math.abs(L.x - 20) <= 2 && Math.abs(L.z - 85) <= 2);
+  assert.equal(cornerOf([patch([20, 30, 39, 75])], [[20, 30, 39, 75]], [60, 50], nx, nz, m), null); // one plain couch
+  assert.equal(cornerOf([patch([20, 30, 39, 75]), patch([60, 30, 79, 75])], [[20, 30, 39, 75], [60, 30, 79, 75]], [50, 100], nx, nz, m), null); // two across from each other
+});

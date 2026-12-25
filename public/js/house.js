@@ -2,9 +2,9 @@
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
 import { housePlan, lineUp } from './houseplan.js?v=3';
 import { heights, things, inBlock } from './housethings.js?v=1';
-import { looker, trimmed, worktops } from './houselook.js?v=2';
+import { looker, trimmed, worktops } from './houselook.js?v=3';
 import { flatten } from './flatten.js?v=2';
-import { label, anchor, furnish, tidy, whole } from './houseseen.js?v=2';
+import { label, anchor, furnish, tidy, whole } from './houseseen.js?v=3';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 
 // From the filming frames' measured depth: { shape } with `house` in it, its directions along the walls and its planes round the whole of it, or null when there's too little to go by.
@@ -54,7 +54,7 @@ const reach = B => { if (!B.p) { const r = Math.hypot(B.w, B.d) / 2; return [B.x
 // Inside two faces at once, the edge between them rounded by e.
 const eased = (a, b, e) => (e && a < e && b < e ? e - Math.hypot(e - a, e - b) : Math.min(a, b));
 // Things as they're made: cushions and arms are round, a table's or a chair's corners eased, worktops and cupboards square. u: about a metre.
-const SOFT = [[/^(Sofa|Armchair|Bed)/, 0.1, 0.08], [/^Suitcase/, 0.08, 0.05], [/^Toilet/, 0.16, 0.05], [/^Chair/, 0.07, 0.03], [/able$/, 0.05, 0], [/^Fridge/, 0.03, 0.02]];
+const SOFT = [[/^(Sofa|Corner sofa|Armchair|Bed)/, 0.1, 0.08], [/^Suitcase/, 0.08, 0.05], [/^Toilet/, 0.16, 0.05], [/^Chair/, 0.07, 0.03], [/able$/, 0.05, 0], [/^Fridge/, 0.03, 0.02]];
 export const softened = (t, u) => { const s = SOFT.find(([k]) => k.test(t.name || '')); return s ? t.blocks.map(b => (b.p || b.cone ? b : { ...b, r: Math.max(b.r, Math.min(s[1] * u, 0.49 * Math.min(b.w, b.d))), e: Math.min(s[2] * u, 0.49 * Math.min(b.w, b.d)) })) : t.blocks; };
 
 // The solid as a function: at(x, y, z) > 0 inside, in the house's own directions. T: the walls' and floor's thickness. blocks: what stands in it.
