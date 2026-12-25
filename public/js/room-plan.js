@@ -1,6 +1,6 @@
 // A room seen from above as shapes to draw and tap: js/room-page.js and the app's RoomCard.swift. A house's come with its scan (shape.house, js/house.js),
 // before any model is made; an older scan's are what its model found (list: js/room-print.js thingsOf) as plain rectangles.
-import { nameOf } from './house.js?v=20';
+import { nameOf } from './house.js?v=21';
 const HIGH = 2.5; // the room's height taken as this many metres till it's measured: the page puts sizes right
 
 // { w, h, cells: [[[x, y]]], walls: [[x, y, x, y]], things: [{ id, name, x, z (its place in the scan, for a choice), w, d, tall, area, small, shapes: [{ p: [[x, y]], h }] }] }: x to the right, y down, in metres

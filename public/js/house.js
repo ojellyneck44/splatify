@@ -38,13 +38,24 @@ function furniture(maps, shape, plan, look, log) {
   // whole inside the house: a fridge had its back through the wall it stands against. Moved in by as much as it sticks out, up to half a metre
   const housed = L => L.map(t => { if (t.blocks.some(b => b.p) || t.name === 'Tree' /* its branches reach into the corner it stands in */) return t; const R = t.blocks.map(b => { const c = Math.abs(Math.cos(b.turn)), s = Math.abs(Math.sin(b.turn)), w = (b.w * c + b.d * s) / 2, d = (b.w * s + b.d * c) / 2; return [b.x - w, b.z - d, b.x + w, b.z + d]; }), B = [0, 1, 2, 3].map(k => (k < 2 ? Math.min : Math.max)(...R.map(r => r[k]))), out = (x, z) => !rooms.some(c => poly(c.p, x, z) >= -0.01 * u), side = (k, o) => { let n = 0; for (let i = 0; i < 7; i++) { const a = 0.1 + 0.8 * i / 6; if (k % 2 ? out(B[0] + a * (B[2] - B[0]), B[k] + o) : out(B[k] + o, B[1] + a * (B[3] - B[1]))) n++; } return n > 3; };
     const to = [0, 0]; for (const k of [0, 1, 2, 3]) { const in1 = k < 2 ? 1 : -1; for (let o = 0; o <= 0.6 * u; o += 0.04 * u) if (!side(k, in1 * o)) { to[k % 2] += in1 * o; break; } } if (!to[0] && !to[1]) return t; return { ...t, x: t.x + to[0], z: t.z + to[1], blocks: t.blocks.map(b => ({ ...b, x: b.x + to[0], z: b.z + to[1] })) }; });
+  // and a table with a corner still through a wall is pulled back to it, on the side that loses less: house 2's dining table is longer than the corner it was drawn in is wide
+  const within = L => L.map(t => (t.kind === 'table' && t.blocks.length === 1 ? { ...t, blocks: [pulled(t.blocks[0], (x, z) => rooms.some(c => poly(c.p, x, z) >= -0.02 * u), u)] } : t));
   if (some.length >= 12) try {
     const L = some.map(m => label(m, m.see)); anchor(L, { log }); const tops = heights(L.map(whole), shape, plan), F = furnish(L, shape, plan, tops, { log }); plan.join(); const all = trim([...phantoms(look, F, u, log), ...bare(tidy(things(tops, plan, { log, seen: true }), F, plan), L, shape, plan, log)]);
     const rest = all.filter(t => t.name !== 'Counter'), part = new Set(rest.filter(t => t.name === 'Sideboard' || filled(look, t, u))), on = (x, z) => [...part].some(t => t.kind === 'table' && inBlock(t.blocks[0], x, z)); // these go with the counter they turn out to be part of: house 1's island was half a table
     const W = F.counter ? worktops(look, tops, rest.filter(t => !part.has(t)), (x, z) => F.counter(x, z) || on(x, z), plan, log) : [];
-    return number(housed(W.length ? [...rest.filter(t => !part.has(t) || !W.some(w => w.blocks.some(b => inBlock(b, t.x, t.z)))), ...W] : all));
+    return number(within(housed(W.length ? [...rest.filter(t => !part.has(t) || !W.some(w => w.blocks.some(b => inBlock(b, t.x, t.z)))), ...W] : all)));
   } catch (e) { log(`furniture found by its height alone: ${e.message}`); }
-  return number(housed(trim(things(heights(maps, shape, plan), plan, { log }))));
+  return number(within(housed(trim(things(heights(maps, shape, plan), plan, { log })))));
+}
+
+// A block with each corner that is outside brought in, by a third of its length at most, along whichever of its two sides that takes less from. in_(x, z): inside the house.
+export function pulled(B, in_, u) {
+  const cs = Math.cos(B.turn), sn = Math.sin(B.turn); let b = { ...B };
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) { const ok = q => in_(q.x + sx * q.w / 2 * cs - sz * q.d / 2 * sn, q.z + sx * q.w / 2 * sn + sz * q.d / 2 * cs); if (ok(b)) continue; let best = null;
+    for (const way of ['w', 'd']) for (let o = 0.02 * u; o < b[way] / 3; o += 0.02 * u) { const s = (way === 'w' ? sx : sz) * o / 2, q = { ...b, [way]: b[way] - o, x: b.x - (way === 'w' ? s * cs : -s * sn), z: b.z - (way === 'w' ? s * sn : s * cs) }; if (!ok(q)) continue; if (!best || q.w * q.d > best.w * best.d) best = q; break; }
+    if (best) b = best; }
+  return b;
 }
 
 // How far (x, z) is inside a shape, under 0 outside: exact near its edges, which is where it matters.

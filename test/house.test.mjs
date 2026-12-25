@@ -107,3 +107,8 @@ test('a scrap of colour in a part nobody filmed is left out, and what was filmed
   const paint = async () => { const r = await paintHouse(mesh, [view(0), view(0.02)], { atlasSize: 1024 }), d = r.atlas.rgba; let red = 0, beige = 0; for (let i = 0; i < d.length; i += 4) { if (d[i] > 150 && d[i + 1] < 90) red++; if (Math.abs(d[i] - 200) < 12 && Math.abs(d[i + 1] - 180) < 12 && Math.abs(d[i + 2] - 150) < 12) beige++; } return { red, beige }; }, { red, beige } = await paint();
   assert.equal(red, 0); assert.ok(beige > 50000, `${beige} beige`);
 });
+
+test('a table with a corner through a wall is pulled back to it, and one inside stays as it is', async () => {
+  const { pulled } = await import('../public/js/house.js'), in_ = (x, z) => x <= 1 || z <= 0.6, B = { x: 0.5, z: 0.5, w: 1.4, d: 0.9, h: 0.75, turn: 0, r: 0 }; // the house's wall is at x = 1 past z = 0.6
+  const q = pulled(B, in_, 1); assert.ok(q.x + q.w / 2 <= 1.001, `right side at ${q.x + q.w / 2}`); assert.ok(Math.abs(q.x - q.w / 2 + 0.2) < 1e-6 && q.d === 0.9); assert.deepEqual(pulled({ ...B, x: 0.2 }, in_, 1), { ...B, x: 0.2 });
+});
