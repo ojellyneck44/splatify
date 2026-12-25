@@ -1,5 +1,5 @@
 // One of the helpers of js/hands.js
-import { FNS } from './hands.js?v=2';
+import { FNS } from './hands.js?v=3';
 const shared = new Map(), buffers = (o, out = new Set()) => { if (ArrayBuffer.isView(o)) { if (o.length > 1000) out.add(o.buffer); } else if (o && typeof o === 'object') for (const k in o) buffers(o[k], out); return out; };
 onmessage = async ({ data: { id, group, fn, shared: s, job, drop } }) => {
   if (drop) { shared.delete(drop); return; }

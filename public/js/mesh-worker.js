@@ -22,9 +22,9 @@ import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { carve } from './relief.js?v=1';
 import { faceLandmarks } from './landmarks.js?v=1';
-import { hairOnto, hairBase, lockJobs } from './hair.js?v=4';
-import { hands } from './hands.js?v=2';
-import { makeFace, refineFace } from './face.js?v=14';
+import { hairOnto, hairBase, lockJobs } from './hair.js?v=5';
+import { hands } from './hands.js?v=3';
+import { makeFace, refineFace } from './face.js?v=15';
 
 // A phone's browser is closed by its system when a page holds too much: a 8192 px texture and 2048 px photos took 2.6 GB on a computer's scan.
 // Print files carry 4096 px at most anyway

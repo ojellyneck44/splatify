@@ -33,39 +33,41 @@ function normalsOf(P, T) {
   for (let f = 0; f < T.length; f += 3) { const a = 3 * T[f], b = 3 * T[f + 1], c = 3 * T[f + 2], px = P[b] - P[a], py = P[b + 1] - P[a + 1], pz = P[b + 2] - P[a + 2], qx = P[c] - P[a], qy = P[c + 1] - P[a + 1], qz = P[c + 2] - P[a + 2], x = py * qz - pz * qy, y = pz * qx - px * qz, z = px * qy - py * qx; vol += x * P[a] + y * P[a + 1] + z * P[a + 2]; N[a] += x; N[a + 1] += y; N[a + 2] += z; N[b] += x; N[b + 1] += y; N[b + 2] += z; N[c] += x; N[c + 1] += y; N[c + 2] += z; }
   const g = Math.sign(vol) || 1; for (let i = 0; i < N.length; i += 3) { const l = g * (Math.hypot(N[i], N[i + 1], N[i + 2]) || 1); N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; } return N;
 }
+// The fine head without its lumps: few, big splats draw it as pebbles a centimetre or two across, which aren't hair. Evening it draws it in, so it's
+// let out again by as much.
+function evened({ positions, indices: T }, times) {
+  let P = Float32Array.from(positions); const n = P.length / 3, many = new Uint8Array(n); for (const i of T) many[i]++;
+  for (let t = 0; t < times; t++) { const a = new Float32Array(3 * n); for (let f = 0; f < T.length; f += 3) { const i = 3 * T[f], j = 3 * T[f + 1], k = 3 * T[f + 2]; for (let q = 0; q < 3; q++) { const x = P[i + q], y = P[j + q], z = P[k + q]; a[i + q] += y + z; a[j + q] += z + x; a[k + q] += x + y; } } for (let i = 0; i < n; i++) if (many[i]) for (let q = 3 * i; q < 3 * i + 3; q++) P[q] = (P[q] + a[q] / (2 * many[i])) / 2; }
+  const N = normalsOf(P, T), off = []; for (let i = 0; i < 3 * n; i += 3) off.push((positions[i] - P[i]) * N[i] + (positions[i + 1] - P[i + 1]) * N[i + 1] + (positions[i + 2] - P[i + 2]) * N[i + 2]);
+  const by = off.sort((a, b) => a - b)[n >> 1]; for (let i = 0; i < 3 * n; i++) P[i] += by * N[i]; return { positions: P, indices: T };
+}
 const at = (S, W, H, x, y) => { x = clamp(x, 0, W - 1.001); y = clamp(y, 0, H - 1.001); const ix = x | 0, iy = y | 0, fx = x - ix, fy = y - iy, a = iy * W + ix; return (S[a] * (1 - fx) + S[a + 1] * fx) * (1 - fy) + (S[a + W] * (1 - fx) + S[a + W + 1] * fx) * fy; };
 
-// The locks in a close-up: lighter than what's round them, evened to one contrast everywhere, then smoothed along the way they run (p: pixels a mm).
+// What a close-up says of the locks: lighter than what's round them, at two sizes, evened to one contrast everywhere (S), and which way they run
+// (xx, xy, yy: the slopes' spread; the locks run across the steepest). p: pixels a mm.
 export function locks(L, W, H, p, k = 1) {
-  const fine = blur(L, W, H, Math.max(0.6, 0.8 * k * p)), wide = blur(L, W, H, 5 * k * p), d = fine.map((v, i) => v - wide[i]), e = blur(d.map(v => v * v), W, H, 9 * k * p), S = d.map((v, i) => v / Math.sqrt(e[i] + 0.0009));
+  const band = (a, b, c) => { const f = blur(L, W, H, Math.max(0.6, a * k * p)), w = blur(L, W, H, b * k * p), d = f.map((v, i) => v - w[i]), e = blur(d.map(v => v * v), W, H, c * k * p); return d.map((v, i) => v / Math.sqrt(e[i] + 0.0009)); };
+  const fine = band(0.8, 4, 9), big = band(2.2, 10, 18), S = fine.map((v, i) => 0.45 * v + 0.75 * big[i]);
   const xx = new Float32Array(W * H), xy = new Float32Array(W * H), yy = new Float32Array(W * H);
-  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x, gx = S[i + 1] - S[i - 1], gy = S[i + W] - S[i - W]; xx[i] = gx * gx; xy[i] = gx * gy; yy[i] = gy * gy; }
-  const sg = Math.max(1, 2.2 * k * p), A = blur(xx, W, H, sg), B = blur(xy, W, H, sg), C = blur(yy, W, H, sg), reach = 7 * k * p, step = Math.max(0.7, reach / 9), out = new Float32Array(W * H);
-  const gox = new Float32Array(W * H), goy = new Float32Array(W * H); for (let i = 0; i < W * H; i++) { const a = 0.5 * Math.atan2(2 * B[i], A[i] - C[i]) + Math.PI / 2; gox[i] = Math.cos(a); goy[i] = Math.sin(a); } // which way they run at each pixel
-  const way = (x, y) => clamp(Math.round(y), 0, H - 1) * W + clamp(Math.round(x), 0, W - 1);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let q = S[y * W + x], w = 1; const d0 = way(x, y);
-    for (const g of [1, -1]) { let X = x, Y = y, dx = g * gox[d0], dy = g * goy[d0]; for (let l = step; l <= reach; l += step) { X += dx * step; Y += dy * step; if (X < 0 || Y < 0 || X > W - 1 || Y > H - 1) break; const u = Math.exp(-((l / reach) ** 2) * 2); q += u * at(S, W, H, X, Y); w += u; const o = way(X, Y), a = gox[o], b = goy[o], s = Math.sign(a * dx + b * dy) || 1; dx = s * a; dy = s * b; } }
-    out[y * W + x] = q / w;
-  }
-  return out;
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x, gx = fine[i + 1] - fine[i - 1], gy = fine[i + W] - fine[i - W]; xx[i] = gx * gx; xy[i] = gx * gy; yy[i] = gy * gy; }
+  const sg = Math.max(1, 3 * k * p); return { S, xx: blur(xx, W, H, sg), xy: blur(xy, W, H, sg), yy: blur(yy, W, H, sg) };
 }
 
 // How far each pixel's nearest surface is, from a camera.
 function depths(P, T, c, W, H) {
-  const n = P.length / 3, U = new Float32Array(n), V = new Float32Array(n), Z = new Float32Array(n), R = c.R, t = c.t, fy = c.fy ?? c.f, zb = new Float32Array(W * H).fill(1e9);
+  const n = P.length / 3, U = new Float32Array(n), V = new Float32Array(n), Z = new Float32Array(n), R = c.R, t = c.t, fy = c.fy ?? c.f, zb = new Float32Array(W * H).fill(1e9), who = zb.who = new Int32Array(W * H).fill(-1); // who: the point nearest each pixel
   for (let i = 0; i < n; i++) { const x = P[3 * i], y = P[3 * i + 1], z = P[3 * i + 2], q = R[6] * x + R[7] * y + R[8] * z + t[2]; Z[i] = q; U[i] = c.f * (R[0] * x + R[1] * y + R[2] * z + t[0]) / q + c.cx - 0.5; V[i] = fy * (R[3] * x + R[4] * y + R[5] * z + t[1]) / q + c.cy - 0.5; }
   for (let f = 0; f < T.length; f += 3) {
     const a = T[f], b = T[f + 1], d = T[f + 2]; if (Z[a] < 0.01 || Z[b] < 0.01 || Z[d] < 0.01) continue; const ar = (U[b] - U[a]) * (V[d] - V[a]) - (U[d] - U[a]) * (V[b] - V[a]); if (!ar) continue;
     const x0 = Math.max(0, Math.ceil(Math.min(U[a], U[b], U[d]))), x1 = Math.min(W - 1, Math.floor(Math.max(U[a], U[b], U[d]))), y0 = Math.max(0, Math.ceil(Math.min(V[a], V[b], V[d]))), y1 = Math.min(H - 1, Math.floor(Math.max(V[a], V[b], V[d])));
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const w0 = ((U[b] - x) * (V[d] - y) - (U[d] - x) * (V[b] - y)) / ar, w1 = ((U[d] - x) * (V[a] - y) - (U[a] - x) * (V[d] - y)) / ar, w2 = 1 - w0 - w1; if (w0 < -1e-5 || w1 < -1e-5 || w2 < -1e-5) continue; const z = 1 / (w0 / Z[a] + w1 / Z[b] + w2 / Z[d]), i = y * W + x; if (z < zb[i]) zb[i] = z; }
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const w0 = ((U[b] - x) * (V[d] - y) - (U[d] - x) * (V[b] - y)) / ar, w1 = ((U[d] - x) * (V[a] - y) - (U[a] - x) * (V[d] - y)) / ar, w2 = 1 - w0 - w1; if (w0 < -1e-5 || w1 < -1e-5 || w2 < -1e-5) continue; const z = 1 / (w0 / Z[a] + w1 / Z[b] + w2 / Z[d]), i = y * W + x; if (z < zb[i]) { zb[i] = z; who[i] = w0 > w1 ? (w0 > w2 ? a : d) : w1 > w2 ? b : d; } }
   }
   return zb;
 }
 
-// The point of `ids` nearest to a place that faces much the same way, within `far`.
-function nearest(P, N, cell) {
-  const M = new Map(), k = (a, b, c) => (a + 512) * 1048576 + (b + 512) * 1024 + c + 512, o = [P[0], P[1], P[2]]; for (let i = 0; i < P.length / 3; i++) { const q = k(...[0, 1, 2].map(a => Math.floor((P[3 * i + a] - o[a]) / cell))); let l = M.get(q); if (!l) M.set(q, l = []); l.push(i); }
+// The point nearest to a place (of those `ok`) that faces much the same way, within `far`.
+function nearest(P, N, cell, ok) {
+  const M = new Map(), k = (a, b, c) => (a + 512) * 1048576 + (b + 512) * 1024 + c + 512, o = [P[0], P[1], P[2]]; for (let i = 0; i < P.length / 3; i++) { if (ok && !ok[i]) continue; const q = k(...[0, 1, 2].map(a => Math.floor((P[3 * i + a] - o[a]) / cell))); let l = M.get(q); if (!l) M.set(q, l = []); l.push(i); }
   return (x, y, z, nx, ny, nz, far) => {
     let bd = far * far, bi = -1; const gx = Math.floor((x - o[0]) / cell), gy = Math.floor((y - o[1]) / cell), gz = Math.floor((z - o[2]) / cell), R = Math.ceil(far / cell);
     for (let r = 0; r <= R; r++) { if (bi >= 0 && Math.sqrt(bd) <= (r - 1) * cell) break; for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) for (let c = -r, step = r && Math.max(Math.abs(a), Math.abs(b)) < r ? 2 * r : 1; c <= r; c += step) { /* the shell only */ const l = M.get(k(gx + a, gy + b, gz + c)); if (l) for (const i of l) { const d = (P[3 * i] - x) ** 2 + (P[3 * i + 1] - y) ** 2 + (P[3 * i + 2] - z) ** 2; if (d < bd && N[3 * i] * nx + N[3 * i + 1] * ny + N[3 * i + 2] * nz > 0.3) { bd = d; bi = i; } } } }
@@ -91,7 +93,7 @@ export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, k
   const zone = (P, i, slack = 0) => { const [h, r] = rel(P, i); return h > -0.5 - slack && r < 0.95 + slack; };
   let m, P, T, n, on, pairs, many; // pairs: neighbours; many: how many each point has
   const take = x => { m = x; P = Float32Array.from(m.positions); T = m.indices; n = P.length / 3; on = Uint8Array.from({ length: n }, (_, i) => (zone(P, i) ? 1 : 0)); pairs = []; for (let f = 0; f < T.length; f += 3) for (let j = 0; j < 3; j++) { const a = T[f + j], b = T[f + (j + 1) % 3]; if (on[a] && on[b] && a < b) pairs.push(a, b); } pairs = Int32Array.from(pairs); many = new Uint8Array(n); for (const i of pairs) many[i]++; };
-  take(finer(mesh, (x, y, z, i) => zone(mesh.positions, i), 2.4 * mm)); const fit = m.faceW || new Float32Array(n);
+  const FINE = 2; take(finer(mesh, (x, y, z, i) => zone(mesh.positions, i), FINE * mm)); const fit = m.faceW || new Float32Array(n);
   // each point halfway to its neighbours' mean, `times` over (written out for places: it runs hundreds of times over half a million pairs)
   const even = (X, w, times) => { const a = new Float32Array(X.length), m = pairs.length; for (let t = 0; t < times; t++) {
     if (t) a.fill(0);
@@ -115,36 +117,47 @@ export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, k
   const crown = [], skin = []; for (let i = 0; i < n; i += 3) { if (!seen.lit[i]) continue; const [h, , f] = rel(P, i), q = [0, 1, 2].map(a => seen.out[4 * i + a]); if (h > 0.45) crown.push(q); if (Math.abs(h) < 0.12) skin.push([f, q]); }
   if (crown.length < 50 || skin.length < 50) return mesh; skin.sort((a, b) => b[0] - a[0]);
   const mid = A => [0, 1, 2].map(a => A.map(q => q[a]).sort((x, y) => x - y)[A.length >> 1]), hc = mid(crown), sc = mid(skin.slice(0, Math.ceil(skin.length / 4)).map(x => x[1])), ax = sc.map((v, a) => v - hc[a]), al = dot(ax, ax);
+  const tone = q => { const [r, g, b] = q.map(v => v + 10); return [0.35 * Math.log(0.3 * r + 0.6 * g + 0.1 * b), Math.log(r / g), Math.log(b / g)]; }, ht = tone(hc), tx = tone(sc).map((v, a) => v - ht[a]), tl = dot(tx, tx); // a neck in shade is as dark as hair, but not its hue
   log(`hair ${hc.map(Math.round)} skin ${sc.map(Math.round)}`); if (al < 30 ** 2) return mesh; // bald, or a hood up: nothing to tell them apart by
   let hair = new Float32Array(n); const edge = i => clamp((rel(P, i)[0] + 0.5) / 0.12, 0, 1) * clamp((0.95 - rel(P, i)[1]) / 0.1, 0, 1) * (1 - clamp(1.6 * fit[i], 0, 1) * (1 - clamp((rel(P, i)[0] - 0.3) / 0.08, 0, 1))); // the fitted face is left alone but for its forehead, which a fringe can cover
-  let known = new Float32Array(n); for (let i = 0; i < n; i++) if (seen.lit[i]) { known[i] = 1; const d = [0, 1, 2].map(a => seen.out[4 * i + a] - hc[a]), q = dot(d, ax) / al, tint = (d[2] - d[0]) / 40; /* bluer than the hair: a hood, not a highlight */ hair[i] = clamp((0.6 - q) / 0.25, 0, 1) * clamp(1.6 - tint, 0, 1); }
+  let known = new Float32Array(n); for (let i = 0; i < n; i++) if (seen.lit[i]) { known[i] = 1; const c = [0, 1, 2].map(a => seen.out[4 * i + a]), d = c.map((v, a) => v - hc[a]), q = Math.max(dot(d, ax) / al, dot(tone(c).map((v, a) => v - ht[a]), tx) / tl), tint = (d[2] - d[0]) / 40; /* bluer than the hair: a hood, not a highlight */ hair[i] = clamp((0.6 - q) / 0.25, 0, 1) * clamp(1.6 - tint, 0, 1); }
   even(hair, 1, 30); even(known, 1, 30); // what no close-up sees squarely goes by what's round it; a print's inside walls touch nothing seen, and stay as they are
   for (let i = 0; i < n; i++) hair[i] = known[i] > 0.02 ? hair[i] / known[i] * edge(i) : 0;
   onProgress(0.1);
   // wrap
-  const B = keep.base ??= inTurn(hairBase(s, cams, faces, up, F, p => onProgress(0.1 + 0.3 * p)), { depthView, fuseSlab }), BN = normalsOf(B.positions, B.indices), find = nearest(B.positions, BN, 3 * mm);
-  // ironed first: the model's own hair has dents a centimetre deep, and points drawn out of one fold over each other
-  ease(hair, 90); N = normalsOf(P, T);
-  for (let r = 0; r < 6; r++) {
-    onProgress(0.4 + 0.05 * r);
-    if (r === 2 || r === 4) { // where a dent was drawn out its triangles are long: points slid along the surface to even them, and split again
-      for (let k = 0; k < 10; k++) { const A = P.slice(); even(A, 3, 1); for (let i = 0; i < n; i++) { const d = [0, 1, 2].map(a => A[3 * i + a] - P[3 * i + a]), h = dot(d, [N[3 * i], N[3 * i + 1], N[3 * i + 2]]); for (let a = 0; a < 3; a++) P[3 * i + a] += hair[i] * (d[a] - 0.8 * h * N[3 * i + a]); } N = normalsOf(P, T); }
-      take(finer({ ...m, positions: P, hair }, (x, y, z, i) => hair[i] > 0.02, 2.4 * mm)); hair = m.hair; N = normalsOf(P, T);
-    }
-    const D = new Float32Array(3 * n); for (let i = 0; i < n; i++) { if (hair[i] < 0.01) continue; const j = find(P[3 * i], P[3 * i + 1], P[3 * i + 2], N[3 * i], N[3 * i + 1], N[3 * i + 2], (r < 2 ? 25 : 14) * mm); if (j >= 0) for (let a = 0; a < 3; a++) D[3 * i + a] = B.positions[3 * j + a] - P[3 * i + a]; } even(D, 3, r < 4 ? 6 : 2); for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) P[3 * i + a] += hair[i] * D[3 * i + a]; N = normalsOf(P, T); }
-  // mended: where a fold still collapsed (long edges, or neighbours facing apart) the surface is stretched smooth over it, split, and laid down again
-  for (let r = 0; r < 4; r++) {
-    onProgress(0.7 + 0.05 * r); let bad = new Float32Array(n); for (let e = 0; e < pairs.length; e += 2) { const i = pairs[e], j = pairs[e + 1], a = 3 * i, b = 3 * j; if ((P[a] - P[b]) ** 2 + (P[a + 1] - P[b + 1]) ** 2 + (P[a + 2] - P[b + 2]) ** 2 > (4 * mm) ** 2 || N[a] * N[b] + N[a + 1] * N[b + 1] + N[a + 2] * N[b + 2] < -0.2) bad[i] = bad[j] = 1; }
-    even(bad, 1, 4); for (let i = 0; i < n; i++) bad[i] = Math.min(1, 6 * bad[i]) * Math.min(1, 2 * hair[i]);
-    ease(bad, 40);
-    take(finer({ ...m, positions: P, hair, bad }, (x, y, z, i) => bad[i] > 0.1, 2.4 * mm)); ({ hair, bad } = m); N = normalsOf(P, T);
-    const D = new Float32Array(3 * n); for (let i = 0; i < n; i++) if (bad[i] > 0.05) { const j = find(P[3 * i], P[3 * i + 1], P[3 * i + 2], N[3 * i], N[3 * i + 1], N[3 * i + 2], 14 * mm); if (j >= 0) for (let a = 0; a < 3; a++) D[3 * i + a] = B.positions[3 * j + a] - P[3 * i + a]; }
-    even(D, 3, 5); for (let i = 0; i < 3 * n; i++) P[i] += bad[(i / 3) | 0] * D[i]; N = normalsOf(P, T);
+  const base = keep.base ??= inTurn(hairBase(s, cams, faces, up, F, p => onProgress(0.1 + 0.3 * p)), { depthView, fuseSlab }), B = evened(base, 80), BN = normalsOf(B.positions, B.indices), shown = new Uint8Array(B.positions.length / 3); // the outside only: a soft cloud has sheets inside it too
+  for (const V of faces) { const z = depths(B.positions, B.indices, V, V.w, V.h), { R, t } = V, Q = B.positions; for (let i = 0; i < shown.length; i++) { if (shown[i]) continue; const X = Q[3 * i], Y = Q[3 * i + 1], W = Q[3 * i + 2], q = R[6] * X + R[7] * Y + R[8] * W + t[2], x = Math.round(V.f * (R[0] * X + R[1] * Y + R[2] * W + t[0]) / q + V.cx - 0.5), y = Math.round((V.fy ?? V.f) * (R[3] * X + R[4] * Y + R[5] * W + t[1]) / q + V.cy - 0.5); if (x >= 0 && y >= 0 && x < V.w && y < V.h && q < z[y * V.w + x] + 2 * mm) shown[i] = 1; } }
+  const find = nearest(B.positions, BN, 3 * mm, shown);
+  // ironed first, then moved in and out along its own evened normals until it lies on the head: points drawn straight to their nearest place crossed
+  // over each other in every dent, and the fine head of a sparse splat is all dents
+  ease(hair, 300); N = normalsOf(P, T);
+  const lay = 8; for (let r = 0; r < lay; r++) {
+    onProgress(0.4 + 0.45 * r / lay);
+    const D = new Float32Array(n), sure = new Float32Array(n); for (let i = 0; i < n; i++) { if (hair[i] < 0.01) continue; const j = find(P[3 * i], P[3 * i + 1], P[3 * i + 2], N[3 * i], N[3 * i + 1], N[3 * i + 2], (r < 2 ? 25 : 14) * mm); if (j >= 0) { sure[i] = 1; for (let a = 0; a < 3; a++) D[i] += (B.positions[3 * j + a] - P[3 * i + a]) * N[3 * i + a]; } }
+    const rounds = 30; even(D, 1, rounds); even(sure, 1, rounds); const Q = Float32Array.from(N); even(Q, 3, 6);
+    for (let i = 0; i < n; i++) if (hair[i] >= 0.01 && sure[i] > 0.02) { const h = hair[i] * D[i] / sure[i], l = Math.hypot(Q[3 * i], Q[3 * i + 1], Q[3 * i + 2]) || 1; for (let a = 0; a < 3; a++) P[3 * i + a] += h * Q[3 * i + a] / l; }
+    N = normalsOf(P, T);
+    for (let k = 0; k < 6; k++) { const A = P.slice(); even(A, 3, 1); for (let i = 0; i < n; i++) if (hair[i] > 0.01) { const x = 3 * i, d = [A[x] - P[x], A[x + 1] - P[x + 1], A[x + 2] - P[x + 2]], h = d[0] * N[x] + d[1] * N[x + 1] + d[2] * N[x + 2]; for (let a = 0; a < 3; a++) P[x + a] += hair[i] * (d[a] - 0.9 * h * N[x + a]); } N = normalsOf(P, T); }
+    if (r === 2 || r === lay - 2) { take(finer({ ...m, positions: P, hair }, (x, y, z, i) => hair[i] > 0.02, FINE * mm)); hair = m.hair; N = normalsOf(P, T); }
   }
-  // locks
-  const found = (await locked) || lockJobs(faces, F, tall).map(q => locksIn(null, q)), S = faces.map((V, j) => { onProgress(0.88 + 0.12 * j / faces.length); return [V, depths(P, T, V, V.w, V.h), found[j]]; });
-  seen = look(S, N); const up1 = new Float32Array(n); for (let i = 0; i < n; i++) if (seen.lit[i]) up1[i] = hair[i] * Math.tanh(seen.out[4 * i + 3] * 1.1); even(up1, 1, 1);
+  // locks: which way they run, agreed between the close-ups and evened over the surface; then each point's light and dark, gathered along that way in the
+  // photos that see it best. A photo on its own has stray ways, and photos a little apart blurred each other's locks
+  const found = (await locked) || lockJobs(faces, F, tall).map(q => locksIn(null, q)), Z = faces.map(V => depths(P, T, V, V.w, V.h)), G = new Float32Array(6 * n), best = new Int32Array(3 * n).fill(-1), bw = new Float32Array(3 * n), eyes = faces.map(({ R, t }) => [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])));
+  const put = (V, X, Y, W) => { const { R, t, f } = V, q = R[6] * X + R[7] * Y + R[8] * W + t[2]; return [f * (R[0] * X + R[1] * Y + R[2] * W + t[0]) / q + V.cx - 0.5, (V.fy ?? f) * (R[3] * X + R[4] * Y + R[5] * W + t[1]) / q + V.cy - 0.5, q]; };
+  faces.forEach((V, j) => { const { R } = V, l = found[j]; for (let i = 0; i < n; i++) { if (hair[i] < 0.02) continue; const X = P[3 * i], Y = P[3 * i + 1], W = P[3 * i + 2], [x, y, q] = put(V, X, Y, W); if (!(x > 1 && y > 1 && x < V.w - 2 && y < V.h - 2)) continue; const o = Math.round(y) * V.w + Math.round(x); if (q > Z[j][o] + 5 * mm) continue;
+    const e = eyes[j], v = [e[0] - X, e[1] - Y, e[2] - W], d = Math.hypot(...v), cs = (v[0] * N[3 * i] + v[1] * N[3 * i + 1] + v[2] * N[3 * i + 2]) / d; if (cs < 0.25) continue;
+    const a = 0.5 * Math.atan2(2 * l.xy[o], l.xx[o] - l.yy[o]) + Math.PI / 2, co = Math.hypot(l.xx[o] - l.yy[o], 2 * l.xy[o]) / (l.xx[o] + l.yy[o] + 1e-3), c = Math.cos(a), s = Math.sin(a); let g = [c * R[0] + s * R[3], c * R[1] + s * R[4], c * R[2] + s * R[5]]; const h = g[0] * N[3 * i] + g[1] * N[3 * i + 1] + g[2] * N[3 * i + 2]; g = g.map((x, a) => x - h * N[3 * i + a]); const w = cs ** 3 * co / (dot(g, g) || 1); G[6 * i] += w * g[0] * g[0]; G[6 * i + 1] += w * g[0] * g[1]; G[6 * i + 2] += w * g[0] * g[2]; G[6 * i + 3] += w * g[1] * g[1]; G[6 * i + 4] += w * g[1] * g[2]; G[6 * i + 5] += w * g[2] * g[2];
+    const sharp = cs ** 6 * V.f / d; for (let r = 0; r < 3; r++) if (sharp > bw[3 * i + r]) { for (let z = 2; z > r; z--) { bw[3 * i + z] = bw[3 * i + z - 1]; best[3 * i + z] = best[3 * i + z - 1]; } bw[3 * i + r] = sharp; best[3 * i + r] = j; break; } } });
+  even(G, 6, 14); const way = new Float32Array(3 * n);
+  for (let i = 0; i < n; i++) { if (hair[i] < 0.02) continue; const nn = [N[3 * i], N[3 * i + 1], N[3 * i + 2]], t1 = unit(Math.abs(nn[0]) < 0.8 ? [0, nn[2], -nn[1]] : [-nn[2], 0, nn[0]]), t2 = [nn[1] * t1[2] - nn[2] * t1[1], nn[2] * t1[0] - nn[0] * t1[2], nn[0] * t1[1] - nn[1] * t1[0]], g = G.subarray(6 * i, 6 * i + 6), mul = v => [g[0] * v[0] + g[1] * v[1] + g[2] * v[2], g[1] * v[0] + g[3] * v[1] + g[4] * v[2], g[2] * v[0] + g[4] * v[1] + g[5] * v[2]], A = mul(t1), a = 0.5 * Math.atan2(2 * dot(A, t2), dot(A, t1) - dot(mul(t2), t2)); for (let q = 0; q < 3; q++) way[3 * i + q] = Math.cos(a) * t1[q] + Math.sin(a) * t2[q]; }
+  const up1 = new Float32Array(n), reach = 12 * k, step = 1.3 * k;
+  for (let i = 0; i < n; i++) { if (hair[i] < 0.02) continue; let sum = 0, ws = 0;
+    for (let r = 0; r < 3; r++) { const j = best[3 * i + r]; if (j < 0) continue; const V = faces[j], S = found[j].S, z = Z[j], [x0, y0, q0] = put(V, P[3 * i], P[3 * i + 1], P[3 * i + 2]), pm = V.f / q0 * mm; let q = at(S, V.w, V.h, x0, y0), w = 1;
+      for (const g of [1, -1]) { let x = x0, y = y0, o = i, px = 0, py = 0; for (let l = step; l <= reach; l += step) { const d = 3 * o; let dx = V.R[0] * way[d] + V.R[1] * way[d + 1] + V.R[2] * way[d + 2], dy = V.R[3] * way[d] + V.R[4] * way[d + 1] + V.R[5] * way[d + 2]; const s = l === step ? g : Math.sign(dx * px + dy * py) || 1; px = s * dx; py = s * dy; x += px * step * pm; y += py * step * pm; if (!(x > 1 && y > 1 && x < V.w - 2 && y < V.h - 2)) break; const O = Math.round(y) * V.w + Math.round(x); if (z.who[O] < 0 || !on[z.who[O]] || hair[z.who[O]] < 0.05) break; o = z.who[O]; const u = Math.exp(-2 * (l / reach) ** 2); q += u * at(S, V.w, V.h, x, y); w += u; } }
+      const b = (bw[3 * i + r] / bw[3 * i]) ** 4; sum += b * q / w; ws += b; }
+    if (ws) up1[i] = sum / ws; }
+  { const e = up1.map(v => v * v), c = Float32Array.from(hair, v => (v > 0.02 ? 1 : 0)); even(e, 1, 40); even(c, 1, 40); for (let i = 0; i < n; i++) if (hair[i] > 0.02) up1[i] = hair[i] * Math.tanh(0.9 * up1[i] / Math.sqrt(e[i] / (c[i] || 1) + 0.01)); } // one height all over: gathering along a lock had flattened them unevenly
   for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) P[3 * i + a] += deep * mm * up1[i] * N[3 * i + a];
   log(`hair: ${(T.length - mesh.indices.length) / 3} triangles added, ${hair.reduce((q, v) => q + (v > 0.5), 0)} points of hair`);
-  const { hair: _, bad: __, ...rest } = m; return { ...rest, positions: P };
+  const { hair: _, ...rest } = m; return { ...rest, positions: P };
 }

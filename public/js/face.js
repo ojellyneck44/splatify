@@ -66,7 +66,8 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, phot
   if (!best) return { mesh, report: ['no face: the face model found too little of a face on the head'] };
   let { rms, s, pose, shaped, beta } = best;
   report.push(`face fitted: ${(rms * 1000).toFixed(1)} mm from the scan (person 1.75 m), size ${s.toFixed(2)}, ${Math.round(100 * best.found)}% of it near the scan`);
-  if (rms > 0.006 || best.found < 0.6) return { mesh, report: [...report, 'too far from the scan to trust: the face is left as scanned'] };
+  const far = () => ({ mesh, report: [...report, 'too far from the scan to trust: the face is left as scanned'] }), unsure = rms > 0.006; // up to 9 mm if several close-ups then agree where the features are: Nick, in glasses, was 6.1, and lost his hair with his face
+  if (rms > (views ? 0.009 : 0.006) || best.found < 0.6) return far();
   // the fitted face, back in the splat's own units and place
   const back = unplace(mesh.positions, up, H, R.turn), unit = back.scale; // splat units per metre of the 1.75 m person
   const toSplat = X => { for (let v = 0; v < F.N; v++) { const q = back(X[3 * v], X[3 * v + 1], X[3 * v + 2]); X[3 * v] = q[0]; X[3 * v + 1] = q[1]; X[3 * v + 2] = q[2]; } return X; };
@@ -75,12 +76,13 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, phot
   // One photo can't tell how far off a face is, so its tilt was a guess: Nick's first fit took his glasses for his nose, looked 38 degrees down,
   // and still matched the photo it was held to, 25 mm too low from everywhere else (2026-12-24). Where the eyes, mouth and nose are in several
   // close-ups gives their places outright, and the fit is begun again there, upright and with an average face
-  const seen = views && marksFrom(F, await views(whereFace(X, F, unit)).catch(() => []), 0.012 * unit);
+  let agreed = false; const seen = views && marksFrom(F, await views(whereFace(X, F, unit)).catch(() => []), 0.012 * unit);
   if (seen) {
     const marks = seen.marks.map(({ v, to }) => ({ v, to: into(to), known: true })), t = [0, 1, 2].map(a => marks.reduce((m, { v, to }) => m + (to[a] - F.tmpl[3 * v + a]) / marks.length, 0));
     const f = fitFace(F, P, Nv, grid, use, t, iters, null, { from: { s: 1, rot: [0, 0, 0], beta: new Float32Array(F.M) }, marks, hold: 10 });
-    if (f && f.rms <= 0.015) { /* several photos agreeing outweigh a soft scan with glasses standing out of it */ best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped())); report.push(`features placed from ${seen.views} close-ups, ${(1000 * seen.off / unit).toFixed(1)} mm apart; ${(1000 * rms).toFixed(1)} mm from the scan`); } else report.push(`held to the close-ups it left the scan (${f ? (1000 * f.rms).toFixed(1) + ' mm' : 'lost'})`);
+    if (f && f.rms <= 0.015) { /* several photos agreeing outweigh a soft scan with glasses standing out of it */ agreed = true; best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped())); report.push(`features placed from ${seen.views} close-ups, ${(1000 * seen.off / unit).toFixed(1)} mm apart; ${(1000 * rms).toFixed(1)} mm from the scan`); } else report.push(`held to the close-ups it left the scan (${f ? (1000 * f.rms).toFixed(1) + ' mm' : 'lost'})`);
   }
+  if (unsure && !agreed) return far();
   // A soft scan holds a face's outline but hardly its eyes, nose and mouth, so the fit could sit a centimetre off with nothing to say so:
   // the owner's Splat 28 had its nose above its painted nostrils and its eyes on its brows (9 mm high, 8 to the side), and looked like
   // someone else from the side (2026-12-22). The photo shows them: found there, and the fit done again held to them, twice
