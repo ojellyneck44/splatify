@@ -18,8 +18,20 @@ export function houseAir(maps, shape, points = [], { cm = 6, least = 6 } = {}) {
   for (const X of points) { const q = ax.map((a, i) => Math.floor((a[0] * X[0] + a[1] * X[1] + a[2] * X[2] - lo[i]) / c)); for (let z = -1; z <= 1; z++) for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) { const [a, b, d] = [q[0] + x, q[1] + y, q[2] + z]; if (a >= 0 && b >= 0 && d >= 0 && a < NX && b < NY && d < NZ && air[(d * NY + b) * NX + a]) { air[(d * NY + b) * NX + a] = 0; k--; } } }
   return { lo, cell: c, n, air, share: k / N };
 }
-// Whether a place is in it, or under the floor (deep: how far, in metres).
-export const inAir = ({ lo, cell, n, air }, { ax, house }, deep = 0.08) => (x, y, z) => {
-  const q = ax.map((a, i) => (a[0] * x + a[1] * y + a[2] * z - lo[i]) / cell); if (q[1] < 0) return q[1] * cell < -deep * house.u && q[0] >= 0 && q[2] >= 0 && q[0] < n[0] && q[2] < n[2];
+// How far over the plan's flat floor the scan's own floor lies, place by place: a long walk's solve sags and swells by a decimetre. Holding the splat to one flat height
+// cut dark holes in the first floor's tiles, 8 to 11 cm low in the kitchen (2026-12-25). points: the solve's. Returns at(x, z) along the house's directions, and the grid it reads.
+export function floorField(points, { ax, planes, house: { u } }) {
+  const y0 = planes.find(p => p.axis === 1 && p.side === -1).at, c = 0.5 * u, P = points.map(X => ax.map(a => a[0] * X[0] + a[1] * X[1] + a[2] * X[2])).filter(q => Math.abs(q[1] - y0) < 0.25 * u), lo = [0, 2].map(k => planes.find(p => p.axis === k && p.side === -1).at - c), n = [0, 2].map((k, i) => Math.ceil((planes.find(p => p.axis === k && p.side === 1).at + c - lo[i]) / c)), bin = Array.from({ length: n[0] * n[1] }, () => []);
+  for (const q of P) { const i = Math.floor((q[0] - lo[0]) / c), j = Math.floor((q[2] - lo[1]) / c); if (i >= 0 && j >= 0 && i < n[0] && j < n[1]) bin[j * n[0] + i].push(q); }
+  let y = Array.from(bin, (_, k) => { const i = k % n[0], j = (k / n[0]) | 0, v = []; for (let b = Math.max(0, j - 2); b <= Math.min(n[1] - 1, j + 2); b++) for (let a = Math.max(0, i - 2); a <= Math.min(n[0] - 1, i + 2); a++) for (const q of bin[b * n[0] + a]) if (Math.hypot(q[0] - lo[0] - (i + 0.5) * c, q[2] - lo[1] - (j + 0.5) * c) < 0.9 * u) v.push(q[1] - y0); return v.length < 30 ? null : v.sort((a, b) => a - b)[v.length >> 2]; }); // the lowest quarter's top: skirting, feet of chairs and rugs stand over it
+  if (!y.some(v => v != null)) y.fill(0);
+  while (y.includes(null)) { const was = y; y = was.map((v, k) => { if (v != null) return v; const i = k % n[0], near = [i > 0 && was[k - 1], i < n[0] - 1 && was[k + 1], was[k - n[0]], was[k + n[0]]].filter(v => typeof v === 'number'); return near.length ? near.reduce((a, b) => a + b) / near.length : null; }); }
+  return { lo, c, n, y };
+}
+export const floorAt = ({ lo, c, n, y }) => (x, z) => { const a = Math.min(n[0] - 1.001, Math.max(0, (x - lo[0]) / c - 0.5)), b = Math.min(n[1] - 1.001, Math.max(0, (z - lo[1]) / c - 0.5)), i = a | 0, j = b | 0, s = a - i, t = b - j, k = j * n[0] + i; return (y[k] * (1 - s) + y[k + 1] * s) * (1 - t) + (y[k + n[0]] * (1 - s) + y[k + n[0] + 1] * s) * t; };
+// Whether a place is in it, or under the floor (deep: how far, in metres). last: for the clear-out once training is over, when nothing grows back: the floor's own splats, and what lies
+// under them, stay. Taking those left dark smudges all over the first floor's tiles (7,366 splats, 2026-12-25).
+export const inAir = ({ lo, cell, n, air, floor }, { ax, house }, { deep = 0.15, last = false } = {}) => { const over = floor ? floorAt(floor) : () => 0; return (x, y, z) => {
+  const q = ax.map((a, i) => (a[0] * x + a[1] * y + a[2] * z - lo[i]) / cell); if (last && q[1] * cell < over(q[0] * cell + lo[0], q[2] * cell + lo[2]) + 0.15 * house.u) return false; if (q[1] < 0) return q[1] * cell < over(q[0] * cell + lo[0], q[2] * cell + lo[2]) - deep * house.u && q[0] >= 0 && q[2] >= 0 && q[0] < n[0] && q[2] < n[2];
   const [a, b, c] = q.map(Math.floor); return a >= 0 && c >= 0 && a < n[0] && b < n[1] && c < n[2] && air[(c * n[1] + b) * n[0] + a] === 1;
-};
+}; };

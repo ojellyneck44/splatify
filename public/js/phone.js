@@ -127,7 +127,7 @@ async function houseOf(c, info, log, see, files) {
   const maps = has.map(k => { const { d, w, h, k: scale } = c.depths.get(k.name), W = k.width ?? k.w, H = k.height ?? k.h, fx = k.fx * w / W, fy = (k.fy ?? k.fx) * h / H; return { R: [...k.R], t: [...k.t], w, h, fx, fy, cx: (k.cx ?? W / 2) * w / W, cy: (k.cy ?? H / 2) * h / H, depth: Float32Array.from(d, v => v * scale), seen: seen.get(k.name), see: see?.get(k.name) }; });
   if (!maps.every(m => m.fx > 0 && m.cx > 0)) throw new Error('a camera without its size');
   if (localStorage.getItem('splatlet.roomdump') === '1') { const head = new TextEncoder().encode(JSON.stringify({ shape: info.shape, maps: maps.map(({ depth, see, ...m }) => ({ ...m, see: see && { ...see, of: [...see.of] } })) })), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint32Array.of(head.length), head, new Uint8Array((4 - head.length % 4) % 4), ...maps.map(m => m.depth)])); a.download = 'house.bin'; a.click(); } // for trying js/house.js in Node
-  const w = new Worker(new URL('./house-worker.js?v=15', import.meta.url), { type: 'module' });
+  const w = new Worker(new URL('./house-worker.js?v=16', import.meta.url), { type: 'module' });
   try {
     const o = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ maps, shape: info.shape }, maps.map(m => m.depth.buffer)); }); for (const l of o.log) if (!/^round/.test(l)) log(`house: ${l}`);
     if (o.shape) { info.shape = o.shape; info.air = o.air; has.forEach((k, i) => { const x = c.depths.get(k.name); x.d = o.depths[i].map(v => v / x.k); }); await keepPhotos().catch(e => log(`house: its frames not kept: ${e.message}`)); }
@@ -533,7 +533,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // Isolate the object: the model's cut-outs mask every frame before seeding (js/cutout.js, then
       // js/isolate.js maskFrames), so training spends its splats on the object and treats the rest as empty. Everywhere,
       // the crop after training removes what's left outside the object's box.
-      let isoBox, cutDone = false, air = null, roundHead = null, veil = null;
+      let isoBox, cutDone = false, air = null, lastAir = null, roundHead = null, veil = null;
       // the cameras of whole frames (head crops are cameras too, with their principal point moved off the frame's middle)
       const frameCams = () => recon.cams.filter(c => !/-head\.jpg$/.test(session?.frames?.[c.imgIdx]?.name || ''));
       const isHead = c => /-head\.\w+$/.test(session?.frames?.[c.imgIdx]?.name || '');
@@ -613,7 +613,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (room && session.trainer) try {
           const { walled, roomFreeAir } = await import('./room.js?v=15');
           const behind = colmapInfo?.walls ? walled(...colmapInfo.walls, frameCams()).behind : null;
-          if (colmapInfo?.air && localStorage.getItem('splatlet.air') !== '0') { const { inAir } = await import('./houseair.js?v=1'); air = inAir(colmapInfo.air, colmapInfo.shape); } // a house measured from its frames' depth: nothing hangs in its rooms or under its floor
+          if (colmapInfo?.air && localStorage.getItem('splatlet.air') !== '0') { const { inAir } = await import('./houseair.js?v=2'); air = inAir(colmapInfo.air, colmapInfo.shape); lastAir = inAir(colmapInfo.air, colmapInfo.shape, { last: true }); } // a house measured from its frames' depth: nothing hangs in its rooms or under its floor
           else if (localStorage.getItem('splatlet.air') !== '1') air = null; // opt-in (splatlet.air = 1) until checked on a real room: from 12-18 to now nothing was cleared in rooms
           else { air = roomFreeAir(frameCams(), recon.points, { behind }); if (air.cleared != null) keepLog(`room: ${air.cleared} of ${air.of} blocks of air kept clear`); } // recon.points, not plant()'s solved (only their places): solved.points threw, and nothing was cleared from 2026-12-18 to 12-20
           session.trainer.hullKill = air;
@@ -855,7 +855,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         }
       } catch (e) { keepLog(`room cleanup: ${e.message}`); }
       let trimmed = 0; if (air) try { // what drifted over the subject after the last clear-out
-        const { filterPly } = await import('./isolate.js?v=13'), { trimTips } = await import('./air.js?v=8'), o = await filterPly(raw, (d, n, st, x, names) => { if (roundHead) { trimmed = trimTips(d, n, st, names, roundHead); keepLog(`air: ${trimmed} splats reaching out from the head trimmed`); } const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = air(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; if (veil) { let v = 0; const [sc, ro, op] = ['scale_0', 'rot_0', 'opacity'].map(k => names.indexOf(k)), e = Math.exp; for (let i = 0, b = 0; i < n; i++, b += st) if (keep[i] && veil(d[b + x], d[b + x + 1], d[b + x + 2], [e(d[b + sc]), e(d[b + sc + 1]), e(d[b + sc + 2])], [d[b + ro], d[b + ro + 1], d[b + ro + 2], d[b + ro + 3]], 1 / (1 + e(-d[b + op])))) { keep[i] = 0; v++; } keepLog(`air: ${v} veils of background dropped`); } return keep; });
+        const { filterPly } = await import('./isolate.js?v=13'), { trimTips } = await import('./air.js?v=8'), o = await filterPly(raw, (d, n, st, x, names) => { if (roundHead) { trimmed = trimTips(d, n, st, names, roundHead); keepLog(`air: ${trimmed} splats reaching out from the head trimmed`); } const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = (lastAir || air)(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; if (veil) { let v = 0; const [sc, ro, op] = ['scale_0', 'rot_0', 'opacity'].map(k => names.indexOf(k)), e = Math.exp; for (let i = 0, b = 0; i < n; i++, b += st) if (keep[i] && veil(d[b + x], d[b + x + 1], d[b + x + 2], [e(d[b + sc]), e(d[b + sc + 1]), e(d[b + sc + 2])], [d[b + ro], d[b + ro + 1], d[b + ro + 2], d[b + ro + 3]], 1 / (1 + e(-d[b + op])))) { keep[i] = 0; v++; } keepLog(`air: ${v} veils of background dropped`); } return keep; });
         if (trimmed) raw = o.blob; if (o.kept < o.of) { raw = o.blob; keepLog(`air: ${o.of - o.kept} splats ${room ? 'in empty air' : 'over the subject'} dropped`); }
       } catch (e) { keepLog(`air: ${e.message}`); }
       const ply = await compressPlyBlob(raw);

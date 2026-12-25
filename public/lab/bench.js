@@ -337,6 +337,7 @@ async function run() {
   if (q.get('noise') === '1') { const { floorNoise } = await import('../js/noise.js?v=1'); noise = floorNoise(s.recon.cams, s.recon.points); say(noise ? noise.note : 'noise: no floor and ceiling found'); }
   await s.seed(noise ? { appendGaussians: { ...noise, note: 'noise under the floor' } } : {});
   if (noise) { const { attachNoise } = await import('../js/noise.js?v=1'); attachNoise(s.trainer, s._appendedSeed.from, noise.data, { horizon: ITERS }); }
+  if (q.get('air')) { const { shape, air } = await fetch(`_bench/${IMAGES}/${q.get('air')}.json`).then(r => r.json()), { inAir } = await import('../js/houseair.js?v=2'); s.trainer.hullKill = inAir({ ...air, air: Uint8Array.from(atob(air.air), c => c.charCodeAt(0)) }, shape); log('· air kept clear, as the app does in a house'); } // a house's empty air (js/houseair.js), saved with the set
   const metas = s.trainer.camMeta, canvas = document.createElement('canvas');
   canvas.width = metas[0].w; canvas.height = metas[0].h;
   $('stage').prepend(canvas); s.view.attach(canvas);
