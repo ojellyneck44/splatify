@@ -157,6 +157,6 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     finally { b.innerHTML = html; ready(true); }
   }));
   if (whole) ready(true);
-  if (whole) import('./room-page.js?v=24').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
+  if (whole) import('./room-page.js?v=25').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
   else prepare();
 }

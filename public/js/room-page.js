@@ -1,7 +1,7 @@
 // Printing a room (the Model export page, js/print-page.js, for a room whose walls were found): how big the real one is, from
 // one side the user measured; the scale to print at; and the printer, so a larger model is cut into pieces that fit it.
 import { roomSpans } from './room.js?v=15';
-import { planOf } from './room-plan.js?v=11';
+import { planOf } from './room-plan.js?v=12';
 const UNITS = { m: ['metres', 1], cm: ['centimetres', 0.01], ft: ['feet', 0.3048], in: ['inches', 0.0254] };
 const SCALES = [[87, 'Small'], [48, 'Medium'], [24, 'Large'], [12, 'Doll’s house']];
 export const PRINTERS = { one: ['In one piece, whatever the size', null], 180: ['180 × 180 × 180 mm', [180, 180, 180]], 220: ['220 × 220 × 250 mm', [220, 220, 250]], prusa: ['250 × 210 × 220 mm', [250, 210, 220]], 256: ['256 × 256 × 256 mm', [256, 256, 256]], 300: ['300 × 300 × 300 mm', [300, 300, 300]], own: ['My printer’s size…', null] };
