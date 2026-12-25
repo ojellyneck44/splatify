@@ -171,7 +171,7 @@ export function taubin({ positions: p, indices: t }, iters, lambda = 0.5, mu = -
 // Surface nets over a grid `field` (inside where field > iso): a vertex in every cell the surface crosses, at the average
 // of its edges' crossings, and a quad for every grid edge it crosses, joining the four cells around it, wound so it faces
 // outward. colorOf(cell index) gives each vertex's colour. Returns plain arrays { P, C, T }.
-export function surfaceNets(field, NX, NY, NZ, lo, h, iso, colorOf) {
+export function surfaceNets(field, NX, NY, NZ, lo, h, iso, colorOf, place = null) { // place: where a cell's vertex goes, when not the middle of its crossings (js/house.js crisp)
   const NXY = NX * NY, vid = new Int32Array(NX * NY * NZ).fill(-1), P = [], C = [];
   const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
   const corner = c => [c & 1, (c >> 1) & 1, (c >> 2) & 1];
@@ -185,8 +185,8 @@ export function surfaceNets(field, NX, NY, NZ, lo, h, iso, colorOf) {
       const t = vals[a] / (vals[a] - vals[b]), A = corner(a), B = corner(b);
       sx += A[0] + t * (B[0] - A[0]); sy += A[1] + t * (B[1] - A[1]); sz += A[2] + t * (B[2] - A[2]); m++;
     }
-    vid[base] = P.length / 3;
-    P.push(lo[0] + (x + sx / m) * h, lo[1] + (y + sy / m) * h, lo[2] + (z + sz / m) * h);
+    vid[base] = P.length / 3; const at = place && place([x, y, z], vals, [sx / m, sy / m, sz / m]) || [sx / m, sy / m, sz / m];
+    P.push(lo[0] + (x + at[0]) * h, lo[1] + (y + at[1]) * h, lo[2] + (z + at[2]) * h);
     C.push(...colorOf(base, P.length / 3 - 1));
   }
   const T = [], quad = (a, b, c, d, flip) => { if (a < 0 || b < 0 || c < 0 || d < 0) return; if (flip) T.push(a, c, b, a, d, c); else T.push(a, b, c, a, c, d); };

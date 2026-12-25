@@ -3,10 +3,11 @@
 // a solid block the size of the room, with every place the filming cameras saw through taken out of it. What no camera saw
 // (inside a cabinet, behind a sofa) stays solid, which is how a print wants it, and the result is always one closed piece.
 // The walls come from the camera solve (js/room.js), since a splat's own depth of a plain wall is up to half a metre out.
-import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=31';
+import { houseMesh, outsideHouse } from './house.js?v=8';
+import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=33';
 import { wellComposed } from './print.js?v=9';
 import { wallSpots, standing, grids } from './room.js?v=15';
-import { straighten } from './roomsolve.js?v=13';
+import { straighten } from './roomsolve.js?v=15';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 // the solve's floor plan (js/roomsolve.js floorPlan): at(P) whether world point P stands in its open space, and the corners of that space
@@ -62,6 +63,7 @@ export function spread({ w, h, rgb }, known, guess, { tie = 0.0005, edge = 0.05,
 // shape: { ax, planes, size, points: [x, y, z, err, ...], cloud? } (view.json `shape`; cloud: { pos, cell }, js/stereo.js, points.bin). res: cells along the longest side. wall: the
 // walls' and floor's thickness, as a share of the room's height. Returns { positions, colors, indices, cell, outward, room }.
 export function roomMesh(maps, shape, { res = 300, wall = 0.03, smooth = 3, even = 1.3, floorPlan = false, massing = false, post = null, keep = false, /* the grid too, for js/room-pieces.js */ onProgress = () => {} } = {}) {
+  if (shape.house) return houseMesh(shape, { surfaceNets, windsOutward }, { res, wall, floorPlan, massing, post, keep, onProgress });
   let { cloud } = shape; const { ax, planes, size } = shape, n = shape.points.length / 4, pts = Array.from({ length: n }, (_, i) => shape.points.slice(4 * i, 4 * i + 3)), err = Array.from({ length: n }, (_, i) => shape.points[4 * i + 3]);
   const guesses = [], { spots, ends, cell } = wallSpots(shape, pts, err, maps, { near: guesses }), at = (a, b) => planes.findIndex(p => p.axis === a && p.side === b);
   // the confirmed bare places, looked up by plane and cell
@@ -287,9 +289,10 @@ export function joinUp({ field, NX, NY, NZ, h }, least, drop, gap) {
 }
 
 // The triangles of the block's outside and its rim, and the colour to paint them, for js/texture.js `plain`.
-export function roomOutside({ positions: p, indices: t, room: { ax, ends, wall, rgb } }) {
+export function roomOutside({ positions: p, indices: t, room }) {
+  const { ax, ends, wall, rgb } = room;
   const of = new Uint8Array(t.length / 3);
-  for (let f = 0; f < of.length; f++) { const m = [0, 1, 2].map(k => (p[3 * t[3 * f] + k] + p[3 * t[3 * f + 1] + k] + p[3 * t[3 * f + 2] + k]) / 3), q = ax.map(a => dot(a, m)), e = 0.35 * wall; if (q[0] < ends[0][0] - e || q[0] > ends[0][1] + e || q[2] < ends[2][0] - e || q[2] > ends[2][1] + e || q[1] < ends[1][0] - e) of[f] = 1; }
+  for (let f = 0; f < of.length; f++) { const m = [0, 1, 2].map(k => (p[3 * t[3 * f] + k] + p[3 * t[3 * f + 1] + k] + p[3 * t[3 * f + 2] + k]) / 3), q = ax.map(a => dot(a, m)), e = 0.35 * wall; if (room.house ? outsideHouse(room, q) : q[0] < ends[0][0] - e || q[0] > ends[0][1] + e || q[2] < ends[2][0] - e || q[2] > ends[2][1] + e || q[1] < ends[1][0] - e) of[f] = 1; }
   return { of: f => of[f] === 1, rgb };
 }
 

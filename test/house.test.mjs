@@ -1,0 +1,52 @@
+// A made-up house, drawn as depth from places walked through it: its walls, its furniture and the solid made of them (js/house.js), and its empty air (js/houseair.js).
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { surfaceNets, windsOutward } from '../public/js/mesh.js'; import { houseShape, houseMesh } from '../public/js/house.js'; import { houseAir, inAir } from '../public/js/houseair.js'; import { printCheck } from '../public/js/print.js';
+const H = 2.5, WALLS = [[0, 0, 10, 0], [10, 0, 10, 4], [10, 4, 6, 4], [6, 4, 6, 5], [6, 5, 0, 5], [0, 5, 0, 0], [6, 0, 6, 1.5], [6, 2.7, 6, 4]], BOX = [2, 1.8, 3.6, 2.6, 0.75]; // two rooms and the wall between them, with a doorway; a table
+const cast = (o, d) => { let best = 1e9; const y = d[1] > 0 ? (H - o[1]) / d[1] : -o[1] / d[1]; if (y > 0) best = y; for (const [a, b, c, e] of WALLS) { const dx = c - a, dz = e - b, k = d[0] * dz - d[2] * dx; if (Math.abs(k) < 1e-9) continue; const s = ((a - o[0]) * dz - (b - o[2]) * dx) / k, v = ((a - o[0]) * d[2] - (b - o[2]) * d[0]) / k; if (s > 1e-6 && v >= 0 && v <= 1) best = Math.min(best, s); }
+  let n = 0, f = 1e9; [[0, BOX[0], BOX[2]], [1, 0, BOX[4]], [2, BOX[1], BOX[3]]].forEach(([k, l, h]) => { const p = (l - o[k]) / d[k], q = (h - o[k]) / d[k]; n = Math.max(n, Math.min(p, q)); f = Math.min(f, Math.max(p, q)); }); return n < f && n > 1e-6 ? Math.min(best, n) : best; };
+const maps = []; for (const [x, z] of [[1, 1], [3, 1], [5, 1], [5, 4], [3, 4], [1, 4], [1, 2.4], [7, 1], [9, 1], [9, 3], [7, 3], [8, 2]]) for (let k = 0; k < 8; k++) {
+  const a = k * Math.PI / 4 + 0.1, tilt = -0.25, f = [Math.cos(a) * Math.cos(tilt), Math.sin(tilt), Math.sin(a) * Math.cos(tilt)], r = [-Math.sin(a), 0, Math.cos(a)], dn = [f[1] * r[2] - f[2] * r[1], f[2] * r[0] - f[0] * r[2], f[0] * r[1] - f[1] * r[0]], R = [...r, ...dn, ...f], C = [x, 1.4, z], t = [0, 1, 2].map(i => -(R[3 * i] * C[0] + R[3 * i + 1] * C[1] + R[3 * i + 2] * C[2])), w = 120, h = 90, fx = 75, depth = new Float32Array(w * h), seen = [];
+  for (let v = 0; v < h; v++) for (let u = 0; u < w; u++) { const p = (u + 0.5 - w / 2) / fx, q = (v + 0.5 - h / 2) / fx, d = [0, 1, 2].map(i => r[i] * p + dn[i] * q + f[i]), s = cast(C, d); depth[v * w + u] = s; if (u % 12 === 5 && v % 12 === 5) seen.push(C.map((c, i) => c + s * d[i])); } maps.push({ R, t, fx, fy: fx, cx: w / 2, cy: h / 2, w, h, depth, seen, C });
+}
+const shape = { ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], size: 10, planes: [[0, -1, 0], [0, 1, 10], [1, -1, 0], [1, 1, H], [2, -1, 0], [2, 1, 5]].map(([axis, side, at]) => ({ axis, side, at, n: 100 })) };
+const S = houseShape(maps, shape, {});
+const area = P => Math.abs(P.reduce((s, p, i) => { const q = P[(i + 1) % P.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+test('its floor has the house’s own outline, not the box round it, and the wall between its rooms', () => {
+  assert.ok(S?.house); const A = S.house.cells.reduce((s, c) => s + area(c), 0); assert.ok(Math.abs(A - 46) < 2, `floor ${A.toFixed(1)} m², not 46`); // the box is 50
+  for (const e of [...S.house.edges, ...S.house.inner]) assert.ok(Math.min(Math.abs(e[0] - e[2]), Math.abs(e[1] - e[3])) < 0.02, `a slanted wall ${e}`);
+  assert.ok(S.house.inner.some(e => Math.hypot(e[0] - e[2], e[1] - e[3]) > 0.8), 'no wall between the rooms');
+});
+test('the table is one plain block of its own size', () => {
+  const T = S.house.things.filter(t => t.x > 1.5 && t.x < 4.1 && t.z > 1.3 && t.z < 3.1); assert.equal(T.length, 1); const [a, b] = [T[0].w, T[0].d].sort((p, q) => q - p); assert.ok(Math.abs(a - 1.6) < 0.25 && Math.abs(b - 0.8) < 0.25 && Math.abs(T[0].tall - 0.75) < 0.15, `${a} × ${b}, ${T[0].tall} high`);
+});
+test('its models have no gaps, with furniture and as a floor plan', () => { for (const floorPlan of [false, true]) { const c = printCheck(houseMesh(S, { surfaceNets, windsOutward }, { floorPlan, res: 220, wall: 0.06, floor: 0.05 })); assert.deepEqual([c.pieces, c.openEdges, c.pinchedEdges], [1, 0, 0]); } });
+test('the middle of a room and under the floor are kept clear; the table, the walls and the floor aren’t', () => {
+  const A = houseAir(maps, S), clear = inAir(A, S), was = p => clear(...p); assert.ok(was([4.5, 1.3, 2.4]) && was([8, 1.2, 1.5]) && was([4, -0.4, 2])); for (const p of [[2.8, 0.74, 2.2], [2.8, 0.3, 2.2], [0.02, 1.2, 2.5], [5, 0.01, 3], [6, 1.2, 0.8]]) assert.ok(!was(p), `${p} was cleared`);
+});
+test('told what the frames show, it makes the table a table, once', () => {
+  const see = m => { const of = new Uint8Array(m.w * m.h); m.depth.forEach((d, i) => { const c = [(i % m.w + 0.5 - m.cx) / m.fx, (Math.floor(i / m.w) + 0.5 - m.cy) / m.fy, 1], p = [0, 1, 2].map(k => m.C[k] + d * (m.R[k] * c[0] + m.R[3 + k] * c[1] + m.R[6 + k] * c[2])); of[i] = p[0] > BOX[0] - 0.02 && p[0] < BOX[2] + 0.02 && p[2] > BOX[1] - 0.02 && p[2] < BOX[3] + 0.02 && p[1] > 0.03 && p[1] < 0.8 ? 1 : 0; }); return { w: m.w, h: m.h, of, segs: [{ k: 199, sure: 1 }, { k: 67, sure: 1 }] }; };
+  const F = houseShape(maps.map(m => ({ ...m, depth: m.depth.slice(), see: see(m) })), shape, {}), T = F.house.things.filter(t => t.x > 1.5 && t.x < 4.1 && t.z > 1.3 && t.z < 3.1); assert.equal(T.length, 1); assert.match(T[0].name, /able/); const [a, b] = [T[0].w, T[0].d].sort((p, q) => q - p); assert.ok(Math.abs(a - 1.6) < 0.25 && Math.abs(b - 0.8) < 0.25, `${a} × ${b}`);
+  const c = printCheck(houseMesh(F, { surfaceNets, windsOutward }, { res: 220, wall: 0.06 })); assert.deepEqual([c.pieces, c.openEdges, c.pinchedEdges], [1, 0, 0]);
+});
+test('a house with a sharp corner has no gaps in it', () => {
+  const p = [[0, 0], [10, 0], [0, 5]], c = printCheck(houseMesh({ ...shape, house: { u: 1, cells: [p], edges: p.map((a, i) => [...a, ...p[(i + 1) % 3]]), inner: [], things: [] } }, { surfaceNets, windsOutward }, { res: 220, wall: 0.25 })); assert.deepEqual([c.pieces, c.openEdges, c.pinchedEdges], [1, 0, 0]);
+});
+test('if telling the furniture from the frames fails, the walls and plain blocks still come', () => {
+  const L = [], F = houseShape(maps.map(m => ({ ...m, depth: m.depth.slice(), see: { w: 4, h: 4, of: new Uint8Array(16).fill(3), segs: [{ k: 67, sure: 1 }] } })), shape, { log: s => L.push(s) }); assert.ok(F.house.things.length && F.house.edges.length); assert.ok(L.some(l => /by its height alone/.test(l)));
+});
+test('the model takes its colours from the frames: a red table on a grey floor, blue behind it, and nothing where no frame looked', async () => {
+  const { packPhotos, readPhotos, paintHouse } = await import('../public/js/housepaint.js'), { roomOutside } = await import('../public/js/room-mesh.js'), F = houseShape(maps.map(m => ({ ...m, depth: m.depth.slice() })), shape), u = F.house.u, thing = F.house.things[0], ax = F.ax, d3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], floor = F.planes.find(p => p.axis === 1 && p.side < 0).at, W = 64, H = 64;
+  const mesh = houseMesh(F, { surfaceNets, windsOutward }, { res: 120, massing: true });
+  // each frame coloured by what its depth lands on
+  const paint = m => { const rgb = new Uint8Array(3 * W * H), C = [0, 1, 2].map(a => -(m.R[a] * m.t[0] + m.R[3 + a] * m.t[1] + m.R[6 + a] * m.t[2])); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const X = (x + 0.5) / W * m.w, Y = (y + 0.5) / H * m.h, z = m.depth[(Y | 0) * m.w + (X | 0)], c = [(X - m.cx) / m.fx * z - 0, (Y - m.cy) / m.fy * z, z], P = [0, 1, 2].map(a => C[a] + m.R[a] * c[0] + m.R[3 + a] * c[1] + m.R[6 + a] * c[2]), q = ax.map(a => d3(a, P)), on = Math.abs(q[0] - thing.x) < thing.w / 2 + 0.05 * u && Math.abs(q[2] - thing.z) < thing.d / 2 + 0.05 * u && q[1] > floor + 0.1 * u; rgb.set(on ? [200, 30, 30] : q[1] < floor + 0.1 * u ? [120, 120, 120] : [30, 30, 200], 3 * (y * W + x)); } return rgb; };
+  const pics = maps.map(paint), file = packPhotos(maps.map((m, i) => ({ R: m.R, t: m.t, fx: m.fx / m.w, fy: m.fy / m.h, cx: m.cx / m.w, cy: m.cy / m.h, depth: m.depth, dw: m.w, dh: m.h, jpeg: Uint8Array.of(i) })), u), views = readPhotos(file.buffer, b => ({ rgb: pics[b[0]], w: W, h: H }));
+  assert.equal(views.length, maps.length); const r = await paintHouse(mesh, views, { atlasSize: 1024, plain: roomOutside(mesh) }), P = mesh.positions, T = mesh.indices, seen = { table: [], floor: [], out: [] };
+  for (let f = 0; f < T.length / 3; f++) for (const w of [[0.34, 0.33, 0.33], [0.7, 0.15, 0.15], [0.15, 0.7, 0.15], [0.15, 0.15, 0.7]]) { // places on the triangles, as flat parts have few corners
+    const mix = g => w[0] * g(0) + w[1] * g(1) + w[2] * g(2), at = [0, 1, 2].map(k => mix(j => P[3 * T[3 * f + j] + k])), q = ax.map(a => d3(a, at)), px = [0, 1].map(k => Math.floor(mix(j => r.uv[6 * f + 2 * j + k]) * r.atlas.w)), c = [0, 1, 2].map(k => r.atlas.rgba[4 * (px[1] * r.atlas.w + px[0]) + k] / 255); if (Math.abs(q[0] - thing.x) < thing.w / 3 && Math.abs(q[2] - thing.z) < thing.d / 3 && q[1] > floor + 0.5 * thing.tall * u) seen.table.push(c); else if (Math.abs(q[1] - floor) < 0.01 * u && Math.hypot(q[0] - thing.x, q[2] - thing.z) > 1.2 * u) seen.floor.push(c); }
+  const share = (L, ok) => L.filter(ok).length / L.length; assert.ok(seen.table.length && seen.floor.length); assert.ok(share(seen.table, c => c[0] > 2 * c[2]) > 0.9, 'table red'); assert.ok(share(seen.floor, c => Math.abs(c[0] - c[2]) < 0.15) > 0.7, 'floor grey ' + share(seen.floor, c => Math.abs(c[0] - c[2]) < 0.15)); assert.ok(r.uv.every(v => v >= 0 && v <= 1));
+});
+test('flat parts are a few big triangles: the same shape, still closed', async () => {
+  const { flatten } = await import('../public/js/flatten.js'), n = 21, at = (x, y, z) => (x * n + y) * n + z, P = [], T = [], id = new Map(), v = (...p) => { const k = at(...p); if (!id.has(k)) { id.set(k, P.length / 3); P.push(...p); } return id.get(k); };
+  for (let a = 0; a < 3; a++) for (const s of [0, n - 1]) for (let i = 0; i < n - 1; i++) for (let j = 0; j < n - 1; j++) { const c = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => { const p = []; p[a] = s; p[(a + 1) % 3] = i + x; p[(a + 2) % 3] = j + y; return v(...p); }); if (!s) c.reverse(); T.push(c[0], c[1], c[2], c[0], c[2], c[3]); }
+  const m = flatten({ positions: Float32Array.from(P), indices: Uint32Array.from(T) }, { near: 0.01 }), c = printCheck({ ...m, colors: new Float32Array(m.positions.length) }); assert.ok(m.indices.length / 3 < 200, `${m.indices.length / 3} triangles left of ${T.length / 3}`); assert.deepEqual([c.pieces, c.openEdges, c.pinchedEdges], [1, 0, 0]); assert.ok(Math.abs(c.volume - 8000) < 1, `volume ${c.volume}`);
+});

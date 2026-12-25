@@ -239,6 +239,22 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   const terms = chainE.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) }));
   log(`room solve: pose graph ${g1.start.toFixed(0)} -> ${g1.end.toFixed(1)} (${keptLoops.length} loops${dropped ? `, ${dropped} dropped that the rest disagreed with` : ''})`);
 
+  let floors = [], ways = null, held = [];
+  // 4a. a floor is level and one height all through: every frame that sees some says how high it is over it and which way is up. Tied by its neighbours and a few loops alone, house 2's walk
+  // sank and rose 80 cm and its rooms stood at different heights (2026-12-25). shortcut: a sunken room is taken up to the rest; a floor over 1.2 m off (upstairs) is left alone.
+  try {
+    let up = gravity(seedMaps, P, { f, width, height, m3t, m3mulv }), spread = null;
+    if (up) for (let round = 0; round < 3; round++) {
+      const all = []; for (let i = 0; i < n; i++) { const m = floorUnder(D[i], m3mulv(P.R[i], up), { f, width, height }); if (m) { const c = m3mulv(m3t(P.R[i]), P.T[i]); all.push({ i, ...m, h: -(c[0] * up[0] + c[1] * up[1] + c[2] * up[2]) - m.d }); } }
+      const med = a => a.sort((x, y) => x - y)[a.length >> 1], near = all.filter((m, k) => Math.abs(m.h - med(all.slice(Math.max(0, k - 10), k + 11).map(q => q.h))) < 0.25); if (near.length < 20) { log(`room solve: floor not used (${near.length} frames see it)`); break; }
+      // measured from where the walk starts, as the first camera is the one that stays
+      const first = near.slice(0, 30), U = [0, 1, 2].map(k => med(first.map(m => m3mulv(m3t(P.R[m.i]), m.n)[k]))), l = Math.hypot(...U); up = U.map(x => x / l); const at = m => { const c = m3mulv(m3t(P.R[m.i]), P.T[m.i]); return -(c[0] * up[0] + c[1] * up[1] + c[2] * up[2]) - m.d; }, F = med(first.map(at)), a0 = perp(up), b0 = cross(up, a0), kept = near.filter(m => Math.abs(at(m) - F) < 1.2), wide = () => { const v = kept.map(at).sort((x, y) => x - y); return v[Math.floor(0.95 * v.length)] - v[Math.floor(0.05 * v.length)]; }; spread ??= wide();
+      floors = kept.map(m => ({ nodes: [m.i], f: (Ri, ti) => { const Rt = m3t(Ri), w = m3mulv(Rt, m.n), c = m3mulv(Rt, ti); return [10 * (w[0] * a0[0] + w[1] * a0[1] + w[2] * a0[2]), 10 * (w[0] * b0[0] + w[1] * b0[1] + w[2] * b0[2]), 6 * (-(c[0] * up[0] + c[1] * up[1] + c[2] * up[2]) - m.d - F)]; } }));
+      solveGraph(P, terms.concat(floors), n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.78 + 0.02 * it / k, 'Levelling the floor')); if (round === 2) log(`room solve: one level floor, seen by ${kept.length} of ${n} frames: ${spread.toFixed(2)} m of ups and downs -> ${wide().toFixed(2)}`);
+    }
+  } catch (e) { floors = []; log(`room solve: floor not used (${e.message})`); }
+  terms.push(...floors);
+
   // 4b. walls run two ways (a "Manhattan" house): each frame's own walls, measured from its depth, give its heading; a frame the chain
   // turned wrong (a hallway walked once, never seen again to close a loop) is turned back to them. Frames more than 15° off either way
   // (furniture, stairs) are left out.
@@ -263,11 +279,20 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
       const kept = meas.filter(m => Math.abs(off(P.R[m.i], m.dc)) < Math.sin(80 * Math.PI / 180));
       if (kept.length < 10) log(`room solve: walls not used (${kept.length} of ${meas.length} frames near the two ways)`);
       if (kept.length >= 10) {
-        const g2 = solveGraph(P, terms.concat(kept.map(m => ({ nodes: [m.i], f: Ri => [off(Ri, m.dc) * 15] }))), n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.8 + 0.05 * it / k, 'Straightening the walls'));
+        held = kept.map(m => ({ nodes: [m.i], f: Ri => [off(Ri, m.dc) * 15] })); ways = { up, A, B }; const g2 = solveGraph(P, terms.concat(held), n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.8 + 0.05 * it / k, 'Straightening the walls'));
         log(`room solve: walls two ways, ${kept.length} of ${meas.length} frames held to them (${g2.start.toFixed(0)} -> ${g2.end.toFixed(1)})`);
       }
     }
   } catch (e) { log(`room solve: walls not used (${e.message})`); }
+
+  // 4c. a wall is one flat plane for every frame that sees it: frames of a plain wall share no features with the other passes, so the walk came round 30-50 cm off and the wall stood twice.
+  // Each frame's walls are moved onto the same wall as the other passes saw it (never as its own neighbours in time did, or it would only agree with itself).
+  if (ways) try {
+    const F = []; for (let i = 0; i < n; i++) F.push(...wallsIn(D[i], i, P, ways, { f, width, height, m3t, m3mulv })); let first = null, last = null, used = 0;
+    for (const gate of [0.5, 0.4, 0.3, 0.2, 0.2]) { const T = sameWalls(F, P, ways, { m3t, m3mulv }, gate); const on = T.filter(t => t.to != null); if (on.length < 30) { log(`room solve: walls not joined (${on.length} seen by another pass)`); break; } const e = on.map(t => Math.abs(t.to - t.at)).sort((a, b) => a - b); first ??= e[Math.floor(0.8 * e.length)]; last = e[Math.floor(0.8 * e.length)]; used = new Set(on.map(t => t.o.i)).size;
+      solveGraph(P, terms.concat(held, on.map(({ o, to }) => { const w = 5 / (1 + 0.5 * o.far), ax = ways[o.k]; return { nodes: [o.i], f: (Ri, ti) => { const X = m3mulv(m3t(Ri), [o.p[0] - ti[0], o.p[1] - ti[1], o.p[2] - ti[2]]), r = X[0] * ax[0] + X[1] * ax[1] + X[2] * ax[2] - to; return [w * r / Math.sqrt(1 + (r / 0.3) ** 2)]; } }; })), n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.85 + 0.03 * it / k, 'Joining the walls')); }
+    if (last != null) log(`room solve: walls joined over ${used} of ${n} frames, 4 in 5 within ${(100 * first).toFixed(0)} -> ${(100 * last).toFixed(0)} cm of the same wall from another pass`);
+  } catch (e) { log(`room solve: walls not joined (${e.message})`); }
 
   // 5. tracks over the checked matches (frames near each other, and the loops), triangulated
   const parent = new Map(), find = x => { while (parent.has(x) && parent.get(x) !== x) { const p = parent.get(x); parent.set(x, parent.get(p) ?? p); x = p; } return x; };
@@ -445,6 +470,33 @@ function solveGraph(P, terms, n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, onIt
     onIt(it, K);
   }
   return { start, end: c0 };
+}
+
+// The walls and level surfaces (floor, ceiling, table tops) in one frame's depth, square to the house: [{ i, k: 'A', 'B' or 'up' (which way it faces), s: from which side, p: its middle (the camera's directions), far, a, b: how far it runs, n }].
+function wallsIn(s, i, P, ways, { f, width, height, m3t, m3mulv }) {
+  if (!s) return []; const kx = width / s.w / f, ky = height / s.h / f, r = 3, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], at = (x, y) => { const z = s.d[y * s.w + x]; return z > 0.2 && z < 5 ? [((x + 0.5) - s.w / 2) * kx * z, ((y + 0.5) - s.h / 2) * ky * z, z] : null; }, W = { A: m3mulv(P.R[i], ways.A), B: m3mulv(P.R[i], ways.B), up: m3mulv(P.R[i], ways.up) }, H = new Map(); let total = 0;
+  for (let y = r; y < s.h - r; y += 3) for (let x = r; x < s.w - r; x += 3) { total++; const l = at(x - r, y), q = at(x + r, y), t = at(x, y - r), b = at(x, y + r), p = at(x, y); if (!l || !q || !t || !b || !p) continue; const n = cross(q.map((v, k) => v - l[k]), b.map((v, k) => v - t[k])), L = Math.hypot(...n) || 1; for (const k of ['A', 'B', 'up']) { const c = dot(n, W[k]) / L; if (Math.abs(c) < 0.95) continue; const d = dot(p, W[k]), key = k + Math.sign(d); (H.get(key) || H.set(key, []).get(key)).push([d, p]); } }
+  const out = []; for (const [key, L] of H) { let rest = L; for (let g = 0; g < 2; g++) { if (rest.length < 0.04 * total) break; const V = rest.map(v => v[0]).sort((a, b) => a - b); let best = 0, m = 0; for (let a = 0, b = 0; a < V.length; a++) { while (b < V.length && V[b] - V[a] < 0.12) b++; if (b - a > best) { best = b - a; m = V[(a + b) >> 1]; } } const on = rest.filter(v => Math.abs(v[0] - m) < 0.08); rest = rest.filter(v => Math.abs(v[0] - m) > 0.2); if (on.length < 0.04 * total) break;
+    const p = [0, 1, 2].map(k => on.reduce((s, v) => s + v[1][k], 0) / on.length), k = key.replace(/-?1$/, ''), run = q => { const o = on.map(v => dot(v[1], W[q])).sort((a, b) => a - b), mid = dot(p, W[q]); return [o[Math.floor(0.05 * o.length)] - mid, o[Math.floor(0.95 * o.length)] - mid]; }; out.push({ i, k, s: key.slice(k.length), p, far: Math.abs(m), a: run(OVER[k][0]), b: run(OVER[k][1]), n: on.length / total }); } }
+  return out;
+}
+const OVER = { A: ['B', 'up'], B: ['A', 'up'], up: ['A', 'B'] }; // the two ways a surface runs
+// Where each of those walls stands by the other passes: { o, at, to } (to: null when no other pass saw one within `gate` metres).
+function sameWalls(F, P, ways, { m3t, m3mulv }, gate) {
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], L = F.map(o => { const X = m3mulv(m3t(P.R[o.i]), o.p.map((v, k) => v - P.T[o.i][k])), at = dot(X, ways[o.k]), [m, v] = OVER[o.k].map(q => dot(X, ways[q])); return { o, at, a: m + o.a[0], b: m + o.a[1], c: v + o.b[0], d: v + o.b[1], w: Math.sqrt(o.n) / (1 + o.far) }; });
+  return L.map(t => { const N = L.filter(q => q.o.k === t.o.k && q.o.s === t.o.s && Math.abs(q.o.i - t.o.i) > 40 && Math.abs(q.at - t.at) < gate + 0.2 && Math.min(q.b, t.b) - Math.max(q.a, t.a) > 0.3 * Math.min(q.b - q.a, t.b - t.a) && (t.o.k !== 'up' || Math.min(q.d, t.d) - Math.max(q.c, t.c) > 0.3 * Math.min(q.d - q.c, t.d - t.c))); if (N.length < 4) return { ...t, to: null };
+    let best = 0, to = null; for (let v = t.at - gate; v <= t.at + gate; v += 0.03) { let s = 0; for (const q of N) s += q.w * Math.exp(-(((q.at - v) / 0.1) ** 2) / 2); s *= 1 - 0.4 * Math.abs(v - t.at) / gate; if (s > best) { best = s; to = v; } } return { ...t, to: best > 0.4 ? to : null }; });
+}
+
+// The floor in one frame's depth, given about which way is up in it: { n (up, in the camera's directions), d (how high the camera is over it) }, or null. The lowest level surface there is
+// enough of, as a table or a couch is level too.
+export function floorUnder(s, up, { f, width, height }) {
+  if (!s) return null; const kx = width / s.w / f, ky = height / s.h / f, at = (x, y) => { const z = s.d[y * s.w + x]; return z > 0.2 && z < 5 ? [((x + 0.5) - s.w / 2) * kx * z, ((y + 0.5) - s.h / 2) * ky * z, z] : null; }, Q = [], r = 3, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  for (let y = r; y < s.h - r; y += 3) for (let x = r; x < s.w - r; x += 3) { const l = at(x - r, y), q = at(x + r, y), t = at(x, y - r), b = at(x, y + r), p = at(x, y); if (!l || !q || !t || !b || !p) continue; const n = cross(q.map((v, k) => v - l[k]), b.map((v, k) => v - t[k])), L = Math.hypot(...n), c = -dot(n, up) / L; if (Math.abs(c) < 0.9) continue; const h = -dot(p, up); if (h > 0.25 && h < 2.4) Q.push([p, h]); }
+  const total = (s.w - 2 * r) * (s.h - 2 * r) / 9; if (Q.length < 0.05 * total) return null; const H = new Float64Array(50); for (const [, h] of Q) H[Math.floor(h / 0.05)]++; const S = H.map((v, k) => v + (H[k - 1] || 0) + (H[k + 1] || 0)); let k = 49; while (k > 0 && S[k] < Math.max(0.04 * total, 0.25 * Q.length)) k--; if (k <= 0) return null; while (k > 1 && S[k - 1] > S[k]) k--;
+  // the plane through it: d = -n.p, straightened twice
+  let n = up.slice(), d = (k + 0.5) * 0.05; for (let it = 0; it < 4; it++) { const I = Q.filter(([p]) => Math.abs(-dot(p, n) - d) < (it < 2 ? 0.12 : 0.07)); if (I.length < 0.03 * total) return null; const M = [0, 1, 2].map(a => I.reduce((s, [p]) => s + p[a], 0) / I.length), a = perp(n), b = cross(n, a); let aa = 1e-3, bb = 1e-3, ab = 0, ah = 0, bh = 0; for (const [p] of I) { const q = p.map((v, k) => v - M[k]), x = dot(q, a), z = dot(q, b), y = dot(q, n); aa += x * x; bb += z * z; ab += x * z; ah += x * y; bh += z * y; } const D = aa * bb - ab * ab, g = (ah * bb - bh * ab) / D, e = (bh * aa - ah * ab) / D, v = n.map((c, k) => c - g * a[k] - e * b[k]), L = Math.hypot(...v); n = v.map(c => c / L); d = -dot(M, n); }
+  return dot(n, up) > 0.85 ? { n, d } : null;
 }
 
 // Up, from the floor in the lower half of each depth map: a plane facing up in the picture (the phone is held tilted, so its picture's own

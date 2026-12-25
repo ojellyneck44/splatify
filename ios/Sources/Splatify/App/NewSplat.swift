@@ -28,7 +28,7 @@ struct NewSplatSheet: View {
         .alert("Stop sending? The frames sent so far are thrown away.", isPresented: $askStop) { Button("Stop", role: .destructive) { store.cancelSend(); store.sheet = nil }; Button("Keep sending", role: .cancel) {} }
     }
     private func close() { if store.sending != nil, store.sending?.error == nil { askStop = true } else { store.sending = nil; store.sheet = nil } }
-    private func start(_ url: URL) { let n = name.trimmingCharacters(in: .whitespaces); store.start(video: url, name: n.isEmpty ? store.nextName : String(n.prefix(60))) }
+    private func start(_ url: URL) { let n = name.trimmingCharacters(in: .whitespaces); store.start(video: url, name: n.isEmpty ? store.nextName : String(n.prefix(60)), room: store.filmsRoom) }
     private func take(_ i: PhotosPickerItem) {
         fetching = true
         Task {
@@ -40,9 +40,15 @@ struct NewSplatSheet: View {
     @ViewBuilder private var pick: some View {
         TextField(store.nextName, text: $name).font(.geist(20, .semibold)).foregroundStyle(Ink.paper).submitLabel(.done).accessibilityLabel("Splat name")
             .padding(.horizontal, 14).frame(minHeight: 50).background(Ink.raised, in: RoundedRectangle(cornerRadius: 9))
+        Picker("What are you filming?", selection: Binding { store.filmsRoom } set: { v in withAnimation(.easeOut(duration: 0.2)) { store.filmsRoom = v } }) { Text("A thing or a person").tag(false); Text("A room").tag(true) }.pickerStyle(.segmented)
         VStack(alignment: .leading, spacing: 14) {
             DropHead(title: "How to film it", open: tips, line: tips) { withAnimation(.spring(duration: 0.38, bounce: 0.08)) { tips.toggle() } }.background(Ink.raised).zIndex(1)
-            if tips {
+            if tips, store.filmsRoom {
+                Tip("arrow.trianglehead.2.clockwise", "Circle the middle of the room, facing across it", "Walk slowly round the middle of the room, a big step from it (round a coffee table is ideal), the phone pointing across the room. Go round twice: at chest height, then at knee height. About a minute a room. At the end, sweep the phone slowly down over the floor where you walked.").drops(0)
+                Tip("sofa", "Show the big things from two sides", "Hold each couch, table and counter in view with its feet on the floor and its top showing, then again from another side. That's how the 3D model knows its size, and a side nobody films is left plain.").drops(1)
+                Tip("figure.walk", "Walk, don't spin", "Turning on the spot shows a thing from one place only, and those frames can't be placed. One room comes out sharpest. For a whole floor in one video (up to 8 minutes), circle each room, then walk on slowly with the phone on something with detail (a door frame, a picture, a shelf), not a plain wall.").drops(2)
+                Tip("hand.raised", "Keep it steady", "Both hands, elbows against your sides, soft knees. Lights on, curtains open, and nobody moving through it. Mirrors, windows and screens come out blurry.").drops(3)
+            } else if tips {
                 Tip("arrow.trianglehead.2.clockwise", "Three slow laps around it", "First at eye level. Then with your arm up, the phone above your head (higher than the top of theirs), tilted down at it. Then low, near your waist, tilted up. Keep them head to toe in the picture the whole way round. Twice as slow as feels natural: the top of a head and under a chin only come out if a lap filmed them.").drops(0)
                 Laps().drops(1)
                 Tip("viewfinder", "Keep it in the middle", "Fill about half the frame, all of it in view the whole way round: a head cut off at the top stays missing. Don't zoom or switch lenses.").drops(2)
@@ -62,15 +68,15 @@ struct NewSplatSheet: View {
         HStack(alignment: .firstTextBaseline) { Text("Splat model").legend(); Text(here ? "times on this phone" : "times on a recent computer").font(.geist(13)).foregroundStyle(Ink.paper3) }
         OptionRow(title: "stamp", side: "About \(min(here ? "phone" : "computer", "stamp"))", note: here ? "Quickest, and the safest on older iPhones." : "Quickest.", on: store.version == "stamp") { store.version = "stamp" }
         OptionRow(title: "chisel", side: "About \(min(here ? "phone" : "computer", "chisel"))", note: "Trained at a larger size: finer detail.", on: store.version == "chisel") { store.version = "chisel" }
-        SwitchRow(title: "Isolate the object", note: "Keeps only the thing you walked around: no floor, walls or things nearby. Best for one object on a floor or table.", on: Binding { store.isolate } set: { store.isolate = $0 })
-        if here { Callout(Text("Made on this phone:").bold().foregroundStyle(Ink.paper) + Text(" less detail than on a computer. For the sharpest face, choose Another device.")) }
+        if !store.filmsRoom { SwitchRow(title: "Isolate the object", note: "Keeps only the thing you walked around: no floor, walls or things nearby. Best for one object on a floor or table.", on: Binding { store.isolate } set: { store.isolate = $0 }) }
+        if here { Callout(Text("Made on this phone:").bold().foregroundStyle(Ink.paper) + Text(store.filmsRoom ? " a small version of the room, without its measured 3D model. For straight walls and furniture you can print, choose Another device." : " less detail than on a computer. For the sharpest face, choose Another device.")) }
 
-        Button { film = true } label: { Label("Film with guidance", systemImage: "video") }.buttonStyle(.big(.primary))
+        if !store.filmsRoom { Button { film = true } label: { Label("Film with guidance", systemImage: "video") }.buttonStyle(.big(.primary)) }
         let getting = fetching
         PhotosPicker(selection: $item, matching: .videos, preferredItemEncoding: .current) { Label(getting ? "Getting the video…" : "Choose a video", systemImage: "photo.on.rectangle") }.buttonStyle(.big()).disabled(fetching)
         Text("Use one video, filmed while walking around. Filming in the Camera app? Set Settings › Camera › Record Video to 1080p at 60 fps: indoors, each frame comes out sharper. Your frames are deleted from the server once the splat is made, except a few photos kept with it for its 3D model.").fine()
     }
-    private func min(_ on: String, _ v: String) -> String { store.minutes[v]?[on].map { "\($0) min" } ?? (v == "stamp" ? "10 min" : "16 min") }
+    private func min(_ on: String, _ v: String) -> String { store.minutes[v]?[store.filmsRoom ? on + "Room" : on].map { "\($0) min" } ?? (v == "stamp" ? "10 min" : "16 min") }
 
     @ViewBuilder private func sending(_ s: Store.Sending) -> some View {
         Text(s.name).font(.geist(20, .semibold)).foregroundStyle(Ink.paper)

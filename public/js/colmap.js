@@ -173,7 +173,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, ben
     // the stretches COLMAP can place, in chunks, for the depth solve to join (splatlet.pieces = 0: without, for tests)
     let pieces = null;
     if (n > 300 && localStorage.getItem('splatlet.pieces') === '1') try { /* opt-in: on house 1 (IMG_1658) the joined cameras agreed with depth better (9.4% / 19.3% vs 11.8% / 26.6%) but trained to 15.4 dB held out */ pieces = await roomPieces(n, features, matches, reconstruct, { names: files.map(x => x.name), f: lens.f, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: 0.3 * p, total: 1, words: w }) }); } catch (e) { log(`colmap: no pieces (${e.message})`); }
-    const { roomSolve } = await import('./roomsolve.js?v=13'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
+    const { roomSolve } = await import('./roomsolve.js?v=15'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
     try { rc = await roomSolve(files, features, matches, { pieces, f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
     catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
   }
@@ -759,7 +759,7 @@ export function dropStrayPieces(images) {
 function dumpBench(rc, files) {
   const save = (name, parts) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(parts)); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
   const { focal, cx, cy, width, height } = rc.camera, reg = rc.images.filter(im => im.registered), names = new Set(reg.map(im => im.name));
-  save('cameras.json', [JSON.stringify({ cameras: reg.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: Array.from(im.t), fx: focal, fy: focal, cx, cy, width, height })), points: rc.points.map(p => ({ X: Array.from(p.xyz), rgb: Array.from(p.color, c => c / 255) })) })]);
+  save('cameras.json', [JSON.stringify({ cameras: reg.map(im => ({ image: im.name, R_w2c_rowmajor: Array.from(im.R), t_w2c: Array.from(im.t), fx: focal, fy: focal, cx, cy, width, height })), points: rc.points.map(p => ({ X: Array.from(p.xyz), rgb: Array.from(p.color, c => c / 255), v: p.track.map(([i]) => rc.images[i]?.registered ? rc.images[i].name : null).filter(Boolean) })) })]);
   save('list.txt', [reg.map(im => im.name).join('\n') + '\n']);
   save('frames.bin', files.filter(x => names.has(x.name)).flatMap(x => [new Int32Array([x.name.length]), new TextEncoder().encode(x.name), new Int32Array([x.size]), x]));
 }

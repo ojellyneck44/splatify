@@ -17,7 +17,7 @@ const row = (attr, [f, t, d]) => `<button class="mp-file" type="button" ${attr}=
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
-const WORKER = './mesh-worker.js?v=121', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
+const WORKER = './mesh-worker.js?v=129', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
 // the export's version in each price's key (functions/api/print/price.js keeps a price for good): a price made before the export
 // changed is never shown for the model it makes now (Splat 23 kept the $135.19 of the ground disc its old model was, 2026-12-22)
 const MADE_BY = `m${(WORKER.match(/v=([\w-]+)/)?.[1] || '0').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24)}`; // the deploy turns ?v=81 into ?v=<commit>-<stamp> (it crashed the page on the live site when read as digits, 2026-12-22)
@@ -45,13 +45,13 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
       ${!whole && j.size && j.size < 8e6 ? `<p class="fine mp-phone">${j.video ? 'Made on a phone. For the most detailed model, open this splat on a computer signed in to your account and press Remake from the video: a computer trains it with far more detail.' : 'Made on a phone. For the most detailed model, choose Another device when you make a splat, and let a computer train it.'}</p>` : '' /* a phone's splat (about 2 MB; a computer's is 20 MB or more) holds far less detail: the way to a model like a computer's (the owner, 2026-12-22) */}
     </section>
     <section class="mp-card mp-dl" aria-labelledby="mp-dl-h">
-      <h2 id="mp-dl-h">Download</h2>
-      <p class="muted mp-wait" id="mp-wait">${whole ? '' : 'Ready once the model is made.'}</p>
+      <h2 id="mp-dl-h">${whole ? 'The scan' : 'Download'}</h2>
+      ${whole ? '' : '<p class="muted mp-wait" id="mp-wait">Ready once the model is made.</p>'}
       <div class="mp-group" id="mp-files"${whole ? ' hidden' : ''}>
         <h3>To print it yourself</h3>
         <div class="mp-list">${PRINTS.map(x => row('data-print', x)).join('')}</div>
       </div>
-      <div class="mp-group">
+      <div class="mp-group"${whole ? ' hidden' : '' /* a room's files are all in its own list (js/room-page.js) */}>
         <h3>For 3D apps and AR</h3>
         <div class="mp-seg" role="radiogroup" aria-label="What the file includes">${[['subject', 'Just the subject'], ['scene', 'The whole scene']].map(([v, t]) => `<label><input type="radio" name="model-scope" value="${v}"${v === (room ? 'scene' : 'subject') ? ' checked' : ''}><span>${t}</span></label>`).join('')}</div>
         <div class="mp-list">${APPS.map(x => row('data-model', x)).join('')}</div>
@@ -157,6 +157,6 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     finally { b.innerHTML = html; ready(true); }
   }));
   if (whole) ready(true);
-  if (whole) import('./room-page.js?v=12').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
+  if (whole) import('./room-page.js?v=20').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
   else prepare();
 }

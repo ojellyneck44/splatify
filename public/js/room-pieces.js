@@ -4,8 +4,9 @@
 // split again by a way of its own, so cuts don't line up. What holds the pieces together is hidden in the floor and walls (js/room-joints.js).
 // All on the model's voxel grid (js/room-mesh.js `grid`), so every piece is a closed solid of its own.
 import { wellComposed } from './print.js?v=9';
+import { flatten } from './flatten.js?v=2';
 import { makeJoints } from './room-joints.js?v=1';
-import { surfaceNets, taubin, windsOutward } from './mesh.js?v=31';
+import { surfaceNets, taubin, windsOutward } from './mesh.js?v=33';
 
 // Specks of haze hanging in the room, off everything, emptied from the grid: only what hangs together with the room is kept.
 export function dropLoose({ field, NX, NY, NZ, h }) {
@@ -113,7 +114,7 @@ export function planCuts(grid, costs, bed, lap, { each = 70 } = {}) {
 // millimetres for a grid unit; J: the fit. bed: the printer, in grid units. A bit smaller than `least` mm3 that a cut left on the
 // wrong side goes to a later piece if it can (an earlier one would be in the way of the piece under it), or goes. Returns
 // [{ name (the order they go together in), mesh (positions in the room's own directions), box, mask, cut (triangle -> in a joint?) }].
-export function roomPieces(grid, tree, { ends, mm, J, smooth = 2, least = 10000, onProgress = () => {} }) {
+export function roomPieces(grid, tree, { ends, mm, J, smooth = 2, flat = false /* walls and furniture are planes already (js/house.js) */, least = 10000, onProgress = () => {} }) {
   const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, { side } = makeJoints(grid, tree, ends, mm, J), leaves = [], H = J.cell / mm, loose = least / mm ** 3 / h ** 3;
   const walk = (n, cuts) => { if (n.a) { walk(n.a, [...cuts, [n, 1]]); walk(n.b, [...cuts, [n, -1]]); } else leaves.push({ node: n, cuts }); }; walk(tree, []);
   // whose each cell of the coarse grid is, by the seams alone, and the bits cut off from their piece
@@ -134,10 +135,10 @@ export function roomPieces(grid, tree, { ends, mm, J, smooth = 2, least = 10000,
     const S = new Uint8Array(f.length); for (let i = 0; i < f.length; i++) S[i] = f[i] > 0 ? 1 : 0; wellComposed(S, nx, ny, nz); for (let i = 0; i < f.length; i++) if (S[i] && f[i] <= 0) f[i] = 0.25 * H; // cells that meet only along an edge would pinch the surface (js/print.js)
     const { P, T } = surfaceNets(f, nx, ny, nz, from, H, 0, () => [0, 0, 0]);
     for (const mesh of apart({ positions: P, indices: T }, least / mm ** 3 / 8)) {
-      const p = mesh.positions, t = mesh.indices, close = (X, Y, Z) => cuts.some(([c]) => Math.abs(side(c, X, Y, Z)[0]) < J.gap + 1.2 * J.cell);
+      let p = mesh.positions, t = mesh.indices; const close = (X, Y, Z) => cuts.some(([c]) => Math.abs(side(c, X, Y, Z)[0]) < J.gap + 1.2 * J.cell);
       // smoothed where the scan shows, not at the joints: rounded, their edges would show as a groove, and not fit
       if (smooth > 0) { const was = p.slice(), keep = new Uint8Array(p.length / 3); for (let i = 0; i < keep.length; i++) if (close(p[3 * i], p[3 * i + 1], p[3 * i + 2])) keep[i] = 1; taubin(mesh, smooth); for (let i = 0; i < keep.length; i++) if (keep[i]) for (let k = 0; k < 3; k++) p[3 * i + k] = was[3 * i + k]; }
-      mesh.cell = H; mesh.outward = windsOutward(mesh, f, nx, ny, nz, from, H); const cut = new Uint8Array(t.length / 3); for (let k = 0; k < cut.length; k++) { const c = [0, 1, 2].map(a => (p[3 * t[3 * k] + a] + p[3 * t[3 * k + 1] + a] + p[3 * t[3 * k + 2] + a]) / 3); if (joint(...c) > 0.3 && close(...c)) cut[k] = 1; }
+      mesh.cell = H; mesh.outward = windsOutward(mesh, f, nx, ny, nz, from, H); if (flat) { Object.assign(mesh, flatten(mesh, { near: 0.004 * H, fixed: i => close(p[3 * i], p[3 * i + 1], p[3 * i + 2]) })); p = mesh.positions; t = mesh.indices; } const cut = new Uint8Array(t.length / 3); for (let k = 0; k < cut.length; k++) { const c = [0, 1, 2].map(a => (p[3 * t[3 * k] + a] + p[3 * t[3 * k + 1] + a] + p[3 * t[3 * k + 2] + a]) / 3); if (joint(...c) > 0.3 && close(...c)) cut[k] = 1; }
       all.push({ name: String(++n), mesh, box: node.box, mask: node.mask, y: node.y, cut });
     }
     onProgress((me + 1) / leaves.length);

@@ -2,11 +2,17 @@ import SwiftUI
 
 /// What a room's maker found (js/room-print.js): a piece of the cut-up room, and a thing standing in it.
 struct RoomPiece: Decodable, Equatable { var name = "", check = Check() }
-struct RoomThing: Decodable, Equatable, Identifiable { var id = 0, wall = false, x = 0.0, z = 0.0, w = 0.0, d = 0.0, tall = 0.0, area = 0.0, how = "in"; var check: Check? }
+struct RoomThing: Codable, Equatable, Identifiable { var id = 0, wall = false, x = 0.0, z = 0.0, w = 0.0, d = 0.0, tall = 0.0, area = 0.0 }
+/// The room from above as shapes to draw and tap, in metres (js/room-plan.js).
+struct RoomPlan: Decodable, Equatable {
+    struct Shape: Decodable, Equatable { var p: [[Double]] = [] }
+    struct Thing: Decodable, Equatable, Identifiable { var id = 0, name = "", x = 0.0, z = 0.0, w = 0.0, d = 0.0, tall = 0.0, small = false, shapes: [Shape] = [] }
+    var w = 1.0, h = 1.0, cells: [[[Double]]] = [], walls: [[Double]] = [], things: [Thing] = []
+}
 /// Its size: metres in the real one, millimetres in print, and the splat's own height between floor and ceiling.
-struct RoomSize: Decodable, Equatable { struct Side: Decodable, Equatable, Identifiable { var id = 0, name = "" }; var mmPer = 1.0, room: [Double] = [], print: [Double] = [], high = 1.0, sides: [Side] = [], bad = false }
+struct RoomSize: Decodable, Equatable { struct Side: Decodable, Equatable, Identifiable { var id = 0, name = "" }; var mmPer = 1.0, room: [Double] = [], print: [Double] = [], high = 1.0, sides: [Side] = [], bad = false; var plan: RoomPlan? }
 
-/// Printing a room, as js/room-page.js does it: to scale, whole or in pieces that lock, its furniture kept, apart or left out.
+/// Printing a room, as js/room-page.js does it: a picture to tap, a size, and its files. To scale, whole or in pieces that lock.
 struct RoomCard: View {
     let job: Job
     @ObservedObject var stage: Stage
@@ -17,7 +23,11 @@ struct RoomCard: View {
     @State private var side = 0
     @State private var text = ""
     @State private var unit = Locale.current.measurementSystem == .us ? "ft" : "m"
-    @State private var scale = 24
+    @State private var scale = 48
+    @State private var floorPlan = false
+    @State private var chosen: Int?
+    @State private var exact = false
+    @State private var extras = false
     @State private var printer = 0
     @State private var all = "in"
     @State private var at: [[String: Any]] = []
@@ -29,12 +39,13 @@ struct RoomCard: View {
     @State private var things: [RoomThing] = []
     @State private var problem: String?
     @State private var working = false
+    @State private var painting = false
     @State private var turn = 0
     @FocusState private var typing: Bool
 
-    private let scales = [(12, "doll’s house"), (24, "half of that"), (48, "quarter inch"), (87, "model trains")]
+    private let scales = [(87, "Small"), (48, "Medium"), (24, "Large"), (12, "Doll’s house")]
     private let printers: [(String, [Double]?)] = [("In one piece", nil), ("180 × 180 × 180 mm", [180, 180, 180]), ("220 × 220 × 250 mm", [220, 220, 250]), ("256 × 256 × 256 mm", [256, 256, 256]), ("300 × 300 × 300 mm", [300, 300, 300])]
-    private let ways = [("in", "In the room"), ("apart", "Its own piece"), ("out", "Left out")]
+    private let ways = [("in", "In the room"), ("apart", "Own piece"), ("out", "Left out")]
     private var bed: [Double]? { printers[printer].1 }
     private func fits(_ p: [Double]) -> Bool { guard let b = bed, p.count == 3 else { return true }; return max(p[0], p[1]) + 6 <= max(b[0], b[1]) && min(p[0], p[1]) + 6 <= min(b[0], b[1]) && p[2] + 3 <= b[2] }
     private var ok: Bool { guard let s = size, !s.bad else { return false }; return s.print[0] >= 40 && s.print[0] <= 1500 }
@@ -43,77 +54,121 @@ struct RoomCard: View {
         if !walls { Callout("The walls of this room weren’t found, so it can’t be made for printing. Its files for 3D apps are below.") } else {
             CardBox {
                 Text("Print it").title(20)
-                Text("Your room like a doll’s house: solid walls and floor, open at the top.").muted()
-                Text("The real room").legend()
-                Text("Measure one side with a tape, and the model is made to scale.").muted()
-                if let s = size, s.sides.count > 1 { row("Side") { Picker("Side", selection: $side) { ForEach(s.sides) { Text($0.name).tag($0.id) } } } }
-                HStack {
-                    TextField(unit == "ft" ? "8′ 2″" : "2.45", text: $text).font(.geist(16)).foregroundStyle(Ink.paper).focused($typing).submitLabel(.done).padding(12).background(Ink.raised, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(size?.bad == true ? Ink.signal : Ink.lineStrong, lineWidth: 1)).accessibilityLabel("Measured length")
-                    Picker("Unit", selection: $unit) { Text("metres").tag("m"); Text("cm").tag("cm"); Text("feet").tag("ft"); Text("inches").tag("in") }.tint(Ink.paper)
-                }
-                if let s = size { Text(s.bad ? "That doesn’t read as a length. Try 2.45, or 8′ 2″." : "\(text.isEmpty ? "Not measured yet. Going by how high a phone is held, it’s roughly" : "So the room is") \(real(s.room[0])) × \(real(s.room[1])), \(real(s.room[2])) high.").muted() }
-                Text("Scale").legend()
+                Text("What to make").legend()
+                HStack(spacing: 8) { card("With furniture", "Open at the top, like a doll’s house", !floorPlan) { floorPlan = false }; card("Floor plan", "Only the walls and floor", floorPlan) { floorPlan = true } }.fixedSize(horizontal: false, vertical: true)
+                if let p = size?.plan { picture(p) }
+                Text("Size").legend()
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) { ForEach(scales, id: \.0) { n, d in
-                    Button { scale = n } label: { VStack(spacing: 2) { Text("1:\(n)").font(.geist(16, .semibold)).foregroundStyle(Ink.paper); Text(d).font(.geist(13)).foregroundStyle(Ink.paper2) }.frame(maxWidth: .infinity, minHeight: 56).background(n == scale ? Ink.lime.opacity(0.14) : Ink.raised, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(n == scale ? Ink.lime : Ink.line, lineWidth: 1.5)) }.buttonStyle(.plain).accessibilityAddTraits(n == scale ? .isSelected : [])
+                    card(d, size.map { "\(short($0.print[0] * Double(scale) / Double(n))) long, 1:\(n)" } ?? "1:\(n)", n == scale) { scale = n }
                 } }
-                row("Largest print") { Picker("Largest print", selection: $printer) { ForEach(printers.indices, id: \.self) { Text(printers[$0].0).tag($0) } } }
-                row("Furniture") { Picker("Furniture", selection: Binding { all } set: { all = $0; at = [] }) { Text("In the room").tag("in"); Text("Each its own piece").tag("apart"); Text("Left out").tag("out") } }
-                Tick(title: "Add a ceiling", note: "A flat lid, as a piece of its own, to lay on top. Left off, you can look in from above", on: ceiling) { ceiling.toggle() }
-                Tick(title: "Engrave the floor’s lines", note: "Boards, tiles and rugs as fine grooves: they show in one colour", on: lines) { lines.toggle() }
-                if let s = size, !s.bad { Text(ok ? "At 1:\(scale) the model is \(Int(s.print[0].rounded())) × \(Int(s.print[1].rounded())) mm, \(Int(s.print[2].rounded())) mm high.\(fits(s.print) ? "" : " Too large for that printer, so it’s cut into pieces that lock together without glue.")" : s.print[0] < 40 ? "Too small to print at that scale." : "Larger than 1.5 m: pick a smaller scale.").muted() }
+                drop("Exact scale", text.isEmpty ? "Estimated" : size?.bad == true ? "" : "Measured", $exact) {
+                    Text("Measure one side of the real room with a tape, and the model is made to scale.").muted()
+                    if let s = size, s.sides.count > 1 { row("Side") { Picker("Side", selection: $side) { ForEach(s.sides) { Text($0.name).tag($0.id) } } } }
+                    HStack {
+                        TextField(unit == "ft" ? "8′ 2″" : "2.45", text: $text).font(.geist(16)).foregroundStyle(Ink.paper).focused($typing).submitLabel(.done).padding(12).background(Ink.raised, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(size?.bad == true ? Ink.signal : Ink.lineStrong, lineWidth: 1)).accessibilityLabel("Measured length")
+                        Picker("Unit", selection: $unit) { Text("metres").tag("m"); Text("cm").tag("cm"); Text("feet").tag("ft"); Text("inches").tag("in") }.tint(Ink.paper)
+                    }
+                    if let s = size { Text(s.bad ? "That doesn’t read as a length. Try 2.45, or 8′ 2″." : "\(text.isEmpty ? "Not measured yet. Going by how high a phone is held, it’s roughly" : "So the room is") \(real(s.room[0])) × \(real(s.room[1])), \(real(s.room[2])) high.").muted() }
+                }
+                drop("Printer and extras", printer == 0 ? "One piece" : printers[printer].0, $extras) {
+                    row("Largest print") { Picker("Largest print", selection: $printer) { ForEach(printers.indices, id: \.self) { Text(printers[$0].0).tag($0) } } }
+                    Tick(title: "Add a ceiling", note: "A flat lid, as a piece of its own, to lay on top", on: ceiling) { ceiling.toggle() }
+                    Tick(title: "Engrave the floor’s lines", note: "Boards and tiles as fine grooves, on a model cut into pieces", on: lines) { lines.toggle() }
+                }
+                if let s = size, !s.bad { Text(ok ? "\(short(s.print[0])) × \(short(s.print[1])), \(short(s.print[2])) high, at 1:\(scale).\(fits(s.print) ? "" : " Too large for that printer, so it’s cut into pieces that lock together without glue.")" : s.print[0] < 40 ? "Too small to print at that size." : "Larger than 1.5 m: pick a smaller size.").muted() }
                 if working { Progress(stage: stage, text: "Making the model…") } else { Button(size.map { fits($0.print) } ?? true ? "Make the model" : "Cut it into pieces") { make() }.buttonStyle(.big(.primary)).disabled(!ok || files.writing != nil) }
                 if let problem { Text("The model couldn’t be made: \(problem)").font(.geist(15)).foregroundStyle(Ink.signal) }
                 if made != nil { result }
-                if !things.isEmpty { list }
+                downloads
             }
             .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { typing = false } } }
             .task(id: "\(side) \(text) \(unit) \(scale)") { await measure() }
-            .onChange(of: "\(side) \(text) \(unit) \(scale) \(printer) \(all) \(ceiling) \(lines)") { _, _ in made = nil; turn += 1; if working { working = false; Task { await stage.stop() } } }
+            .onChange(of: "\(side) \(text) \(unit) \(scale) \(printer) \(floorPlan) \(ceiling) \(lines)") { _, _ in changed() }
         }
     }
     private func row(_ name: String, @ViewBuilder _ pick: () -> some View) -> some View { HStack { Text(name).font(.geist(15)).foregroundStyle(Ink.paper2); Spacer(); pick().tint(Ink.paper) }.frame(minHeight: 44) }
     private func real(_ m: Double) -> String { if unit == "ft" || unit == "in" { let n = Int((m / 0.0254).rounded()); return "\(n / 12)′ \(n % 12)″" }; return String(format: "%.1f m", m) }
     private func picture(_ name: String, _ label: String) -> some View { Group { if let i = (try? Data(contentsOf: stage.export(name))).flatMap(UIImage.init(data:)) { Image(uiImage: i).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10)).accessibilityLabel(label) } } }
 
+    /// The model itself, in its colours, as soon as it's made
+    private var look: some View {
+        ZStack { WebHolder(engine: stage.engine, on: stage.making != nil || stage.shown); if painting { Making(text: "Painting it from your video…", value: stage.making ?? 0) } }
+            .frame(height: 340).frame(maxWidth: .infinity).background(Ink.raised, in: RoundedRectangle(cornerRadius: 16)).clipShape(RoundedRectangle(cornerRadius: 16)).transition(.opacity)
+            .accessibilityElement(children: .contain).accessibilityLabel("The model in 3D. Drag to turn it, pinch to zoom.")
+    }
     @ViewBuilder private var result: some View {
+        if pieces.isEmpty, painting || stage.shown { look }
         let bad = pieces.isEmpty ? check?.closed != true : pieces.contains { !$0.check.closed }
         if !pieces.isEmpty { picture("room-pieces.png", "The room from above, with its \(pieces.count) numbered pieces") }
         Label { Text(bad ? "Needs repair in your slicer" : pieces.isEmpty ? "Ready to print: one closed piece, no holes in its surface" : "\(pieces.count) pieces, each closed and ready to print").font(.geist(14)).foregroundStyle(Ink.paper) } icon: { Image(systemName: bad ? "exclamationmark.triangle" : "checkmark").foregroundStyle(bad ? Ink.lamp : Ink.lime) }
-        ForEach([("3mf", "3MF", "Full colour, for colour printers and print services"), ("stl", "STL", "The shape only, for one-colour printers")], id: \.0) { f, t, d in
-            FileRow(name: t, note: d, status: files.writing == f ? "Writing the file…" : nil, on: files.writing == nil && !working) { if let made { files.write(f, stage, store, job, ["format": f, "print": made], pieces.isEmpty ? "\(job.name) 1-\(scale).\(f)" : "\(job.name) 1-\(scale) pieces \(f).zip") } }
-        }
     }
-    @ViewBuilder private var list: some View {
-        let per = (size?.room[2] ?? 2.5) / 2.5
-        Text("What’s in the room").legend().padding(.top, 6)
-        Text("Keep each thing in the room, print it as its own piece, or leave it out. Then make the model again.").muted()
-        picture("room-things.png", "The room from above, with \(things.count) numbered things")
-        ForEach(things.filter { $0.area >= 0.25 }) { t in
-            HStack(spacing: 10) {
-                Text("\(t.id)").font(.geist(15, .semibold)).foregroundStyle(Ink.paper).monospacedDigit().frame(width: 26)
-                VStack(alignment: .leading, spacing: 2) { Text(t.wall ? "Wall or tall unit" : "Furniture").font(.geist(15)).foregroundStyle(Ink.paper); Text("\(real(t.w * per)) × \(real(t.d * per)), \(real(t.tall * per)) high").font(.geist(13)).foregroundStyle(Ink.paper2) }
-                Spacer()
-                Picker("What to do with number \(t.id)", selection: Binding { t.how } set: { choose(t, $0) }) { ForEach(ways, id: \.0) { Text($0.1).tag($0.0) } }.labelsHidden().tint(Ink.paper)
+    /// Its files: there from the start, and greyed till there's a model to write.
+    @ViewBuilder private var downloads: some View {
+        let cut = !(size.map { fits($0.print) } ?? true)
+        Text("Download").legend().padding(.top, 6)
+        if made == nil, files.writing == nil { Text("Ready once the model is made.").muted() }
+        ForEach(cut ? [("stl", "STL", "One colour. A zip with each piece"), ("3mf", "3MF", "Full colour. A zip with each piece")] : [("stl", "STL", "The shape only, for one-colour printers"), ("3mf", "3MF", "Full colour, for colour printers and print services"), ("glb", "GLB", "Full colour, for 3D apps, games and the web"), ("usdz", "USDZ", "Full colour, for AR on iPhone, iPad and Mac"), ("obj", "OBJ", "The shape only, for older 3D apps")], id: \.0) { f, t, d in
+            FileRow(name: t, note: d, status: files.writing == f ? "Writing the file…" : nil, on: made != nil && files.writing == nil && !working) { if let made { files.write(f, stage, store, job, ["format": f, "print": made], cut ? "\(job.name) 1-\(scale) pieces \(f).zip" : "\(job.name) 1-\(scale).\(f)") } }
+        }
+        Text("An STL stands upright in a slicer. Some previews, the Mac’s among them, show it lying on its side.").fine()
+    }
+    private func card(_ t: String, _ d: String, _ on: Bool, _ go: @escaping () -> Void) -> some View {
+        Button(action: go) { VStack(spacing: 2) { Text(t).font(.geist(16, .semibold)).foregroundStyle(Ink.paper); Text(d).font(.geist(13)).foregroundStyle(Ink.paper2) }.multilineTextAlignment(.center).padding(8).frame(maxWidth: .infinity, minHeight: 60, maxHeight: .infinity).background(on ? Ink.lime.opacity(0.14) : Ink.raised, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Ink.lime : Ink.line, lineWidth: 1.5)).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
+    private func drop(_ title: String, _ side: String, _ open: Binding<Bool>, @ViewBuilder _ inside: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 14) { DropHead(title: title, side: side, open: open.wrappedValue) { withAnimation(.spring(duration: 0.38, bounce: 0.08)) { open.wrappedValue.toggle() } }.background(Ink.card).zIndex(1); if open.wrappedValue { VStack(alignment: .leading, spacing: 14) { inside() }.drops(0) } }.clipped()
+    }
+    private func short(_ mm: Double) -> String { unit == "ft" || unit == "in" ? "\(Int((mm / 25.4).rounded())) in" : "\(Int((mm / 10).rounded())) cm" }
+    /// The room from above: tap a thing and say what to do with it.
+    @ViewBuilder private func picture(_ p: RoomPlan) -> some View {
+        let shown = floorPlan ? [] : p.things.filter { !$0.small }, t = shown.first { $0.id == chosen }, per = (size?.room[2] ?? 2.5) / 2.5, how = t.map(way) ?? (at.isEmpty ? all : "")
+        GeometryReader { g in
+            let k = min(g.size.width / p.w, g.size.height / p.h), dx = (g.size.width - p.w * k) / 2, dy = (g.size.height - p.h * k) / 2
+            ZStack {
+                outline(p.cells, k, dx, dy).fill(Ink.track)
+                ForEach(shown) { v in
+                    let path = outline(v.shapes.map(\.p), k, dx, dy), w = way(v), on = v.id == chosen
+                    ZStack { ForEach(v.shapes.indices, id: \.self) { i in
+                            let q = outline([v.shapes[i].p], k, dx, dy)
+                            q.fill(w == "out" ? .clear : w == "apart" ? Ink.lamp : Ink.paper3)
+                            q.stroke(on ? Ink.lime : w == "out" ? Ink.paper3 : Ink.card, style: StrokeStyle(lineWidth: on ? 2.5 : 1, lineJoin: .round, dash: w == "out" && !on ? [4, 3] : []))
+                        } }
+                        .contentShape(path).onTapGesture { chosen = on ? nil : v.id }
+                        .accessibilityElement().accessibilityLabel("\(v.name), \(ways.first { $0.0 == w }?.1 ?? "")").accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                }
+                Path { q in for e in p.walls where e.count == 4 { q.move(to: CGPoint(x: e[0] * k + dx, y: e[1] * k + dy)); q.addLine(to: CGPoint(x: e[2] * k + dx, y: e[3] * k + dy)) } }.stroke(Ink.paper, style: StrokeStyle(lineWidth: max(2, 0.12 * k), lineCap: .square)).allowsHitTesting(false).accessibilityHidden(true)
             }
-            .padding(.horizontal, 10).frame(minHeight: 52).background(Ink.raised, in: RoundedRectangle(cornerRadius: 10))
+        }
+        .aspectRatio(p.w / p.h, contentMode: .fit).frame(maxWidth: .infinity, maxHeight: 460)
+        if !shown.isEmpty {
+            VStack(alignment: .leading, spacing: 2) { Text(t?.name ?? "All the furniture").font(.geist(16, .semibold)).foregroundStyle(Ink.paper); Text(t.map { "\(real($0.w * per)) × \(real($0.d * per)), \(real($0.tall * per)) high" } ?? "Tap something in the picture to choose for it alone").font(.geist(14)).foregroundStyle(Ink.paper2) }.accessibilityElement(children: .combine)
+            Picker("What to do with \(t?.name ?? "the furniture")", selection: Binding { how } set: { v in if let t { at.removeAll { same($0, t) }; at.append(["x": t.x, "z": t.z, "how": v]) } else { all = v; at = [] }; changed() }) { ForEach(ways, id: \.0) { Text($0.1).tag($0.0) } }.pickerStyle(.segmented)
         }
     }
-    private func choose(_ t: RoomThing, _ how: String) {
-        let near = 0.12 * (size?.high ?? 1); at.removeAll { hypot(($0["x"] as! Double) - t.x, ($0["z"] as! Double) - t.z) <= near }; at.append(["x": t.x, "z": t.z, "how": how])
-        if let i = things.firstIndex(where: { $0.id == t.id }) { things[i].how = how }; made = nil; turn += 1
-    }
+    private func outline(_ rings: [[[Double]]], _ k: Double, _ dx: Double, _ dy: Double) -> Path { Path { q in for r in rings where r.count > 2 { q.addLines(r.map { CGPoint(x: $0[0] * k + dx, y: $0[1] * k + dy) }); q.closeSubpath() } } }
+    private func same(_ c: [String: Any], _ t: RoomPlan.Thing) -> Bool { hypot((c["x"] as! Double) - t.x, (c["z"] as! Double) - t.z) < 0.12 * (size?.high ?? 1) }
+    private func way(_ t: RoomPlan.Thing) -> String { at.first { same($0, t) }?["how"] as? String ?? all }
+    private func changed() { made = nil; turn += 1; if stage.shown { stage.shown = false; Task { _ = try? await stage.engine.call("hide") } }; if working || painting { working = false; painting = false; Task { await stage.stop() } } }
     private func measure() async {
-        do { if !text.isEmpty { try await Task.sleep(for: .milliseconds(250)) }; let v = try await stage.engine.call("room", ["id": job.id, "side": side, "text": text, "unit": unit, "scale": scale]); guard !Task.isCancelled else { return }
+        do { if !text.isEmpty { try await Task.sleep(for: .milliseconds(250)) }; let v = try await stage.engine.call("room", ["id": job.id, "side": side, "text": text, "unit": unit, "scale": scale, "things": (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(things))) ?? []]); guard !Task.isCancelled else { return }
             if let s: RoomSize = stage.read(v) { size = s; if !s.sides.contains(where: { $0.id == side }), let f = s.sides.first { side = f.id } } else { walls = false }
         } catch { if !Task.isCancelled { problem = error.localizedDescription } }
     }
+    /// Shown open at the top with its furniture in place, whatever is chosen for the files; without it they are there all the same.
+    private func paint(_ print: [String: Any], _ mine: Int) async {
+        var p = print; p["ceiling"] = false; p["things"] = ["all": all == "apart" ? "in" : all, "at": at.map { $0["how"] as? String == "apart" ? $0.merging(["how": "in"]) { $1 } : $0 }] as [String: Any]
+        working = false; painting = true; defer { if mine == turn { painting = false } }
+        guard let _ = try? await stage.model(job, ["format": "glb", "print": p], keep: true), mine == turn else { return }
+        _ = try? await stage.engine.call("show", ["front": 30, "tilt": 42]); if mine != turn { _ = try? await stage.engine.call("hide"); stage.shown = false }
+    }
     private func make() {
         guard let s = size else { return }; typing = false; problem = nil; working = true; turn += 1; let mine = turn
-        var p: [String: Any] = ["mmPer": s.mmPer, "sizeMm": s.print.max()!, "thicken": false, "floorPlan": false, "lines": lines, "ceiling": ceiling, "things": ["all": all, "at": at], "hollow": false, "stand": false]
+        var p: [String: Any] = ["mmPer": s.mmPer, "sizeMm": s.print.max()!, "thicken": false, "floorPlan": floorPlan, "lines": lines, "ceiling": ceiling, "things": ["all": all, "at": at], "hollow": false, "stand": false]
         if !fits(s.print), let bed { p["bed"] = bed; p["material"] = "filament"; p["fit"] = 0 }
         Task {
             defer { if mine == turn { working = false } }
-            do { let m = try await stage.model(job, ["format": "check", "print": p]); guard mine == turn else { return }; check = m.check; pieces = m.pieces ?? []; things = m.things ?? []; made = p; UIAccessibility.post(notification: .announcement, argument: "The room is ready to print") }
+            if stage.shown { stage.shown = false; _ = try? await stage.engine.call("hide") }
+            do { let m = try await stage.model(job, ["format": "check", "print": p]); guard mine == turn else { return }; check = m.check; pieces = m.pieces ?? []; things = m.things ?? things; made = p; if size?.plan == nil { await measure() }; UIAccessibility.post(notification: .announcement, argument: "The room is ready to print"); if pieces.isEmpty { await paint(p, mine) } }
             catch { if mine == turn, error.localizedDescription != "stopped" { problem = error.localizedDescription } }
         }
     }

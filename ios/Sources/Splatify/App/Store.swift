@@ -212,16 +212,17 @@ final class Store: ObservableObject {
     var version: String { get { defaults.string(forKey: "version") ?? "chisel" } set { objectWillChange.send(); defaults.set(newValue, forKey: "version") } }
     var place: String { get { let w = defaults.string(forKey: "where") ?? "here"; return w == "queue" && user == nil ? "here" : w == "here" && here == false ? "link" : w } set { objectWillChange.send(); defaults.set(newValue, forKey: "where") } }
     var isolate: Bool { get { defaults.bool(forKey: "isolate") } set { objectWillChange.send(); defaults.set(newValue, forKey: "isolate") } }
+    var filmsRoom: Bool { get { defaults.bool(forKey: "filmsRoom") } set { objectWillChange.send(); defaults.set(newValue, forKey: "filmsRoom") } }
     var keepVideos: Bool { get { defaults.object(forKey: "keepVideos") as? Bool ?? true } set { objectWillChange.send(); defaults.set(newValue, forKey: "keepVideos"); if newValue { Task { _ = try? await engine.call("uploads") } } } }
 
     /// video: a file of ours to take over (moved, not copied).
-    func start(video: URL, name: String, version v: String? = nil, remake: String? = nil) {
+    func start(video: URL, name: String, version v: String? = nil, remake: String? = nil, room: Bool) {
         guard sending == nil || sending?.error != nil else { return }
         let ext = video.pathExtension.lowercased() == "mov" ? "mov" : "mp4", at = work.appendingPathComponent("sending.\(ext)")
         sending = Sending(name: name); videoURL = at; remakeOf = remake; awake()
         defaults.set(name, forKey: "sendingName")
         do { try? FileManager.default.removeItem(at: at); try FileManager.default.moveItem(at: video, to: at) } catch { sending?.error = "This video can't be opened here. Try recording a new one."; return }
-        scan = ["video": "/local/\(at.lastPathComponent)", "type": ext == "mov" ? "video/quicktime" : "video/mp4", "name": name, "version": v ?? version, "where": place, "isolate": isolate, "room": false]
+        scan = ["video": "/local/\(at.lastPathComponent)", "type": ext == "mov" ? "video/quicktime" : "video/mp4", "name": name, "version": v ?? version, "where": place, "isolate": !room && isolate, "room": room]
         if let remake { scan["remake"] = remake }
         let args = scan
         Task { do { try await engine.call("scan", args) } catch { sending?.error = error.localizedDescription } }

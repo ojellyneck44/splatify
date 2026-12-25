@@ -150,7 +150,7 @@ private struct ReadySplat: View {
             defer { getting = nil }
             do {
                 let to = try await store.fetchVideo(v) { getting = $0 }
-                store.start(video: to, name: String("\(job.name) (remake)".prefix(60)), remake: v); store.sheet = .new
+                store.start(video: to, name: String("\(job.name) (remake)".prefix(60)), remake: v, room: store.isRoom(job)); store.sheet = .new
             } catch { store.say("The video couldn't be fetched: \(error.localizedDescription)") }
         }
     }
@@ -252,5 +252,5 @@ private struct Unfinished: View {
         else if job.status == "queued" && !phoneMakes || job.status == "processing" { Text("You can close this page. It keeps going, and it's here when you come back.").fine() }
     }
     private func link() { Task { if let u = await store.makeLink(job) { share(["Open this on the device that should make “\(job.name)”", u]) } } }
-    private func again() { guard let v = store.takeVideo(job.id) else { store.sheet = .new; return }; store.start(video: v, name: job.name, version: job.method); store.sheet = .new }
+    private func again() { guard let v = store.takeVideo(job.id) else { store.sheet = .new; return }; store.start(video: v, name: job.name, version: job.method, room: store.isRoom(job)); store.sheet = .new }
 }

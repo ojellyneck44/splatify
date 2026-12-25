@@ -1,0 +1,137 @@
+// The colour of a house's 3D model (js/house.js), from the video's own frames. Each spot of a wall, the floor or a piece of furniture is looked up in the frames that see it;
+// the model is simpler than the real thing (a couch is a few blocks), so a frame is asked where the real surface in front of or behind that spot is, by its depth, and
+// a frame that sees something else there is left out. The best few frames are blended, each evened to the others' light. js/texture.js paints everything else.
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
+const C = 8, KEEP = 6; // a cell: 8 x 8 texels, about 4 cm; the frames kept for each
+
+// The mesh laid flat: triangles that share an edge and face nearly the same way are one sheet. Each: { N, U, V, tris, u0, v0, u1, v1 } in the model's own units.
+export function sheets({ positions: p, indices: t, outward }, up, along, skip = () => false) {
+  const nt = t.length / 3, nv = p.length / 3, n = new Float32Array(3 * nt), P = i => [p[3 * i], p[3 * i + 1], p[3 * i + 2]], s = outward === false ? -1 : 1;
+  for (let f = 0; f < nt; f++) { const a = P(t[3 * f]), b = P(t[3 * f + 1]), c = P(t[3 * f + 2]); n.set(unit(cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]])).map(v => v * s), 3 * f); }
+  const edge = new Map(), nb = new Int32Array(3 * nt).fill(-1); for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) { const a = t[3 * f + j], b = t[3 * f + (j + 1) % 3], k = a < b ? a * nv + b : b * nv + a, g = edge.get(k); if (g == null) edge.set(k, 3 * f + j); else { nb[3 * f + j] = (g / 3) | 0; nb[g] = f; edge.delete(k); } }
+  const of = new Int32Array(nt).fill(-1), out = [], side = unit(cross(up, along)); for (let f = 0; f < nt; f++) if (skip(f)) of[f] = -2;
+  for (let f = 0; f < nt; f++) {
+    if (of[f] !== -1) continue; let N = [n[3 * f], n[3 * f + 1], n[3 * f + 2]]; if (!(Math.hypot(...N) > 0.5)) N = [...up]; // a triangle of no width
+    for (const a of [up, along, side]) for (const q of [1, -1]) if (q * dot(N, a) > 0.995) N = a.map(v => v * q); // the house's own directions exactly
+    const S = { N, tris: [f] }; of[f] = out.length; for (let k = 0; k < S.tris.length; k++) for (let j = 0; j < 3; j++) { const g = nb[3 * S.tris[k] + j]; if (g < 0 || of[g] !== -1) continue; const m = [n[3 * g], n[3 * g + 1], n[3 * g + 2]]; if (dot(m, N) < 0.85 && Math.hypot(...m) > 0.5) continue; of[g] = out.length; S.tris.push(g); }
+    S.V = Math.abs(dot(N, up)) > 0.9 ? along : unit(up.map((v, k) => v - dot(N, up) * N[k])); S.V = unit(S.V.map((v, k) => v - dot(N, S.V) * N[k])); S.U = cross(S.V, N); S.u0 = S.v0 = Infinity; S.u1 = S.v1 = -Infinity;
+    for (const g of S.tris) for (let j = 0; j < 3; j++) { const q = P(t[3 * g + j]), a = dot(q, S.U), b = dot(q, S.V); S.u0 = Math.min(S.u0, a); S.u1 = Math.max(S.u1, a); S.v0 = Math.min(S.v0, b); S.v1 = Math.max(S.v1, b); } out.push(S);
+  }
+  return out;
+}
+
+// Every sheet's place in the picture, as large as fits: sets x, y (texels), cw, ch (cells); returns texels a unit.
+export function packed(list, A, most = Infinity) {
+  const fit = k => { let x = 0, y = 0, row = 0; const s = list.map(S => ({ S, cw: Math.ceil((S.u1 - S.u0) * k / C) + 2, ch: Math.ceil((S.v1 - S.v0) * k / C) + 2 })).sort((a, b) => b.ch - a.ch); for (const q of s) { const w = q.cw * C, h = q.ch * C; if (w > A) return null; if (x + w > A) { x = 0; y += row; row = 0; } q.x = x; q.y = y; x += w; row = Math.max(row, h); if (y + row > A - C) return null; } return s; };
+  let lo = 0, hi = most === Infinity ? A / Math.max(...list.map(S => Math.max(S.u1 - S.u0, S.v1 - S.v0)), 1e-9) : most, best = fit(hi); if (best) lo = hi; else { best = fit(0); for (let i = 0; i < 18; i++) { const k = (lo + hi) / 2, s = fit(k); if (s) { best = s; lo = k; } else hi = k; } }
+  if (!best) throw new Error('too many sheets for one picture'); for (const { S, ...q } of best) Object.assign(S, q); return lo;
+}
+
+// views: [{ R, t, fx, fy, cx, cy (for a picture 1 wide and 1 high), depth, dw, dh, load: async () => ({ rgb or rgba, w, h }) }]. plain: js/room-mesh.js roomOutside (hide: left out). The same answer as js/texture.js textureMesh.
+export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = null, onProgress = () => {} } = {}) {
+  const { ax, house, ends } = mesh.room, u = house.u, p = mesh.positions, t = mesh.indices, nt = t.length / 3, up = ax[1], long = house.edges.reduce((m, e) => { const l = Math.hypot(e[2] - e[0], e[3] - e[1]); return l > m[0] ? [l, (e[2] - e[0]) / l, (e[3] - e[1]) / l] : m; }, [0, 1, 0]), along = unit(ax[0].map((v, k) => v * long[1] + ax[2][k] * long[2]));
+  const list = sheets(mesh, up, along, f => plain?.of(f) || plain?.hide?.(f)), rgba = new Uint8ClampedArray(4 * A * A), uv = new Float32Array(6 * nt), k = list.length ? packed(list, A, 400 / u) : 1, base = (plain?.rgb || house.rgb || [0.86, 0.85, 0.83]).map(v => 255 * v); // at most 2.5 mm a texel
+  // ---- cells ----
+  let nc = 0; for (const S of list) { S.at = nc; nc += S.cw * S.ch; } const used = new Uint8Array(nc), rise = new Float32Array(nc), num = new Float32Array(nc), floor = ends[1][0];
+  for (const S of list) { S.o = dot(S.N, [p[3 * t[3 * S.tris[0]]], p[3 * t[3 * S.tris[0]] + 1], p[3 * t[3 * S.tris[0]] + 2]]); for (const f of S.tris) {
+    const q = [0, 1, 2].map(j => { const i = 3 * t[3 * f + j], P = [p[i], p[i + 1], p[i + 2]]; return [(dot(P, S.U) - S.u0) * k + C, (dot(P, S.V) - S.v0) * k + C, dot(P, S.N) - S.o]; }), lo = Math.min(q[0][2], q[1][2], q[2][2]), hi = Math.max(q[0][2], q[1][2], q[2][2]), D = (q[1][0] - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (q[1][1] - q[0][1]), high = (a, b) => { if (!(Math.abs(D) > 1e-6)) return (lo + hi) / 2; const s = ((a - q[0][0]) * (q[2][1] - q[0][1]) - (q[2][0] - q[0][0]) * (b - q[0][1])) / D, w = ((q[1][0] - q[0][0]) * (b - q[0][1]) - (a - q[0][0]) * (q[1][1] - q[0][1])) / D; return Math.max(lo, Math.min(hi, q[0][2] + s * (q[1][2] - q[0][2]) + w * (q[2][2] - q[0][2]))); }; // its height over the sheet at a place
+    for (let j = 0; j < 3; j++) { uv[6 * f + 2 * j] = (S.x + q[j][0]) / A; uv[6 * f + 2 * j + 1] = (S.y + q[j][1]) / A; }
+    const [a, b] = [0, 1].map(d => [Math.floor(Math.min(q[0][d], q[1][d], q[2][d]) / C), Math.floor(Math.max(q[0][d], q[1][d], q[2][d]) / C)]); for (let y = Math.max(0, b[0]); y <= Math.min(S.ch - 1, b[1]); y++) for (let x = Math.max(0, a[0]); x <= Math.min(S.cw - 1, a[1]); x++) {
+      if (q.some((A, i) => { const B = q[(i + 1) % 3], O = q[(i + 2) % 3], nx = B[1] - A[1], ny = A[0] - B[0], s = Math.sign(nx * (O[0] - A[0]) + ny * (O[1] - A[1])) || 1, far = Math.max(...[[0, 0], [C, 0], [0, C], [C, C]].map(([i, j]) => s * (nx * (x * C + i - A[0]) + ny * (y * C + j - A[1])))); return far < 0; })) continue; // beside the triangle, not under it
+      const c = S.at + y * S.cw + x; used[c] = 1; rise[c] += high((x + 0.5) * C, (y + 0.5) * C); num[c]++; }
+  } for (let c = S.at; c < S.at + S.cw * S.ch; c++) if (num[c]) rise[c] /= num[c]; }
+  // ---- how far off the model the real thing is, at each cell: the frames' depths vote, and neighbours agree (each on its own, a picture's edge came out wavy) ----
+  const eye = views.map(v => [0, 1, 2].map(a => -(v.R[a] * v.t[0] + v.R[3 + a] * v.t[1] + v.R[6 + a] * v.t[2]))), ready = async v => { const i = await v.load(); return { d: i.rgba || i.rgb, n: i.rgba ? 4 : 3, w: i.w, h: i.h }; };
+  const T = []; for (let d = -5; d <= 5; d++) T.push(0.04 * d); const nT = T.length, cell = C / k, vote = new Float32Array(nT * nc), away = new Float32Array(nc);
+  for (const S of list) { const y = dot(S.N, up); S.flat = y > 0.9 && Math.abs(S.o * y - floor) < 0.1 * u; } // the floor is where it is
+  const each = (S, v, E, fn) => { // every cell of a sheet that faces the frame and lies in it: fn(cell, its place, cos)
+    const { R, t: s, fx, fy, cx, cy } = v; if (dot(S.N, E) - S.o < -0.3 * u) return; const X = [0, 0, 0];
+    for (let y = 0; y < S.ch; y++) for (let x = 0; x < S.cw; x++) {
+      const c = S.at + y * S.cw + x; if (!used[c]) continue; const a = S.u0 + (x - 0.5) * cell, b = S.v0 + (y - 0.5) * cell, h = S.o + rise[c] + away[c]; for (let j = 0; j < 3; j++) X[j] = a * S.U[j] + b * S.V[j] + h * S.N[j];
+      const z = R[6] * X[0] + R[7] * X[1] + R[8] * X[2] + s[2]; if (z < 0.15 * u || z > 6 * u) continue; const px = fx * (R[0] * X[0] + R[1] * X[1] + R[2] * X[2] + s[0]) / z + cx, py = fy * (R[3] * X[0] + R[4] * X[1] + R[5] * X[2] + s[1]) / z + cy; if (px < -0.2 || py < -0.2 || px > 1.2 || py > 1.2) continue;
+      const D = [E[0] - X[0], E[1] - X[1], E[2] - X[2]], cos = dot(D, S.N) / Math.hypot(...D); if (cos > 0.12) fn(c, X, cos, z, px, py);
+    }
+  };
+  // which way the real surface faces, from the depth round it: a table's leg by the floor, or the floor along a couch's side, is near enough but faces another way
+  const faces = views.map(v => v.faces ??= (() => { const { depth: d, dw: w, dh: h, R } = v, r = Math.max(2, Math.round(h / 60)), n = new Int8Array(3 * w * h), at = (x, y) => { const z = d[y * w + x]; return [((x + 0.5) / w - v.cx) / v.fx * z, ((y + 0.5) / h - v.cy) / v.fy * z, z]; };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const x0 = Math.max(0, x - r), x1 = Math.min(w - 1, x + r), y0 = Math.max(0, y - r), y1 = Math.min(h - 1, y + r), z = d[y * w + x], q = [d[y * w + x0], d[y * w + x1], d[y0 * w + x], d[y1 * w + x]]; if (!(z > 0) || q.some(a => !(a > 0) || Math.abs(a - z) > 0.25 * z)) continue; const a = at(x0, y), b = at(x1, y), c = at(x, y0), e = at(x, y1), m = unit(cross([e[0] - c[0], e[1] - c[1], e[2] - c[2]], [b[0] - a[0], b[1] - a[1], b[2] - a[2]])); for (let j = 0; j < 3; j++) n[3 * (y * w + x) + j] = Math.round(127 * (R[j] * m[0] + R[3 + j] * m[1] + R[6 + j] * m[2])); }
+    return n; })()); // kept with the frame: furniture as pieces of its own is painted one by one
+  const same = (vi, qx, qy, N) => { const v = views[vi], i = 3 * (Math.floor(qy * v.dh) * v.dw + Math.floor(qx * v.dw)), n = faces[vi]; if (!n[i] && !n[i + 1] && !n[i + 2]) return 0.4; const c = (n[i] * N[0] + n[i + 1] * N[1] + n[i + 2] * N[2]) / 127; return Math.max(0, Math.min(1, (c - 0.35) / 0.4)); }; // full within 41 degrees, none past 70
+  const fits = (v, qx, qy, z) => { if (qx < 0.01 || qy < 0.01 || qx > 0.99 || qy > 0.99) return 0; const d = v.depth[Math.floor(qy * v.dh) * v.dw + Math.floor(qx * v.dw)]; if (!(d > 0)) return 0; const m = (d - z) / (0.025 * u + 0.025 * z); return Math.exp(-m * m); };
+  const sees = new Uint8Array(views.length).fill(list.some(S => S.flat) ? 1 : 0);
+  views.forEach((v, vi) => { const { R, t: s, fx, fy, cx, cy } = v; for (const S of list) if (!S.flat) each(S, v, eye[vi], (c, X, cos, z0) => { sees[vi] = 1; for (let i = 0; i < nT; i++) { const e = T[i] * u, a = X[0] + e * S.N[0], b = X[1] + e * S.N[1], g = X[2] + e * S.N[2], z = R[6] * a + R[7] * b + R[8] * g + s[2]; if (z > 0.1 * u) vote[nT * c + i] += cos * fits(v, fx * (R[0] * a + R[1] * b + R[2] * g + s[0]) / z + cx, fy * (R[3] * a + R[4] * b + R[5] * g + s[1]) / z + cy, z); } }); });
+  const blur = (a, S, n, r) => { const { cw, ch } = S, at = n * S.at, B = new Float32Array(n * cw * ch); for (let y = 0; y < ch; y++) for (let i = 0; i < n; i++) { let q = 0; for (let x = -r; x < cw; x++) { if (x + r < cw) q += a[at + n * (y * cw + x + r) + i]; if (x - r - 1 >= 0) q -= a[at + n * (y * cw + x - r - 1) + i]; if (x >= 0) B[n * (y * cw + x) + i] = q; } } for (let x = 0; x < cw; x++) for (let i = 0; i < n; i++) { let q = 0; for (let y = -r; y < ch; y++) { if (y + r < ch) q += B[n * ((y + r) * cw + x) + i]; if (y - r - 1 >= 0) q -= B[n * ((y - r - 1) * cw + x) + i]; if (y >= 0) a[at + n * (y * cw + x) + i] = q; } } };
+  const sure = new Float32Array(nc); for (const S of list) { if (S.flat) continue; blur(vote, S, nT, 2); for (let c = S.at; c < S.at + S.cw * S.ch; c++) { let m = 0, at = 0; for (let i = 0; i < nT; i++) { const w = vote[nT * c + i] * Math.exp(-Math.abs(T[i]) / 0.12); if (w > m) { m = w; at = i; } } if (!(m > 1e-4)) continue; let q = 0, n = 0; for (let i = Math.max(0, at - 1); i <= Math.min(nT - 1, at + 1); i++) { q += vote[nT * c + i] * T[i]; n += vote[nT * c + i]; } sure[c] = Math.min(n, 20); away[c] = sure[c] * u * q / n; } for (let i = 0; i < 2; i++) { blur(away, S, 1, 2); blur(sure, S, 1, 2); } for (let c = S.at; c < S.at + S.cw * S.ch; c++) away[c] = sure[c] > 1e-6 ? away[c] / sure[c] : 0; }
+  onProgress(0.15);
+  // ---- which frames see each cell ----
+  const who = new Int16Array(KEEP * nc).fill(-1), how = new Float32Array(KEEP * nc), col = new Float32Array(3 * KEEP * nc);
+  for (let vi = 0; vi < views.length; vi++) {
+    if (!sees[vi]) continue; const v = views[vi], im = await ready(v);
+    for (const S of list) each(S, v, eye[vi], (c, X, cos, z, bx, by) => {
+      const best = fits(v, bx, by, z) * same(vi, bx, by, S.N); if (best < 0.05) return; const near = Math.min(1, v.fy * im.h * cos / (z * k)), edge = Math.min(1, 12 * Math.min(bx, by, 1 - bx, 1 - by)), w = best * near * near * cos * (0.3 + 0.7 * edge);
+      let j = KEEP * c, e = j + KEEP, m = j; for (; j < e; j++) if (how[j] < how[m]) m = j; if (w <= how[m]) return;
+      const rx = Math.max(1, (0.35 * cell * v.fx * im.w / z) | 0); let r = 0, g = 0, l = 0; for (const [ix, iy] of [[0, 0], [rx, 0], [-rx, 0], [0, rx], [0, -rx]]) { const o = im.n * (Math.min(im.h - 1, Math.max(0, ((by * im.h) | 0) + iy)) * im.w + Math.min(im.w - 1, Math.max(0, ((bx * im.w) | 0) + ix))); r += im.d[o]; g += im.d[o + 1]; l += im.d[o + 2]; }
+      who[m] = vi; how[m] = w; col[3 * m] = r / 5; col[3 * m + 1] = g / 5; col[3 * m + 2] = l / 5;
+    });
+    onProgress(0.15 + 0.35 * (vi + 1) / views.length);
+  }
+  // ---- the frames' light evened: each one's gain, from the places it shares with others ----
+  const G = new Float32Array(3 * views.length).fill(1), mid = new Float32Array(3 * nc).fill(-1);
+  for (let it = 0; it < 6; it++) {
+    for (let c = 0; c < nc; c++) for (let b = 0; b < 3; b++) { const V = []; for (let j = KEEP * c; j < KEEP * c + KEEP; j++) if (who[j] >= 0) V.push(col[3 * j + b] * G[3 * who[j] + b]); if (V.length) { V.sort((x, y) => x - y); mid[3 * c + b] = V.length & 1 ? V[V.length >> 1] : (V[V.length / 2] + V[V.length / 2 - 1]) / 2; } }
+    if (it === 5) break; const R = Array.from({ length: 3 * views.length }, () => []); for (let j = 0; j < KEEP * nc; j++) { if (who[j] < 0) continue; const c = (j / KEEP) | 0; if (who[KEEP * c + 1] < 0) continue; for (let b = 0; b < 3; b++) if (col[3 * j + b] > 12 && col[3 * j + b] < 245 && mid[3 * c + b] > 8) R[3 * who[j] + b].push(Math.log(mid[3 * c + b] / col[3 * j + b])); }
+    R.forEach((r, i) => { if (r.length < 30) return; r.sort((a, b) => a - b); G[i] = Math.min(1.8, Math.max(0.55, Math.exp(0.97 * r[r.length >> 1]))); });
+  }
+  // ---- the best that agree with the rest; a cell keeps to the frames its neighbours use, so a picture on the wall comes from one or two frames ----
+  for (let j = 0; j < KEEP * nc; j++) { if (who[j] < 0) continue; const c = (j / KEEP) | 0; let d = 0; for (let b = 0; b < 3; b++) d += Math.abs(col[3 * j + b] * G[3 * who[j] + b] - mid[3 * c + b]); how[j] *= Math.exp(-((d / 110) ** 2)); }
+  const slot = (c, v) => { for (let j = KEEP * c; j < KEEP * c + KEEP; j++) if (who[j] === v) return j; return -1; };
+  for (let it = 0; it < 4; it++) { const next = how.slice(); for (const S of list) for (let y = 0; y < S.ch; y++) for (let x = 0; x < S.cw; x++) { const c = S.at + y * S.cw + x; for (let j = KEEP * c; j < KEEP * c + KEEP; j++) { if (who[j] < 0) continue; let s = how[j], n = 1; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= S.cw || Y >= S.ch || !used[S.at + Y * S.cw + X]) continue; const q = slot(S.at + Y * S.cw + X, who[j]); s += q < 0 ? 0 : how[q]; n++; } next[j] = 0.5 * how[j] + 0.5 * s / n; } } how.set(next); }
+  const none = []; let seen = 0, all = 0; for (let c = 0; c < nc; c++) { if (!used[c]) continue; all++; let m = 0; for (let j = KEEP * c; j < KEEP * c + KEEP; j++) m = Math.max(m, how[j]); if (m < 1e-3) { none.push(c); mid[3 * c] = -1; for (let j = KEEP * c; j < KEEP * c + KEEP; j++) how[j] = 0; continue; } seen++; let s = 0; for (let j = KEEP * c; j < KEEP * c + KEEP; j++) { how[j] = (how[j] / m) ** 6; s += how[j]; } for (let j = KEEP * c; j < KEEP * c + KEEP; j++) how[j] /= s; }
+  // ---- the picture ----
+  const sum = new Float32Array(4 * A * A), by = Array.from({ length: views.length }, () => []); for (const [si, S] of list.entries()) { const on = new Set(); for (let j = KEEP * S.at; j < KEEP * (S.at + S.cw * S.ch); j++) if (how[j] > 0.004) on.add(who[j]); for (const v of on) by[v].push(si); }
+  for (let vi = 0; vi < views.length; vi++) {
+    if (!by[vi].length) continue; const v = views[vi], { R, t: s, fx, fy, cx, cy } = v, im = await ready(v), g = [G[3 * vi], G[3 * vi + 1], G[3 * vi + 2]];
+    for (const si of by[vi]) { const S = list[si], W = new Float32Array(S.cw * S.ch);
+      for (let c = 0; c < W.length; c++) { const j = used[S.at + c] ? slot(S.at + c, vi) : -1; if (j >= 0) W[c] = how[j]; }
+      // between four cells' middles, everything runs evenly
+      for (let y = 0; y < S.ch - 1; y++) for (let x = 0; x < S.cw - 1; x++) {
+        const c = y * S.cw + x, q = [c, c + 1, c + S.cw, c + S.cw + 1], w = q.map(i => W[i]); if (!(w[0] + w[1] + w[2] + w[3] > 0)) continue; const h = q.map(i => away[S.at + i] + (used[S.at + i] ? rise[S.at + i] : rise[S.at + c]));
+        for (let j = 0; j < C; j++) for (let i = 0; i < C; i++) {
+          const a = (i + 0.5) / C, b = (j + 0.5) / C, ww = (w[0] * (1 - a) + w[1] * a) * (1 - b) + (w[2] * (1 - a) + w[3] * a) * b; if (!(ww > 0.002)) continue; const tx = x * C + C / 2 + i, ty = y * C + C / 2 + j, e = S.o + (h[0] * (1 - a) + h[1] * a) * (1 - b) + (h[2] * (1 - a) + h[3] * a) * b, uu = S.u0 + (tx + 0.5 - C) / k, vv = S.v0 + (ty + 0.5 - C) / k;
+          const X0 = uu * S.U[0] + vv * S.V[0] + e * S.N[0], X1 = uu * S.U[1] + vv * S.V[1] + e * S.N[1], X2 = uu * S.U[2] + vv * S.V[2] + e * S.N[2], z = R[6] * X0 + R[7] * X1 + R[8] * X2 + s[2]; if (!(z > 0)) continue; const px = (fx * (R[0] * X0 + R[1] * X1 + R[2] * X2 + s[0]) / z + cx) * im.w - 0.5, py = (fy * (R[3] * X0 + R[4] * X1 + R[5] * X2 + s[1]) / z + cy) * im.h - 0.5; if (px < 0 || py < 0 || px >= im.w - 1 || py >= im.h - 1) continue;
+          const ix = px | 0, iy = py | 0, A1 = px - ix, B1 = py - iy, o = im.n * (iy * im.w + ix), r = o + im.n * im.w, n = im.n, T = 4 * ((S.y + ty) * A + S.x + tx); for (let m = 0; m < 3; m++) sum[T + m] += ww * g[m] * ((im.d[o + m] * (1 - A1) + im.d[o + n + m] * A1) * (1 - B1) + (im.d[r + m] * (1 - A1) + im.d[r + n + m] * A1) * B1); sum[T + 3] += ww;
+        }
+      }
+    }
+    onProgress(0.5 + 0.45 * (vi + 1) / views.length);
+  }
+  // ---- what no frame saw takes the colour round it: from its own sheet, or else from the nearest place seen ----
+  for (const S of list) {
+    const lv = [{ w: S.cw, h: S.ch, a: new Float32Array(4 * S.cw * S.ch) }]; let any = false; for (let c = 0; c < S.cw * S.ch; c++) if (used[S.at + c] && mid[3 * (S.at + c)] >= 0) { any = true; for (let b = 0; b < 3; b++) lv[0].a[4 * c + b] = mid[3 * (S.at + c) + b]; lv[0].a[4 * c + 3] = 1; } if (!any) { S.blank = true; continue; }
+    while (lv.at(-1).w > 1 || lv.at(-1).h > 1) { const p = lv.at(-1), w = (p.w + 1) >> 1, h = (p.h + 1) >> 1, a = new Float32Array(4 * w * h); for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) { const i = 4 * (y * p.w + x), o = 4 * ((y >> 1) * w + (x >> 1)); for (let b = 0; b < 4; b++) a[o + b] += p.a[i + b]; } for (let i = 0; i < a.length; i += 4) { const n = a[i + 3], q = Math.min(1, n) / (n || 1); for (let b = 0; b < 4; b++) a[i + b] *= q; } lv.push({ w, h, a }); }
+    for (let l = lv.length - 2; l >= 0; l--) { const p = lv[l], q = lv[l + 1]; for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) { const i = 4 * (y * p.w + x), miss = 1 - p.a[i + 3]; if (miss <= 0) continue; const gx = Math.max(0, Math.min(q.w - 1, x / 2 - 0.25)), gy = Math.max(0, Math.min(q.h - 1, y / 2 - 0.25)), x0 = gx | 0, y0 = gy | 0, x1 = Math.min(q.w - 1, x0 + 1), y1 = Math.min(q.h - 1, y0 + 1), a = gx - x0, b = gy - y0; for (let m = 0; m < 4; m++) p.a[i + m] += miss * ((q.a[4 * (y0 * q.w + x0) + m] * (1 - a) + q.a[4 * (y0 * q.w + x1) + m] * a) * (1 - b) + (q.a[4 * (y1 * q.w + x0) + m] * (1 - a) + q.a[4 * (y1 * q.w + x1) + m] * a) * b); } }
+    for (let c = 0; c < S.cw * S.ch; c++) if (!used[S.at + c] || mid[3 * (S.at + c)] < 0) for (let b = 0; b < 3; b++) mid[3 * (S.at + c) + b] = lv[0].a[4 * c + b] / (lv[0].a[4 * c + 3] || 1);
+  }
+  const centre = S => { const a = (S.u0 + S.u1) / 2, b = (S.v0 + S.v1) / 2; return [0, 1, 2].map(j => a * S.U[j] + b * S.V[j] + S.o * S.N[j]); }, have = list.filter(S => !S.blank).map(S => ({ m: centre(S), c: (() => { const a = [0, 0, 0]; let n = 0; for (let c = S.at; c < S.at + S.cw * S.ch; c++) if (used[c]) { n++; for (let b = 0; b < 3; b++) a[b] += mid[3 * c + b]; } return a.map(v => v / n); })() }));
+  for (const S of list) if (S.blank) { const m = centre(S); let b = null, d = Infinity; for (const q of have) { const e = Math.hypot(q.m[0] - m[0], q.m[1] - m[1], q.m[2] - m[2]); if (e < d) { d = e; b = q.c; } } for (let c = S.at; c < S.at + S.cw * S.ch; c++) mid.set(b || base, 3 * c); }
+  for (let i = 0; i < A * A; i++) { for (let b = 0; b < 3; b++) rgba[4 * i + b] = base[b]; rgba[4 * i + 3] = 255; }
+  for (const S of list) for (let ty = 0; ty < S.ch * C; ty++) for (let tx = 0; tx < S.cw * C; tx++) {
+    const gx = Math.min(S.cw - 1.001, Math.max(0, (tx + 0.5) / C - 0.5)), gy = Math.min(S.ch - 1.001, Math.max(0, (ty + 0.5) / C - 0.5)), x = gx | 0, y = gy | 0, a = gx - x, b = gy - y, c = 3 * (S.at + y * S.cw + x), d = c + 3 * S.cw, o = 4 * ((S.y + ty) * A + S.x + tx), w = Math.min(1, 2.5 * sum[o + 3]), n = sum[o + 3] || 1;
+    for (let m = 0; m < 3; m++) rgba[o + m] = w * sum[o + m] / n + (1 - w) * ((mid[c + m] * (1 - a) + mid[c + 3 + m] * a) * (1 - b) + (mid[d + m] * (1 - a) + mid[d + 3 + m] * a) * b);
+  }
+  for (let f = 0; f < nt; f++) if (plain?.of(f) || plain?.hide?.(f)) for (let j = 0; j < 3; j++) { uv[6 * f + 2 * j] = (A - 2) / A; uv[6 * f + 2 * j + 1] = (A - 2) / A; } // the last corner is never packed: plain
+  const colors = new Float32Array(p.length); for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) { const o = 4 * (Math.min(A - 1, (uv[6 * f + 2 * j + 1] * A) | 0) * A + Math.min(A - 1, (uv[6 * f + 2 * j] * A) | 0)); for (let b = 0; b < 3; b++) colors[3 * t[3 * f + j] + b] = rgba[o + b] / 255; }
+  onProgress(1); return { uv, atlas: { w: A, h: A, rgba }, colors, outward: mesh.outward, views: [], stats: { views: views.length, patches: list.length, seen: +(seen / Math.max(1, all)).toFixed(3), texelMm: +(1000 / (k * u)).toFixed(1) } };
+}
+
+// ---- the frames, kept beside the splat as one file (view.photos): a header, each frame as a small JPEG, its depth at half size in 255 steps of 1.6% ----
+export const PHOTOS = 240, DEEP = [0.1, 60]; // metres, times the scene's units a metre
+export function packPhotos(list, u) { // [{ R, t, fx, fy, cx, cy, depth, dw, dh, jpeg: Uint8Array }]
+  const lo = Math.log(DEEP[0] * u), step = 254 / (Math.log(DEEP[1] * u) - lo), r = v => Math.round(v * 1e6) / 1e6, parts = [], head = { u, views: [] }; let at = 0;
+  for (const v of list) { const w = v.dw >> 1, h = v.dh >> 1, d = new Uint8Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const z = v.depth[2 * y * v.dw + 2 * x]; d[y * w + x] = z > 0 ? Math.max(1, Math.min(255, 1 + Math.round((Math.log(z) - lo) * step))) : 0; } head.views.push({ R: [...v.R].map(r), t: [...v.t].map(r), fx: r(v.fx), fy: r(v.fy), cx: r(v.cx), cy: r(v.cy), dw: w, dh: h, at, n: v.jpeg.length }); parts.push(v.jpeg, d); at += v.jpeg.length + d.length; }
+  const h = new TextEncoder().encode(JSON.stringify(head)), out = new Uint8Array(4 + h.length + at); new DataView(out.buffer).setUint32(0, h.length, true); out.set(h, 4); let o = 4 + h.length; for (const p of parts) { out.set(p, o); o += p.length; } return out;
+}
+export function readPhotos(buf, decode) { // decode: (JPEG bytes) => { rgba or rgb, w, h }
+  const n = new DataView(buf).getUint32(0, true), { u, views } = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, n))), lo = Math.log(DEEP[0] * u), step = (Math.log(DEEP[1] * u) - lo) / 254, far = Float32Array.from({ length: 256 }, (_, i) => (i ? Math.exp(lo + (i - 1) * step) : 0)), o = 4 + n;
+  return views.map(v => ({ ...v, depth: Float32Array.from(new Uint8Array(buf, o + v.at + v.n, v.dw * v.dh), i => far[i]), load: async () => decode(new Uint8Array(buf, o + v.at, v.n)) }));
+}

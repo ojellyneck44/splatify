@@ -261,7 +261,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
       if (log) { await B.put(`jobs/${id}/log.txt`, log, { httpMetadata: { contentType: 'text/plain; charset=utf-8' } }); if (!job.hasLog) { job.hasLog = true; await putJob(B, job); } }
       return json({ ok: true });
     }
-    if ((sub === 'splat.ply' || sub === 'view.json' || sub === 'points.bin') && m === 'PUT') { // points.bin: a room's measured surfaces (js/stereo.js)
+    if ((sub === 'splat.ply' || sub === 'view.json' || sub === 'points.bin' || sub === 'photos.bin') && m === 'PUT') { // points.bin: a room's measured surfaces (js/stereo.js); photos.bin: some of its frames, for its model's colours (js/housepaint.js)
       if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
       const len = Number(request.headers.get('content-length') || 0);
       if (!len || len > SPLAT_BYTES) return err(413, 'That splat is too big to keep.');
@@ -277,7 +277,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
       return json({ ok: true });
     }
 
-    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json' || sub === 'points.bin' || sub === 'log.txt' || /^log-\d\.txt$/.test(sub || '') || PHOTO.test(sub || ''))) {
+    if (m === 'GET' && (sub === 'thumb.jpg' || sub === 'splat.sog' || sub === 'splat.ply' || sub === 'view.json' || sub === 'points.bin' || sub === 'photos.bin' || sub === 'log.txt' || /^log-\d\.txt$/.test(sub || '') || PHOTO.test(sub || ''))) {
       // Its tag, so a browser that has the file only asks whether it changed: without one a splat, 20-50 MB, came down whole every time it was opened.
       // The -2 is how the bytes are served (repackOldRotations): raise it when that changes. A proxy may hand the tag back as W/"…".
       const tagOf = o => `"${o.etag}-2"`, have = request.headers.get('if-none-match');

@@ -39,16 +39,17 @@ const engine = window.engine = {
   coverage: async ({ id }) => { const { coverage } = await import('/js/coverage.js'), v = await fetch(viewJson(id)).then(r => (r.ok ? r.json() : null)), c = coverage(v); return { room: !!v?.room, top: c?.top ?? null, sides: c?.sides ?? null }; },
   // print: the model page's choices; keep: held on to for its price and an order; file: written for sharing
   async model({ id, name, msg, keep, file }) { const r = await run(id, name, inOrder(msg)); if (keep) made = r.blob; if (r.zipped) file = file?.replace(/\.(\w+)$/, ' $1.zip'); if (file) await save(r.blob, file);
-    if (r.map) await save(r.map, 'room-pieces.png'); if (r.things) await save(r.things.map, 'room-things.png'); // a room: pictures from above, its pieces and what stands in it
+    if (r.map) await save(r.map, 'room-pieces.png'); // a room: its numbered pieces from above
     return { check: plain(r.check), file: file || null, pieces: plain(r.pieces), things: plain(r.things?.list) }; },
   // A room's real size and its size in print, from one measured side (js/room-page.js); null: its walls weren't found
-  async room({ id, side, text, unit, scale }) {
+  // things: what the model found standing in it, for a scan without a house's shape; plan: the picture to tap (js/room-plan.js)
+  async room({ id, side, text, unit, scale, things }) {
     const { sidesOf, sizesOf, guessHeight, readLength } = await import('/js/room-page.js'), v = await fetch(viewJson(id)).then(r => (r.ok ? r.json() : null)); if (!v?.shape) return null;
-    const { roomSpans } = await import('/js/room.js'), metres = text ? readLength(text, unit) : null, s = sizesOf(v.shape, { side: metres ? side : 0, metres: metres ?? guessHeight(v), scale });
-    return plain({ ...s, high: roomSpans(v.shape)[1], sides: sidesOf(v.shape).map(([id, name]) => ({ id, name })), bad: !!text && !metres });
+    const { roomSpans } = await import('/js/room.js'), { planOf } = await import('/js/room-plan.js'), metres = text ? readLength(text, unit) : null, s = sizesOf(v.shape, { side: metres ? side : 0, metres: metres ?? guessHeight(v), scale });
+    return plain({ ...s, high: roomSpans(v.shape)[1], sides: sidesOf(v.shape).map(([id, name]) => ({ id, name })), bad: !!text && !metres, plan: planOf(v.shape, things) });
   },
   stop: () => stop(),
-  async show({ front }) { const { mountModel } = await import('/js/model-view.js'); view?.destroy(); view = null; view = await mountModel(stage, made, front || 0); drawn(); say('shown'); },
+  async show({ front, tilt }) { const { mountModel } = await import('/js/model-view.js'); view?.destroy(); view = null; view = await mountModel(stage, made, front || 0, tilt); drawn(); say('shown'); },
   hide() { view?.destroy(); view = null; },
   // The figurines page's three people turning (js/hero-trio.js); nothing with reduced motion on: the picture stays
   async trio() { const { mountHeroTrio } = await import('/js/hero-trio.js'), end = await mountHeroTrio(stage); view = { destroy: end }; if (stage.querySelector('.ready')) say('shown'); },

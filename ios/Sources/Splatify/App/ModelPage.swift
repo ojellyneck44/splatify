@@ -139,19 +139,19 @@ struct ModelPage: View {
 
     private var download: some View {
         CardBox {
-            Text("Download").title(20)
-            if !ready, files.writing == nil { Text("Ready once the model is made.").muted() }
-            if !room {
+            Text(room ? "The scan" : "Download").title(20)
+            if !room { // a room's own files are in its card
+                if !ready, files.writing == nil { Text("Ready once the model is made.").muted() }
                 Text("To print it yourself").legend()
                 file("3mf", "3MF", "Full colour, for colour printers and print services", ["format": "3mf", "print": print], "\(job.name) \(mm) mm.3mf")
                 file("stl", "STL", "The shape only, for one-colour printers", ["format": "stl", "print": print], "\(job.name) \(mm) mm.stl")
+                Text("For 3D apps and AR").legend().padding(.top, 6)
+                Picker("What the file includes", selection: $scene) { Text("Just the subject").tag(false); Text("The whole scene").tag(true) }.pickerStyle(.segmented)
+                app("glb", "GLB", "A solid model in full colour: Blender, games, the web")
+                app("usdz", "USDZ", "A solid model for AR on iPhone, iPad and Mac")
+                app("zip", "OBJ", "A solid model with its texture, for older 3D apps")
             }
-            Text("For 3D apps and AR").legend().padding(.top, 6)
-            Picker("What the file includes", selection: $scene) { Text("Just the subject").tag(false); Text("The whole scene").tag(true) }.pickerStyle(.segmented)
-            app("glb", "GLB", "A solid model in full colour: Blender, games, the web")
-            app("usdz", "USDZ", "A solid model for AR on iPhone, iPad and Mac")
-            app("zip", "OBJ", "A solid model with its texture, for older 3D apps")
-            Text("The splat itself").legend().padding(.top, 6)
+            if !room { Text("The splat itself").legend().padding(.top, 6) }
             FileRow(name: "PLY", note: "The scan itself, for SuperSplat, Blender add-ons and other splat apps", status: files.writing == "ply" ? "Getting it…" : nil, on: files.writing == nil) { ply() }
             file("splatglb", "Splat GLB", "Not a solid model: the scan as you see it here, for Gaussian splat viewers", ["format": "splatglb", "scope": scene ? "scene" : "subject"], "\(job.name) splat.glb")
             if check?.pose?.ok == true { NavigationLink(value: Page.pose(job.id)) { NavRow(icon: "figure.arms.open", title: "Pose it", detail: "Move the arms, legs and head, then save it in that pose").opens(Page.pose(job.id)) } }
@@ -210,5 +210,5 @@ struct Progress: View {
 /// The model maker has to be on screen to run at full speed, so it waits here, unseen, when it has nothing to show.
 private struct Hidden: View {
     @ObservedObject var stage: Stage
-    var body: some View { WebHolder(engine: stage.engine, on: stage.making == nil) }
+    var body: some View { WebHolder(engine: stage.engine, on: stage.making == nil && !stage.shown) }
 }

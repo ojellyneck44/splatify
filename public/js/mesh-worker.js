@@ -4,16 +4,17 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=31';
-import { headOf } from './thumb.js?v=11';
+import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=33';
+import { headOf } from './thumb.js?v=13';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=9';
-import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=51';
-import { toGlb, toObjZip, toUsdz } from './model-files.js?v=7';
+import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=53';
+import { toGlb, toObjZip, toUsdz } from './model-files.js?v=9';
 import { modelBox } from './isolate.js?v=13';
-import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=27';
+import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=34';
 import { roomSpans } from './room.js?v=15';
+import { paintHouse, readPhotos } from './housepaint.js?v=4';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=31';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=39';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -22,15 +23,17 @@ import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { carve } from './relief.js?v=1';
 import { faceLandmarks } from './landmarks.js?v=1';
-import { hairOnto, hairBase, lockJobs } from './hair.js?v=9';
-import { hands } from './hands.js?v=7';
-import { makeFace, refineFace } from './face.js?v=18';
+import { hairOnto, hairBase, lockJobs } from './hair.js?v=11';
+import { hands } from './hands.js?v=9';
+import { makeFace, refineFace } from './face.js?v=20';
 
 // A phone's browser is closed by its system when a page holds too much: a 8192 px texture and 2048 px photos took 2.6 GB on a computer's scan.
 // Print files carry 4096 px at most anyway
 const PHONE = /iPhone|iPad|iPod|Android/.test(navigator.userAgent);
 const TEXTURED = { glb: toGlb, zip: toObjZip, usdz: toUsdz }, PRINTED = { stl: toStl, '3mf': to3mf, amf: toAmf };
 const lean = PHONE ? LEAN : {}, fewer = (all, n) => (all.length > n ? Array.from({ length: n }, (_, i) => all[Math.round(i * (all.length - 1) / (n - 1))]) : all); // a room's views
+// a kept frame's own pixels
+const picture = async jpeg => { const b = await createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' })), c = new OffscreenCanvas(b.width, b.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(b, 0, 0); b.close(); return { rgba: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height }; };
 let splat = null, made = new Map(), mapsCache = new Map(); // url -> { s, view }; `${url} ${scope}` -> { mesh, tex, jpeg }
 
 // print: { sizeMm, hollow, thicken, stand } for a model made ready to print at that height (js/print.js): its own mesh,
@@ -50,6 +53,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       if (view.cloud && view.shape) try { const r = await fetch(new URL(view.cloud, new URL(viewUrl, location.href))); if (r.ok) view.shape.cloud = readCloud(await r.arrayBuffer()); } catch { /* made from the splat alone */ }
       splat = { url, s: readSplats(buf), view }; made = new Map(); mapsCache = new Map();
     }
+    // a house's colours come from its own frames, kept with it; without them, from pictures of the splat (js/texture.js)
+    if (splat.view.photos && splat.view.shape?.house && splat.paint === undefined) splat.paint = await fetch(new URL(splat.view.photos, new URL(viewUrl, location.href))).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(b => { const P = readPhotos(b, picture); return (mesh, o) => paintHouse(mesh, P, o); }).catch(() => null);
     fine = !!(fine || print?.fine); // High detail: for the app files as a field, for the print model in its settings
     grass = !!(grass || print?.grass); // Shoes in grass, the same way
     costume = !!(costume || print?.costume); // Costume or mask: no human face fitted. Most animal heads are refused by the fit itself, but a big round one came out 5.1 mm from a face (6 is the limit; Nick's own is 5.3) and got one pressed into it (2026-12-22)
@@ -62,12 +67,12 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       return;
     }
     if (asRoom && print?.bed) { // in pieces for a printer: 'check' cuts them and sends the plan, '3mf' or 'stl' the files
-      const cams = fewer(view.cams, 240), mapKey = `${url} scene`, report = (a, b) => p => postMessage({ progress: a + (b - a) * p });
-      let maps = mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { ...lean, onProgress: report(0, 0.4) }));
+      const cams = fewer(view.cams, view.shape.house ? 90 : 240), mapKey = `${url} scene`, report = (a, b) => p => postMessage({ progress: a + (b - a) * p });
+      let maps = view.shape.house ? [] : mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { ...lean, onProgress: report(0, 0.4) }));
       if (!made.has(key)) { for (const k of made.keys()) if (k.includes('"bed"')) made.delete(k); made.set(key, await cutRoomUp(maps, view.shape, print, report(0.4, 1))); } // one cutting kept: each is hundreds of MB
       const M = made.get(key);
-      if (format === 'check') postMessage({ pieces: M.pieces.map(({ name, check }) => ({ name, check })), map: M.map, things: M.things ??= await thingsOf(M.whole, maps, view.shape, print.mmPer) });
-      else { splat.pics ??= {}; postMessage({ blob: await piecesZip(M, { s, cams, up: view.up, ax: view.shape.ax, mmPer: print.mmPer, format, name, ceiling: print.ceiling, bed: print.bed, cache: splat.pics }, report(0, 1)) }); }
+      if (format === 'check') postMessage({ pieces: M.pieces.map(({ name, check }) => ({ name, check })), map: M.map, things: M.things ??= thingsOf(M.whole, view.shape, print.mmPer) });
+      else { splat.pics ??= {}; splat.pics.paint = splat.paint; postMessage({ blob: await piecesZip(M, { s, cams, up: view.up, ax: view.shape.ax, mmPer: print.mmPer, format, name, ceiling: print.ceiling, bed: print.bed, cache: splat.pics }, report(0, 1)) }); }
       return;
     }
     // a room's check and its STL need only the shape: painting it from the photos takes minutes, and waits for a colour file
@@ -91,7 +96,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       const heads = !asRoom && scope === 'subject' && !costume && view.faces?.length >= 6 ? closeUps(url, view.faces) : null; heads?.catch(() => {});
       const lookAt = (img, first) => crew.all({ fn: 'marks', jobs: [{ w: img.w, h: img.h, rgba: img.rgba }] }, { first: first === true, within: 2 /* each loads the face finder */ }).then(o => o[0]).catch(() => faceLandmarks(img)), marks = heads?.then(L => L.map(lookAt)); marks?.catch(() => {});
       if (bare) mesh = bare; else if (asRoom) {
-        let maps = mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { ...lean, onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) }));
+        let maps = mapsCache.get(mapKey); if (!maps && !view.shape.house) mapsCache.set(mapKey, maps = roomViews(s, cams, { ...lean, onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) })); // a house's shape came with the scan (js/house.js)
         // the size chosen is the longest side; walls and floor 2.5 mm thick on the print
         const spans = roomSpans(view.shape), high = spans[1], long = Math.max(...spans);
         mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3, things: print.things } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + (shapeOnly ? 0.75 : 0.1) * p }) });
@@ -155,7 +160,10 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
           const g = Math.round(60 + 185 * shade);
           colors[3 * i] = g; colors[3 * i + 1] = g + 2; colors[3 * i + 2] = Math.min(255, g + 5);
         }
-        for (let i = 0; i < tri.length; i++) { uv[2 * i] = vShade[tri[i]]; uv[2 * i + 1] = 0.5; }
+        for (let f = 0; f < tri.length; f += 3) { // each triangle lit by the way it faces itself: shared corners drew false shadows across walls
+          const [a, b, c] = [0, 1, 2].map(j => 3 * tri[f + j]), e = [0, 1, 2].map(k => p[b + k] - p[a + k]), g = [0, 1, 2].map(k => p[c + k] - p[a + k]), n = [e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]], l = (Math.hypot(...n) || 1) * (mesh.outward === false ? -1 : 1), top = (n[0] * up[0] + n[1] * up[1] + n[2] * up[2]) / l, lit = 0.5 + 0.5 * (n[0] * lx + n[1] * ly + n[2] * lz) / l;
+          for (let j = 0; j < 3; j++) { uv[2 * (f + j)] = Math.max(0.05, Math.min(0.95, 0.22 + 0.48 * lit + 0.22 * (hVals[tri[f + j]] - hMin) / hSpan + (top > 0.7 ? 0.12 : 0))); uv[2 * (f + j) + 1] = 0.5; }
+        }
         const c = new OffscreenCanvas(256, 16), g = c.getContext('2d');
         const grad = g.createLinearGradient(0, 0, 256, 0);
         grad.addColorStop(0, '#3e4248'); grad.addColorStop(0.5, '#9ea5ad'); grad.addColorStop(1, '#f0f2f4');
@@ -165,8 +173,8 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         postMessage({ progress: 0.96 });
       } else if (shapeOnly) made.set(key, { mesh, tex: null, box, photo: null });
       else {
-        if (asRoom) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
-        let tex = textureMesh(s, mesh, tcams, { pics: asRoom ? splat.pics.pics : null, drawn: await drawing, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos && !PHONE ? 8192 : 4096, onProgress: p => postMessage({ progress: asRoom ? 0.32 + 0.6 * p : 0.5 + 0.42 * p }) });
+        const own = asRoom && splat.paint; if (asRoom && !own) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
+        let tex = own ? await own(mesh, { plain: roomOutside(mesh), onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }) : textureMesh(s, mesh, tcams, { cell: view.shape?.house && asRoom ? 2.5 * mesh.cell : 0, /* its walls are planes, the splat's a few cm either side */ pics: asRoom ? splat.pics.pics : null, drawn: await drawing, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos && !PHONE ? 8192 : 4096, onProgress: p => postMessage({ progress: asRoom ? 0.32 + 0.6 * p : 0.5 + 0.42 * p }) });
         postMessage({ progress: 0.93, debug: { ...(face ? { faceMatch: face.matches, soft: face.soft } : {}), photos: tex.views?.filter(v => v.photo).map(v => +(v.matched ?? 0).toFixed(2)), stats: tex.stats } }); // for scripts/dev/e2e-model.mjs: how well each face photo agreed with the splat
         if (relief && !asRoom) ({ mesh, tex } = carve(mesh, tex));
         const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
@@ -187,16 +195,16 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       check.estimateUsd = +estimateUsd(check.volume).toFixed(2); check.longestMm = +Math.max(...check.size).toFixed(1);
       // print files carry the texture at 4096 at most: Otto refused the 8192 one ("exceeds a processing resource limit";
       // its cap is 67,108,864 pixels a texture, 8192 squared exactly), and 4096 is still 20 px a mm on a 200 mm print
-      const printJpeg = format === '3mf' || format === 'glb' ? await jpegAtMost(tex, 4096, jpeg) : jpeg;
+      const printJpeg = format === '3mf' || format === 'glb' || format === 'usdz' ? await jpegAtMost(tex, 4096, jpeg) : jpeg;
       if (format === '3mf') blob = await to3mfTextured(placed, tex.uv, printJpeg, name, zipSmall);
       else if (format === 'stl') blob = toStl(placed, name);
       else if (format === 'obj') blob = toObj(placed, name);
-      else if (format === 'glb') blob = toGlb(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: false, heightMm: heightMm / 1000, mmPer: mmPer && mmPer / 1000 }), tex.uv, printJpeg, name);
+      else if (format === 'glb' || format === 'usdz') blob = await TEXTURED[format](placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: false, heightMm: heightMm / 1000, mmPer: mmPer && mmPer / 1000 }), tex.uv, printJpeg, name);
       if (format === 'check' && !asRoom) check.pose = poseCheck(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: 1000 }).positions);
       let things = null, zipped = false;
-      if (asRoom && format === 'check') things = await thingsOf(mesh, mapsCache.get(`${url} ${scope}`) || roomViews(s, fewer(view.cams, 240), lean), view.shape, mmPer);
+      if (asRoom && format === 'check') things = thingsOf(mesh, view.shape, mmPer);
       if (asRoom && blob) { // furniture as pieces of its own, and a ceiling: files of their own beside the room's
-        const safe = name.replace(/[^\w .-]/g, '').trim() || 'room', more = await extraFiles(mesh, { s, cams: view.cams, up: view.up, ax: view.shape.ax, mmPer, format, safe, ceiling: print.ceiling, cache: (splat.pics ??= {}) });
+        const safe = name.replace(/[^\w .-]/g, '').trim() || 'room', more = await extraFiles(mesh, { s, cams: view.cams, up: view.up, ax: view.shape.ax, mmPer, format, safe, ceiling: print.ceiling, cache: Object.assign(splat.pics ??= {}, { paint: splat.paint }) });
         if (more.length) { blob = await zipSmall([[`${safe}.${format}`, new Uint8Array(await blob.arrayBuffer())], ...more]); zipped = true; }
       }
       postMessage({ blob, check, things, zipped });
