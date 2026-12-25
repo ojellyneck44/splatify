@@ -19,7 +19,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   const cam = new pc.Entity('camera');
   cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 60 });
   app.root.addChild(cam);
-  const { mountControls, roomWalls } = await import('./viewer-controls.js?v=24');
+  const { mountControls, roomWalls } = await import('./viewer-controls.js?v=25');
   const controls = mountControls(pc, app, cam, stage, view);
 
   // Drawn only while something changes, and never behind an open sheet: a still splat was drawn over and over, which kept a phone

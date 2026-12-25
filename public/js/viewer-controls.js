@@ -140,22 +140,27 @@ export function roomStart(view) {
   const F = i => [cams[i].R[6], cams[i].R[7], cams[i].R[8]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   let best = -Infinity, k = 0;
   const p = view.shape?.plan;
+  const metre = roomMetre(view) || 1; let shut = false; // shut: a wall right behind
   if (p?.open) {
     const v = new Uint8Array(p.nx * p.nz); let o = 0, cur = 0; for (const r of p.open) { v.fill(cur, o, o + r); o += r; cur = 1 - cur; }
     const at = (x, z) => { const X = Math.floor((x - p.x0) / p.cell), Z = Math.floor((z - p.z0) / p.cell); return X >= 0 && Z >= 0 && X < p.nx && Z < p.nz && v[X + Z * p.nx]; };
+    const way = C.map((_, i) => { const f = F(i); return Math.floor(((Math.atan2(dot(f, p.b), dot(f, p.a)) / Math.PI + 1) * 6) % 12); }), near = (i, j) => Math.hypot(C[i][0] - C[j][0], C[i][1] - C[j][1], C[i][2] - C[j][2]) < 1.5 * metre;
     for (let i = 0; i < C.length; i++) {
       const f = F(i), lv = dot(f, p.up); if (Math.abs(lv) > 0.35) continue; // looking at the floor or the ceiling
       const h = [0, 1, 2].map(j => f[j] - lv * p.up[j]), l = Math.hypot(...h), da = dot(h, p.a) / l, db = dot(h, p.b) / l;
       let x = dot(C[i], p.a), z = dot(C[i], p.b), L = 0; while (L < 15 && at(x, z)) { x += da * p.cell; z += db * p.cell; L += p.cell; }
-      if (L > best) { best = L; k = i; }
+      // the longest line ahead alone opened house 2 at the dead end of its hallway, black all round (2026-12-25): somewhere to turn in counts as much, by how many of 12 ways were filmed from within 1.5 m
+      let ways = 0; for (let j = 0; j < C.length; j++) if (near(i, j)) ways |= 1 << way[j]; let n = 0; for (; ways; ways &= ways - 1) n++;
+      const s = n * Math.min(L, 5 * metre); if (s > best) { best = s; k = i; }
     }
+    { const f = F(k), x = c => dot(C[k], p[c]) - 0.4 * metre * dot(f, p[c]); shut = !at(x('a'), x('b')); }
   }
   // no plan (a room COLMAP placed): the camera with the most others within a metre, looking level: where a loop was walked, the best
   // filmed place. 'Furthest back, facing the middle' opened the owner's first floor sideways on the stairs, between rooms (2026-12-20)
   if (best <= 0) { const m = roomMetre(view) || 1, up = view.up; for (let i = 0; i < C.length; i++) { const f = F(i), lv = Math.abs(dot(f, up)) / (Math.hypot(...up) || 1); if (lv > 0.35) continue; let c = 0; for (let j = 0; j < C.length; j++) if (Math.hypot(C[i][0] - C[j][0], C[i][1] - C[j][1], C[i][2] - C[j][2]) < m) c++; if (c > best) { best = c; k = i; } } }
   if (best <= 0) for (let i = Math.floor(0.1 * C.length); i < Math.ceil(0.9 * C.length); i++) { const d = M.map((m, j) => m - C[i][j]), s = dot(F(i), d); if (s > best) { best = s; k = i; } }
   const dist = C.map(c => Math.hypot(c[0] - M[0], c[1] - M[1], c[2] - M[2])).sort((a, b) => a - b), r = Math.max(0.15, 0.1 * dist[dist.length >> 1]), f = F(k);
-  const back = 0.4 * (roomMetre(view) || 0); // a step back from where it was filmed: more of the room in view at the start
+  const back = shut ? 0 : 0.4 * (roomMetre(view) || 0); // a step back from where it was filmed: more of the room in view at the start
   return { eye: C[k].map((c, j) => c - back * f[j]), target: C[k].map((c, j) => c + r * f[j]) };
 }
 
