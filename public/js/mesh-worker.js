@@ -22,8 +22,8 @@ import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { carve } from './relief.js?v=1';
 import { faceLandmarks } from './landmarks.js?v=1';
-import { hairOnto, hairBase, lockJobs } from './hair.js?v=5';
-import { hands } from './hands.js?v=3';
+import { hairOnto, hairBase, lockJobs } from './hair.js?v=6';
+import { hands } from './hands.js?v=4';
 import { makeFace, refineFace } from './face.js?v=15';
 
 // A phone's browser is closed by its system when a page holds too much: a 8192 px texture and 2048 px photos took 2.6 GB on a computer's scan.
@@ -127,7 +127,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       // painted from pictures drawn meanwhile: the hair moves the head's surface by a few millimetres, not what the cameras see of it
       const paint = { up: view.up, size, photos, face }, drawing = asRoom ? null : crew.run(drawSteps(s, mesh, tcams, paint)); drawing?.catch(() => {});
       // a person's hair: the close-ups' locks raised on it (js/hair.js)
-      let done = 0.3; if (mesh.face && !costume && view.faces?.length >= 6) try { const up = view.up || [0, -1, 0], keep = (splat.hair ??= {}); keep.base ??= await crew.run(hairBase(s, cams, await nearby(), up, mesh.face), { first: true }); const locked = crew.all({ fn: 'locksIn', jobs: lockJobs(await nearby(), mesh.face, print?.sizeMm || 0) }, { first: true }).catch(() => null); crew.flood(); mesh = await hairOnto(mesh, s, cams, await nearby(), up, { keep, locked, tall: print?.sizeMm || 0, onProgress: p => postMessage({ progress: done = 0.3 + 0.2 * p }), log: l => postMessage({ progress: done, debug: { hair: l } }) }); } catch (e) { postMessage({ progress: 0.32, debug: { hair: String(e) } }); /* the hair stays smooth */ }
+      let done = 0.3; if (mesh.face && !costume && view.faces?.length >= 6) try { const up = view.up || [0, -1, 0], keep = (splat.hair ??= {}); keep.base ??= await crew.run(hairBase(s, cams, await nearby(), up, mesh.face), { first: true }); const locked = crew.all({ fn: 'locksIn', jobs: lockJobs(await nearby(), mesh.face, print?.sizeMm || 0) }, { first: true }).catch(() => null); crew.flood(); mesh = await hairOnto(mesh, s, cams, await nearby(), up, { keep, locked, bodies: photos && view.bodies.flatMap(b => (photos.has(b.file) ? [{ ...b, ...photos.get(b.file) }] : [])), tall: print?.sizeMm || 0, onProgress: p => postMessage({ progress: done = 0.3 + 0.2 * p }), log: l => postMessage({ progress: done, debug: { hair: l } }) }); } catch (e) { postMessage({ progress: 0.32, debug: { hair: String(e) } }); /* the hair stays smooth */ }
       if (asRoom && print?.floorPlan) {
         // Architectural Floor Plan: skip slow camera projection and shade vertices by surface normal + height using a tiny 256×1 ramp
         // (readable crisp walls/floor even in unlit GLB viewers like macOS Preview, ~3× faster than camera texture baking)

@@ -2033,7 +2033,8 @@ export class GSTrainer {
     if (donors.length < 16) return { moved: 0, grown: 0, n: this.n, ...census };
     // focus (x, y, z) => bool, focusWeight k (splatify, 2026-12-22): donors inside count k times, so new and relocated
     // splats go mostly to the subject. A phone's ~70k splats put 93% on the yard and the person came out melted
-    if (this.opts.focus) { const f = this.opts.focus, inn = donors.filter(i => f(params[i * STRIDE], params[i * STRIDE + 1], params[i * STRIDE + 2])); for (let r = 1; r < (this.opts.focusWeight ?? 4); r++) for (const i of inn) donors.push(i); }
+    if (this.opts.focus) { const f = this.opts.focus, inn = donors.filter(i => f(params[i * STRIDE], params[i * STRIDE + 1], params[i * STRIDE + 2])); for (let r = 1; r < (this.opts.focusWeight ?? 4); r++) for (const i of inn) donors.push(i);
+      if (this.opts.focusHead) { const h = inn.filter(i => this.opts.focusHead(params[i * STRIDE], params[i * STRIDE + 1], params[i * STRIDE + 2]) && Math.exp((params[i * STRIDE + 3] + params[i * STRIDE + 4] + params[i * STRIDE + 5]) / 3) > (this.opts.focusHeadMin ?? 0)); for (let r = 1; r < (this.opts.focusHeadWeight ?? 1); r++) for (const i of h) donors.push(i); } }
     // relocation ceiling per refine — at the old hard 5%, any dead fraction
     // above it stayed dead FOREVER (a monotonic capacity leak; the reference
     // relocates every dead splat every 100 iters)
@@ -2058,6 +2059,10 @@ export class GSTrainer {
     // which are bigger, and the hair and hood stayed a dozen blobs whatever focusWeight said (splatify, 2026-12-22)
     const focusBig = this.opts.focus && this.opts.focusSplit ? [...new Set(donors)].filter(i => this.opts.focus(params[i * STRIDE], params[i * STRIDE + 1], params[i * STRIDE + 2])).sort((a, b) => meanLogScale(b) - meanLogScale(a)) : [];
     focusBig.length >>= 1;
+    // focusHead (x, y, z) => bool, focusHeadSplit (0..1), focusHeadMin: that share of the splits goes first to the biggest half of the head's own splats,
+    // down to that size. In focus they're the small ones, so long hair and a wide hoodie took the splits and the face stayed soft (splatify, 2026-12-24)
+    const headBig = this.opts.focusHead && this.opts.focusHeadSplit ? [...new Set(donors)].filter(i => this.opts.focusHead(params[i * STRIDE], params[i * STRIDE + 1], params[i * STRIDE + 2])).sort((a, b) => meanLogScale(b) - meanLogScale(a)) : [];
+    headBig.length >>= 1; while (headBig.length && Math.exp(meanLogScale(headBig[headBig.length - 1])) < (this.opts.focusHeadMin ?? 0)) headBig.pop();
     // error-weighted donor draw (only when the window carries any mass)
     let drawErr = null;
     if (emass) {
@@ -2087,7 +2092,7 @@ export class GSTrainer {
           usedSplit.add(don);
         }
       } else if (doSplit && !splitV2) {
-        const from = focusBig.length && rng() < this.opts.focusSplit ? focusBig : bigDonors;
+        const from = headBig.length && rng() < this.opts.focusHeadSplit ? headBig : focusBig.length && rng() < this.opts.focusSplit ? focusBig : bigDonors;
         const di = (rng() * from.length) | 0;
         don = from[di];
         from[di] = from[from.length - 1];

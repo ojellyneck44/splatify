@@ -168,7 +168,8 @@ struct WebHolder: UIViewRepresentable {
     }
 }
 
-/// A finger on a 3D view moves that view and nothing else: while it's down, the page behind can't scroll, swipe back or be pulled away.
+/// A finger on a 3D view moves that view and nothing else: while it's down, the page behind can't scroll, swipe back, or be pulled or pinched away.
+/// Every gesture above it is held, whatever its kind: the pinch that closes a page opened with a zoom is one of iOS's own, not a UIPinchGestureRecognizer.
 /// (A swipe in from the screen's very edge still goes back.) It only watches: it never takes a touch from the web view.
 private final class Gate: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private var held: [UIGestureRecognizer] = []
@@ -176,7 +177,7 @@ private final class Gate: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func touchesBegan(_ t: Set<UITouch>, with e: UIEvent) {
         guard held.isEmpty else { return }
         var v = view?.superview
-        while let at = v { for g in at.gestureRecognizers ?? [] where g is UIPanGestureRecognizer && !(g is UIScreenEdgePanGestureRecognizer) && g.isEnabled { g.isEnabled = false; held.append(g) }; v = at.superview }
+        while let at = v, !(at is UIWindow) { for g in at.gestureRecognizers ?? [] where !(g is UIScreenEdgePanGestureRecognizer) && g.isEnabled { g.isEnabled = false; held.append(g) }; v = at.superview }
     }
     override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent) { if e.touches(for: self)?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) ?? true { state = .failed } }
     override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent) { touchesEnded(t, with: e) }

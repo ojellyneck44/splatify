@@ -579,7 +579,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const FOCUS = +(localStorage.getItem('splatlet.focus') ?? (PHONE ? 4 : 0));
         if (FOCUS > 1 && !room && session.trainer) try {
           const { isolationBox, looseBox } = await import('./isolate.js?v=13'), b0 = isoBox || isolationBox(frameCams(), subjectPoints());
-          if (b0) { const b = looseBox(b0), lo = b.floor ?? -b.r, u = b.up; session.trainer.opts.focus = (x, y, z) => { const v = [x - b.c[0], y - b.c[1], z - b.c[2]], h = v[0] * u[0] + v[1] * u[1] + v[2] * u[2]; return h >= lo && h <= b.top + 0.05 * (b.top - lo) && Math.hypot(v[0] - u[0] * h, v[1] - u[1] * h, v[2] - u[2] * h) <= b.r; }; session.trainer.opts.focusWeight = FOCUS; keepLog(`focus: the subject's splats count ${FOCUS}x when growing`); }
+          if (b0) { const b = looseBox(b0), lo = b.floor ?? -b.r, u = b.up; session.trainer.opts.focus = (x, y, z) => { const v = [x - b.c[0], y - b.c[1], z - b.c[2]], h = v[0] * u[0] + v[1] * u[1] + v[2] * u[2]; return h >= lo && h <= b.top + 0.05 * (b.top - lo) && Math.hypot(v[0] - u[0] * h, v[1] - u[1] * h, v[2] - u[2] * h) <= b.r; }; session.trainer.opts.focusWeight = FOCUS; keepLog(`focus: the subject's splats count ${FOCUS}x when growing`);
+            // and of those a share for the head: its splats are the small ones, so long hair and a wide hoodie took them all and the face stayed soft
+            // (the owner's mother, 2026-12-24: 768 -> 1256 on the face, held-out head 19.78 -> 20.44 dB, the rest the same). splatlet.headsplit = share for tests, 0 off
+            const share = +(localStorage.getItem('splatlet.headsplit') ?? 0.35), H = headForTrain; if (H && share) { Object.assign(session.trainer.opts, { focusHead: (x, y, z) => Math.hypot(x - H.C[0], y - H.C[1], z - H.C[2]) < H.r, focusHeadSplit: share, focusHeadWeight: 6, focusHeadMin: 0.008 * H.r, ...TRAINER() }); keepLog(`focus: ${share} of the splits to the head first (radius ${H.r.toFixed(3)})`); } }
         } catch (e) { keepLog(`focus: ${e.message}`); }
         // nor behind a room's bare walls or in carved free air between cameras and confirmed surfaces (js/room.js)
         if (room && session.trainer) try {

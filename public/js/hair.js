@@ -46,7 +46,7 @@ const at = (S, W, H, x, y) => { x = clamp(x, 0, W - 1.001); y = clamp(y, 0, H - 
 // What a close-up says of the locks: lighter than what's round them, at two sizes, evened to one contrast everywhere (S), and which way they run
 // (xx, xy, yy: the slopes' spread; the locks run across the steepest). p: pixels a mm.
 export function locks(L, W, H, p, k = 1) {
-  const band = (a, b, c) => { const f = blur(L, W, H, Math.max(0.6, a * k * p)), w = blur(L, W, H, b * k * p), d = f.map((v, i) => v - w[i]), e = blur(d.map(v => v * v), W, H, c * k * p); return d.map((v, i) => v / Math.sqrt(e[i] + 0.0009)); };
+  const band = (a, b, c) => { const f = blur(L, W, H, Math.max(0.6, a * k * p)), w = blur(L, W, H, b * k * p), d = f.map((v, i) => v - w[i]), e = blur(d.map(v => v * v), W, H, c * k * p); return d.map((v, i) => v / Math.sqrt(e[i] + 0.006)); };
   const fine = band(0.8, 4, 9), big = band(2.2, 10, 18), S = fine.map((v, i) => 0.45 * v + 0.75 * big[i]);
   const xx = new Float32Array(W * H), xy = new Float32Array(W * H), yy = new Float32Array(W * H);
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x, gx = fine[i + 1] - fine[i - 1], gy = fine[i + W] - fine[i - W]; xx[i] = gx * gx; xy[i] = gx * gy; yy[i] = gy * gy; }
@@ -79,6 +79,30 @@ const headFrame = (F, up) => { const u = unit(up), size = F.size, fw = unit(F.fo
 // The head alone, smooth and whole: what the hair is laid on (hairOnto's keep.base). As steps: helpers can make it first (js/hands.js)
 export const hairBase = (s, cams, faces, up, F, onProgress = () => {}) => { const { u, size, c0 } = headFrame(F, up); return tsdfSteps(s, [...faces, ...cams], { box: { c: c0, up: u, r: size, floor: -0.62 * size, top: 0.95 * size, plane: null }, up: u, res: 170, views: 36, imgW: 512, clean: 3, close: 3, opaque: 0.7, smooth: 25, onProgress }); };
 
+// Hair that goes on below the shoulders: 0 to 1 for each of the mesh's own points, or null when there's none. By its colour in the body photos (the
+// close-ups end at the chest), and joined to the crown by hair all the way: a shirt as dark as the hair has a neck in between.
+export function longHair(mesh, bodies, high, isHair, mm) {
+  const { positions: P, indices: T } = mesh, n = P.length / 3, N = normalsOf(P, T), col = new Float32Array(3 * n), lit = new Float32Array(n);
+  for (const V of bodies) { const { R, t } = V, z = depths(P, T, V, V.w, V.h), eye = [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2]));
+    for (let i = 0; i < n; i++) { const X = P[3 * i], Y = P[3 * i + 1], Z = P[3 * i + 2], q = R[6] * X + R[7] * Y + R[8] * Z + t[2], x = Math.round(V.f * (R[0] * X + R[1] * Y + R[2] * Z + t[0]) / q + V.cx - 0.5), y = Math.round((V.fy ?? V.f) * (R[3] * X + R[4] * Y + R[5] * Z + t[1]) / q + V.cy - 0.5); if (!(x > 0 && y > 0 && x < V.w - 1 && y < V.h - 1) || q > z[y * V.w + x] + 8 * mm) continue;
+      const v = unit([eye[0] - X, eye[1] - Y, eye[2] - Z]), cs = v[0] * N[3 * i] + v[1] * N[3 * i + 1] + v[2] * N[3 * i + 2]; if (cs < 0.2) continue; const w = cs ** 4, o = 4 * (y * V.w + x); lit[i] += w; for (let a = 0; a < 3; a++) col[3 * i + a] += w * V.rgba[o + a]; } }
+  const near = (X, times) => { for (let r = 0; r < times; r++) { const a = Float32Array.from(X), c = new Float32Array(n).fill(1); for (let f = 0; f < T.length; f += 3) for (let j = 0; j < 3; j++) { const p = T[f + j], q = T[f + (j + 1) % 3]; a[p] += X[q]; c[p]++; a[q] += X[p]; c[q]++; } for (let i = 0; i < n; i++) X[i] = a[i] / c[i]; } return X; };
+  const is = new Float32Array(n), any = Float32Array.from(lit, v => (v ? 1 : 0)); for (let i = 0; i < n; i++) if (lit[i]) is[i] = isHair([0, 1, 2].map(a => col[3 * i + a] / lit[i])); near(is, 3); near(any, 3);
+  const up = Int32Array.from({ length: n }, (_, i) => i), root = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, ok = i => any[i] > 0.05 && is[i] / any[i] > 0.5;
+  for (let f = 0; f < T.length; f += 3) for (let j = 0; j < 3; j++) { const a = T[f + j], b = T[f + (j + 1) % 3]; if (ok(a) && ok(b)) up[root(a)] = root(b); }
+  const count = new Map(); for (let i = 0; i < n; i++) if (high(i) > 0.4 && ok(i)) { const k = root(i); count.set(k, (count.get(k) || 0) + 1); } const crown = [...count].sort((a, b) => b[1] - a[1])[0]?.[0]; if (crown == null) return null;
+  const L = Float32Array.from({ length: n }, (_, i) => (ok(i) && root(i) === crown ? 1 : 0)); let area = 0;
+  for (let f = 0; f < T.length; f += 3) { const [a, b, c] = [T[f], T[f + 1], T[f + 2]]; if (!(L[a] && L[b] && L[c]) || high(a) > -0.6) continue; const e = [0, 1, 2].map(k => P[3 * b + k] - P[3 * a + k]), g = [0, 1, 2].map(k => P[3 * c + k] - P[3 * a + k]); area += Math.hypot(e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]) / 2 / (100 * mm * mm); }
+  return { area, hair: area > 60 ? near(L, 3) : null }; // cm2 of it below the chin
+}
+// a photo's part with these points in it, and a few round them
+function partOf(V, P, list) {
+  let x0 = V.w, y0 = V.h, x1 = 0, y1 = 0; const { R, t } = V; for (const i of list) { const X = P[3 * i], Y = P[3 * i + 1], Z = P[3 * i + 2], q = R[6] * X + R[7] * Y + R[8] * Z + t[2], x = V.f * (R[0] * X + R[1] * Y + R[2] * Z + t[0]) / q + V.cx, y = (V.fy ?? V.f) * (R[3] * X + R[4] * Y + R[5] * Z + t[1]) / q + V.cy; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  x0 = clamp(Math.floor(x0 - 12), 0, V.w); y0 = clamp(Math.floor(y0 - 12), 0, V.h); x1 = clamp(Math.ceil(x1 + 12), 0, V.w); y1 = clamp(Math.ceil(y1 + 12), 0, V.h); const w = x1 - x0, h = y1 - y0; if (w < 40 || h < 40) return null;
+  const rgba = new Uint8ClampedArray(4 * w * h); for (let y = 0; y < h; y++) rgba.set(V.rgba.subarray(4 * ((y + y0) * V.w + x0), 4 * ((y + y0) * V.w + x0 + w)), 4 * y * w);
+  return { ...V, w, h, cx: V.cx - x0, cy: V.cy - y0, rgba, low: true };
+}
+
 // mesh: with its face found (mesh.face, from face.js). faces: the close-ups' cameras, each with rgba, its picture at the camera's own w x h.
 // keep: where the fine head is kept for the next model of the same splat.
 // tall: the person's height on the print in mm, when it's for one: the locks are made big enough to print.
@@ -86,14 +110,15 @@ export const hairBase = (s, cams, faces, up, F, onProgress = () => {}) => { cons
 const wide = tall => (tall ? clamp(0.9 * 1750 / tall / 9, 1, 2.2) : 1); // locks a printer can hold
 export const lockJobs = (faces, F, tall = 0) => faces.map(({ R, t, f, w, h, rgba }) => ({ w, h, rgba, k: wide(tall), p: f / Math.hypot(...[0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2]) - F.centre[a])) * F.size / 200 }));
 export function locksIn(_, { w, h, rgba, p, k }) { const L = new Float32Array(w * h); for (let i = 0; i < L.length; i++) L[i] = Math.log(8 + 0.3 * rgba[4 * i] + 0.6 * rgba[4 * i + 1] + 0.1 * rgba[4 * i + 2]); return locks(L, w, h, p, k); }
-export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, keep = {}, locked = null, /* locksIn of every lockJobs, on its way */ log = () => {}, onProgress = () => {} } = {}) {
+export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, keep = {}, bodies = null, /* the body photos, as faces: for hair past the shoulders */ locked = null, /* locksIn of every lockJobs, on its way */ log = () => {}, onProgress = () => {} } = {}) {
   const F = mesh.face; if (!F || faces.length < 6) return mesh;
   const { u, size, fw, c0 } = headFrame(F, up), mm = size / 200, k = wide(tall); if (!deep) deep = 2.4 * k;
   const rel = (P, i) => { const v = [P[3 * i] - c0[0], P[3 * i + 1] - c0[1], P[3 * i + 2] - c0[2]]; return [dot(v, u) / size, Math.hypot(...v) / size, (dot(v, fw) / size) - 0.35]; };
   const zone = (P, i, slack = 0) => { const [h, r] = rel(P, i); return h > -0.5 - slack && r < 0.95 + slack; };
+  let views = faces, H; const past = (V, i) => (V.low ? H[i] > -0.4 : views !== faces && H[i] < -0.7); // a close-up's camera follows the head, a body photo's the body
   let m, P, T, n, on, pairs, many; // pairs: neighbours; many: how many each point has
-  const take = x => { m = x; P = Float32Array.from(m.positions); T = m.indices; n = P.length / 3; on = Uint8Array.from({ length: n }, (_, i) => (zone(P, i) ? 1 : 0)); pairs = []; for (let f = 0; f < T.length; f += 3) for (let j = 0; j < 3; j++) { const a = T[f + j], b = T[f + (j + 1) % 3]; if (on[a] && on[b] && a < b) pairs.push(a, b); } pairs = Int32Array.from(pairs); many = new Uint8Array(n); for (const i of pairs) many[i]++; };
-  const FINE = 2; take(finer(mesh, (x, y, z, i) => zone(mesh.positions, i), FINE * mm)); const fit = m.faceW || new Float32Array(n);
+  const take = x => { m = x; P = Float32Array.from(m.positions); T = m.indices; n = P.length / 3; on = Uint8Array.from({ length: n }, (_, i) => (zone(P, i) || m.long?.[i] > 0.02 ? 1 : 0)); H = Float32Array.from({ length: n }, (_, i) => rel(P, i)[0]); pairs = []; for (let f = 0; f < T.length; f += 3) for (let j = 0; j < 3; j++) { const a = T[f + j], b = T[f + (j + 1) % 3]; if (on[a] && on[b] && a < b) pairs.push(a, b); } pairs = Int32Array.from(pairs); many = new Uint8Array(n); for (const i of pairs) many[i]++; };
+  let FINE = 2; take(finer(mesh, (x, y, z, i) => zone(mesh.positions, i), FINE * mm)); let fit = m.faceW || new Float32Array(n);
   // each point halfway to its neighbours' mean, `times` over (written out for places: it runs hundreds of times over half a million pairs)
   const even = (X, w, times) => { const a = new Float32Array(X.length), m = pairs.length; for (let t = 0; t < times; t++) {
     if (t) a.fill(0);
@@ -106,10 +131,10 @@ export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, k
   // what each point looks like in the close-ups, and which of them see it squarely
   const look = (fields, N) => {
     const out = new Float32Array(4 * n), lit = new Float32Array(n);
-    for (const [V, z, S] of fields) { const { R, t, f } = V, W = V.w, H = V.h, fy = V.fy ?? f, eye = [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2]));
-      for (let i = 0; i < n; i++) { if (!on[i]) continue; const X = P[3 * i], Y = P[3 * i + 1], Z = P[3 * i + 2], q = R[6] * X + R[7] * Y + R[8] * Z + t[2], x = f * (R[0] * X + R[1] * Y + R[2] * Z + t[0]) / q + V.cx - 0.5, y = fy * (R[3] * X + R[4] * Y + R[5] * Z + t[1]) / q + V.cy - 0.5; if (!(x > 1 && y > 1 && x < W - 2 && y < H - 2)) continue;
+    for (const [V, z, S] of fields) { const { R, t, f } = V, W = V.w, tallV = V.h, fy = V.fy ?? f, eye = [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2]));
+      for (let i = 0; i < n; i++) { if (!on[i] || past(V, i)) continue; const X = P[3 * i], Y = P[3 * i + 1], Z = P[3 * i + 2], q = R[6] * X + R[7] * Y + R[8] * Z + t[2], x = f * (R[0] * X + R[1] * Y + R[2] * Z + t[0]) / q + V.cx - 0.5, y = fy * (R[3] * X + R[4] * Y + R[5] * Z + t[1]) / q + V.cy - 0.5; if (!(x > 1 && y > 1 && x < W - 2 && y < tallV - 2)) continue;
         const o = Math.round(y) * W + Math.round(x); if (q > z[o] + 5 * mm) continue; const v = unit([eye[0] - X, eye[1] - Y, eye[2] - Z]), cs = v[0] * N[3 * i] + v[1] * N[3 * i + 1] + v[2] * N[3 * i + 2]; if (cs < 0.2) continue;
-        const w = cs ** 14; lit[i] += w; for (let a = 0; a < 3; a++) out[4 * i + a] += w * V.rgba[4 * o + a]; if (S) out[4 * i + 3] += w * at(S, W, H, x, y); } }
+        const w = cs ** 14; lit[i] += w; for (let a = 0; a < 3; a++) out[4 * i + a] += w * V.rgba[4 * o + a]; if (S) out[4 * i + 3] += w * at(S, W, tallV, x, y); } }
     for (let i = 0; i < n; i++) if (lit[i]) for (let a = 0; a < 4; a++) out[4 * i + a] /= lit[i]; return { out, lit };
   };
   let N = normalsOf(P, T), seen = look(faces.map(V => [V, depths(P, T, V, V.w, V.h)]), N);
@@ -119,45 +144,63 @@ export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, k
   const mid = A => [0, 1, 2].map(a => A.map(q => q[a]).sort((x, y) => x - y)[A.length >> 1]), hc = mid(crown), sc = mid(skin.slice(0, Math.ceil(skin.length / 4)).map(x => x[1])), ax = sc.map((v, a) => v - hc[a]), al = dot(ax, ax);
   const tone = q => { const [r, g, b] = q.map(v => v + 10); return [0.35 * Math.log(0.3 * r + 0.6 * g + 0.1 * b), Math.log(r / g), Math.log(b / g)]; }, ht = tone(hc), tx = tone(sc).map((v, a) => v - ht[a]), tl = dot(tx, tx); // a neck in shade is as dark as hair, but not its hue
   log(`hair ${hc.map(Math.round)} skin ${sc.map(Math.round)}`); if (al < 30 ** 2) return mesh; // bald, or a hood up: nothing to tell them apart by
-  let hair = new Float32Array(n); const edge = i => clamp((rel(P, i)[0] + 0.5) / 0.12, 0, 1) * clamp((0.95 - rel(P, i)[1]) / 0.1, 0, 1) * (1 - clamp(1.6 * fit[i], 0, 1) * (1 - clamp((rel(P, i)[0] - 0.3) / 0.08, 0, 1))); // the fitted face is left alone but for its forehead, which a fringe can cover
-  let known = new Float32Array(n); for (let i = 0; i < n; i++) if (seen.lit[i]) { known[i] = 1; const c = [0, 1, 2].map(a => seen.out[4 * i + a]), d = c.map((v, a) => v - hc[a]), q = Math.max(dot(d, ax) / al, dot(tone(c).map((v, a) => v - ht[a]), tx) / tl), tint = (d[2] - d[0]) / 40; /* bluer than the hair: a hood, not a highlight */ hair[i] = clamp((0.6 - q) / 0.25, 0, 1) * clamp(1.6 - tint, 0, 1); }
+  const isHair = c => { const d = c.map((v, a) => v - hc[a]), q = Math.max(dot(d, ax) / al, dot(tone(c).map((v, a) => v - ht[a]), tx) / tl), tint = (d[2] - d[0]) / 40; /* bluer than the hair: a hood, not a highlight */ return clamp((0.6 - q) / 0.25, 0, 1) * clamp(1.6 - tint, 0, 1); };
+  if (bodies?.length >= 6) { const l = longHair(mesh, bodies, i => rel(mesh.positions, i)[0], isHair, mm); log(`long hair: ${l ? l.area.toFixed(0) : 0} cm2 past the chin`);
+    if (l?.hair) { const src = { ...mesh, long: l.hair }, P0 = mesh.positions, list = []; for (let i = 0; i < l.hair.length; i++) if (l.hair[i] > 0.3 && rel(P0, i)[0] < -0.3) list.push(i);
+      FINE = 2.7; /* half the triangles of 2: there are ten heads' worth of it */ views = [...faces, ...bodies.map(V => partOf(V, P0, list)).filter(Boolean)]; take(finer(src, (x, y, z, i) => zone(P0, i) || l.hair[i] > 0.02, FINE * mm)); fit = m.faceW || new Float32Array(n); N = normalsOf(P, T); seen = look(views.map(V => [V, depths(P, T, V, V.w, V.h)]), N); } }
+  let hair = new Float32Array(n); const edge = i => Math.max(m.long?.[i] || 0, clamp((rel(P, i)[0] + 0.5) / 0.12, 0, 1) * clamp((0.95 - rel(P, i)[1]) / 0.1, 0, 1)) * (1 - clamp(1.6 * fit[i], 0, 1) * (1 - clamp((rel(P, i)[0] - 0.3) / 0.08, 0, 1))); // the fitted face is left alone but for its forehead, which a fringe can cover
+  let known = new Float32Array(n); for (let i = 0; i < n; i++) if (seen.lit[i]) { known[i] = 1; hair[i] = isHair([0, 1, 2].map(a => seen.out[4 * i + a])); }
   even(hair, 1, 30); even(known, 1, 30); // what no close-up sees squarely goes by what's round it; a print's inside walls touch nothing seen, and stay as they are
   for (let i = 0; i < n; i++) hair[i] = known[i] > 0.02 ? hair[i] / known[i] * edge(i) : 0;
   onProgress(0.1);
   // wrap
-  const base = keep.base ??= inTurn(hairBase(s, cams, faces, up, F, p => onProgress(0.1 + 0.3 * p)), { depthView, fuseSlab }), B = evened(base, 80), BN = normalsOf(B.positions, B.indices), shown = new Uint8Array(B.positions.length / 3); // the outside only: a soft cloud has sheets inside it too
+  const base = keep.base ??= inTurn(hairBase(s, cams, faces, up, F, p => onProgress(0.1 + 0.3 * p)), { depthView, fuseSlab }), B = evened(base, 200), BN = normalsOf(B.positions, B.indices), shown = new Uint8Array(B.positions.length / 3); // the outside only: a soft cloud has sheets inside it too
   for (const V of faces) { const z = depths(B.positions, B.indices, V, V.w, V.h), { R, t } = V, Q = B.positions; for (let i = 0; i < shown.length; i++) { if (shown[i]) continue; const X = Q[3 * i], Y = Q[3 * i + 1], W = Q[3 * i + 2], q = R[6] * X + R[7] * Y + R[8] * W + t[2], x = Math.round(V.f * (R[0] * X + R[1] * Y + R[2] * W + t[0]) / q + V.cx - 0.5), y = Math.round((V.fy ?? V.f) * (R[3] * X + R[4] * Y + R[5] * W + t[1]) / q + V.cy - 0.5); if (x >= 0 && y >= 0 && x < V.w && y < V.h && q < z[y * V.w + x] + 2 * mm) shown[i] = 1; } }
+  let low = 9; { for (let i = 0; i < shown.length; i++) if (shown[i]) low = Math.min(low, rel(B.positions, i)[0]); for (let i = 0; i < shown.length; i++) if (rel(B.positions, i)[0] < low + 0.1) shown[i] = 0; } // its cut edge curls in: hair that goes on down the back isn't drawn onto that
   const find = nearest(B.positions, BN, 3 * mm, shown);
   // ironed first, then moved in and out along its own evened normals until it lies on the head: points drawn straight to their nearest place crossed
   // over each other in every dent, and the fine head of a sparse splat is all dents
   ease(hair, 300); N = normalsOf(P, T);
+  let gone = new Float32Array(n); // how far each has moved in all: held to 6 mm, or what's between long hair and a shoulder, near nothing of the fine head, swells into a knot
   const lay = 8; for (let r = 0; r < lay; r++) {
     onProgress(0.4 + 0.45 * r / lay);
-    const D = new Float32Array(n), sure = new Float32Array(n); for (let i = 0; i < n; i++) { if (hair[i] < 0.01) continue; const j = find(P[3 * i], P[3 * i + 1], P[3 * i + 2], N[3 * i], N[3 * i + 1], N[3 * i + 2], (r < 2 ? 25 : 14) * mm); if (j >= 0) { sure[i] = 1; for (let a = 0; a < 3; a++) D[i] += (B.positions[3 * j + a] - P[3 * i + a]) * N[3 * i + a]; } }
+    const D = new Float32Array(n), sure = new Float32Array(n); for (let i = 0; i < n; i++) { if (hair[i] < 0.01 || H[i] < low - 0.1) continue; const j = find(P[3 * i], P[3 * i + 1], P[3 * i + 2], N[3 * i], N[3 * i + 1], N[3 * i + 2], (r < 2 ? 25 : 14) * mm); if (j >= 0) { sure[i] = 1; for (let a = 0; a < 3; a++) D[i] += (B.positions[3 * j + a] - P[3 * i + a]) * N[3 * i + a]; } }
     const rounds = 30; even(D, 1, rounds); even(sure, 1, rounds); const Q = Float32Array.from(N); even(Q, 3, 6);
-    for (let i = 0; i < n; i++) if (hair[i] >= 0.01 && sure[i] > 0.02) { const h = hair[i] * D[i] / sure[i], l = Math.hypot(Q[3 * i], Q[3 * i + 1], Q[3 * i + 2]) || 1; for (let a = 0; a < 3; a++) P[3 * i + a] += h * Q[3 * i + a] / l; }
+    for (let i = 0; i < n; i++) if (hair[i] >= 0.01 && sure[i] > 0.02) { const far = 6 * mm, h = clamp(gone[i] + hair[i] * D[i] / sure[i] * clamp(sure[i] / 0.3, 0, 1) * (views === faces ? 1 : clamp((H[i] - low - 0.1) / 0.3, 0, 1)) /* long hair: let go of bit by bit, not at a ledge */, -far, far) - gone[i], l = Math.hypot(Q[3 * i], Q[3 * i + 1], Q[3 * i + 2]) || 1; gone[i] += h; for (let a = 0; a < 3; a++) P[3 * i + a] += h * Q[3 * i + a] / l; }
     N = normalsOf(P, T);
     for (let k = 0; k < 6; k++) { const A = P.slice(); even(A, 3, 1); for (let i = 0; i < n; i++) if (hair[i] > 0.01) { const x = 3 * i, d = [A[x] - P[x], A[x + 1] - P[x + 1], A[x + 2] - P[x + 2]], h = d[0] * N[x] + d[1] * N[x + 1] + d[2] * N[x + 2]; for (let a = 0; a < 3; a++) P[x + a] += hair[i] * (d[a] - 0.9 * h * N[x + a]); } N = normalsOf(P, T); }
-    if (r === 2 || r === lay - 2) { take(finer({ ...m, positions: P, hair }, (x, y, z, i) => hair[i] > 0.02, FINE * mm)); hair = m.hair; N = normalsOf(P, T); }
+    if (r === 2 || r === lay - 2) { take(finer({ ...m, positions: P, hair, gone }, (x, y, z, i) => hair[i] > 0.02, FINE * mm)); ({ hair, gone } = m); N = normalsOf(P, T); }
   }
+  // out to where the hair ends in the photos: a soft cloud's edge is lost when it's made solid, so it was some millimetres small all round. At the
+  // model's outline in each close-up, how much further the hair's own colour goes; not counted where it never ends (a dark street behind)
+  { const most = 16, sum = new Float32Array(n), cnt = new Float32Array(n), all = [];
+    for (const V of faces) { const z = depths(P, T, V, V.w, V.h), { R, t, f, w: W, h: H, rgba } = V, eye = [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])), lum = (x, y) => { let q = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const o = 4 * ((y + b) * W + x + a); q += 0.3 * rgba[o] + 0.6 * rgba[o + 1] + 0.1 * rgba[o + 2]; } return q / 9; };
+      for (let i = 0; i < n; i++) { if (hair[i] < 0.6) continue; const X = P[3 * i], Y = P[3 * i + 1], Z = P[3 * i + 2], v = unit([eye[0] - X, eye[1] - Y, eye[2] - Z]); if (Math.abs(v[0] * N[3 * i] + v[1] * N[3 * i + 1] + v[2] * N[3 * i + 2]) > 0.15) continue;
+        const q = R[6] * X + R[7] * Y + R[8] * Z + t[2], x = f * (R[0] * X + R[1] * Y + R[2] * Z + t[0]) / q + V.cx - 0.5, y = (V.fy ?? f) * (R[3] * X + R[4] * Y + R[5] * Z + t[1]) / q + V.cy - 0.5, pm = f / q * mm, gx = R[0] * N[3 * i] + R[1] * N[3 * i + 1] + R[2] * N[3 * i + 2], gy = R[3] * N[3 * i] + R[4] * N[3 * i + 1] + R[5] * N[3 * i + 2], g = Math.hypot(gx, gy);
+        const go = d => [Math.round(x + gx / g * d * pm), Math.round(y + gy / g * d * pm)], in_ = ([a, b]) => a > 1 && b > 1 && a < W - 2 && b < H - 2; if (!in_(go(-6)) || !in_(go(most + 6))) continue; const [ox, oy] = go(3); if (z[oy * W + ox] < q + 60 * mm) continue; // more of the person behind it: not the outline
+        const inside = Math.log(10 + (lum(...go(-6)) + lum(...go(-3))) / 2), beyond = Math.log(10 + (lum(...go(most + 3)) + lum(...go(most + 6))) / 2); if (beyond - inside < 0.5) continue; // nothing lighter behind to see it against
+        let d = -3; while (d < most && Math.log(10 + lum(...go(d))) < (inside + beyond) / 2) d++; sum[i] += d; cnt[i]++; } }
+    for (let i = 0; i < n; i++) if (cnt[i]) all.push(sum[i] / cnt[i]); all.sort((a, b) => a - b); const mid = all[all.length >> 1] ?? 0; log(`hair reaches ${mid.toFixed(1)} mm (${all[all.length >> 2]?.toFixed(1)} to ${all[(3 * all.length) >> 2]?.toFixed(1)}) past the model, from ${all.length} points`);
+    if (all.length > 200) { for (let i = 0; i < n; i++) if (hair[i] > 0.02) { sum[i] += 0.02 * mid; cnt[i] += 0.02; } even(sum, 1, 60); even(cnt, 1, 60); const Q = Float32Array.from(N); even(Q, 3, 10); for (let i = 0; i < n; i++) if (hair[i] > 0.02 && cnt[i]) { const d = hair[i] * clamp(sum[i] / cnt[i], 0, 12) * mm, l = Math.hypot(Q[3 * i], Q[3 * i + 1], Q[3 * i + 2]) || 1; for (let a = 0; a < 3; a++) P[3 * i + a] += d * Q[3 * i + a] / l; } take(finer({ ...m, positions: P, hair }, (x, y, z, i) => hair[i] > 0.02, FINE * mm)); hair = m.hair; N = normalsOf(P, T); } }
   // locks: which way they run, agreed between the close-ups and evened over the surface; then each point's light and dark, gathered along that way in the
   // photos that see it best. A photo on its own has stray ways, and photos a little apart blurred each other's locks
-  const found = (await locked) || lockJobs(faces, F, tall).map(q => locksIn(null, q)), Z = faces.map(V => depths(P, T, V, V.w, V.h)), G = new Float32Array(6 * n), best = new Int32Array(3 * n).fill(-1), bw = new Float32Array(3 * n), eyes = faces.map(({ R, t }) => [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])));
+  const found = (await locked) || lockJobs(faces, F, tall).map(q => locksIn(null, q)), Z = views.map(V => depths(P, T, V, V.w, V.h)), G = new Float32Array(6 * n), best = new Int32Array(3 * n).fill(-1), bw = new Float32Array(3 * n), eyes = views.map(({ R, t }) => [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])));
   const put = (V, X, Y, W) => { const { R, t, f } = V, q = R[6] * X + R[7] * Y + R[8] * W + t[2]; return [f * (R[0] * X + R[1] * Y + R[2] * W + t[0]) / q + V.cx - 0.5, (V.fy ?? f) * (R[3] * X + R[4] * Y + R[5] * W + t[1]) / q + V.cy - 0.5, q]; };
-  faces.forEach((V, j) => { const { R } = V, l = found[j]; for (let i = 0; i < n; i++) { if (hair[i] < 0.02) continue; const X = P[3 * i], Y = P[3 * i + 1], W = P[3 * i + 2], [x, y, q] = put(V, X, Y, W); if (!(x > 1 && y > 1 && x < V.w - 2 && y < V.h - 2)) continue; const o = Math.round(y) * V.w + Math.round(x); if (q > Z[j][o] + 5 * mm) continue;
+  if (views !== faces) found.push(...lockJobs(views.slice(faces.length), F, tall).map(q => locksIn(null, q)));
+  views.forEach((V, j) => { const { R } = V, l = found[j]; for (let i = 0; i < n; i++) { if (hair[i] < 0.02 || past(V, i)) continue; const X = P[3 * i], Y = P[3 * i + 1], W = P[3 * i + 2], [x, y, q] = put(V, X, Y, W); if (!(x > 1 && y > 1 && x < V.w - 2 && y < V.h - 2)) continue; const o = Math.round(y) * V.w + Math.round(x); if (q > Z[j][o] + 5 * mm) continue;
     const e = eyes[j], v = [e[0] - X, e[1] - Y, e[2] - W], d = Math.hypot(...v), cs = (v[0] * N[3 * i] + v[1] * N[3 * i + 1] + v[2] * N[3 * i + 2]) / d; if (cs < 0.25) continue;
-    const a = 0.5 * Math.atan2(2 * l.xy[o], l.xx[o] - l.yy[o]) + Math.PI / 2, co = Math.hypot(l.xx[o] - l.yy[o], 2 * l.xy[o]) / (l.xx[o] + l.yy[o] + 1e-3), c = Math.cos(a), s = Math.sin(a); let g = [c * R[0] + s * R[3], c * R[1] + s * R[4], c * R[2] + s * R[5]]; const h = g[0] * N[3 * i] + g[1] * N[3 * i + 1] + g[2] * N[3 * i + 2]; g = g.map((x, a) => x - h * N[3 * i + a]); const w = cs ** 3 * co / (dot(g, g) || 1); G[6 * i] += w * g[0] * g[0]; G[6 * i + 1] += w * g[0] * g[1]; G[6 * i + 2] += w * g[0] * g[2]; G[6 * i + 3] += w * g[1] * g[1]; G[6 * i + 4] += w * g[1] * g[2]; G[6 * i + 5] += w * g[2] * g[2];
+    const a = 0.5 * Math.atan2(2 * l.xy[o], l.xx[o] - l.yy[o]) + Math.PI / 2, co = Math.hypot(l.xx[o] - l.yy[o], 2 * l.xy[o]) / (l.xx[o] + l.yy[o] + 1e-3), c = Math.cos(a), s = Math.sin(a); let g = [c * R[0] + s * R[3], c * R[1] + s * R[4], c * R[2] + s * R[5]]; const h = g[0] * N[3 * i] + g[1] * N[3 * i + 1] + g[2] * N[3 * i + 2]; g = g.map((x, a) => x - h * N[3 * i + a]); const w = cs ** 3 * co ** 2 / (dot(g, g) || 1) * (l.xx[o] + l.yy[o]); G[6 * i] += w * g[0] * g[0]; G[6 * i + 1] += w * g[0] * g[1]; G[6 * i + 2] += w * g[0] * g[2]; G[6 * i + 3] += w * g[1] * g[1]; G[6 * i + 4] += w * g[1] * g[2]; G[6 * i + 5] += w * g[2] * g[2];
     const sharp = cs ** 6 * V.f / d; for (let r = 0; r < 3; r++) if (sharp > bw[3 * i + r]) { for (let z = 2; z > r; z--) { bw[3 * i + z] = bw[3 * i + z - 1]; best[3 * i + z] = best[3 * i + z - 1]; } bw[3 * i + r] = sharp; best[3 * i + r] = j; break; } } });
-  even(G, 6, 14); const way = new Float32Array(3 * n);
+  even(G, 6, 120); const way = new Float32Array(3 * n);
   for (let i = 0; i < n; i++) { if (hair[i] < 0.02) continue; const nn = [N[3 * i], N[3 * i + 1], N[3 * i + 2]], t1 = unit(Math.abs(nn[0]) < 0.8 ? [0, nn[2], -nn[1]] : [-nn[2], 0, nn[0]]), t2 = [nn[1] * t1[2] - nn[2] * t1[1], nn[2] * t1[0] - nn[0] * t1[2], nn[0] * t1[1] - nn[1] * t1[0]], g = G.subarray(6 * i, 6 * i + 6), mul = v => [g[0] * v[0] + g[1] * v[1] + g[2] * v[2], g[1] * v[0] + g[3] * v[1] + g[4] * v[2], g[2] * v[0] + g[4] * v[1] + g[5] * v[2]], A = mul(t1), a = 0.5 * Math.atan2(2 * dot(A, t2), dot(A, t1) - dot(mul(t2), t2)); for (let q = 0; q < 3; q++) way[3 * i + q] = Math.cos(a) * t1[q] + Math.sin(a) * t2[q]; }
   const up1 = new Float32Array(n), reach = 12 * k, step = 1.3 * k;
   for (let i = 0; i < n; i++) { if (hair[i] < 0.02) continue; let sum = 0, ws = 0;
-    for (let r = 0; r < 3; r++) { const j = best[3 * i + r]; if (j < 0) continue; const V = faces[j], S = found[j].S, z = Z[j], [x0, y0, q0] = put(V, P[3 * i], P[3 * i + 1], P[3 * i + 2]), pm = V.f / q0 * mm; let q = at(S, V.w, V.h, x0, y0), w = 1;
+    for (let r = 0; r < 3; r++) { const j = best[3 * i + r]; if (j < 0) continue; const V = views[j], S = found[j].S, z = Z[j], [x0, y0, q0] = put(V, P[3 * i], P[3 * i + 1], P[3 * i + 2]), pm = V.f / q0 * mm; let q = at(S, V.w, V.h, x0, y0), w = 1;
       for (const g of [1, -1]) { let x = x0, y = y0, o = i, px = 0, py = 0; for (let l = step; l <= reach; l += step) { const d = 3 * o; let dx = V.R[0] * way[d] + V.R[1] * way[d + 1] + V.R[2] * way[d + 2], dy = V.R[3] * way[d] + V.R[4] * way[d + 1] + V.R[5] * way[d + 2]; const s = l === step ? g : Math.sign(dx * px + dy * py) || 1; px = s * dx; py = s * dy; x += px * step * pm; y += py * step * pm; if (!(x > 1 && y > 1 && x < V.w - 2 && y < V.h - 2)) break; const O = Math.round(y) * V.w + Math.round(x); if (z.who[O] < 0 || !on[z.who[O]] || hair[z.who[O]] < 0.05) break; o = z.who[O]; const u = Math.exp(-2 * (l / reach) ** 2); q += u * at(S, V.w, V.h, x, y); w += u; } }
       const b = (bw[3 * i + r] / bw[3 * i]) ** 4; sum += b * q / w; ws += b; }
     if (ws) up1[i] = sum / ws; }
-  { const e = up1.map(v => v * v), c = Float32Array.from(hair, v => (v > 0.02 ? 1 : 0)); even(e, 1, 40); even(c, 1, 40); for (let i = 0; i < n; i++) if (hair[i] > 0.02) up1[i] = hair[i] * Math.tanh(0.9 * up1[i] / Math.sqrt(e[i] / (c[i] || 1) + 0.01)); } // one height all over: gathering along a lock had flattened them unevenly
+  { const e = up1.map(v => v * v), c = Float32Array.from(hair, v => (v > 0.02 ? 1 : 0)); even(e, 1, 40); even(c, 1, 40); for (let i = 0; i < n; i++) if (hair[i] > 0.02) up1[i] = hair[i] * Math.tanh(0.9 * up1[i] / Math.sqrt(e[i] / (c[i] || 1) + 0.05)); } // one height all over: gathering along a lock had flattened them unevenly
   for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) P[3 * i + a] += deep * mm * up1[i] * N[3 * i + a];
   log(`hair: ${(T.length - mesh.indices.length) / 3} triangles added, ${hair.reduce((q, v) => q + (v > 0.5), 0)} points of hair`);
-  const { hair: _, ...rest } = m; return { ...rest, positions: P };
+  const { hair: _, gone: __, long: ___, ...rest } = m; return { ...rest, positions: P };
 }
