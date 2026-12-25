@@ -63,3 +63,10 @@ test('a corner sofa is told from plain ones, and its corner is the one away from
   assert.equal(cornerOf([patch([20, 30, 39, 75])], [[20, 30, 39, 75]], [60, 50], nx, nz, m), null); // one plain couch
   assert.equal(cornerOf([patch([20, 30, 39, 75]), patch([60, 30, 79, 75])], [[20, 30, 39, 75], [60, 30, 79, 75]], [50, 100], nx, nz, m), null); // two across from each other
 });
+
+test('a counter hidden in part is still as deep at one end as at the other, and turns as it does', async () => {
+  const { ribbon, band } = await import('../public/js/houselook.js'), { inPoly } = await import('../public/js/housethings.js'), m = 0.04, nx = 100, nz = 100, true_ = band([[30, 15], [30, 50], [50, 70], [75, 70]], 20), e = new Float32Array(nx * nz);
+  for (let i = 0; i < e.length; i++) { const x = i % nx, z = (i / nx) | 0; e[i] = inPoly(true_, x + 0.5, z + 0.5) ? (x > 24 && x < 30 && z < 50 ? -0.2 : 1) : -1; } // a strip along the first run that no frame could see into
+  const r = ribbon(e, nx, nz, [0, nx - 1, 0, nz - 1], m), p = band(r.line, r.w); let both = 0, any = 0; for (let i = 0; i < e.length; i++) { const a = inPoly(true_, i % nx + 0.5, ((i / nx) | 0) + 0.5), b = inPoly(p, i % nx + 0.5, ((i / nx) | 0) + 0.5); if (a && b) both++; if (a || b) any++; }
+  assert.equal(r.line.length, 4); assert.ok(both / any > 0.9, `${both / any}`);
+});

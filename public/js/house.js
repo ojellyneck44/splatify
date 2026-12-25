@@ -2,7 +2,7 @@
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
 import { housePlan, lineUp } from './houseplan.js?v=3';
 import { heights, things, inBlock } from './housethings.js?v=1';
-import { looker, trimmed, worktops, phantoms } from './houselook.js?v=4';
+import { looker, trimmed, worktops, phantoms } from './houselook.js?v=6';
 import { flatten } from './flatten.js?v=2';
 import { label, anchor, furnish, tidy, whole } from './houseseen.js?v=4';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
@@ -87,7 +87,9 @@ export function crisp(solid, lo, h) {
     let flat = true; for (let k = 0; k < 3 && flat; k++) { const b = 1 << k; let lo = Infinity, hi = -Infinity; for (let i = 0; i < 8; i++) if (!(i & b)) { const g = vals[i | b] - vals[i]; if (g < lo) lo = g; if (g > hi) hi = g; } flat = hi - lo < 1e-3 * h; } if (flat) return null; // one plane: the middle is on it
     let a = 1e-3, b = 0, c = 0, d = 1e-3, f = 0, g = 1e-3, r0 = 0, r1 = 0, r2 = 0;
     for (const [i, j] of E) {
-      if ((vals[i] > 0) === (vals[j] > 0)) continue; const t = vals[i] / (vals[i] - vals[j]), p = [0, 1, 2].map(k => { const u = (i >> k) & 1, v = (j >> k) & 1; return u + t * (v - u); }), X = lo[0] + (x + p[0]) * h, Y = lo[1] + (y + p[1]) * h, Z = lo[2] + (z + p[2]) * h; if (Math.abs(solid(X, Y, Z)) > 0.15 * h) return null;
+      if ((vals[i] > 0) === (vals[j] > 0)) continue; const place = t => [0, 1, 2].map(k => { const u = (i >> k) & 1, v = (j >> k) & 1; return u + t * (v - u); }), there = p => [lo[0] + (x + p[0]) * h, lo[1] + (y + p[1]) * h, lo[2] + (z + p[2]) * h], in_ = t => solid(...there(place(t)));
+      let t = vals[i] / (vals[i] - vals[j]); if (Math.abs(in_(t)) > 0.02 * h) { if ((in_(0) > 0) !== (vals[i] > 0) || (in_(1) > 0) !== (vals[j] > 0)) return null; let q = 0, r = 1; for (let k = 0; k < 9; k++) { t = (q + r) / 2; if ((in_(t) > 0) === (vals[i] > 0)) q = t; else r = t; } } // where a slanted side meets the floor the crossing isn't where a straight line puts it: the edge came out as teeth
+      const p = place(t), [X, Y, Z] = there(p);
       const n = [solid(X + e, Y, Z) - solid(X - e, Y, Z), solid(X, Y + e, Z) - solid(X, Y - e, Z), solid(X, Y, Z + e) - solid(X, Y, Z - e)], L = Math.hypot(...n); if (!(L > e)) continue; for (let k = 0; k < 3; k++) n[k] /= L;
       const q = n[0] * (p[0] - mean[0]) + n[1] * (p[1] - mean[1]) + n[2] * (p[2] - mean[2]); a += n[0] * n[0]; b += n[0] * n[1]; c += n[0] * n[2]; d += n[1] * n[1]; f += n[1] * n[2]; g += n[2] * n[2]; r0 += n[0] * q; r1 += n[1] * q; r2 += n[2] * q;
     }
