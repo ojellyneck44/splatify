@@ -15,7 +15,7 @@ const pct = (a, q) => { if (!a.length) return 0; const s = [...a].sort((x, y) =>
 // top (height of its top) }, all relative to c along `up`. null when there's too little to go on.
 export function isolationBox(cams, points) {
   if (cams.length < 6 || points.length < 50) return null;
-  const c = lookTarget(cams, points);
+  let c = lookTarget(cams, points);
   const up = sceneUp(cams); // level with the frames' sideways axes (averaging their own up leaned with the phone's tilt)
   const reach = pct(cams.map(k => { const v = sub(center(k), c), h = dot(v, up); return Math.hypot(...sub(v, up.map(u => u * h))); }), 0.5);
   const at = points.map((P, i) => { const v = sub(P, c), h = dot(v, up); return { i, h, r: Math.hypot(...sub(v, up.map(u => u * h))) }; });
@@ -50,7 +50,13 @@ export function isolationBox(cams, points) {
   };
   const scored = body.map(p => ({ ...p, share: centred(p) }));
   const obj0 = scored.filter(p => p.share >= 0.6), obj = obj0.length >= 20 ? obj0 : body; // nothing centred: keep the rough box
-  const r = Math.min(0.6 * reach, 1.1 * pct(obj.map(p => p.r), 0.98) + cell);
+  let r = Math.min(0.6 * reach, 1.1 * pct(obj.map(p => p.r), 0.98) + cell);
+  // The cameras' middle can be beside the subject: the owner's mother stood a foot off it, measured nearly as wide as tall, and so got no
+  // close-ups of her head (2026-12-24). Measured from the subject's own middle instead, when that's clearly tighter.
+  const e = Math.abs(up[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0], x = norm(sub(e, up.map(u => u * dot(e, up)))), z = [up[1] * x[2] - up[2] * x[1], up[2] * x[0] - up[0] * x[2], up[0] * x[1] - up[1] * x[0]];
+  const flat = obj.map(p => { const v = sub(points[p.i], c); return [dot(v, x), dot(v, z)]; }), mid = [0, 1].map(k => { const a = flat.map(q => q[k]); return (pct(a, 0.02) + pct(a, 0.98)) / 2; });
+  const own = 1.1 * pct(flat.map(q => Math.hypot(q[0] - mid[0], q[1] - mid[1])), 0.98) + cell;
+  if (own < 0.8 * r) { r = own; c = c.map((v, a) => v + mid[0] * x[a] + mid[1] * z[a]); }
   const top = pct(obj.map(p => p.h), 0.99) + cell;
   return { c, up, floor: floor == null ? null : floor + lift, plane, r, top, reach };
 }

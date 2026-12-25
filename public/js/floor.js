@@ -3,7 +3,7 @@
 // user's Splat 7). The ground is one plane near the subject, so it's fitted to the points there are, and where it's bare
 // it gets points of its own, each coloured by the frames that saw that spot. A spot the frames disagree about (a sofa or
 // a car stands on it, a table's edge) gets none: only ground that was really filmed is added.
-import { isolationBox } from './isolate.js?v=12';
+import { isolationBox } from './isolate.js?v=13';
 import { center } from './walk.js?v=6';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); }, add = (a, b, k) => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];

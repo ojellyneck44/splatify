@@ -96,3 +96,14 @@ console.log('isolate ok');
   assert.ok(Math.abs(on.plane + 0.1 + 0.895) < 0.03, `ground at ${on.plane + 0.1}`);
   console.log('model box ok');
 }
+
+// Someone standing a little off the middle of the walk is measured from their own middle, not the walk's: the owner's mother came out nearly as
+// wide as tall, and so got no close-ups of her head (2026-12-24)
+{
+  const { headSphere } = await import('../public/js/head.js'), rnd = (s => () => ((s = (s * 16807) % 2147483647) / 2147483647))(11);
+  const person = (x, n = 2500) => Array.from({ length: n }, () => { const a = 2 * Math.PI * rnd(), q = 0.22 * Math.sqrt(rnd()); return [x + q * Math.cos(a), -0.3 + 1.7 * rnd(), q * Math.sin(a)]; });
+  const mid = isolationBox(cams, [...floor, ...person(0)]), off = isolationBox(cams, [...floor, ...person(0.3)]);
+  assert.ok(off.r < 1.25 * mid.r, `off the middle ${off.r.toFixed(2)}, in it ${mid.r.toFixed(2)}`); assert.ok(Math.abs(off.c[0] - 0.3) < 0.08, `middle at ${off.c[0].toFixed(2)}`);
+  assert.ok(headSphere(cams, [...floor, ...person(0.3)]), 'and has a head');
+  console.log('off the middle ok');
+}

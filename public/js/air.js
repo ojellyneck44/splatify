@@ -3,7 +3,7 @@
 // against the dark (Matthew, the camcorder video). Cutting them off afterwards left rags, since the real sky behind them had
 // never been learnt. So nothing may grow there at all: above the subject's top, inside the filming path, away from every point
 // the camera solve measured (a branch or a lamp overhead has points; sky has none).
-import { isolationBox } from './isolate.js?v=12';
+import { isolationBox } from './isolate.js?v=13';
 import { center } from './walk.js?v=6';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 

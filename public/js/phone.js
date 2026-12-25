@@ -98,7 +98,7 @@ const SESSION = () => { try { return JSON.parse(globalThis.localStorage?.getItem
 // One frame from each of n even runs of neighbours: the sharpest (head.js sharpness over the whole frame); neighbours see much the same,
 // so the sharpest is the least shaken, not the busiest.
 async function sharpestOf(files, n) {
-  const { sharpness } = await import('./head.js?v=12'), b = await createImageBitmap(files[0]), w = { x0: 0, y0: 0, w: b.width, h: b.height }; b.close();
+  const { sharpness } = await import('./head.js?v=13'), b = await createImageBitmap(files[0]), w = { x0: 0, y0: 0, w: b.width, h: b.height }; b.close();
   const keep = [];
   for (let k = 0; k < n; k++) { const lo = Math.floor(k * files.length / n), hi = Math.max(lo + 1, Math.floor((k + 1) * files.length / n)); let best = lo, bs = -1; for (let i = lo; i < hi; i++) { const v = await sharpness(files[i], w).catch(() => 0); if (v > bs) { bs = v; best = i; } } keep.push(best); }
   return keep;
@@ -178,7 +178,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 // `names`: what the solve called them. Fetched back they're numbered afresh, which gave cameras and close-ups the wrong frames (2026-12-22).
 async function prepared(files, { lens, windows = [], names }) {
   files = files.map((f, i) => new File([f], names[i], { type: f.type, lastModified: f.lastModified }));
-  const { straighten } = await import('./colmap.js?v=80'), { cutWindows } = await import('./head.js?v=12');
+  const { straighten } = await import('./colmap.js?v=81'), { cutWindows } = await import('./head.js?v=13');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -288,7 +288,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // resolution head crops join them (js/head.js). A run carried on rebuilds the same frames from what was kept.
       let colmapInfo = kept?.colmap || null, headForTrain = kept?.head || null, trainDim = DIM, closeUps = 0;
       // before training on solved cameras: how many head close-ups there are, and on an iPhone the size that fits its memory with them
-      const sizeFor = async cams => { if (colmapInfo) colmapInfo.sizes = cams.map(({ name, w, h }) => ({ name, w, h })); /* for a run carried on: its cameras have no names */ closeUps = cams.filter(c => /-head\.\w+$/.test(c.name)).length; if (IOS) { const { fitSize } = await import('./head.js?v=12'); trainDim = fitSize(cams, DIM, 37.5e6); } };
+      const sizeFor = async cams => { if (colmapInfo) colmapInfo.sizes = cams.map(({ name, w, h }) => ({ name, w, h })); /* for a run carried on: its cameras have no names */ closeUps = cams.filter(c => /-head\.\w+$/.test(c.name)).length; if (IOS) { const { fitSize } = await import('./head.js?v=13'); trainDim = fitSize(cams, DIM, 37.5e6); } };
       // The subject's box (js/isolate.js isolationBox) from the solve's own points: the planted ground (js/floor.js) outnumbered them
       // five to one on the owner's iPhone (19,106 planted, 3,985 solved), the box's middle landed on the pavement behind him, and his
       // 3D model came out a disc of ground priced at $135 (Splat 23, 2026-12-22)
@@ -409,7 +409,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=80');
+          const { appCameras } = await import('./colmap.js?v=81');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -427,7 +427,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             // a subject that moved between laps is learnt from its best lap alone (js/moved.js); splatlet.onelap = 1 or 0 decides for tests
             const one = localStorage.getItem('splatlet.onelap');
             if (!room && kind === 'video' && (one != null ? one === '1' : MOVED(c.moved))) try {
-              const { bestLap } = await import('./moved.js?v=1'), { isolationBox } = await import('./isolate.js?v=12');
+              const { bestLap } = await import('./moved.js?v=1'), { isolationBox } = await import('./isolate.js?v=13');
               const order = new Map(files.map((f, i) => [f.name, i])), whole = c.cams.filter(k => !/-head\.\w+$/.test(k.name)).sort((a, b) => order.get(a.name) - order.get(b.name)), box = isolationBox(whole, c.points.map(p => p.X)), lap = box && bestLap(whole, box);
               if (lap) { colmapInfo.lap = whole.slice(lap.from, lap.to + 1).map(k => k.name); keepLog(`moved: the subject learnt from frames ${lap.from}-${lap.to} of ${whole.length} (its best lap), the rest from all of them`); } else keepLog('moved: no whole lap to learn it from, so all of them');
             } catch (e) { keepLog(`moved: ${e.message}`); }
@@ -442,7 +442,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
                   const every = Math.max(1, Math.ceil(on.length / 150000)); for (let k = 0; k < on.length; k += every) c.points.push({ X: [...at(on[k])], rgb: [...cloud.rgb.subarray(3 * on[k], 3 * on[k] + 3)].map(v => v / 255) });
                 }
               }
-              else { const { plantGround, smallViews } = await import('./floor.js?v=4'), views = await smallViews(files, c.cams), real = c.points; c.points = real.concat(await plantGround(views, c.cams, real, keepLog)); if (localStorage.getItem('splatlet.backdrop') !== '0') { const { backdrop } = await import('./backdrop.js?v=1'); colmapInfo.behind = backdrop(c.cams, real.map(p => p.X), views); /* kept with the run: a reload starts from it too */ } }
+              else { const { plantGround, smallViews } = await import('./floor.js?v=5'), views = await smallViews(files, c.cams), real = c.points; c.points = real.concat(await plantGround(views, c.cams, real, keepLog)); if (localStorage.getItem('splatlet.backdrop') !== '0') { const { backdrop } = await import('./backdrop.js?v=1'); colmapInfo.behind = backdrop(c.cams, real.map(p => p.X), views); /* kept with the run: a reload starts from it too */ } }
             } catch (e) { keepLog(`ground not planted: ${e.message}`); }
             await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {});
             // rooms train on at most the pixels 582 frames at 960 px come to: chisel's 1280 px over all of them lost the GPU at the start of
@@ -517,7 +517,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         // head close-ups marked here as well as in the vendored session (markCrops): on the owner's iPhone they reached the trainer unmarked (Splat 27, 2026-12-22)
         if (HEADFREE()) for (const c of session.recon?.cams || []) if (/-head\.\w+$/.test(session.frames?.[c.imgIdx]?.name || '')) c.crop = true;
         if (isolate) {
-          const { isolationBox, looseBox, maskFrames, boxAlphas } = await import('./isolate.js?v=12');
+          const { isolationBox, looseBox, maskFrames, boxAlphas } = await import('./isolate.js?v=13');
           isoBox ??= isolationBox(frameCams(), subjectPoints());
           let cutouts = null;
           // Each frame also has the object cut out (js/cutout.js, U2-Net-p, 4.6 MB): what's behind it inside the box goes too.
@@ -537,7 +537,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           if (isoBox && cutouts) cutDone = true, keepLog(`isolate: masked ${maskFrames(session.frames, recon.cams, isoBox, { cutouts })} frames with cut-outs`);
         }
         if (colmapInfo?.lap) try {
-          const { isolationBox, boxAlphas } = await import('./isolate.js?v=12'), { leaveOut } = await import('./moved.js?v=1'), box = isolationBox(frameCams(), subjectPoints()), lap = new Set(colmapInfo.lap), base = n => n.replace(/-head(?=\.\w+$)/, '');
+          const { isolationBox, boxAlphas } = await import('./isolate.js?v=13'), { leaveOut } = await import('./moved.js?v=1'), box = isolationBox(frameCams(), subjectPoints()), lap = new Set(colmapInfo.lap), base = n => n.replace(/-head(?=\.\w+$)/, '');
           if (box) keepLog(`moved: the subject left out of ${leaveOut(session.frames, recon.cams, boxAlphas(session.frames, recon.cams, box), n => lap.has(n) || lap.has(base(n)), headForTrain)} frames`);
         } catch (e) { keepLog(`moved: ${e.message}`); }
         // the subject's outline in some frames, for the air over it; before seeding, which lets go of the frames' pictures
@@ -560,14 +560,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         } catch (e) { keepLog(`air: no outlines (${e.message})`); }
         const k = ckptIter ? await runs.get(id) : null;
         if (k?.state) { k.recon.cams.forEach((c, i) => Object.assign(session.recon.cams[i], { R: c.R, t: c.t })); await session.seedFrom(k.state, { iter: k.iter }); keepLog(`carried on from step ${k.iter}`); }
-        else if (cutDone) { const { looseBox, boxPoints } = await import('./isolate.js?v=12'); await session.seed({ hullOpts: { margin: 0.05, include: boxPoints(looseBox(isoBox)), dilatePx: 3 } }); } // dilatePx: fingers a few cut-outs miss stay
+        else if (cutDone) { const { looseBox, boxPoints } = await import('./isolate.js?v=13'); await session.seed({ hullOpts: { margin: 0.05, include: boxPoints(looseBox(isoBox)), dilatePx: 3 } }); } // dilatePx: fingers a few cut-outs miss stay
         else await session.seed(colmapInfo?.behind ? { appendGaussians: colmapInfo.behind } : {});
         // nothing grows in the empty air over the subject (js/air.js); splatlet.air = 0 turns it off for tests
         if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
-          const { emptyAir, headAir, walkVeil } = await import('./air.js?v=7'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
+          const { emptyAir, headAir, walkVeil } = await import('./air.js?v=8'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
           let round = null; roundHead = veil = null;
           if (outlines.some(o => o.crop)) {
-            const { isolationBox } = await import('./isolate.js?v=12'), { headOf } = await import('./thumb.js?v=7'), up = isolationBox(frameCams(), solved)?.up;
+            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=7'), up = isolationBox(frameCams(), solved)?.up;
             for (const o of outlines) if (o.crop) { const m = session.trainer?.camMeta.find(m => m.imgIdx === o.i); if (m) Object.defineProperties(o, { R: { get: () => m.R }, t: { get: () => m.t } }); }
             if (up) round = headAir(outlines, headOf(outlines.filter(o => o.crop).map(o => ({ ...o, w: o.fw, h: o.fh }))), up, solved, { followed: !!headForTrain?.tracked }); if (round) keepLog(`air: kept clear round the head (${outlines.length} outlines)`);
           }
@@ -578,7 +578,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         // fed the pale haze beside a head too, and Gabe got a fin at his neck; with the air round the head kept clear it was no surer (better once, worse once). splatlet.focus = weight for tests, 0 off
         const FOCUS = +(localStorage.getItem('splatlet.focus') ?? (PHONE ? 4 : 0));
         if (FOCUS > 1 && !room && session.trainer) try {
-          const { isolationBox, looseBox } = await import('./isolate.js?v=12'), b0 = isoBox || isolationBox(frameCams(), subjectPoints());
+          const { isolationBox, looseBox } = await import('./isolate.js?v=13'), b0 = isoBox || isolationBox(frameCams(), subjectPoints());
           if (b0) { const b = looseBox(b0), lo = b.floor ?? -b.r, u = b.up; session.trainer.opts.focus = (x, y, z) => { const v = [x - b.c[0], y - b.c[1], z - b.c[2]], h = v[0] * u[0] + v[1] * u[1] + v[2] * u[2]; return h >= lo && h <= b.top + 0.05 * (b.top - lo) && Math.hypot(v[0] - u[0] * h, v[1] - u[1] * h, v[2] - u[2] * h) <= b.r; }; session.trainer.opts.focusWeight = FOCUS; keepLog(`focus: the subject's splats count ${FOCUS}x when growing`); }
         } catch (e) { keepLog(`focus: ${e.message}`); }
         // nor behind a room's bare walls or in carved free air between cameras and confirmed surfaces (js/room.js)
@@ -677,7 +677,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (room) { view.room = true; if (colmapInfo?.shape) { view.shape = colmapInfo.shape; if (colmapInfo.shape.ax?.[1]) view.up = colmapInfo.shape.ax[1]; } if (colmapInfo?.cloud) view.cloud = 'points.bin'; } // its walls and best points, for its 3D model (js/room.js)
       // The subject's box goes with the view, so a mesh (js/mesh.js) can be made of the subject alone later
       try {
-        const { isolationBox } = await import('./isolate.js?v=12'), box = isoBox || isolationBox(fc0, subjectPoints());
+        const { isolationBox } = await import('./isolate.js?v=13'), box = isoBox || isolationBox(fc0, subjectPoints());
         if (box) view.box = { c: box.c, up: box.up, floor: box.floor, r: box.r, top: box.top };
       } catch (e) { keepLog(`subject box not saved: ${e.message}`); }
       try { // and the filming cameras (whole frames, at most 60), so a mesh can be fused from depth drawn from each of them
@@ -697,7 +697,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const headPose = new Map();
       if (HEADFREE()) for (const m of session?.trainer?.camMeta || []) { const nm = session.frames?.[m.imgIdx]?.name || ''; if (/-head\.\w+$/.test(nm)) headPose.set(nm.replace(/-head(\.\w+)$/, '$1'), { R: Array.from(m.R), t: Array.from(m.t) }); }
       try {
-        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=12'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=13'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         const head = fc.length >= 8 ? headSphere(fc, subjectPoints()) : null;
@@ -739,7 +739,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // their cameras: a 3D model's fine detail (a print, the letters on trousers) comes from them, on the splat's colour
       // (js/texture.js). The splat alone is too soft to read lettering (the user's track pants, 2026-12-05).
       try {
-        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=12'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=13'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         if (view.box && fc.length >= 8) {
@@ -785,20 +785,20 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       }
       let raw = await session.exportPlyBlob();
       if (isolate) { // only the filmed object: no floor, walls or things around it (js/isolate.js)
-        const { isolationBox, looseBox, isolatePly } = await import('./isolate.js?v=12'), box = isoBox || isolationBox(frameCams(), subjectPoints());
+        const { isolationBox, looseBox, isolatePly } = await import('./isolate.js?v=13'), box = isoBox || isolationBox(frameCams(), subjectPoints());
         if (box) { const o = await isolatePly(raw, cutDone ? looseBox(box) : box); raw = o.blob; keepLog(`isolated the object: kept ${o.kept} of ${o.of} splats`); }
         else keepLog('isolation: too little to find the object by, so the whole scene is kept');
       }
       // stray splats far out in empty space dropped (isolate.js strayKeep): the walk's middle and radius from the cameras
       if (!room) try {
-        const { dropStrays } = await import('./isolate.js?v=12'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
+        const { dropStrays } = await import('./isolate.js?v=13'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
         if (C.length >= 4) {
           const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));
           const o = await dropStrays(raw, m, R, { out: colmapInfo?.behind?.far }); if (o.kept < o.of && o.kept >= 0.75 * o.of) { raw = o.blob; keepLog(`dropped ${o.of - o.kept} stray splats far from the scene`); }
         }
       } catch (e) { keepLog(`strays not dropped: ${e.message}`); }
       else try { // room: drop spiky needles, lens-hugging floaters, and far strays
-        const { filterPly } = await import('./isolate.js?v=12'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
+        const { filterPly } = await import('./isolate.js?v=13'), C = frameCams().map(c => [0, 1, 2].map(i => -(c.R[i] * c.t[0] + c.R[3 + i] * c.t[1] + c.R[6 + i] * c.t[2])));
         if (C.length >= 4) {
           const m = [0, 1, 2].map(a => C.reduce((x, c) => x + c[a], 0) / C.length), R = Math.max(0.5, ...C.map(c => Math.hypot(c[0] - m[0], c[1] - m[1], c[2] - m[2])));
           // how far the room reaches: its solve points (98th percentile from the walk's middle). Filmed in a loop round the middle, the
@@ -826,7 +826,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         }
       } catch (e) { keepLog(`room cleanup: ${e.message}`); }
       let trimmed = 0; if (air) try { // what drifted over the subject after the last clear-out
-        const { filterPly } = await import('./isolate.js?v=12'), { trimTips } = await import('./air.js?v=7'), o = await filterPly(raw, (d, n, st, x, names) => { if (roundHead) { trimmed = trimTips(d, n, st, names, roundHead); keepLog(`air: ${trimmed} splats reaching out from the head trimmed`); } const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = air(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; if (veil) { let v = 0; const [sc, ro, op] = ['scale_0', 'rot_0', 'opacity'].map(k => names.indexOf(k)), e = Math.exp; for (let i = 0, b = 0; i < n; i++, b += st) if (keep[i] && veil(d[b + x], d[b + x + 1], d[b + x + 2], [e(d[b + sc]), e(d[b + sc + 1]), e(d[b + sc + 2])], [d[b + ro], d[b + ro + 1], d[b + ro + 2], d[b + ro + 3]], 1 / (1 + e(-d[b + op])))) { keep[i] = 0; v++; } keepLog(`air: ${v} veils of background dropped`); } return keep; });
+        const { filterPly } = await import('./isolate.js?v=13'), { trimTips } = await import('./air.js?v=8'), o = await filterPly(raw, (d, n, st, x, names) => { if (roundHead) { trimmed = trimTips(d, n, st, names, roundHead); keepLog(`air: ${trimmed} splats reaching out from the head trimmed`); } const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = air(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; if (veil) { let v = 0; const [sc, ro, op] = ['scale_0', 'rot_0', 'opacity'].map(k => names.indexOf(k)), e = Math.exp; for (let i = 0, b = 0; i < n; i++, b += st) if (keep[i] && veil(d[b + x], d[b + x + 1], d[b + x + 2], [e(d[b + sc]), e(d[b + sc + 1]), e(d[b + sc + 2])], [d[b + ro], d[b + ro + 1], d[b + ro + 2], d[b + ro + 3]], 1 / (1 + e(-d[b + op])))) { keep[i] = 0; v++; } keepLog(`air: ${v} veils of background dropped`); } return keep; });
         if (trimmed) raw = o.blob; if (o.kept < o.of) { raw = o.blob; keepLog(`air: ${o.of - o.kept} splats ${room ? 'behind the walls' : 'over the subject'} dropped`); }
       } catch (e) { keepLog(`air: ${e.message}`); }
       const ply = await compressPlyBlob(raw);
