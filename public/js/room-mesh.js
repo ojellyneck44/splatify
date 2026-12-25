@@ -7,7 +7,7 @@ import { houseMesh, outsideHouse } from './house.js?v=18';
 import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=33';
 import { wellComposed } from './print.js?v=9';
 import { wallSpots, standing, grids } from './room.js?v=15';
-import { straighten } from './roomsolve.js?v=17';
+import { straighten } from './roomsolve.js?v=18';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
 // the solve's floor plan (js/roomsolve.js floorPlan): at(P) whether world point P stands in its open space, and the corners of that space

@@ -247,10 +247,11 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     let up = gravity(seedMaps, P, { f, width, height, m3t, m3mulv }), spread = null;
     if (up) for (let round = 0; round < 3; round++) {
       const all = []; for (let i = 0; i < n; i++) { const m = floorUnder(D[i], m3mulv(P.R[i], up), { f, width, height }); if (m) { const c = m3mulv(m3t(P.R[i]), P.T[i]); all.push({ i, ...m, h: -(c[0] * up[0] + c[1] * up[1] + c[2] * up[2]) - m.d }); } }
-      const med = a => a.sort((x, y) => x - y)[a.length >> 1], near = all.filter((m, k) => Math.abs(m.h - med(all.slice(Math.max(0, k - 10), k + 11).map(q => q.h))) < 0.25); if (near.length < 20) { log(`room solve: floor not used (${near.length} frames see it)`); break; }
+      const med = a => a.sort((x, y) => x - y)[a.length >> 1], near = seesFloor(all); if (near.length < 20) { log(`room solve: floor not used (${near.length} frames see it)`); break; }
       // measured from where the walk starts, as the first camera is the one that stays
       const first = near.slice(0, 30), U = [0, 1, 2].map(k => med(first.map(m => m3mulv(m3t(P.R[m.i]), m.n)[k]))), l = Math.hypot(...U); up = U.map(x => x / l); const at = m => { const c = m3mulv(m3t(P.R[m.i]), P.T[m.i]); return -(c[0] * up[0] + c[1] * up[1] + c[2] * up[2]) - m.d; }, F = med(first.map(at)), a0 = perp(up), b0 = cross(up, a0), kept = near.filter(m => Math.abs(at(m) - F) < 1.2), wide = () => { const v = kept.map(at).sort((x, y) => x - y); return v[Math.floor(0.95 * v.length)] - v[Math.floor(0.05 * v.length)]; }; spread ??= wide();
-      floors = kept.map(m => ({ nodes: [m.i], f: (Ri, ti) => { const Rt = m3t(Ri), w = m3mulv(Rt, m.n), c = m3mulv(Rt, ti); return [10 * (w[0] * a0[0] + w[1] * a0[1] + w[2] * a0[2]), 10 * (w[0] * b0[0] + w[1] * b0[1] + w[2] * b0[2]), 6 * (-(c[0] * up[0] + c[1] * up[1] + c[2] * up[2]) - m.d - F)]; } }));
+      const high = r => (r > 0 ? r / Math.sqrt(1 + (r / 0.2) ** 2) : r); // what is taken for a floor and isn't is always over it
+      floors = kept.map(m => ({ nodes: [m.i], f: (Ri, ti) => { const Rt = m3t(Ri), w = m3mulv(Rt, m.n), c = m3mulv(Rt, ti); return [10 * (w[0] * a0[0] + w[1] * a0[1] + w[2] * a0[2]), 10 * (w[0] * b0[0] + w[1] * b0[1] + w[2] * b0[2]), 6 * high(-(c[0] * up[0] + c[1] * up[1] + c[2] * up[2]) - m.d - F)]; } }));
       solveGraph(P, terms.concat(floors), n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.78 + 0.02 * it / k, 'Levelling the floor')); if (round === 2) log(`room solve: one level floor, seen by ${kept.length} of ${n} frames: ${spread.toFixed(2)} m of ups and downs -> ${wide().toFixed(2)}`);
     }
   } catch (e) { floors = []; log(`room solve: floor not used (${e.message})`); }
@@ -494,6 +495,13 @@ function sameWalls(F, P, ways, { m3t, m3mulv }, gate) {
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], L = F.map(o => { const X = m3mulv(m3t(P.R[o.i]), o.p.map((v, k) => v - P.T[o.i][k])), at = dot(X, ways[o.k]), [m, v] = OVER[o.k].map(q => dot(X, ways[q])); return { o, at, a: m + o.a[0], b: m + o.a[1], c: v + o.b[0], d: v + o.b[1], w: Math.sqrt(o.n) / (1 + o.far) }; });
   return L.map(t => { const N = L.filter(q => q.o.k === t.o.k && q.o.s === t.o.s && Math.abs(q.o.i - t.o.i) > 40 && Math.abs(q.at - t.at) < gate + 0.2 && Math.min(q.b, t.b) - Math.max(q.a, t.a) > 0.3 * Math.min(q.b - q.a, t.b - t.a) && (t.o.k !== 'up' || Math.min(q.d, t.d) - Math.max(q.c, t.c) > 0.3 * Math.min(q.d - q.c, t.d - t.c))); if (N.length < 4) return { ...t, to: null };
     let best = 0, to = null; for (let v = t.at - gate; v <= t.at + gate; v += 0.03) { let s = 0; for (const q of N) s += q.w * Math.exp(-(((q.at - v) / 0.1) ** 2) / 2); s *= 1 - 0.4 * Math.abs(v - t.at) / gate; if (s > best) { best = s; to = v; } } return { ...t, to: best > 0.4 ? to : null }; });
+}
+
+// Of the level surfaces taken for the floor ([{ i (its frame), h (its height) }]), those that are: at the height its neighbours found, and not well over the lowest found within 60 frames.
+// Filmed close over a worktop, that is the lowest level thing in the picture: taken for the floor, it pushed house 1's kitchen frames 80 cm down (2026-12-25).
+export function seesFloor(all) {
+  const at = (q, share) => q.map(m => m.h).sort((x, y) => x - y)[Math.floor(q.length * share)];
+  return all.filter((m, k) => Math.abs(m.h - at(all.slice(Math.max(0, k - 10), k + 11), 0.5)) < 0.25 && m.h < at(all.filter(q => Math.abs(q.i - m.i) <= 60), 0.25) + 0.35);
 }
 
 // The floor in one frame's depth, given about which way is up in it: { n (up, in the camera's directions), d (how high the camera is over it) }, or null. The lowest level surface there is

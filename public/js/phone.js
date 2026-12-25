@@ -198,7 +198,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 // `names`: what the solve called them. Fetched back they're numbered afresh, which gave cameras and close-ups the wrong frames (2026-12-22).
 async function prepared(files, { lens, windows = [], names }) {
   files = files.map((f, i) => new File([f], names[i], { type: f.type, lastModified: f.lastModified }));
-  const { straighten } = await import('./colmap.js?v=86'), { cutWindows } = await import('./head.js?v=13');
+  const { straighten } = await import('./colmap.js?v=87'), { cutWindows } = await import('./head.js?v=13');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -430,7 +430,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=86');
+          const { appCameras } = await import('./colmap.js?v=87');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload

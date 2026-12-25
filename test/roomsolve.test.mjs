@@ -2,7 +2,7 @@
 // (the stretch COLMAP's mapper could never place), exact depth. Every camera must come back where it was.
 import test from 'node:test'; import assert from 'node:assert/strict';
 import * as geom from '../public/vendor/splatjs-a84620c/sfm/geometry.js';
-import { roomSolve } from '../public/js/roomsolve.js';
+import { roomSolve, seesFloor } from '../public/js/roomsolve.js';
 
 test('every frame placed, turning in place included', async () => {
   const W = 320, H = 480, f = 300, LO = [-3, -1.3, -2.5], HI = [3, 1.3, 2.5];
@@ -30,4 +30,10 @@ test('every frame placed, turning in place included', async () => {
   assert.ok(worst < 0.05, `every camera within 5 cm (worst ${worst.toFixed(3)} m)`);
   assert.ok(worstDeg < 1, `and 1 degree (worst ${worstDeg.toFixed(2)})`);
   assert.ok(r.points.length > 1000);
+});
+
+test('a worktop filmed close up is not the floor', () => {
+  const all = Array.from({ length: 60 }, (_, i) => ({ i, h: i >= 25 && i < 40 ? 0.9 : 0.03 * Math.sin(i) })), on = seesFloor(all).map(m => m.i);
+  assert.ok(!on.some(i => i >= 25 && i < 40), 'the 15 frames over the worktop are left out');
+  assert.ok(on.length >= 40, `the rest are kept (${on.length} of 45)`);
 });
