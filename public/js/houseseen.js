@@ -105,8 +105,9 @@ return wall > thing + thru; });
   for (let i = walls.length - 1; i >= 0; i--) { const w = walls[i], T = (w.a + w.b) / 2; if (inRoom(...spot(w, T, 0.2)) && inRoom(...spot(w, T, -0.2)) && !inner(w, T)) walls.splice(i, 1); }
   S.out.forEach((t, k) => {
     if (['counter', 'cabinet', 'oven', 'tv'].includes(t.kind)) return; // as outlines: housethings.js, from their heights
+    const beside = (q, main) => q.some(i => main.some(j => Math.hypot(i % nx - j % nx, Math.floor(i / nx) - Math.floor(j / nx)) * m < 0.5)); // a scrap of a table's outline, cut off by a chair, is no second table
     let on = new Uint8Array(nx * nz); for (const q of t.at.keys()) if (who[q] === k) on[q] = 1; const apart = t.kind === 'couch'; if (!apart) on = grow(grow(on, 1.5, nx, nz), -1.5, nx, nz); on = grow(grow(on, -1.2, nx, nz), 1.2, nx, nz); // two couches in a row are told apart by the gap between them
-    const all = partsOf(on, nx, nz).sort((a, b) => b.length - a.length).filter(q => q.length * m * m >= LEAST[t.kind]); for (const q of ['fridge', 'stairs', 'tree'].includes(t.kind) ? all.slice(0, 1) : all) one(t, q);
+    const all = partsOf(on, nx, nz).sort((a, b) => b.length - a.length).filter(q => q.length * m * m >= LEAST[t.kind]).filter((q, _, A) => t.kind !== 'table' || q.length > 0.2 * A[0].length || !beside(q, A[0])); for (const q of ['fridge', 'stairs', 'tree'].includes(t.kind) ? all.slice(0, 1) : all) one(t, q);
   });
   // couches that touch, all of them square to the walls: one with a corner, where that explains the floor seen as couch better than they do
   { const C = out.filter(t => t.kind === 'couch'), near = (a, b) => { const B = new Set(b.q), r = Math.ceil(0.15 / m); return a.q.some(i => { for (let z = -r; z <= r; z += r) for (let x = -r; x <= r; x += r) if (B.has(i + z * nx + x)) return true; return false; }); };
