@@ -54,11 +54,11 @@ export function renderPosePage(el, j, { toast }) {
       <div class="mp-apps">${FORMATS.map(([f, t, d]) => `<button class="btn mp-app" type="button" data-out="${f}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
     </section>`;
   const stage = el.querySelector('#pose-stage'), $$ = s => el.querySelectorAll(s);
-  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=118', import.meta.url), { type: 'module' });
+  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=119', import.meta.url), { type: 'module' });
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
   let queue = Promise.resolve(), release = null;
   const run = (msg, onProgress) => { const p = queue.then(() => new Promise((res, rej) => {
-    const unhold = hold(), make = () => new Worker(new URL('./mesh-worker.js?v=118', import.meta.url), { type: 'module' }); release = unhold;
+    const unhold = hold(), make = () => new Worker(new URL('./mesh-worker.js?v=119', import.meta.url), { type: 'module' }); release = unhold;
     worker ??= make(); worker.onerror = e => { unhold(); worker?.terminate(); worker = null; rej(new Error(e.message || 'this device ran out of room for it')); }; // it died: without this the page waited for ever
     worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress, data.ghost); return; } unhold(); data.error ? rej(new Error(data.error)) : res(data); };
     worker.postMessage({ url, viewUrl, name: j.name, ...msg });

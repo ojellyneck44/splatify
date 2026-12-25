@@ -1,13 +1,13 @@
 // A room's model cut into pieces that fit a printer (js/room-pieces.js), each with its colours, and the plan to put them together by.
 // For the mesh worker (js/mesh-worker.js). Sizes in millimetres of the print; mmPer: millimetres for one of the splat's units.
-import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=24';
-import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=9';
+import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=25';
+import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=10';
 import { roomSpans } from './room.js?v=15';
 import { FITS } from './room-joints.js?v=1';
-import { placeMesh, toStl, to3mfTextured, zipSmall, squeezed } from './mesh.js?v=28';
-import { toGlb } from './model-files.js?v=4';
+import { placeMesh, toStl, to3mfTextured, zipSmall, squeezed } from './mesh.js?v=29';
+import { toGlb } from './model-files.js?v=5';
 import { prepareForPrint, printCheck } from './print.js?v=9';
-import { textureMesh } from './texture.js?v=48';
+import { textureMesh } from './texture.js?v=49';
 
 // looser or tighter than usual: what the fit test piece is for (clearance on each face of a joint, mm)
 export const jointOf = ({ material = 'filament', fit = 0 }) => { const J = FITS[material] || FITS.filament; return { ...J, gap: Math.max(0.02, J.gap + fit * (material === 'resin' ? 0.03 : 0.05)) }; };

@@ -4,16 +4,16 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=28';
-import { headOf } from './thumb.js?v=8';
+import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=29';
+import { headOf } from './thumb.js?v=9';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=9';
-import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=48';
-import { toGlb, toObjZip, toUsdz } from './model-files.js?v=4';
+import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=49';
+import { toGlb, toObjZip, toUsdz } from './model-files.js?v=5';
 import { modelBox } from './isolate.js?v=13';
-import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=24';
+import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=25';
 import { roomSpans } from './room.js?v=15';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=28';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=29';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -22,9 +22,9 @@ import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { carve } from './relief.js?v=1';
 import { faceLandmarks } from './landmarks.js?v=1';
-import { hairOnto, hairBase, lockJobs } from './hair.js?v=6';
-import { hands } from './hands.js?v=4';
-import { makeFace, refineFace } from './face.js?v=15';
+import { hairOnto, hairBase, lockJobs } from './hair.js?v=7';
+import { hands } from './hands.js?v=5';
+import { makeFace, refineFace } from './face.js?v=16';
 
 // A phone's browser is closed by its system when a page holds too much: a 8192 px texture and 2048 px photos took 2.6 GB on a computer's scan.
 // Print files carry 4096 px at most anyway
@@ -113,7 +113,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         // a sparse splat (a phone's) draws the face shallow: its model was nearly flat in profile, and the face photo looked stretched and
         // blotchy from the side (the owner's Splat 24, 2026-12-22). There the scan is pulled 95% onto the fitted face (60% on computers)
         // so it has the fitted face's nose, brow and lips
-        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace, { ...(s.n < 300000 ? { snap: 0.95 } : {}), photo: view.faces?.length ? photo : null, views: view.faces?.length >= 6 ? views : null })).mesh, cell: mesh.cell, outward: mesh.outward, grassLine: mesh.grassLine };
+        mesh = { ...(await refineFace(mesh, view.up || [0, -1, 0], loadFace, { ...(s.n < 300000 ? { snap: 0.95 } : {}), photo: view.faces?.length ? photo : null, views: view.faces?.length >= 6 ? views : null })).mesh, cell: mesh.cell, outward: mesh.outward, grassLine: mesh.grassLine, stood: mesh.stood };
       } catch { /* the face stays as scanned */ }
       // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
       if (mesh.face && mesh.faceW && view.faces?.length) try { face ??= await photo(mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ } else face = null;

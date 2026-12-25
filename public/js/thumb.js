@@ -1,9 +1,9 @@
 // A splat's picture in the lists, drawn from the splat itself (the owner, 2026-12-22): a row of scans of one person all showed
 // the same first frame of the same video. A person's shows the head and shoulders from the front, so the faces can be told apart; anything
 // else is shown whole. Runs in the page (phone.js, once the splat is made) and in Node (scripts/dev/thumbs.mjs, for older splats).
-import { covariances, renderView } from './mesh.js?v=28';
+import { covariances, renderView } from './mesh.js?v=29';
 import { roomStart } from './viewer-controls.js?v=23';
-import { lookAt } from './texture.js?v=48';
+import { lookAt } from './texture.js?v=49';
 
 const W = 480, H = 360;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

@@ -327,6 +327,37 @@ export function clearNeck(s, cams, head, box, { near = 0.25, share = 0.6, from =
   const alpha = s.alpha.slice(); for (const i of gone) alpha[i] = 0; return { ...s, alpha };
 }
 
+// A colour's hue, in steps of 5% of its brightness; -1 near black, which has none.
+export const hueOf = (R, G, B) => { const t = R + G + B; return t < 0.3 ? -1 : Math.round(20 * R / t) * 32 + Math.round(20 * G / t); };
+// What a person stands on, if it isn't the ground: a cushion or a mat: { of (1 for each of its splats), hues }, or null. Known by hues common on the ground a
+// little way from the legs and rare further out, so grass, floors and shoes never count; hues the legs have don't either. The owner's mother
+// stood on a cushion that bent up behind her heel, over the height floors are told from shoes at, and her model had it on (2026-12-24).
+export function standsOn(s, { c, up: u, r, plane, top }) {
+  if (plane == null || !(top > plane)) return null;
+  const H = top - plane, a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm([a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]]), z = [u[1] * x[2] - u[2] * x[1], u[2] * x[0] - u[0] * x[2], u[0] * x[1] - u[1] * x[0]];
+  const low = [], legs = new Map(), g = 0.02; // the legs' footprint, in cells of 2% of the height
+  const hue = i => hueOf(s.rgb[3 * i], s.rgb[3 * i + 1], s.rgb[3 * i + 2]);
+  for (let i = 0; i < s.n; i++) {
+    if (s.alpha[i] < 0.02) continue;
+    const v = [s.pos[3 * i] - c[0], s.pos[3 * i + 1] - c[1], s.pos[3 * i + 2] - c[2]], h = (dot(v, u) - plane) / H, X = dot(v, x) / H, Z = dot(v, z) / H, d = Math.hypot(X, Z);
+    if (h < 0.12 && h > -0.05 && d < 0.8) low.push([i, h, X, Z, hue(i), s.alpha[i] > 0.3]);
+    if (h > 0.1 && h < 0.2 && d < r / H && s.alpha[i] > 0.3) legs.set(`${Math.round(X / g)},${Math.round(Z / g)}`, [X, Z]);
+  }
+  const L = [...legs.values()]; if (L.length < 5) return null;
+  // by the area each covers, not how many: a computer's scan has thousands of specks of grass for each big splat of a cushion
+  const area = i => { const q = [0, 1, 2].map(a => Math.min(0.02 * H, s.scale[3 * i + a])).sort((a, b) => b - a); return q[0] * q[1]; }; let seen = 0, away = 0;
+  const near = new Map(), far = new Map(), own = new Map(), add = (m, k, w) => m.set(k, (m.get(k) || 0) + w); let nn = 0, nf = 0, no = 0;
+  for (const [i, h, X, Z, k, solid] of low) {
+    if (!solid) continue; const w = area(i); let d = 9; for (const [lx, lz] of L) d = Math.min(d, Math.hypot(X - lx, Z - lz));
+    if (h > 0.06) { if (d < 0.03) { no += w; add(own, k, w); } } else if (d > 0.1 && d < 0.22) { nn += w; seen++; add(near, k, w); } else if (d > 0.3) { nf += w; away++; add(far, k, w); }
+  }
+  if (seen < 100 || away < 100) return null;
+  const around = (m, k) => { let q = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) q += m.get(k + 32 * a + b) || 0; return q; }; // a hue and those next to it
+  const mat = new Set(); let share = 0; for (const [k, m] of near) if (k >= 0 && m / nn > 0.002 && around(near, k) / nn > 10 * around(far, k) / nf && around(own, k) < 0.03 * no) { mat.add(k); share += m / nn; }
+  if (share < 0.05) return null; // the cushion: 10% or more; grass in a person's shade, a little off the rest: 2% at most (55 other people's scans)
+  const out = new Uint8Array(s.n); for (const [i, , , , k] of low) if (mat.has(k)) out[i] = 1; return { of: out, hues: [...mat] };
+}
+
 // { positions, colors, indices } from the splat and its filming cameras. res: cells along the longest side; views: how
 // many cameras (spread through the list) are drawn; box: the subject's box (view.json), to fuse the subject alone.
 // Each camera is narrowed to where the subject is in its picture and drawn imgW pixels across there (whole frames at
@@ -383,7 +414,9 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
     for (let i = 0; i < s.n; i++) { if (s.alpha[i] < 0.3) continue; const [h, x, y] = at(i); if (h > box.plane + 0.03 * H && h < box.plane + 0.08 * H) foot.add(`${Math.floor(x / cell)},${Math.floor(y / cell)}`); }
     if (foot.size > 20) underSubject = i => { const [h, x, y] = at(i); if (h >= nearFloor) return true; const gx = Math.floor(x / cell), gy = Math.floor(y / cell); for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (foot.has(`${gx + dx},${gy + dy}`)) return true; return false; };
   }
+  const mat = fine && box ? standsOn(s, box) : null; // fine: a person
   const floorLike = i => {
+    if (mat?.of[i]) return true;
     if (underSubject && !underSubject(i)) return true;
     if (!floorRGB) return false; const c = box.c, u = box.up, h = (s.pos[3 * i] - c[0]) * u[0] + (s.pos[3 * i + 1] - c[1]) * u[1] + (s.pos[3 * i + 2] - c[2]) * u[2];
     return h < nearFloor && floorRGB.some(c => Math.hypot(s.rgb[3 * i] - c[0], s.rgb[3 * i + 1] - c[1], s.rgb[3 * i + 2] - c[2]) < 0.1);
@@ -480,6 +513,7 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
   } else if (smooth > 0) taubin(piece, smooth);
   if (postReport) piece.print = postReport;
   if (grassLine) piece.grassLine = grassLine;
+  if (mat) { const at = []; for (let i = 0; i < s.n; i++) if (mat.of[i] && s.alpha[i] > 0.3) at.push(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]); piece.stood = { at, hues: mat.hues, reach: 0.025 * (box.top - box.plane), up: norm(box.up), shoe: dot(box.c, norm(box.up)) + box.plane + 0.04 * (box.top - box.plane) }; } // where it touched the shoes, the photos show it: js/texture.js
   tk('taubin');
   piece.cell = h; // the grid's spacing: how far the surface may sit from what a view drew (js/texture.js)
   piece.outward = windsOutward(piece, field, NX, NY, NZ, lo, h); // which way the triangles face, read off the grid itself
