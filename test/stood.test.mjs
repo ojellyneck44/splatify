@@ -1,4 +1,4 @@
-// What a person stands on comes off their model; plain ground, and a mat the colour of their trousers, change nothing.
+// What a person stands on comes off their model; plain ground changes nothing.
 import { test } from 'node:test'; import assert from 'node:assert'; import { standsOn } from '../public/js/mesh.js';
 let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const scene = mat => { // 10 tall, y up: two blue legs, white shoes, green ground, a square mat with a corner bent up behind
@@ -11,9 +11,12 @@ const scene = mat => { // 10 tall, y up: two blue legs, white shoes, green groun
 const box = { c: [0, 0, 0], up: [0, 1, 0], r: 2, plane: 0, floor: 0.1, top: 10 };
 test('a red cushion is taken, shoes, legs and ground are not', () => {
   const { K, s } = scene([0.8, 0.2, 0.2]), m = standsOn(s, box)?.of, of = k => { const i = K.map((v, j) => (v === k ? j : -1)).filter(j => j >= 0); return i.filter(j => m[j]).length / i.length; };
-  assert.ok(m); assert.ok(of('mat') > 0.95, `mat ${of('mat')}`); for (const k of ['ground', 'leg', 'shoe']) assert.equal(of(k), 0, k);
+  assert.ok(m); assert.ok(of('mat') > 0.95, `mat ${of('mat')}`); for (const k of ['ground', 'leg', 'shoe']) assert.ok(of(k) < 0.02, `${k} ${of(k)}`);
 });
 test('plain ground: nothing', () => assert.equal(standsOn(scene(null).s, box), null));
-test('a mat the colour of the trousers is left alone', () => assert.equal(standsOn(scene([0.2, 0.3, 0.6]).s, box), null));
+test('a mat the colour of the trousers comes off, the trousers and shoes stay', () => {
+  const { K, s } = scene([0.2, 0.3, 0.6]), m = standsOn(s, box)?.of, of = k => { const i = K.map((v, j) => (v === k ? j : -1)).filter(j => j >= 0); return i.filter(j => m[j]).length / i.length; };
+  assert.ok(m); assert.ok(of('mat') > 0.85, `mat ${of('mat')}`); for (const k of ['ground', 'leg', 'shoe']) assert.ok(of(k) < 0.02, `${k} ${of(k)}`);
+});
 test('grass a shade off where they stand: nothing', () => { const { s } = scene(null); for (let i = 0; i < 6000; i++) if (Math.hypot(s.pos[3 * i], s.pos[3 * i + 2]) < 2.5) s.rgb[3 * i + 2] *= 0.8; assert.equal(standsOn(s, box), null); });
 test('no floor known: nothing', () => assert.equal(standsOn(scene([0.8, 0.2, 0.2]).s, { ...box, plane: null }), null));

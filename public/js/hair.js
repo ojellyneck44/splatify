@@ -4,7 +4,7 @@
 //   wrap:  the hair's points drawn onto a head built on its own fine grid from the close-ups' cameras
 //   locks: the light and dark of the close-ups, evened and smoothed along the way the hair runs, raised and lowered on it
 // Skin is left alone: the fitted face (mesh.faceW), and whatever has the cheeks' colour rather than the crown's.
-import { tsdfSteps, inTurn, depthView, fuseSlab, blur1 as blur } from './mesh.js?v=29';
+import { tsdfSteps, inTurn, depthView, fuseSlab, blur1 as blur } from './mesh.js?v=30';
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);

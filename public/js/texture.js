@@ -3,7 +3,7 @@
 // camera so the seams are few, and each camera's patches are cut out and packed into one image (an atlas). Detail is
 // what the splat holds (a face, the print on a shirt), not what fits in one colour per vertex.
 // Also: cameras for splats that kept none (a ring where the video was filmed), and the subject's box for them.
-import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=29';
+import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=30';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -530,7 +530,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
 
   // stood (mesh.js standsOn): beside a cushion taken off the model, a shoe's side is the cushion's colour or black in the pictures, as the
   // cushion hid it (red smudges on both heels, 2026-12-24). Those faces and the ones touching them take the colour of the shoe round them
-  const st = mesh.stood;
+  const st = mesh.stood, hid = [];
   if (st) {
     const g = st.reach, key = (x, y, z) => `${Math.floor(x / g)},${Math.floor(y / g)},${Math.floor(z / g)}`, cells = new Set(), hues = new Set(st.hues.flatMap(k => [-33, -32, -31, -1, 0, 1, 31, 32, 33].map(d => k + d)));
     for (let i = 0; i < st.at.length; i += 3) for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) cells.add(key(st.at[i] + x * g, st.at[i + 1] + y * g, st.at[i + 2] + z * g));
@@ -539,7 +539,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       if (label[f] < 0 || !by(f)) continue; const q = pics[label[f]], o = 2 * label[f] * nv, at = c => (proj[o + 2 * T[3 * f] + c] + proj[o + 2 * T[3 * f + 1] + c] + proj[o + 2 * T[3 * f + 2] + c]) / 3, i = 3 * ((at(1) | 0) * q.w + (at(0) | 0));
       const low = dot(G.subarray(3 * f, 3 * f + 3), st.up) < st.shoe; if (bad(q.rgb[i], q.rgb[i + 1], q.rgb[i + 2], low) || bad(med[3 * f], med[3 * f + 1], med[3 * f + 2], low)) off.push(f);
     }
-    for (let it = 0; it < 3; it++) { const next = []; for (const f of off) { if (label[f] < 0) continue; label[f] = -1; med[3 * f] = -1; for (let j = 0; j < 3; j++) if (nb[3 * f + j] >= 0 && label[nb[3 * f + j]] >= 0) next.push(nb[3 * f + j]); } off = next; }
+    for (let it = 0; it < 3; it++) { const next = []; for (const f of off) { if (label[f] < 0) continue; label[f] = -1; med[3 * f] = -1; hid.push(f); for (let j = 0; j < 3; j++) if (nb[3 * f + j] >= 0 && label[nb[3 * f + j]] >= 0) next.push(nb[3 * f + j]); } off = next; }
   }
 
   // patches: triangles joined across shared edges when they use the same picture
@@ -744,6 +744,8 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     for (const [f, c] of fill) med.set(c, 3 * f);
     ring = next;
   }
+  // beside a cushion that was taken off they're evened out: whole patches of one shade showed on the heels
+  if (hid.length) { for (let it = 0; it < 60; it++) for (const f of hid) { let n = 0; const acc = [0, 0, 0]; for (let j = 0; j < 3; j++) { const g = nb[3 * f + j]; if (g >= 0 && med[3 * g] >= 0) { n++; for (let c = 0; c < 3; c++) acc[c] += med[3 * g + c]; } } if (n) for (let c = 0; c < 3; c++) med[3 * f + c] = acc[c] / n; } }
   const perRow = Math.floor(A / CELL);
   unseen.forEach((f, n) => {
     const cx = (n % perRow) * CELL, cy = A - cellRows + Math.floor(n / perRow) * CELL, col = med[3 * f] >= 0 ? [med[3 * f], med[3 * f + 1], med[3 * f + 2]] : [0, 1, 2].map(c => (mc[3 * T[3 * f] + c] + mc[3 * T[3 * f + 1] + c] + mc[3 * T[3 * f + 2] + c]) / 3);

@@ -353,9 +353,20 @@ export function standsOn(s, { c, up: u, r, plane, top }) {
   }
   if (seen < 100 || away < 100) return null;
   const around = (m, k) => { let q = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) q += m.get(k + 32 * a + b) || 0; return q; }; // a hue and those next to it
-  const mat = new Set(); let share = 0; for (const [k, m] of near) if (k >= 0 && m / nn > 0.002 && around(near, k) / nn > 10 * around(far, k) / nf && around(own, k) < 0.03 * no) { mat.add(k); share += m / nn; }
+  const rarer = k => around(near, k) / nn > 10 * around(far, k) / nf, mat = new Set(), worn = new Set(); let share = 0; // worn: hues the trousers have too
+  for (const [k, m] of near) if (k >= 0 && m / nn > 0.002 && rarer(k)) { mat.add(k); share += m / nn; }
   if (share < 0.05) return null; // the cushion: 10% or more; grass in a person's shade, a little off the rest: 2% at most (55 other people's scans)
-  const out = new Uint8Array(s.n); for (const [i, , , , k] of low) if (mat.has(k)) out[i] = 1; return { of: out, hues: [...mat] };
+  for (const k of mat) for (const d of [-33, -32, -31, -1, 1, 31, 32, 33]) if (near.has(k + d) && k + d >= 0 && rarer(k + d)) mat.add(k + d); // and its rarer shades
+  for (const k of mat) if (around(own, k) >= 0.03 * no) worn.add(k);
+  // a hue the trousers have too is only taken clear of them: a trouser leg flares by less than 2% of the height
+  const beside = (X, Z) => L.some(([lx, lz]) => Math.hypot(X - lx, Z - lz) < 0.02), out = new Uint8Array(s.n);
+  for (const [i, , X, Z, k] of low) if (mat.has(k) && !(worn.has(k) && beside(X, Z))) out[i] = 1;
+  // what sits mostly in it goes too: its black creases and shadows left a lump on a heel
+  const cells = new Map(), at = (i, d) => [0, 1, 2].map(a => Math.floor(s.pos[3 * i + a] / (0.01 * H)) + d[a]).join(), round = []; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let e = -1; e <= 1; e++) round.push([a, b, e]);
+  for (const [i, , , , , solid] of low) if (solid) { const k = at(i, [0, 0, 0]), q = cells.get(k) || [0, 0], w = area(i); q[0] += w; if (out[i]) q[1] += w; cells.set(k, q); }
+  const more = []; for (const [i, h] of low) { if (out[i] || h < 0) continue; let all = 0, its = 0; for (const d of round) { const q = cells.get(at(i, d)); if (q) { all += q[0]; its += q[1]; } } if (its > 0.5 * all) more.push(i); }
+  for (const i of more) out[i] = 1;
+  return { of: out, hues: [...mat].filter(k => !worn.has(k)) };
 }
 
 // { positions, colors, indices } from the splat and its filming cameras. res: cells along the longest side; views: how
