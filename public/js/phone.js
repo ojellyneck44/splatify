@@ -442,7 +442,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
                   const every = Math.max(1, Math.ceil(on.length / 150000)); for (let k = 0; k < on.length; k += every) c.points.push({ X: [...at(on[k])], rgb: [...cloud.rgb.subarray(3 * on[k], 3 * on[k] + 3)].map(v => v / 255) });
                 }
               }
-              else { const { plantGround, smallViews } = await import('./floor.js?v=4'), views = await smallViews(files, c.cams), real = c.points; c.points = real.concat(await plantGround(views, c.cams, real, keepLog)); if ((PHONE || localStorage.getItem('splatlet.backdrop') === '1') && localStorage.getItem('splatlet.backdrop') !== '0') { const { backdrop } = await import('./backdrop.js?v=1'); colmapInfo.behind = backdrop(c.cams, real.map(p => p.X), views); /* kept with the run: a reload starts from it too */ } }
+              else { const { plantGround, smallViews } = await import('./floor.js?v=4'), views = await smallViews(files, c.cams), real = c.points; c.points = real.concat(await plantGround(views, c.cams, real, keepLog)); if (localStorage.getItem('splatlet.backdrop') !== '0') { const { backdrop } = await import('./backdrop.js?v=1'); colmapInfo.behind = backdrop(c.cams, real.map(p => p.X), views); /* kept with the run: a reload starts from it too */ } }
             } catch (e) { keepLog(`ground not planted: ${e.message}`); }
             await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {});
             // rooms train on at most the pixels 582 frames at 960 px come to: chisel's 1280 px over all of them lost the GPU at the start of

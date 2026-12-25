@@ -1,4 +1,4 @@
-// What stands far behind the scene, put there before a phone trains (2026-12-24). Sky, treetops and houses across the street give the camera
+// What stands far behind the scene, put there before training (2026-12-24; phones first, computers the same evening). Sky, treetops and houses across the street give the camera
 // solve few points or none, and a phone's splat, most of it spent on the person, never grew any: behind Matthew it was black, and the splats
 // round his hair smeared into a pale halo to make up for the missing sky. So a dome of splats is hung round the walk, so far out that the
 // walk hardly shifts it, each in the colour the frames saw that way. Training sharpens it, and whatever is nearer covers it.
