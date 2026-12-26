@@ -3,6 +3,7 @@
 // can, some of it as haze in the air round the head (Thomas, 2026-12-03). Depth Anything V2 Small (Apache-2.0,
 // onnxruntime-web on the GPU) estimates depth for a few frames; each map is scaled to the solve's own points seen in
 // that frame (its output is relative: inverse depth up to a scale and an offset), and every few pixels become a point.
+import { modelBytes } from './cutout.js?v=4';
 const ORT_VER = '1.31.1', ORT = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
 export const DEPTH_MODEL = '/models/depth-anything-v2-small-q4f16.onnx';
 const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225], SHORT = 518; // the model's own preprocessing; sides a multiple of 14
@@ -11,7 +12,7 @@ const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225], SHORT = 518; //
 // 1.3% from full precision): distances in metres for rooms (js/roomsolve.js). In two pieces: Pages serves files under 25 MB.
 export const METRIC_MODEL = ['/models/da2-metric-indoor-small-q4.onnx.0', '/models/da2-metric-indoor-small-q4.onnx.1'];
 const loading = new Map();
-const fetchBytes = async urls => { const parts = await Promise.all([].concat(urls).map(u => fetch(u).then(r => { if (!r.ok) throw new Error(`depth model ${r.status}`); return r.arrayBuffer(); }))), out = new Uint8Array(parts.reduce((s, p) => s + p.byteLength, 0)); let o = 0; for (const p of parts) { out.set(new Uint8Array(p), o); o += p.byteLength; } return out; };
+const fetchBytes = async urls => { const parts = await Promise.all([].concat(urls).map(u => modelBytes(u))) /* kept in the browser: 27.5 MB came down again on every room */, out = new Uint8Array(parts.reduce((s, p) => s + p.byteLength, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.byteLength; } return out; };
 export function loadDepth(url = DEPTH_MODEL) {
   if (url === 'metric') url = METRIC_MODEL;
   const key = [].concat(url).join();

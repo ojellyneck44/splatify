@@ -666,7 +666,7 @@ export function placeMesh(mesh, { up = [0, -1, 0], zUp = false, heightMm = 100, 
     const a0 = (out[3 * i] - mid[0]) * s, a1 = (out[3 * i + 1] - mid[1]) * s, h = (out[3 * i + 2] - lo[2]) * s;
     if (zUp) { out[3 * i] = a0; out[3 * i + 1] = a1; out[3 * i + 2] = h; } else { out[3 * i] = a0; out[3 * i + 1] = h; out[3 * i + 2] = -a1; }
   }
-  return { ...mesh, positions: out };
+  return { ...mesh, positions: out, from: { x, y, u, s, mid, lo: lo[2] } }; // from: how it was placed, kept in a GLB (asset.extras) so scripts/dev/likeness.mjs can lay it over the video
 }
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];

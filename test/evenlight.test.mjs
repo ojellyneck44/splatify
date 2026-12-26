@@ -8,12 +8,22 @@ const ring = level => Array.from({ length: 16 }, (_, k) => {
 });
 const lum = q => q.rgb[0];
 
-test('the shaded side is lifted to the lit side', () => {
+test('for a print, the shaded side is lifted to the lit side', () => {
   const pics = ring(th => 0.45 * Math.exp(0.3 * Math.cos(th))); // front 0.61, back 0.33
-  const r = evenLight(pics, [0, -1, 0], [0, 0, 0]);
+  const r = evenLight(pics, [0, -1, 0], [0, 0, 0], 1);
   assert.ok(r && r.before > 1.7, JSON.stringify(r));
   const L = pics.map(lum); assert.ok(Math.max(...L) / Math.min(...L) < 1.05, L.join(' '));
   assert.ok(Math.abs(Math.max(...L) - 0.45 * Math.exp(0.3)) < 0.01); // the lit side is not darkened
+});
+
+test('otherwise all sides meet a little over their average', () => {
+  const pics = ring(th => 0.45 * Math.exp(0.3 * Math.cos(th))); evenLight(pics, [0, -1, 0], [0, 0, 0]);
+  for (const q of pics) assert.ok(Math.abs(lum(q) - 0.45 * Math.exp(0.09)) < 0.01, `${lum(q)}`);
+});
+
+test('near white, light and dark stay apart', () => {
+  const pics = ring(th => 0.7 * Math.exp(0.3 * Math.cos(th))), back = pics[8]; back.rgb[3] = back.rgb[4] = back.rgb[5] = 0.6; evenLight(pics, [0, -1, 0], [0, 0, 0], 1);
+  assert.ok(back.rgb[3] > back.rgb[0] && back.rgb[3] < 1, `${back.rgb[0]} ${back.rgb[3]}`);
 });
 
 test('even light is left alone', () => {

@@ -354,6 +354,9 @@ async function run() {
   }
   // refine=1: each held-out picture again after its own camera is fitted to the splat (150 steps): a big gain means cameras are the limit, not training
   if (test && q.get('refine') === '1') { R.fitPer = []; for (const f of test.frames) R.fitPer.push([s.frames[f.imgIdx].name, +(await s.trainer.evalCamPsnr(f.cam)).toFixed(2), +(await s.trainer.evalCamPsnrRefined(f.cam, 150)).toFixed(2)]); const m = k => +(R.fitPer.reduce((a, x) => a + x[k], 0) / R.fitPer.length).toFixed(2); R.asPlaced = m(1); R.fitted = m(2); }
+  // how close to the video, out of 100: the likeness (SSIM) of held-out pictures at 640 px; likeWorst is the mean of the worst tenth
+  if (test) { const { sameSize, drawing, photo } = await import('../js/ruler.js?v=1'), t = s.trainer; R.likePer = []; for (const f of test.frames) { const m = t.camMeta[f.cam]; await t.evalCamPsnr(f.cam); const r = sameSize(await drawing(t, m), await photo(t, m), m.w, m.h, 640); if (r) R.likePer.push([s.frames[f.imgIdx].name, +(100 * r.ssim).toFixed(1)]); }
+    const v = R.likePer.map(x => x[1]).sort((x, y) => x - y), avg = a => +(a.reduce((x, y) => x + y, 0) / a.length).toFixed(1); if (v.length) { R.like = avg(v); R.likeWorst = avg(v.slice(0, Math.ceil(v.length / 10))); } }
   Object.assign(R, {
     placedPct: Math.round(100 * R.registered / R.frames), splats: end.splats,
     testPer: test ? test.frames.map(f => [s.frames?.[f.imgIdx]?.name, +f.psnr.toFixed(2)]) : null, // each held-out frame's score, to compare runs on a subset

@@ -47,7 +47,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   const kp = i => features[i].keypoints, xn = (i, k) => [(kp(i)[6 * k] - cx) / f, (kp(i)[6 * k + 1] - cy) / f];
 
   // 1. depth (metres) for every frame, kept at half the model's size, and the true colour under every keypoint
-  if (!depthOf) { const { loadDepth, estimateMetric } = await import('./depth.js?v=2'), model = await loadDepth('metric'); depthOf = async i => { const bmp = await createImageBitmap(files[i]), r = await estimateMetric(model, bmp); bmp.close(); return r; }; }
+  if (!depthOf) { const { loadDepth, estimateMetric } = await import('./depth.js?v=3'), model = await loadDepth('metric'); depthOf = async i => { const bmp = await createImageBitmap(files[i]), r = await estimateMetric(model, bmp); bmp.close(); return r; }; }
   const D = new Array(n), colors = new Array(n), seedMaps = new Map();
   for (let i = 0; i < n; i++) {
     const r = await depthOf(i);

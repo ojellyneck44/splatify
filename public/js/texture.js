@@ -3,7 +3,7 @@
 // camera so the seams are few, and each camera's patches are cut out and packed into one image (an atlas). Detail is
 // what the splat holds (a face, the print on a shirt), not what fits in one colour per vertex.
 // Also: cameras for splats that kept none (a ring where the video was filmed), and the subject's box for them.
-import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=33';
+import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=35';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -192,9 +192,9 @@ export function sharpenFace(rgb, w, h, { amount = 1, sigma = 1.2, cap = 0.12 } =
 // texture kept it (the user's figurine came back with light blue jeans in front and dark grey behind: the model's back was 40%
 // darker, and a colour printer darkens mid-tones further, 2026-12-19). Each picture's brightness where it shows the subject,
 // against where round the subject it looks from, is fitted with a smooth curve (log brightness = c0 + c1 cos + c2 sin of the
-// direction): what one side has more of is the light, not the clothes. Pictures from the darker side are lifted to the
-// brightest side's level (at most 1.8x); a difference under 15% is left alone. In place; returns { gain, before } or null.
-export function evenLight(pics, up, mid) {
+// direction): what one side has more of is the light, not the clothes. All are brought to one level (at most 1.8x):
+// a little over their average, or the brightest side's for a print; a difference under 15% is left alone. In place; returns { gain, before } or null.
+export function evenLight(pics, up, mid, level = 0.3) {
   const u = norm(up), a = norm(cross(u, Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), b = cross(u, a), rows = [];
   for (const q of pics) {
     if (!q.C || !q.depth) continue;
@@ -209,14 +209,14 @@ export function evenLight(pics, up, mid) {
   const det3 = m => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]), D = det3(M); if (Math.abs(D) < 1e-9) return null;
   const c = [0, 1, 2].map(k => { const m = Float64Array.from(M); for (let i = 0; i < 3; i++) m[3 * i + k] = g[i]; return det3(m) / D; }), amp = Math.hypot(c[1], c[2]);
   if (amp < Math.log(1.15) / 2) return null; // the brightest and darkest sides within 15%
-  const at = th => c[0] + c[1] * Math.cos(th) + c[2] * Math.sin(th), top = c[0] + amp;
+  const at = th => c[0] + c[1] * Math.cos(th) + c[2] * Math.sin(th), top = c[0] + level * amp; // a little over the average of all sides: at the brightest side's level a white hoodie lost its camouflage (the owner's two scans, 2026-12-26)
   for (const q of pics) {
     if (!q.C) continue;
-    const d = sub(q.C, mid), k = Math.min(1.8, Math.exp(top - at(Math.atan2(dot(d, b), dot(d, a))))); if (k < 1.01) continue;
-    for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = Math.min(1, q.rgb[i] * k);
+    const d = sub(q.C, mid), k = Math.min(1.8, Math.exp(top - at(Math.atan2(dot(d, b), dot(d, a))))), lift = v => { const x = v * k; return x < 0.8 ? x : 1 - 0.2 * Math.exp((0.8 - x) / 0.2); }; if (Math.abs(k - 1) < 0.01) continue; // lift: near white it bends over instead of clipping
+    for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = lift(q.rgb[i]);
     // a face photo is matched to the splat's own drawing from its camera (textureMesh): lifted with it, or the face came out at the
     // unlifted level inside lifted skin, a pink face on a pale neck with a jagged edge (the owner's figurine, 2026-12-21)
-    if (q.splatRgb) for (let i = 0; i < q.splatRgb.length; i++) q.splatRgb[i] = Math.min(1, q.splatRgb[i] * k);
+    if (q.splatRgb) for (let i = 0; i < q.splatRgb.length; i++) q.splatRgb[i] = lift(q.splatRgb[i]);
   }
   return { gain: +Math.min(1.8, Math.exp(2 * amp)).toFixed(2), before: +Math.exp(2 * amp).toFixed(2) };
 }
@@ -285,7 +285,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < nv; i++) for (let a = 0; a < 3; a++) { const v = P[3 * i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
   if (picsOnly) return pics;
-  const lit = !given && !plain && up ? evenLight(pics, up, [0, 1, 2].map(a => (lo[a] + hi[a]) / 2)) : null;
+  const lit = !given && !plain && up ? evenLight(pics, up, [0, 1, 2].map(a => (lo[a] + hi[a]) / 2), crisp ? 1 : 0.3) : null;
   // a colour print blurs about 0.3 mm, 5 mm of a person on a 10 cm figurine: prints on cloth, seams and folds came out soft ("negate some of the
   // blur from the printing", the owner, 2026-12-26). Edges of that size are made stronger beforehand; skin and the face photo less, or pores show
   if (crisp && up && !given) { const u = norm(up); let a = Infinity, b = -Infinity; for (let i = 0; i < nv; i++) { const h = P[3 * i] * u[0] + P[3 * i + 1] * u[1] + P[3 * i + 2] * u[2]; a = Math.min(a, h); b = Math.max(b, h); }

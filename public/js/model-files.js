@@ -3,7 +3,7 @@
 //   .zip  .obj + .mtl + texture.jpg: almost every 3D app
 //   .usdz Apple's: opens straight in Quick Look on an iPhone, iPad or Mac, and in AR on the phone
 // mesh: { positions (already placed: y up, metres), indices, outward }, uv: 2 per triangle corner (0..1 from the top left).
-import { zip } from './mesh.js?v=33';
+import { zip } from './mesh.js?v=35';
 
 // One vertex per distinct (vertex, texture point) pair, as glTF and USD need: { pos, nrm, st, idx }.
 function split({ positions: p, indices: t, outward = true }, uv) {
@@ -35,7 +35,7 @@ export function toGlb(mesh, uv, jpeg, name = 'splatify') {
   const parts = [pos, nrm, st, idx, jpeg].map(a => new Uint8Array(a.buffer, a.byteOffset, a.byteLength)), views = []; let off = 0;
   for (const b of parts) { views.push({ buffer: 0, byteOffset: off, byteLength: b.length }); off += (b.length + 3) & ~3; }
   const json = {
-    asset: { version: '2.0', generator: 'splatify' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, name }],
+    asset: { version: '2.0', generator: 'splatify', ...(mesh.from && { extras: { from: mesh.from } }) }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, name }],
     extensionsUsed: ['KHR_materials_unlit'],
     meshes: [{ name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
     materials: [{ name: 'splat', pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 1 }, extensions: { KHR_materials_unlit: {} } }],
