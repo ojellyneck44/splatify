@@ -20,7 +20,7 @@ const BACK = 6, LOOP_EVERY = 2, LOOP_GAP = 60, SEED_EVERY = 4;
 // depthOf(i): { d (metres, w x h), w, h, rgb (RGBA at w x h) } for frame i; by default the metric model on files[i] (tests give their own).
 // geom: Splat.js's geometry module (tests import it from disk). Bundle adjustment on keyframes was tried and made no difference
 // on room_living.mov (23.06 -> 22.94 dB), so there's none.
-export async function roomSolve(files, features, matches, { f, width, height, matcher = null, depthOf = null, geom = null, dump = null, layout = null, log = () => {}, onProgress = () => {} }) {
+export async function roomSolve(files, features, matches, { f, width, height, matcher = null, depthOf = null, geom = null, dump = null, layout = null, more = null, log = () => {}, onProgress = () => {} }) {
   const G = geom || await import(GEOM);
   const { ransacE, refinePose, triangulateN, so3Log, rodrigues, m3mul, m3t, m3mulv, jacobiEigen, makeRng, p3pBearings, reprojError } = G;
   // PnP by P3P (three points a hypothesis): Splat.js's pnpRansac builds each from six by DLT, which depth's noise defeats (on the same
@@ -174,18 +174,29 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     if (pass.length) { onProgress(0.68, `Checking ${pass.length} places seen twice`); for (const m of await matcher.match(features.map(x => x.descriptors), pass)) if (m.ia.length >= 40) raw.set(m.a * n + m.b, m); }
     log(`room solve: ${cand.length} pairs screened for places seen twice, ${pass.length} matched in full`);
   }
+  if (more) { const M = [...raw.values()]; more(features, M); raw.clear(); for (const m of M) raw.set(m.a * n + m.b, m); for (let i = 0; i < n; i++) if (features[i].colors && features[i].keypoints.length / 2 > colors[i].length) { const c = Uint8Array.from(features[i].colors); c.set(colors[i]); colors[i] = c; } } // js/loma.js: more points and places seen twice, after the chain, which has no use for them
   // dump: the solve's inputs as they stand here (keypoints, every pair's matches with the places seen twice, half-size depth), for
   // replaying it in Node in a minute (scripts/dev/roomreplay.mjs) instead of an hour's app run
   if (dump) await dump({ f, width, height, keypoints: features.map(x => x.keypoints), matches: [...raw.values()].map(m => ({ a: m.a, b: m.b, ia: m.ia, ib: m.ib })), depth: D, layout });
+  // The depth is too rough to land within 3 px: on house 2 that threw out two in three good pairs, nearly all of them where the walk needed them most. Taken more loosely, but worked out
+  // twice, on one frame's depth and on the other's, and only if the two answers are the same (8 degrees, half a metre): look-alikes give two different ones (2026-12-26)
+  let both = 0; const bothWays = m => {
+    if (m.ia.length < 30) return; const A = [], B = []; for (let k = 0; k < m.ia.length; k++) { A.push(xn(m.a, m.ia[k])); B.push(xn(m.b, m.ib[k])); }
+    const e = ransacE(A, B, 2 * TH, rng, 1200); if (!e || e.inliers.length < 30) return; const I = e.inliers, up = (i, ks, x) => I.map(j => { const z = depthAt(i, ks[j]), [u, v] = x[j]; return [u * z, v * z, z]; });
+    const way = (o, x) => { const q = I.map(j => x[j]), s = pnpRansac(o, q, 10 / f, rng, 600); return s && s.inliers.length >= 20 ? refinePose(s.R, s.t, s.inliers.map(k => o[k]), s.inliers.map(k => q[k]), 10) : null; };
+    const there = way(up(m.a, m.ia, A), B), back = there && way(up(m.b, m.ib, B), A); if (!back || Math.hypot(...there.t) > 5) return;
+    const t2 = m3mulv(m3t(back.R), back.t).map(v => -v); if (Math.hypot(...so3Log(m3mul(back.R, there.R))) > 0.14 || Math.hypot(...sub(there.t, t2)) > 0.5) return;
+    checked.set(m.a * n + m.b, { a: m.a, b: m.b, ia: I.map(k => m.ia[k]), ib: I.map(k => m.ib[k]) }); loops.push({ a: m.a, b: m.b, R: there.R, t: there.t.map((v, k) => (v + t2[k]) / 2) }); both++;
+  };
   for (const [key, m] of raw) {
     if (m.b - m.a < LOOP_GAP) continue;
-    const p = verify(m.a, m.b); if (!p || p.ia.length < 30) continue;
+    const p = verify(m.a, m.b); if (!p || p.ia.length < 30) { bothWays(m); continue; }
     const obj = [], img = []; for (let k = 0; k < p.ia.length; k++) { const z = depthAt(p.a, p.ia[k]), [u, v] = xn(p.a, p.ia[k]); obj.push([u * z, v * z, z]); img.push(xn(p.b, p.ib[k])); }
-    const s = pnpRansac(obj, img, 3 / f, rng, 600); if (!s || s.inliers.length < 25) continue;
+    const s = pnpRansac(obj, img, 3 / f, rng, 600); if (!s || s.inliers.length < 25) { bothWays(m); continue; }
     const r = refinePose(s.R, s.t, s.inliers.map(k => obj[k]), s.inliers.map(k => img[k]), 10); if (Math.hypot(...r.t) > 5) continue;
     loops.push({ a: p.a, b: p.b, R: r.R, t: r.t });
   }
-  log(`room solve: ${loops.length} places seen twice`);
+  log(`room solve: ${loops.length} places seen twice (${both} by both frames' depth)`);
 
   // 3b. COLMAP's layout, where it placed most of the walk in one go (js/colmap.js: every 2nd or 3rd frame, refined all together): its cameras are held and the others hang between them.
   // On house 2, 416 of 587 frames: the passes agreed in 34% of depths where the chain and the graph had 26% on the same frames.
@@ -201,7 +212,10 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     const fits = ({ a, b, R: Rl, t: tl }, A, B) => { const Rab = m3mul(B.R, m3t(A.R)), d = sub(B.t, m3mulv(Rab, A.t)); return Math.hypot(...so3Log(m3mul(m3t(Rl), Rab))) < 0.2 && Math.hypot(d[0] - tl[0], d[1] - tl[1], d[2] - tl[2]) < 0.6; };
     if (s) { take(parts[0]); for (const r of parts.slice(1)) { // another stretch only at the same size, and where the places seen twice say so too
       const z = scale(r), at = new Map(r.map(k => [p.frames[k], { R: Float64Array.from(p.R[k]), t: p.t[k].map(v => v * s) }])), L = loops.filter(l => at.has(l.a) !== at.has(l.b) && (at.has(l.a) || anchor.has(l.a)) && (at.has(l.b) || anchor.has(l.b))), ok = L.filter(l => fits(l, at.get(l.a) ?? anchor.get(l.a), at.get(l.b) ?? anchor.get(l.b))).length;
-      const good = z && Math.abs(Math.log(z / s)) < Math.log(1.35) && L.length >= 3 && ok >= 0.5 * L.length; log(`room solve: layout frames ${p.frames[r[0]]}-${p.frames[r.at(-1)]}: ${z?.toFixed(2)} m a unit against ${s.toFixed(2)}, ${ok} of ${L.length} places seen twice agree${good ? '' : ': left out'}`); if (good) take(r); } }
+      // Laid in the wrong place but whole in itself: moved as one piece to where most of its links put it, if they are many and clearly agree (house 2's frames 478-676: 89 of 183 where it was, 2026-12-26)
+      const sized = z && Math.abs(Math.log(z / s)) < Math.log(1.35); let good = sized && L.length >= 3 && ok >= 0.5 * L.length;
+      if (sized && L.length >= 20 && ok < 0.7 * L.length) { const m = moveStretch(at, anchor, L, fits, geom); good ||= ok >= 30 && ok >= 0.35 * L.length && m?.ok <= 1.2 * ok; /* so many on one spot is no chance, and nowhere else fits better */ if (m && m.ok >= 0.5 * L.length && m.ok > 1.2 * ok) { log(`room solve: layout frames ${p.frames[r[0]]}-${p.frames[r.at(-1)]} moved ${m.far.toFixed(2)} m as one: ${m.ok} of ${L.length} places seen twice agree, ${ok} before`); for (const [i, P] of m.at) anchor.set(i, P); continue; } }
+      log(`room solve: layout frames ${p.frames[r[0]]}-${p.frames[r.at(-1)]}: ${z?.toFixed(2)} m a unit against ${s.toFixed(2)}, ${ok} of ${L.length} places seen twice agree${good ? '' : ': left out'}`); if (good) take(r); } }
     if (anchor.size < 0.15 * n) { log(`room solve: COLMAP's layout not used (${anchor.size} of ${n} frames)`); anchor.clear(); }
     else {
       const Rc = R.map(x => Float64Array.from(x)), Tc = T.map(x => [...x]), A = [...anchor.keys()].sort((a, b) => a - b), by = (a, i) => { const Rab = m3mul(Rc[i], m3t(Rc[a])), tab = sub(Tc[i], m3mulv(Rab, Tc[a])), P = anchor.get(a), w = m3mulv(Rab, P.t); return [m3mul(Rab, P.R), [0, 1, 2].map(k => w[k] + tab[k])]; };
@@ -223,11 +237,13 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   // Loops that the rest won't agree with are dropped and the graph solved again from the chain: a house has many doors and walls
   // alike, and one wrong "seen twice" bends the whole path (house 2: 228 loops, cost left at 266,000; 2026-12-19). A loop is wrong
   // when, solved with the others, it is still off by over 3x the loops' median and over 5° or 30 cm.
-  if (anchor.size) E.splice(0, n - 1, ...hangs); const nChain = anchor.size ? hangs.length : n - 1;
-  const holds = [...anchor].map(([i, A]) => ({ nodes: [i], f: (Ri, ti) => { const w = so3Log(m3mul(m3t(A.R), Ri)), c = m3mulv(m3t(Ri), ti), d = m3mulv(m3t(A.R), A.t); return [60 * w[0], 60 * w[1], 60 * w[2], 30 * (c[0] - d[0]), 30 * (c[1] - d[1]), 30 * (c[2] - d[2])]; } }));
+  if (anchor.size) E.splice(0, n - 1, ...hangs); const nChain0 = hangs.length;
+  const HOLD = +(globalThis.process?.env?.HOLD ?? 1); if (HOLD < 1 && anchor.size) { const A = [...anchor.keys()].sort((a, b) => a - b); for (let k = 1; k < A.length; k++) { const a = A[k - 1], b = A[k], g = b - a; if (g > 12) continue; const Pa = anchor.get(a), Pb = anchor.get(b), Rab = m3mul(Pb.R, m3t(Pa.R)); hangs.push({ a, b, Rab, tab: sub(Pb.t, m3mulv(Rab, Pa.t)), wr: 100, wt: 50 }); } E.splice(0, nChain0, ...hangs); }
+  const nChain = anchor.size ? hangs.length : n - 1;
+  const holds = [...anchor].map(([i, A]) => ({ nodes: [i], f: (Ri, ti) => { const w = so3Log(m3mul(m3t(A.R), Ri)), c = m3mulv(m3t(Ri), ti), d = m3mulv(m3t(A.R), A.t); return [60 * HOLD * w[0], 60 * HOLD * w[1], 60 * HOLD * w[2], 30 * HOLD * (c[0] - d[0]), 30 * HOLD * (c[1] - d[1]), 30 * HOLD * (c[2] - d[2])]; } }));
   const chainE = E.slice(0, nChain), R0 = P.R.map(x => Float64Array.from(x)), T0 = P.T.map(x => [...x]);
   const loopOff = e => { const Rp = m3mul(P.R[e.b], m3t(P.R[e.a])), tp = sub(P.T[e.b], m3mulv(Rp, P.T[e.a])), w = so3Log(m3mul(m3t(e.Rab), Rp)); return [Math.hypot(...w) * 180 / Math.PI, Math.hypot(tp[0] - e.tab[0], tp[1] - e.tab[1], tp[2] - e.tab[2])]; };
-  let keptLoops = E.slice(nChain).filter(e => !anchor.has(e.a) || !anchor.has(e.b)), g1, dropped = 0;
+  let keptLoops = E.slice(nChain).filter(e => HOLD < 1 || !anchor.has(e.a) || !anchor.has(e.b)), g1, dropped = 0;
   for (let round = 0; round < 5; round++) {
     P.R = R0.map(x => Float64Array.from(x)); P.T = T0.map(x => [...x]);
     const terms = chainE.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) })).concat(holds);
@@ -300,7 +316,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   // 4d. every place two frames both saw, held to the pixel (js/tighten.js): the graph above knows only each pair's best guess, and left passes centimetres to decimetres apart.
   let tight = null; if (globalThis.localStorage?.getItem('splatlet.tighten') !== '0') try {
     onProgress(0.88, 'Fine-tuning the cameras');
-    const good = new Set(keptLoops.concat(agreed).map(e => e.a * n + e.b)), ms = [...checked.values()].filter(p => p && (Math.abs(p.b - p.a) < LOOP_GAP || good.has(Math.min(p.a, p.b) * n + Math.max(p.a, p.b)))) /* not the look-alikes the graph threw out */, r = await tightened({ R: P.R, T: P.T, f, cx, cy, kp: features.map(x => x.keypoints), matches: ms, log: s => log(`room solve: tighten ${s}`), onProgress: k => onProgress(0.88 + 0.02 * k, 'Fine-tuning the cameras') }), held = r.seen.filter(v => v >= 12).length;
+    const good = new Set(keptLoops.concat(HOLD < 1 ? [] : agreed).map(e => e.a * n + e.b)), ms = [...checked.values()].filter(p => p && (Math.abs(p.b - p.a) < LOOP_GAP || good.has(Math.min(p.a, p.b) * n + Math.max(p.a, p.b)))) /* not the look-alikes the graph threw out */, r = await tightened({ R: P.R, T: P.T, f, cx, cy, kp: features.map(x => x.keypoints), matches: ms, log: s => log(`room solve: tighten ${s}`), onProgress: k => onProgress(0.88 + 0.02 * k, 'Fine-tuning the cameras') }), held = r.seen.filter(v => v >= 12).length;
     if (held > n / 2) { tight = r; P.R = r.R; P.T = r.T; r.seen.forEach((v, i) => { if (v >= 12) weak[i] = 0; }); } else log(`room solve: cameras left as they were (points hold only ${held} of ${n})`);
   } catch (e) { log(`room solve: cameras not tightened (${e.message})`); }
 
@@ -496,6 +512,19 @@ function sameWalls(F, P, ways, { m3t, m3mulv }, gate) {
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], L = F.map(o => { const X = m3mulv(m3t(P.R[o.i]), o.p.map((v, k) => v - P.T[o.i][k])), at = dot(X, ways[o.k]), [m, v] = OVER[o.k].map(q => dot(X, ways[q])); return { o, at, a: m + o.a[0], b: m + o.a[1], c: v + o.b[0], d: v + o.b[1], w: Math.sqrt(o.n) / (1 + o.far) }; });
   return L.map(t => { const N = L.filter(q => q.o.k === t.o.k && q.o.s === t.o.s && Math.abs(q.o.i - t.o.i) > 40 && Math.abs(q.at - t.at) < gate + 0.2 && Math.min(q.b, t.b) - Math.max(q.a, t.a) > 0.3 * Math.min(q.b - q.a, t.b - t.a) && (t.o.k !== 'up' || Math.min(q.d, t.d) - Math.max(q.c, t.c) > 0.3 * Math.min(q.d - q.c, t.d - t.c))); if (N.length < 4) return { ...t, to: null };
     let best = 0, to = null; for (let v = t.at - gate; v <= t.at + gate; v += 0.03) { let s = 0; for (const q of N) s += q.w * Math.exp(-(((q.at - v) / 0.1) ** 2) / 2); s *= 1 - 0.4 * Math.abs(v - t.at) / gate; if (s > best) { best = s; to = v; } } return { ...t, to: best > 0.4 ? to : null }; });
+}
+
+// A stretch of COLMAP's cameras (at: frame -> pose) moved as one piece to where most of the links L between it and the held cameras (anchor) put it. Returns { at, ok: links that agree, far: metres moved }
+export function moveStretch(at, anchor, L, fits, { m3mul, m3t, m3mulv, so3Log, rodrigues }) {
+  const centre = (R, t) => m3mulv(m3t(R), t).map(v => -v);
+  const other = l => { if (at.has(l.b)) return { k: l.b, A: anchor.get(l.a), R: l.R, t: l.t }; const Ri = m3t(l.R), t = m3mulv(Ri, l.t); return { k: l.a, A: anchor.get(l.b), R: Ri, t: t.map(v => -v) }; };
+  const G = L.map(l => { const { k, A, R: Rl, t: tl } = other(l), B = at.get(k), w = m3mulv(Rl, A.t), Bt = m3t(B.R); return { R: m3mul(Bt, m3mul(Rl, A.R)), t: m3mulv(Bt, [0, 1, 2].map(j => w[j] + tl[j] - B.t[j])) }; });
+  const put = g => new Map([...at].map(([i, P]) => { const w = m3mulv(P.R, g.t); return [i, { R: Float64Array.from(m3mul(P.R, g.R)), t: [0, 1, 2].map(j => w[j] + P.t[j]) }]; })), agree = m => L.filter(l => fits(l, m.get(l.a) ?? anchor.get(l.a), m.get(l.b) ?? anchor.get(l.b)));
+  let best = null; for (const g of G) { const m = put(g), n = agree(m).length; if (!best || n > best.ok) best = { g, at: m, ok: n }; } if (!best) return null;
+  // the middle of what those that agree say, twice: one link alone is 10 to 20 cm off
+  const X = [0, 1, 2].map(j => [...best.at.values()].reduce((q, P) => q + centre(P.R, P.t)[j], 0) / best.at.size), mid = a => a.sort((x, y) => x - y)[a.length >> 1];
+  for (let it = 0; it < 2; it++) { const on = new Set(agree(best.at)), H = G.filter((_, j) => on.has(L[j])), g0 = best.g, w = [0, 1, 2].map(j => mid(H.map(h => so3Log(m3mul(h.R, m3t(g0.R)))[j]))), Rg = m3mul(rodrigues(w), g0.R), y = [0, 1, 2].map(j => mid(H.map(h => m3mulv(h.R, X)[j] + h.t[j]))), q = m3mulv(Rg, X), g = { R: Rg, t: y.map((v, j) => v - q[j]) }, m = put(g), n = agree(m).length; if (n < best.ok) break; best = { g, at: m, ok: n }; }
+  const c = [...at].map(([i, P]) => { const a = centre(P.R, P.t), b = centre(best.at.get(i).R, best.at.get(i).t); return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }).sort((a, b) => a - b); return { ...best, far: c[c.length >> 1] };
 }
 
 // Of the level surfaces taken for the floor ([{ i (its frame), h (its height) }]), those that are: at the height its neighbours found, and not well over the lowest found within 60 frames.

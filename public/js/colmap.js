@@ -160,20 +160,25 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, ben
   // 25 of them) is placed by depth instead.
   // At most 600 frames, evenly spread: COLMAP's mapper on all 1,082 frames of a 4-minute first-floor walk ran 15+ minutes and the
   // tab went down (2026-12-20); training uses about 330 anyway. Neighbours within the match window stay matched.
-  let layout = null; if (byDepth) {
+  let layout = null, loma = null; if (byDepth && localStorage.getItem('splatlet.loma') === '1') try { // js/loma.js: places seen twice that SIFT can't match. Off until its weights' licence is settled (docs/HANDOFF.md)
+    const L = await import('./loma.js?v=1'), { pruneAll } = await import('./prune.js?v=2'), { width, height } = features[0], found = await L.seenByLoma(files, width, height, { log: m => log(`colmap: ${m}`), onProgress: p => onProgress({ stage: 'matching', done: p, total: 1, words: 'Looking for places seen twice' }) });
+    const M = []; for (const p of found.pairs) M.push(p); const only = features.map((x, i) => { const p = found.points.get(i), K = new Float32Array(p ? 3 * p.length : 0); if (p) for (let k = 0; k < p.length / 2; k++) { K[6 * k] = p[2 * k]; K[6 * k + 1] = p[2 * k + 1]; } return { keypoints: K, width, height }; });
+    found.pairs = await pruneAll(only, M, { loose: true }); log(`colmap: ${found.pairs.length} of ${M.length} of them agree on one move`); loma = { ...L, found };
+  } catch (e) { log(`colmap: LoMa not used (${e.message})`); }
+  if (byDepth) {
     const step = Math.ceil(n / (+localStorage.getItem('splatlet.roomcap') || 600)), sel = [...Array(n).keys()].filter(i => i % step === 0), pos = new Map(sel.map((i, k) => [i, k]));
     const sub = step === 1 ? matches.slice() : matches.filter(m => pos.has(m.a) && pos.has(m.b)).map(m => ({ ...m, a: pos.get(m.a), b: pos.get(m.b) }));
-    const again = await seenAgain(sel.map(i => features[i]), sub, await matcher(SiftMatcher), { log, onProgress }); sub.push(...again); onProgress({ stage: 'mapping', done: 0, total: 1 });
-    const first = await reconstruct(sel.map(i => files[i].name), sel.map(i => features[i]), sub, { seed: 0, onLog: m => log(`colmap: ${m}`) }), placed = first.images.filter(i => i.registered).length;
-    const { explained } = await import('./prune.js?v=2'), fit = m => (m.length ? `${(100 * explained(first, sel.map(i => features[i]), m)).toFixed(0)}%` : 'none'); log(`colmap: the layout explains ${fit(sub.slice(0, sub.length - again.length))} of the matches in filming order, ${fit(again)} of the places seen twice`);
+    const again = await seenAgain(sel.map(i => features[i]), sub, await matcher(SiftMatcher), { log, onProgress }); sub.push(...again); const F = sel.map(i => features[i]); if (loma) loma.join(F, sub, loma.thinned(loma.found, step)); onProgress({ stage: 'mapping', done: 0, total: 1 });
+    const first = await reconstruct(sel.map(i => files[i].name), F, sub, { seed: 0, onLog: m => log(`colmap: ${m}`) }), placed = first.images.filter(i => i.registered).length;
+    const { explained } = await import('./prune.js?v=2'), fit = m => (m.length ? `${(100 * explained(first, F, m)).toFixed(0)}%` : 'none'); log(`colmap: the layout explains ${fit(sub.slice(0, sub.length - again.length))} of the matches in filming order, ${fit(again)} of the places seen twice`);
     log(`colmap: the mapper placed ${placed} of ${sel.length}${step > 1 ? ` (every ${step}${step === 2 ? 'nd' : step === 3 ? 'rd' : 'th'} of ${n} frames)` : ''}${placed >= 0.9 * sel.length ? ': its cameras kept' : ': placing by depth instead'}`);
-    if (placed >= 0.9 * sel.length) { rc = first; rc.subset = step > 1; byDepth = false; const k = dropStrayPieces(rc.images); if (k) log(`colmap: ${k} frames dropped: placed in short pieces the walk jumps into and out of`); if (localStorage.getItem('splatlet.roomdump') === '1') dumpBench(rc, sel.map(i => files[i])); }
+    if (placed >= 0.9 * sel.length) { rc = first; rc.subset = step > 1; byDepth = false; F.forEach((x, k) => { features[sel[k]] = x; }); const k = dropStrayPieces(rc.images); if (k) log(`colmap: ${k} frames dropped: placed in short pieces the walk jumps into and out of`); if (localStorage.getItem('splatlet.roomdump') === '1') dumpBench(rc, sel.map(i => files[i])); }
     // under that its cameras are still the best there are where it has them: the depth solve holds them and fills in the rest (splatlet.layout = 0: without, for tests)
-    else if (localStorage.getItem('splatlet.layout') !== '0') try { layout = await layoutOf(first, sel, features, lens.f, log); } catch (e) { log(`colmap: its layout not kept (${e.message})`); }
+    else if (localStorage.getItem('splatlet.layout') !== '0') try { layout = await layoutOf(first, sel, F, lens.f, log); } catch (e) { log(`colmap: its layout not kept (${e.message})`); }
   }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
-    const { roomSolve } = await import('./roomsolve.js?v=22'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
-    try { rc = await roomSolve(files, features, matches, { layout, f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
+    const { roomSolve } = await import('./roomsolve.js?v=23'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
+    try { rc = await roomSolve(files, features, matches, { layout, more: loma && ((f, m) => loma.join(f, m, loma.found)), f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
     catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
   }
   rc ??= await solve(matches, 0);
@@ -705,13 +710,13 @@ function straightenGL(bmp, f, k1) {
 // where COLMAP tied a stretch of look-alike frames to the wrong place the path jumps there and back. The owner's first floor had the
 // Christmas-tree room twice, the copy smaller and tilted in the kitchen (2026-12-20). Splits the registered images (in filming order)
 // where a step is over 5x the median, and unregisters short pieces (below). In place; returns how many were dropped.
-// COLMAP's cameras for the depth solve to hold (js/roomsolve.js): { frames, R, t, depths }, frames as indices into the whole walk, in COLMAP's own scale. r: its solve of the frames in sel.
+// COLMAP's cameras for the depth solve to hold (js/roomsolve.js): { frames, R, t, depths } (features: those of the frames in sel), frames as indices into the whole walk, in COLMAP's own scale. r: its solve of the frames in sel.
 // f: the lens (focal, pixels) measured for the whole video; COLMAP estimates its own, so everything is refitted with f held. depths: how far its points stand in front of the cameras
 // that saw them [frame, keypoint, z], at most 4000, for its size in metres against the depth maps. (Chunks of 240 frames each solved alone were tried on 2026-12-21 and trained worse.)
 async function layoutOf(r, sel, features, f, log) {
   const { bundleAdjust } = await import(BA), reg = r.images.map((im, i) => [im, i]).filter(([im]) => im.registered); if (reg.length < 60) return null;
   const ci = new Map(reg.map(([, i], k) => [i, k])), cams = reg.map(([im]) => ({ R: Array.from(im.R), t: [...im.t] })), pts = [], obs = [], tracks = [];
-  for (const p of r.points) { const tr = p.track.filter(([i]) => ci.has(i)); if (tr.length < 2) continue; for (const [i, k] of tr) { const K = features[sel[i]].keypoints; obs.push({ ci: ci.get(i), pi: pts.length, u: K[6 * k], v: K[6 * k + 1] }); } pts.push([...p.xyz]); tracks.push(tr); }
+  for (const p of r.points) { const tr = p.track.filter(([i]) => ci.has(i)); if (tr.length < 2) continue; for (const [i, k] of tr) { const K = features[i].keypoints; obs.push({ ci: ci.get(i), pi: pts.length, u: K[6 * k], v: K[6 * k + 1] }); } pts.push([...p.xyz]); tracks.push(tr); }
   if (pts.length < 50) return null;
   await bundleAdjust({ cams, points: pts, obs, f, cx: features[0].width / 2, cy: features[0].height / 2 }, { refineDistortion: false, refineK2: false, refineF: false, maxIters: 40 });
   const depths = []; tracks.forEach((tr, j) => { for (const [i, k] of tr) { const { R, t } = cams[ci.get(i)], X = pts[j], z = R[6] * X[0] + R[7] * X[1] + R[8] * X[2] + t[2]; if (z > 0) depths.push([sel[i], k, z]); } });

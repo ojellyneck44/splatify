@@ -2,7 +2,7 @@
 // (the stretch COLMAP's mapper could never place), exact depth. Every camera must come back where it was.
 import test from 'node:test'; import assert from 'node:assert/strict';
 import * as geom from '../public/vendor/splatjs-a84620c/sfm/geometry.js';
-import { roomSolve, seesFloor } from '../public/js/roomsolve.js';
+import { moveStretch, roomSolve, seesFloor } from '../public/js/roomsolve.js';
 
 test('every frame placed, turning in place included', async () => {
   const W = 320, H = 480, f = 300, LO = [-3, -1.3, -2.5], HI = [3, 1.3, 2.5];
@@ -57,4 +57,14 @@ test('the cameras COLMAP placed are held, all but a stretch in the wrong place, 
   const held = err(await solve(layout));
   assert.ok(said.some(m => /frames 100-126: .*left out/.test(m)), said.filter(m => /layout|held/.test(m)).join('\n')); assert.ok(said.some(m => /^room solve: 56 of 160 frames held/.test(m)));
   assert.ok(held < 0.15, `9 in 10 distances between cameras within ${held.toFixed(3)} m, the stretch put elsewhere included`);
+});
+
+test('a stretch COLMAP laid in the wrong place is moved back in one piece, though half of its links are wrong', () => {
+  let seed = 9; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) - 0.5, { m3mul, m3t, m3mulv, rodrigues, so3Log } = geom;
+  const cam = i => { const R = rodrigues([0.1 * Math.sin(i), 0.04 * i, 0]), C = [3 * Math.cos(i / 20), 0, 3 * Math.sin(i / 20)]; return { R, t: m3mulv(R, C).map(v => -v) }; }, off = { R: rodrigues([0, 0.4, 0]), t: [2, 0, -1] };
+  const anchor = new Map(), at = new Map(); for (let i = 0; i < 80; i++) anchor.set(i, cam(i)); for (let i = 100; i < 130; i++) { const P = cam(i), w = m3mulv(P.R, off.t); at.set(i, { R: m3mul(P.R, off.R), t: P.t.map((v, k) => v + w[k]) }); }
+  const L = Array.from({ length: 60 }, (_, j) => { const a = j, b = 100 + j % 30, A = cam(a), B = cam(b), R0 = m3mul(B.R, m3t(A.R)), w = m3mulv(R0, A.t), wrong = j % 2 && j % 5; return { a, b, R: m3mul(rodrigues([0.02 * rnd(), 0.02 * rnd(), 0.02 * rnd()]), R0), t: B.t.map((v, k) => v - w[k] + (wrong ? 8 : 0.2) * rnd()) }; });
+  const fits = ({ a, b, R, t }, A, B) => { const Rab = m3mul(B.R, m3t(A.R)), w = m3mulv(Rab, A.t); return Math.hypot(...so3Log(m3mul(m3t(R), Rab))) < 0.2 && Math.hypot(...B.t.map((v, k) => v - w[k] - t[k])) < 0.6; };
+  const m = moveStretch(at, anchor, L, fits, geom); assert.ok(m.ok >= 34 && m.far > 1, `${m.ok} of 60 agree, moved ${m.far.toFixed(2)} m`);
+  for (const [i, P] of m.at) { const c = cam(i), d = Math.hypot(...m3mulv(m3t(P.R), P.t).map((v, k) => v - m3mulv(m3t(c.R), c.t)[k])); assert.ok(d < 0.12, `frame ${i} is ${d.toFixed(2)} m off`); }
 });
