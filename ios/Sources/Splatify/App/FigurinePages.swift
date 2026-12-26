@@ -171,7 +171,7 @@ struct FigurinePage: View {
         sizeUp
         ForEach(sizes, id: \.0) { v, t, d in OptionRow(title: "\(t), \(cm(v))", side: guess(v), note: d, on: v == mm) { withAnimation(.spring(duration: 0.45, bounce: 0.35)) { mm = v }; order = nil } }
         if longest > 200 { Callout("At this height it’s wider than the 20 cm the printer can make. Pick a smaller size.", kind: .warn) }
-        Text("Bigger keeps more of the face. The exact price comes next. Shipping in the US is included.").fine()
+        Text("Bigger keeps more of the face. Shipping in the US is included. The exact price comes next: to get it, your 3D model is sent to the company that prints it.").fine()
         Button("Go on") { go(2); Task { await quote() } }.buttonStyle(.big(.primary)).disabled(!good || longest > 200)
         Button("Back") { go(0) }.buttonStyle(.big(.ghost))
     }

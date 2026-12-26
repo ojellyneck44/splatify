@@ -22,11 +22,13 @@ From Apple's App Review Guidelines (read 2026-12-24) and [hirbod's checklist](ht
 | 4.2 More than a website | native features | Native camera with live advice from the gyroscope, Photos picker, share sheet, haptics, native navigation. The biggest risk: say it in the review notes. |
 | 4.8 Sign in | Sign in with Apple beside Google and GitHub | Done, first in the list. |
 | 5.1.1 | purpose strings that say why; no account forced; delete in the app | Camera, motion, add to Photos. Account sheet > Delete account removes the list and the kept videos. |
-| 5.1.2 | say who gets the data | Privacy page; frames go to splatify's server only so the splat can be shared. |
+| 5.1.2 | say who gets the data, before it goes | Privacy page; frames go to splatify's server only so the splat can be shared. A 3D model goes to the printing company only after "Go on" to an exact price, and the page says so there (2026-12-26; the model page used to send it by being opened, now it shows our estimate). |
 
 ## Before sending it in
 1. **The owner:** an Apple Developer account, `Splatify.xcodeproj` signed with it, and a run on a real iPhone (the Simulator can't train).
-2. Sign in with Apple switched on for the App ID net.splatify.app in the developer account (the server already accepts that id).
+2. Sign in with Apple switched on for the App ID net.splatify.app in the developer account (the server already accepts that id). **Not done, needed before review:** deleting
+   an account must also cancel its Sign in with Apple at Apple (POST appleid.apple.com/auth/revoke). It needs a Sign in with Apple key from that account, set as
+   secrets; then the app sends `authorizationCode` at sign-in, the server trades it for a refresh token and `deleteAccount` (functions/_lib/auth.js) revokes it.
 3. App Store Connect: 6.9" iPhone and 13" iPad screenshots of the app itself, the privacy answers as in `PrivacyInfo.xcprivacy`, the age rating (people share
    their own scans), support address https://splatify.net/contact, privacy https://splatify.net/privacy.
 4. Not "beta" anywhere. Say in the description that making splats needs iOS 26; older iPhones can film, send, view, share and order.
@@ -38,3 +40,6 @@ From Apple's App Review Guidelines (read 2026-12-24) and [hirbod's checklist](ht
 8. **Nominate it for featuring** in App Store Connect (Nominations), at least 3 weeks before the release date.
 9. The update screen is in the first version already (`GET /api/app`): set the Pages variable `APP_MIN` to the oldest version still allowed, and
    `APP_URL` to the App Store address once there is one.
+10. Checked against [app-store-approval](https://github.com/artbyjazi/app-store-approval) (MIT, rules read, not installed) on 2026-12-26: privacy manifest and its reason
+    codes, purpose strings, export compliance, launch screen, terms and privacy in the app, contact form, no other platform named, no secrets in the built app: all in order.
+    Age rating is five tiers now (4+, 9+, 13+, 16+, 18+). Try it once in Airplane Mode after a fresh install.

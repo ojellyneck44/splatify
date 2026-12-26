@@ -54,14 +54,6 @@ const engine = window.engine = {
   // The figurines page's three people turning (js/hero-trio.js); nothing with reduced motion on: the picture stays
   async trio() { const { mountHeroTrio } = await import('/js/hero-trio.js'), end = await mountHeroTrio(stage); view = { destroy: end }; if (stage.querySelector('.ready')) say('shown'); },
   look: ({ where }) => view?.look(where),
-  // Otto's price for the model page, asked as js/print-page.js does; null: the estimate stays
-  async price({ id, name, opts, mm, msg }) {
-    const q = `/api/print/price?job=${id}&opts=${opts}&mm=${mm}`; let r = await asked(q);
-    if (r.b.status === 'no_key') return null;
-    if (r.b.status === 'not_sent') { const m = await run(id, name, inOrder(msg)); r = await asked(q, { method: 'POST', body: m.blob }); }
-    for (let k = 0; k < 40 && r.b.status === 'processing'; k++) { await new Promise(res => setTimeout(res, 6000)); r = await asked(q); }
-    return r.b.status === 'ready' ? r.b.prices[0].usd : null;
-  },
   // The model just looked at, sent for its exact price: the one sent is the one printed (js/figurine.js price)
   async quote({ id, mm, longest }) {
     let r = await asked(`/api/orders?job=${id}&mm=${mm}&longest=${longest}`, { method: 'POST', headers: { 'content-type': 'model/gltf-binary' }, body: made });
