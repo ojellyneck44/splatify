@@ -4,6 +4,8 @@ import { housePlan, lineUp } from './houseplan.js?v=4';
 import { heights, things, inBlock } from './housethings.js?v=1';
 import { looker, trimmed, worktops, phantoms, filled, reseat, unseen } from './houselook.js?v=9';
 import { flatten } from './flatten.js?v=2';
+import { carve } from './housecarve.js?v=1';
+import { dropLoose } from './room-pieces.js?v=17';
 import { label, anchor, furnish, tidy, whole, places } from './houseseen.js?v=8';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 
@@ -136,8 +138,10 @@ export function houseMesh(shape, { surfaceNets, windsOutward }, { res = 300, wal
   const E = 1.42 * T /* how far a sharp corner's walls stick out, or the grid cut its tip open */, lo0 = [ends[0][0] - E, floor - T, ends[2][0] - E], hi0 = [ends[0][1] + E, top, ends[2][1] + E], h = Math.max(...hi0.map((v, a) => v - lo0[a])) / res, lo = lo0.map(v => v - 2.5 * h), N = hi0.map((v, a) => Math.ceil((v - lo[a]) / h) + 3), [NX, NY, NZ] = N;
   let things = null; if (!floorPlan) { const choice = massing?.things || {}; things = house.things.map(t => { const name = nameOf(t); return { ...t, name, blocks: massing && !massing.look ? softened({ ...t, name }, house.u) : legged({ ...t, name, blocks: softened({ ...t, name }, house.u) }, house.u), how: choice.all ?? 'in' }; }); for (const c of choice.at || []) { const [d, t] = things.map(t => [Math.hypot(c.x - t.x, c.z - t.z), t]).sort((a, b) => a[0] - b[0])[0] || []; if (d < 0.12 * high) t.how = c.how; } }
   const solid = houseSolid(house, { floor, top, T, h, blocks: (things || []).filter(t => t.how === 'in').flatMap(t => t.blocks) }), field = new Float32Array(NX * NY * NZ); solid.fill(field, N, lo); onProgress(0.4);
-  const report = post?.({ field, NX, NY, NZ, lo, h }), net = (f, n, at, s) => { const { P, T } = surfaceNets(f, ...n, at, h, 0, () => [0, 0, 0], crisp(s, at, h)), m = { positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T), cell: h }; m.outward = windsOutward(m, f, ...n, at, h); Object.assign(m, flatten(m, { near: 0.004 * h })); m.colors = new Float32Array(m.positions.length); return m; };
-  const piece = net(field, N, lo, solid); onProgress(0.8); if (report) piece.print = report; if (keep) piece.grid = { field, NX, NY, NZ, lo, h };
+  const cut = things && massing?.look?.length ? carve({ field, NX, NY, NZ, lo, h }, shape, floor, things.filter(t => t.how === 'in'), massing.look) : null, exact = crisp(solid, lo, h); if (cut) dropLoose({ field, NX, NY, NZ, h });
+  const place = cut ? (c, ...r) => { const i = c[0] + c[1] * NX + c[2] * NX * NY; for (let k = 0; k < 8; k++) if (cut[i + (k & 1) + ((k >> 1) & 1) * NX + (k >> 2) * NX * NY]) return null; return exact(c, ...r); } : exact;
+  const report = post?.({ field, NX, NY, NZ, lo, h }), net = (f, n, at, s, to = crisp(s, at, h)) => { const { P, T } = surfaceNets(f, ...n, at, h, 0, () => [0, 0, 0], to), m = { positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T), cell: h }; m.outward = windsOutward(m, f, ...n, at, h); Object.assign(m, flatten(m, { near: 0.004 * h })); m.colors = new Float32Array(m.positions.length); return m; };
+  const piece = net(field, N, lo, solid, place); onProgress(0.8); if (report) piece.print = report; if (keep) piece.grid = { field, NX, NY, NZ, lo, h };
   piece.room = { ax, ends, wall: T, top, house, rgb: house.rgb || [0.86, 0.85, 0.83] };
   const back = p => { for (let i = 0; i < p.length; i += 3) { const a = p[i], b = p[i + 1], c = p[i + 2]; for (let k = 0; k < 3; k++) p[i + k] = a * ax[0][k] + b * ax[1][k] + c * ax[2][k]; } }, flip = dot(ax[0], [ax[1][1] * ax[2][2] - ax[1][2] * ax[2][1], ax[1][2] * ax[2][0] - ax[1][0] * ax[2][2], ax[1][0] * ax[2][1] - ax[1][1] * ax[2][0]]) < 0;
   if (things) {

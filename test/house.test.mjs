@@ -128,3 +128,13 @@ test('a file to look at takes less material than a print, whose furniture is sol
   const [print, look] = [{ passes: 3 }, { passes: 3, look: true }].map(massing => printCheck(houseMesh(G, { surfaceNets, windsOutward }, { res: 220, wall: 0.06, massing })));
   assert.ok(look.volume < print.volume); assert.deepEqual([look.pieces, look.openEdges, look.pinchedEdges], [1, 0, 0]);
 });
+test('a sofa loses what the frames look straight through and keeps what they stop at; a table is left alone', async () => {
+  const { carve } = await import('../public/js/housecarve.js'), h = 0.05, [NX, NY, NZ] = [50, 30, 50], lo = [-1.25, -0.2, -1.25], blocks = [{ h: 0.8, x: 0, z: 0, w: 1.6, d: 1.2, turn: 0, r: 0 }];
+  const run = (kind, wall) => { // seen from the front (+z) by frames whose depth is a flat sheet at z = wall
+    const field = new Float32Array(NX * NY * NZ); for (let z = 0, i = 0; z < NZ; z++) for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++, i++) { const X = lo[0] + x * h, Y = lo[1] + y * h, Z = lo[2] + z * h; field[i] = Math.max(-Y, Math.min(0.8 - Math.abs(X), 0.6 - Math.abs(Z), 0.8 - Y)); }
+    const v = { R: [1, 0, 0, 0, -1, 0, 0, 0, -1], t: [0, 0.5, 2.5], fx: 0.6, fy: 0.6, cx: 0.5, cy: 0.5, dw: 20, dh: 20, depth: new Float32Array(400).fill(2.5 - wall) };
+    const moved = carve({ field, NX, NY, NZ, lo, h }, { ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], house: { u: 1 } }, 0, [{ kind, blocks }], Array(9).fill(v)), at = (x, y, z) => field[Math.round((x - lo[0]) / h) + NX * (Math.round((y - lo[1]) / h) + NY * Math.round((z - lo[2]) / h))]; return { moved, at };
+  };
+  const cut = run('couch', -0.1); assert.ok(cut.moved && cut.at(0, 0.5, 0.45) < 0 && cut.at(0, 0.5, -0.3) > 0 && cut.at(0, 0.1, 0.45) < 0 && cut.at(0, -0.1, 0.45) > 0); // the front gone down to the floor, the back and the floor there
+  assert.ok(run('couch', 0.6).at(0, 0.5, 0.45) > 0); assert.equal(run('table', -0.1).moved, null);
+});
