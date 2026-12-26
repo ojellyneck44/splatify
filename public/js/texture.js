@@ -275,7 +275,7 @@ export function paintView({ s, ids, cov, photoOwn }, { v, ph }) {
   return { ...v, ...r };
 }
 
-export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, pics: given = null, drawn = null, /* the pictures, if already drawn (drawSteps) */ picsOnly = false, /* a room's pieces share the pictures drawn for the whole */ smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
+export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, crisp = 0, /* for a print this many mm tall: its colours sharpened by what the printer will blur */ pics: given = null, drawn = null, /* the pictures, if already drawn (drawSteps) */ picsOnly = false, /* a room's pieces share the pictures drawn for the whole */ smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
   const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
   // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
   // sharp in one photo is a blur or a pixel off in the next), so they get more room: at 0.12 the user's trouser lettering
@@ -286,6 +286,10 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   for (let i = 0; i < nv; i++) for (let a = 0; a < 3; a++) { const v = P[3 * i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
   if (picsOnly) return pics;
   const lit = !given && !plain && up ? evenLight(pics, up, [0, 1, 2].map(a => (lo[a] + hi[a]) / 2)) : null;
+  // a colour print blurs about 0.3 mm, 5 mm of a person on a 10 cm figurine: prints on cloth, seams and folds came out soft ("negate some of the
+  // blur from the printing", the owner, 2026-12-26). Edges of that size are made stronger beforehand; skin and the face photo less, or pores show
+  if (crisp && up && !given) { const u = norm(up); let a = Infinity, b = -Infinity; for (let i = 0; i < nv; i++) { const h = P[3 * i] * u[0] + P[3 * i + 1] * u[1] + P[3 * i + 2] * u[2]; a = Math.min(a, h); b = Math.max(b, h); }
+    const blur = 0.3 / crisp * (b - a), at = [0, 1, 2].map(a => (lo[a] + hi[a]) / 2); for (const q of pics) if (q.photo && !q.face) { const px = q.fx * blur / Math.hypot(...sub(q.C, at)), k = q.part === 'head' ? 0.5 : 1; sharpenFace(q.rgb, q.w, q.h, { amount: 1.1 * k, sigma: Math.min(6, Math.max(1, 0.7 * px)), cap: 0.16 * k }); } }
 
   // each triangle: its normal (made to point out of the mesh), and how well each picture sees it (projected area x how
   // face-on, 0 when hidden or facing away)
@@ -704,6 +708,8 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
         // all). From a high lap the ground at the feet shows past the jaw, and the splat draws that ground too, so the
         // colour check below let grass onto Hank's jaw as a yellow-green patch (2026-12-08)
         const zs = q.depth[y0 * q.w + x0]; if (!(zs > 0) || zs > 1.06 * z) continue;
+        // nor within a few pixels of it: the head's edge is mixed with what's behind there, and left a dark smudge on the owner's jaw (2026-12-26)
+        if (!squarely) { const e = Math.max(3, Math.round(q.w / 90)); let past = false; for (const [i, j] of [[e, 0], [-e, 0], [0, e], [0, -e]]) { const d = q.depth[Math.min(q.h - 1, Math.max(0, y0 + j)) * q.w + Math.min(q.w - 1, Math.max(0, x0 + i))]; if (!(d > 0) || d > 1.06 * z) past = true; } if (past) continue; }
         // background past the head's edge: the photo's colour round here (9 x 9 px) far from the splat's drawing there. Round
         // here, not this pixel: a sharp photo always differs from the soft drawing at an eyelash or a strand of hair, and
         // checked pixel by pixel those fell back to what's underneath, a speckle that read as two faces (2026-12-06)
@@ -753,6 +759,14 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     for (let j = 0; j < 3; j++) { uv[6 * f + 2 * j] = (cx + CELL / 2) / A; uv[6 * f + 2 * j + 1] = (cy + CELL / 2) / A; }
   });
   if (plain) { const n = unseen.length, cx = (n % perRow) * CELL, cy = A - cellRows + Math.floor(n / perRow) * CELL; for (let y = 0; y < CELL; y++) for (let x = 0; x < CELL; x++) { const o = 4 * ((cy + y) * A + cx + x); for (let c = 0; c < 3; c++) rgba[o + c] = 255 * plain.rgb[c]; rgba[o + 3] = 255; } for (let f = 0; f < nt; f++) if (plain.of(f)) for (let j = 0; j < 3; j++) { uv[6 * f + 2 * j] = (cx + CELL / 2) / A; uv[6 * f + 2 * j + 1] = (cy + CELL / 2) / A; } }
+  // the nostrils (face.js) evenly dark: every photo sees into them edge-on, and pieces of three of them came out as little blocks in there (the owner's
+  // figurine, 2026-12-26)
+  if (mesh.pit) { const D = mesh.pit, W = mesh.faceW, skin = [[], [], []], pitted = new Map(); for (let f = 0; f < nt; f += 3) if (W[T[3 * f]] > 0.9 && !D[T[3 * f]]) { const o = 4 * (Math.floor((uv[6 * f + 1] + uv[6 * f + 3] + uv[6 * f + 5]) / 3 * A) * A + Math.floor((uv[6 * f] + uv[6 * f + 2] + uv[6 * f + 4]) / 3 * A)); for (let c = 0; c < 3; c++) skin[c].push(rgba[o + c]); }
+    const dark = skin.map((l, c) => (l.sort((a, b) => a - b)[l.length >> 1] || 0) * [0.38, 0.27, 0.25][c]);
+    for (let f = 0; f < nt; f++) { const w = [0, 1, 2].map(j => D[T[3 * f + j]]); if (!(w[0] + w[1] + w[2] > 0.02)) continue; const ax = [0, 1, 2].map(j => uv[6 * f + 2 * j] * A), ay = [0, 1, 2].map(j => uv[6 * f + 2 * j + 1] * A), ar = (ax[1] - ax[0]) * (ay[2] - ay[0]) - (ax[2] - ax[0]) * (ay[1] - ay[0]), pad = 2, m = ar ? Math.min(0.5, pad / Math.sqrt(Math.abs(ar))) : 0;
+      if (Math.abs(ar) < 1e-6) { /* a cell of its own */ const o = 4 * (Math.floor(ay[0]) * A + Math.floor(ax[0])), k = (w[0] + w[1] + w[2]) / 3; for (let y = -(CELL >> 1); y < CELL - (CELL >> 1); y++) for (let x = -(CELL >> 1); x < CELL - (CELL >> 1); x++) for (let c = 0; c < 3; c++) { const q = o + 4 * (y * A + x) + c; rgba[q] += k * (dark[c] - rgba[q]); } continue; }
+      for (let y = Math.max(0, Math.floor(Math.min(...ay)) - pad); y <= Math.min(A - 1, Math.ceil(Math.max(...ay)) + pad); y++) for (let x = Math.max(0, Math.floor(Math.min(...ax)) - pad); x <= Math.min(A - 1, Math.ceil(Math.max(...ax)) + pad); x++) { const px = x + 0.5, py = y + 0.5, b0 = ((ax[1] - px) * (ay[2] - py) - (ax[2] - px) * (ay[1] - py)) / ar, b1 = ((ax[2] - px) * (ay[0] - py) - (ax[0] - px) * (ay[2] - py)) / ar, b2 = 1 - b0 - b1; if (b0 < -m || b1 < -m || b2 < -m) continue;
+        const o = 4 * (y * A + x), k = Math.min(1, Math.max(0, b0 * w[0] + b1 * w[1] + b2 * w[2])), t = Math.min(1, 1.25 * k), k2 = t * t * (3 - 2 * t), done = pitted.get(o) || 0; if (k2 <= done) continue; /* once a texel, however many triangles' edges reach it */ const g = (k2 - done) / (1 - done); pitted.set(o, k2); for (let c = 0; c < 3; c++) rgba[o + c] += g * (dark[c] - rgba[o + c]); } } }
   // vertex colours from the texture too (for the formats without one: .3mf, .amf)
   const colors = new Float32Array(3 * nv), seen = new Uint8Array(nv);
   for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) {

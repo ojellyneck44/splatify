@@ -593,7 +593,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const { emptyAir, headAir, walkVeil } = await import('./air.js?v=8'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
           let round = null; roundHead = veil = null;
           if (outlines.some(o => o.crop)) {
-            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=15'), up = isolationBox(frameCams(), solved)?.up;
+            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=16'), up = isolationBox(frameCams(), solved)?.up;
             for (const o of outlines) if (o.crop) { const m = session.trainer?.camMeta.find(m => m.imgIdx === o.i); if (m) Object.defineProperties(o, { R: { get: () => m.R }, t: { get: () => m.t } }); }
             if (up) round = headAir(outlines, headOf(outlines.filter(o => o.crop).map(o => ({ ...o, w: o.fw, h: o.fh }))), up, solved, { followed: !!headForTrain?.tracked }); if (round) keepLog(`air: kept clear round the head (${outlines.length} outlines)`);
           }
@@ -873,7 +873,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const up0 = performance.now(), sent = (n, of) => { const left = (performance.now() - up0) / 1000 * (of - n) / Math.max(1, n); quiet = left < 15; set({ progress: 0.94 + 0.05 * n / of, eta: Math.ceil(left), detail: `Uploading ${MB(n)} of ${MB(of)} MB` }); };
       for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
       try { // its picture for the lists, drawn from the splat itself (js/thumb.js)
-        const { drawThumb } = await import('./thumb.js?v=15'), { readSplats } = await import('./mesh.js?v=33'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
+        const { drawThumb } = await import('./thumb.js?v=16'), { readSplats } = await import('./mesh.js?v=33'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
         if (T) { const c = new OffscreenCanvas(T.w, T.h); c.getContext('2d').putImageData(new ImageData(T.rgba, T.w, T.h), 0, 0); await put('pic.jpg', await c.convertToBlob({ type: 'image/jpeg', quality: 0.86 }), 'image/jpeg'); }
       } catch (e) { keepLog(`picture not made: ${e.message}`); }
       if (view.cloud) await put(view.cloud, colmapInfo.cloud, 'application/octet-stream').catch(e => { delete view.cloud; keepLog(`measured surfaces not kept: ${e.message}`); });

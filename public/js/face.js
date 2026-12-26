@@ -7,6 +7,7 @@
 
 import { placeMesh } from './mesh.js?v=33';
 import { rig } from './rig.js?v=3';
+import { MARKS } from './face-marks.js?v=1';
 
 export function makeFace(json, buf) {
   const { N, K, E, offsets: o, scale, T, nose } = json, M = K + E;
@@ -76,11 +77,11 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, phot
   // One photo can't tell how far off a face is, so its tilt was a guess: Nick's first fit took his glasses for his nose, looked 38 degrees down,
   // and still matched the photo it was held to, 25 mm too low from everywhere else (2026-12-24). Where the eyes, mouth and nose are in several
   // close-ups gives their places outright, and the fit is begun again there, upright and with an average face
-  let agreed = false; const seen = views && marksFrom(F, await views(whereFace(X, F, unit)).catch(() => []), 0.012 * unit);
+  let agreed = false, more = null; const seen = views && marksFrom(F, await views(whereFace(X, F, unit)).catch(() => []), 0.012 * unit);
   if (seen) {
     const marks = seen.marks.map(({ v, to }) => ({ v, to: into(to), known: true })), t = [0, 1, 2].map(a => marks.reduce((m, { v, to }) => m + (to[a] - F.tmpl[3 * v + a]) / marks.length, 0));
     const f = fitFace(F, P, Nv, grid, use, t, iters, null, { from: { s: 1, rot: [0, 0, 0], beta: new Float32Array(F.M) }, marks, hold: 10 });
-    if (f && f.rms <= 0.015) { /* several photos agreeing outweigh a soft scan with glasses standing out of it */ agreed = true; best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped())); report.push(`features placed from ${seen.views} close-ups, ${(1000 * seen.off / unit).toFixed(1)} mm apart; ${(1000 * rms).toFixed(1)} mm from the scan`); } else report.push(`held to the close-ups it left the scan (${f ? (1000 * f.rms).toFixed(1) + ' mm' : 'lost'})`);
+    if (f && f.rms <= 0.015) { /* several photos agreeing outweigh a soft scan with glasses standing out of it */ agreed = true; best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped())); more = () => manyMarks(F, X, seen.agree, 0.012 * unit).map(({ v, to }) => ({ v, to: into(to), known: true })); report.push(`features placed from ${seen.views} close-ups, ${(1000 * seen.off / unit).toFixed(1)} mm apart; ${(1000 * rms).toFixed(1)} mm from the scan`); } else report.push(`held to the close-ups it left the scan (${f ? (1000 * f.rms).toFixed(1) + ' mm' : 'lost'})`);
   }
   if (unsure && !agreed) return far();
   // A soft scan holds a face's outline but hardly its eyes, nose and mouth, so the fit could sit a centimetre off with nothing to say so:
@@ -97,6 +98,12 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, phot
     const f = fitFace(F, P, Nv, grid, use, t, iters, null, { from: best, marks, eye, hold: pic.points ? 10 : HOLD });
     if (!f || f.rms > (seen ? 0.015 : 0.008)) { report.push(`held to the photo it left the scan (${f ? (1000 * f.rms).toFixed(1) + ' mm' : 'lost'}): kept as fitted`); break; }
     best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped()));
+  }
+  // Held to thirteen places and one photo, the rest of a face was the scan's soft blob: noses 2 to 9 mm too far out and brows 3 to 7 on all five people tried
+  // ("why is my nose so big?", the owner, 2026-12-26). The finder's other points in the photos that agree place the rest
+  if (more) for (let k = 0; k < 3; k++) {
+    const marks = more(); if (marks.length < 60) break; const f = fitFace(F, P, Nv, grid, use, best.t.slice(), iters, null, { from: best, marks, hold: 25 }); if (!f || f.rms > 0.015) { report.push(`held to ${marks.length} places it left the scan`); break; }
+    best = f; ({ rms, s, pose, shaped, beta } = f); X = toSplat(pose(shaped())); const Y = pose(shaped()), e = marks.map(({ v, to }) => Math.hypot(...to.map((x, a) => x - Y[3 * v + a]))).sort((a, b) => a - b); report.push(`held to ${marks.length} places in ${seen.agree.length} photos: ${(1000 * e[e.length >> 1]).toFixed(1)} mm from them, ${(1000 * rms).toFixed(1)} from the scan`);
   }
   const out = drawOnto(mesh, X, F, unit, snap);
   // where the face is and which way it looks (the splat's units): for picking the photo the face is textured from
@@ -156,13 +163,25 @@ export function seenMarks(F, X, { cam: c, points }) {
 // The same places in space, from the largest group of photos ([{ cam, points }]) that agree on them to within `far`: a finder of faces sees one
 // on the back of a head now and then, and a close-up whose head had moved is centimetres off. null when no 3 agree.
 export function marksFrom(F, pics, far) {
-  const places = markPoints(F), views = pics.map(({ cam: c, points }) => { const turn = q => [0, 1, 2].map(a => c.R[a] * q[0] + c.R[3 + a] * q[1] + c.R[6 + a] * q[2]); return { e: turn(c.t).map(x => -x), d: places.map(({ l }) => norm(turn([(points[l][0] - c.cx) / c.f, (points[l][1] - c.cy) / (c.fy ?? c.f), 1]))) }; });
+  const places = markPoints(F), views = pics.map(({ cam: c, points }) => { const turn = q => [0, 1, 2].map(a => c.R[a] * q[0] + c.R[3 + a] * q[1] + c.R[6 + a] * q[2]); return { pic: { cam: c, points }, e: turn(c.t).map(x => -x), d: places.map(({ l }) => norm(turn([(points[l][0] - c.cx) / c.f, (points[l][1] - c.cy) / (c.fy ?? c.f), 1]))) }; });
   const meet = some => places.map((_, k) => { const A = zeros(3), b = new Float64Array(3); for (const { e, d: { [k]: d } } of some) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const m = (i === j ? 1 : 0) - d[i] * d[j]; A[i][j] += m; b[i] += m * e[j]; } return Array.from(solve(A, b)); });
   const off = (at, { e, d }) => at.reduce((m, p, k) => { const x = sub3(p, e), z = dot(x, d[k]); return m + (z > 0 ? Math.sqrt(Math.max(0, dot(x, x) - z * z)) : 1e9) / at.length; }, 0);
   let best = null; const better = some => { const at = meet(some), agree = views.filter(v => off(at, v) < far), sum = agree.reduce((m, v) => m + off(at, v), 0) / agree.length; if (agree.length > 2 && (!best || agree.length > best.agree.length || (agree.length === best.agree.length && sum < best.sum))) best = { at, agree, sum }; };
   for (let i = 0; i < views.length; i++) for (let j = i + 1; j < views.length; j++) if (dot(views[i].d[0], views[j].d[0]) < 0.97) better([views[i], views[j]]); // seen from over 14 degrees apart, or their lines hardly cross
   if (!best) return null; better(best.agree);
-  return { marks: places.map(({ v }, k) => ({ v, to: best.at[k] })), views: best.agree.length, off: best.sum };
+  return { marks: places.map(({ v }, k) => ({ v, to: best.at[k] })), views: best.agree.length, off: best.sum, agree: best.agree.map(v => v.pic) };
+}
+// Every place the finder knows (face-marks.js), in space: where the lines of sight of the photos that see it squarely meet. X: the face as fitted so far
+export function manyMarks(F, X, pics, far) {
+  const N = vertexNormals(X, F.tri), out = [], g = Math.sign(dot([N[3 * F.nose], N[3 * F.nose + 1], N[3 * F.nose + 2]], sub3([X[3 * F.nose], X[3 * F.nose + 1], X[3 * F.nose + 2]], whereFace(X, F, 1).centre))) || 1;
+  for (let m = 0; m < MARKS.length; m += 2) {
+    const l = MARKS[m], v = MARKS[m + 1], p = [X[3 * v], X[3 * v + 1], X[3 * v + 2]], n = [N[3 * v], N[3 * v + 1], N[3 * v + 2]].map(x => g * x), L = [];
+    for (const { cam: c, points } of pics) { const turn = q => [0, 1, 2].map(a => c.R[a] * q[0] + c.R[3 + a] * q[1] + c.R[6 + a] * q[2]), e = turn(c.t).map(x => -x), cs = dot(norm(sub3(e, p)), n); if (cs < 0.25) continue; L.push({ e, w: cs, d: norm(turn([(points[l][0] - c.cx) / c.f, (points[l][1] - c.cy) / (c.fy ?? c.f), 1])) }); }
+    let at = null; for (let r = 0; r < 3 && L.length > 2; r++) { const A = zeros(3), b = new Float64Array(3); for (const { e, d, w } of L) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { const k = w * ((i === j ? 1 : 0) - d[i] * d[j]); A[i][j] += k; b[i] += k * e[j]; } at = Array.from(solve(A, b)); for (const q of L) { const x = sub3(at, q.e); q.w /= 1 + (Math.hypot(...cross(x, q.d)) / (0.25 * far)) ** 2; } }
+    const wide = L.some((p, i) => L.some((q, j) => j > i && dot(p.d, q.d) < 0.94)); // 20 degrees between two of them, or the depth is a guess
+    if (at && wide && Math.hypot(...sub3(at, p)) < far) out.push({ v, to: at });
+  }
+  return out;
 }
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 function boxBlur(A, w, h, r) { // twice, across and down
@@ -311,7 +330,7 @@ function drawOnto(mesh, X, F, unit, snap = SNAP) {
       if (!best || (gap < close && bg < close ? t > bt : gap < bg)) { best = true; bg = gap; bt = t; bf = f; bu = u; bv = v; }
     }
     return best && { t: bt, d: bg, p: [0, 1, 2].map(k => O[k] + bt * d[k]), m: (1 - bu - bv) * M[ST[bf]] + bu * M[ST[bf + 1]] + bv * M[ST[bf + 2]] }; };
-  const n = P.length / 3, faceW = new Float32Array(n), on = new Map(); let moved = 0; // faceW: how much each point is the face (js/texture.js)
+  const n = P.length / 3, faceW = new Float32Array(n), pit = new Float32Array(n), on = new Map(); let moved = 0; // faceW: how much each point is the face (js/texture.js)
   for (let i = 0; i < n; i++) { const c = place([P[3 * i], P[3 * i + 1], P[3 * i + 2]]); if (!c) continue; const w = c.m * smooth(2 - c.d / (0.025 * unit)); if (w < 0.01) continue; faceW[i] = w; on.set(i, c); }
   const first = new Map(on);
   // spread evenly over the face: its steep parts (the sides and underside of the nose) had few
@@ -321,7 +340,10 @@ function drawOnto(mesh, X, F, unit, snap = SNAP) {
   let off = new Map(); if (snap < 0.9) { for (const [i] of on) { const p = [P[3 * i], P[3 * i + 1], P[3 * i + 2]], c = first.get(i); off.set(i, dot(sub3(p, c.p), norm(sub3(p, O)))); } for (let it = 0; it < 80; it++) { const Q = new Map(); for (const [i, v] of off) { let m = v, k = 1; for (const j of nb.get(i)) { m += off.get(j); k++; } Q.set(i, m / k); } off = Q; } }
   for (const [i, c] of on) { const w = faceW[i], d = norm(sub3(c.p, O)), h = (1 - snap) * (off.get(i) ?? 0); for (let a = 0; a < 3; a++) P[3 * i + a] += w * (c.p[a] + h * d[a] - P[3 * i + a]); moved++; }
   for (let it = 0; it < 4; it++) { const g = it % 2 ? -0.42 : 0.4, Q = new Map(); for (const [i] of on) { const s = nb.get(i); if (s.size < 3) continue; Q.set(i, [0, 1, 2].map(a => { let m = 0; for (const j of s) m += P[3 * j + a]; return P[3 * i + a] + faceW[i] * g * (m / s.size - P[3 * i + a]); })); } for (const [i, q] of Q) for (let a = 0; a < 3; a++) P[3 * i + a] = q[a]; } // the steps left at the lips and nostrils
-  return { ...mesh, positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T), moved, faceW };
+  // the nostrils: whatever is at one of their openings (the caps not an eye's nor, lowest, the mouth's), dark in js/texture.js
+  { const own = K.caps.filter(c => !c.eye), at = c => c.L.reduce((q, v) => q + F.tmpl[3 * v + 1], 0) / c.L.length, mouth = own.reduce((a, c) => (!a || at(c) < at(a) ? c : a), null), in_ = [], mm = unit / 1000; for (const c of own) if (c !== mouth) for (let i = 0; i < 4 * c.L.length + 1; i++) in_.push(c.first + i);
+    if (in_.length) { const near = hashPoints(X1, in_, 4 * mm); for (const [i] of on) { const d = near(P[3 * i], P[3 * i + 1], P[3 * i + 2])[1]; pit[i] = d < 3.5 * mm ? Math.min(1, (3.5 * mm - d) / (2.5 * mm)) : 0; } } }
+  return { ...mesh, positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T), moved, faceW, pit };
 }
 
 // from the turned 1.75 m frame (js/rig.js after js/mesh.js placeMesh) back to the splat's own coordinates

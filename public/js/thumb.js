@@ -3,7 +3,7 @@
 // else is shown whole. Runs in the page (phone.js, once the splat is made) and in Node (scripts/dev/thumbs.mjs, for older splats).
 import { covariances, renderView } from './mesh.js?v=33';
 import { roomStart } from './viewer-controls.js?v=25';
-import { lookAt } from './texture.js?v=53';
+import { lookAt } from './texture.js?v=54';
 
 const W = 480, H = 360;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];

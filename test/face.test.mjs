@@ -3,8 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { refineFace, findFeatures, seenMarks, marksFrom, makeFace, closedFace } from '../public/js/face.js';
+import { refineFace, findFeatures, seenMarks, marksFrom, manyMarks, makeFace, closedFace } from '../public/js/face.js';
 import { carve } from '../public/js/relief.js';
+import { MARKS } from '../public/js/face-marks.js';
 
 test('a ball is not a person: unchanged, and the face model is never fetched', async () => {
   const P = [], I = [], C = [], R = 24; // a UV sphere of radius 1
@@ -69,4 +70,12 @@ test('the eyes, mouth and nose are placed in space from the photos that agree, a
   pics.push({ cam: cam(3), points: none().map((_, i) => [150 + (i * 37) % 100, 150 + (i * 53) % 100]) });
   const got = marksFrom(F, pics, 0.012); assert.equal(got.views, 4); for (const { v, to } of got.marks) assert.ok(Math.hypot(...to.map((x, a) => x - F.tmpl[3 * v + a])) < 1e-6);
   assert.equal(marksFrom(F, pics.slice(0, 2), 0.012), null);
+});
+
+test('the many places come out where the photos show them, nose and all', () => {
+  const d = new URL('../public/models/face/', import.meta.url), b = readFileSync(new URL('face.bin', d)), F = makeFace(JSON.parse(readFileSync(new URL('face.json', d))), b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), X = Float32Array.from(F.tmpl), true_ = Float32Array.from(X, (v, i) => (i % 3 === 2 ? v - 0.004 : v)); // the fit is 4 mm too far out
+  const pics = [0, 0.5, -0.5, 0.25].map(a => { const cam = { R: [Math.cos(a), 0, Math.sin(a), 0, -1, 0, Math.sin(a), 0, -Math.cos(a)], t: [0, 0, 1], f: 800, cx: 200, cy: 200 }, points = Array.from({ length: 478 }, () => [0, 0]); for (let m = 0; m < MARKS.length; m += 2) { const v = MARKS[m + 1], p = [0, 1, 2].map(k => true_[3 * v + k]), q = [0, 1, 2].map(r => cam.R[3 * r] * p[0] + cam.R[3 * r + 1] * p[1] + cam.R[3 * r + 2] * p[2] + cam.t[r]); points[MARKS[m]] = [800 * q[0] / q[2] + 200, 800 * q[1] / q[2] + 200]; } return { cam, points }; });
+  const got = manyMarks(F, X, pics, 0.012); assert.ok(got.length > 60, `${got.length} places`);
+  for (const { v, to } of got) assert.ok(Math.hypot(...to.map((x, k) => x - true_[3 * v + k])) < 2e-4);
+  assert.deepEqual(manyMarks(F, X, pics.slice(0, 2), 0.012), []); // two photos aren't enough to tell a wrong one
 });

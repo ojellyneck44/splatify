@@ -5,16 +5,16 @@
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
 import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=33';
-import { headOf } from './thumb.js?v=15';
+import { headOf } from './thumb.js?v=16';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=9';
-import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=53';
+import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=54';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=9';
 import { modelBox } from './isolate.js?v=13';
 import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=50';
 import { roomSpans } from './room.js?v=15';
 import { paintHouse, readPhotos } from './housepaint.js?v=7';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=55';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=56';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -23,9 +23,9 @@ import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { carve } from './relief.js?v=1';
 import { faceLandmarks } from './landmarks.js?v=1';
-import { hairOnto, hairBase, lockJobs } from './hair.js?v=11';
-import { hands } from './hands.js?v=9';
-import { makeFace, refineFace } from './face.js?v=20';
+import { hairOnto, hairBase, lockJobs } from './hair.js?v=12';
+import { hands } from './hands.js?v=10';
+import { makeFace, refineFace } from './face.js?v=21';
 
 // A phone's browser is closed by its system when a page holds too much: a 8192 px texture and 2048 px photos took 2.6 GB on a computer's scan.
 // Print files carry 4096 px at most anyway
@@ -174,7 +174,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       } else if (shapeOnly) made.set(key, { mesh, tex: null, box, photo: null });
       else {
         const own = asRoom && splat.paint; if (asRoom && !own) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
-        let tex = own ? await own(mesh, { plain: roomOutside(mesh), onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }) : textureMesh(s, mesh, tcams, { cell: view.shape?.house && asRoom ? 2.5 * mesh.cell : 0, /* its walls are planes, the splat's a few cm either side */ pics: asRoom ? splat.pics.pics : null, drawn: await drawing, plain: asRoom ? roomOutside(mesh) : null, up: view.up, face, photos, size, atlasSize: photos && !PHONE ? 8192 : 4096, onProgress: p => postMessage({ progress: asRoom ? 0.32 + 0.6 * p : 0.5 + 0.42 * p }) });
+        let tex = own ? await own(mesh, { plain: roomOutside(mesh), onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }) : textureMesh(s, mesh, tcams, { cell: view.shape?.house && asRoom ? 2.5 * mesh.cell : 0, /* its walls are planes, the splat's a few cm either side */ pics: asRoom ? splat.pics.pics : null, drawn: await drawing, plain: asRoom ? roomOutside(mesh) : null, up: view.up, crisp: print && !asRoom ? print.sizeMm || 0 : 0, face, photos, size, atlasSize: photos && !PHONE ? 8192 : 4096, onProgress: p => postMessage({ progress: asRoom ? 0.32 + 0.6 * p : 0.5 + 0.42 * p }) });
         postMessage({ progress: 0.93, debug: { ...(face ? { faceMatch: face.matches, soft: face.soft } : {}), photos: tex.views?.filter(v => v.photo).map(v => +(v.matched ?? 0).toFixed(2)), stats: tex.stats } }); // for scripts/dev/e2e-model.mjs: how well each face photo agreed with the splat
         if (relief && !asRoom) ({ mesh, tex } = carve(mesh, tex));
         const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);

@@ -8,7 +8,7 @@ import { houseLid } from './house.js?v=21';
 import { surfaceNets, windsOutward, placeMesh, toStl, to3mfTextured, zipSmall, squeezed } from './mesh.js?v=33';
 import { toGlb, toUsdz } from './model-files.js?v=9';
 import { prepareForPrint, printCheck } from './print.js?v=9';
-import { textureMesh } from './texture.js?v=53';
+import { textureMesh } from './texture.js?v=54';
 
 // looser or tighter than usual: what the fit test piece is for (clearance on each face of a joint, mm)
 export const jointOf = ({ material = 'filament', fit = 0 }) => { const J = FITS[material] || FITS.filament; return { ...J, gap: Math.max(0.02, J.gap + fit * (material === 'resin' ? 0.03 : 0.05)) }; };

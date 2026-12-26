@@ -2,8 +2,8 @@
 // cores (the owner's iPhone took 3 to 4 minutes for a figurine on one, 2026-12-24). The results are the same to the last bit; if a worker
 // can't start, dies or goes quiet, its work is done here instead, one part after another.
 import { depthView, fuseSlab, inTurn } from './mesh.js?v=33';
-import { paintView } from './texture.js?v=53';
-import { locksIn } from './hair.js?v=11';
+import { paintView } from './texture.js?v=54';
+import { locksIn } from './hair.js?v=12';
 export const FNS = { depthView, fuseSlab, paintView, locksIn };
 const QUIET = 60e3; // no answer for this long: they aren't coming
 
@@ -17,7 +17,7 @@ export function hands(count = Math.max(1, Math.min(4, (navigator.hardwareConcurr
   };
   const next = () => { for (const w of W) while (!w.busy) { const at = queue.findIndex(j => W.indexOf(w) < j.group.within); if (at < 0) break; post(w, queue.splice(at, 1)[0]); } };
   const start = () => { while (W.length < count) {
-    const w = { worker: new Worker(new URL('./hands-worker.js?v=9', import.meta.url), { type: 'module' }), busy: 0, has: new Set() }; W.push(w);
+    const w = { worker: new Worker(new URL('./hands-worker.js?v=10', import.meta.url), { type: 'module' }), busy: 0, has: new Set() }; W.push(w);
     w.worker.onerror = e => { e.preventDefault?.(); fail(e.message || 'a helper stopped'); };
     w.worker.onmessage = ({ data }) => { const j = waiting.get(data.id); if (!j) return; waiting.delete(data.id); w.busy--; const g = j.group;
       if (data.error) { fail(data.error); return; }
