@@ -64,10 +64,10 @@ const log = m => { $('log').textContent += `[${secs()}s] ${m}\n`; };
 const say = (m, cls = '') => { $('status').textContent = m; $('status').className = cls; };
 const mark = k => { R.times[k] = secs(); };
 
-// COLMAP's cameras, solved in this browser by colmap-wasm (public/vendor/colmap-wasm-0.1.0-p1: maxImageSize per call): { cams, points } as
+// COLMAP's cameras, solved in this browser by colmap-wasm (public/vendor/colmap-wasm-0.1.0-p2: maxImageSize per call): { cams, points } as
 // Session.useKnownCameras takes them, plus the measured lens { f, k1, k2 } when BA refined it.
 async function colmapSolve(frames) {
-  const { estimatePoses, sequentialPairs, exhaustivePairs } = await import('/vendor/colmap-wasm-0.1.0-p1/dist/index.js');
+  const { estimatePoses, sequentialPairs, exhaustivePairs } = await import('/vendor/colmap-wasm-0.1.0-p2/dist/index.js');
   const n = frames.length, pairs = PAIRS === 'all' ? exhaustivePairs(n) : sequentialPairs(n, { window: +q.get('pwin') || 10, jumps: [16, 32, 64, 128], loop: q.get('loop') !== '0' });
   log(`colmap-wasm: ${n} frames, ${pairs.length} pairs (${PAIRS})`);
   const { reconstruction: rc, features, timings } = await estimatePoses(frames, {

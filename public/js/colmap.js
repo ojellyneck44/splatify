@@ -10,7 +10,7 @@
 // Trained on the straightened frames, chisel scored 26.1 dB on held-out frames of a person, as with the Mac's own lens
 // (26.0); on the bent frames 25.5, and the adjusted cameras handed straight to the trainer 25.4.
 // Poses are OpenCV world-to-camera (x_cam = R·X + t, R row-major), as Splat.js and COLMAP both give them.
-const COLMAP = '/vendor/colmap-wasm-0.1.0-p1/dist/index.js';
+const COLMAP = '/vendor/colmap-wasm-0.1.0-p2/dist/index.js';
 const WORKERS = 3; // finding features: each holds ~800 MB, so colmap-wasm's own 5 took the page to 4.7 GB. 3: 2.8 GB, the same features, 11-16 s more (2026-12-14)
 const SPLATJS = '/vendor/splatjs-a84620c/index.js?v=1';
 const BA = '/vendor/splatjs-a84620c/sfm/ba.js';
@@ -169,7 +169,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, ben
     const step = Math.ceil(n / (+localStorage.getItem('splatlet.roomcap') || 600)), sel = [...Array(n).keys()].filter(i => i % step === 0), pos = new Map(sel.map((i, k) => [i, k]));
     const sub = step === 1 ? matches.slice() : matches.filter(m => pos.has(m.a) && pos.has(m.b)).map(m => ({ ...m, a: pos.get(m.a), b: pos.get(m.b) }));
     const again = await seenAgain(sel.map(i => features[i]), sub, await matcher(SiftMatcher), { log, onProgress }); sub.push(...again); const F = sel.map(i => features[i]); if (loma) loma.join(F, sub, loma.thinned(loma.found, step)); onProgress({ stage: 'mapping', done: 0, total: 1 });
-    const first = await reconstruct(sel.map(i => files[i].name), F, sub, { seed: 0, onLog: m => log(`colmap: ${m}`) }), placed = first.images.filter(i => i.registered).length;
+    const first = await reconstruct(sel.map(i => files[i].name), F, sub, { seed: 0, focal: lens.f /* measured over 60 frames: house 1 386 -> 473 of 566 placed, house 2 410 -> 499 of 587 (2026-12-26) */, onLog: m => log(`colmap: ${m}`) }), placed = first.images.filter(i => i.registered).length;
     const { explained } = await import('./prune.js?v=2'), fit = m => (m.length ? `${(100 * explained(first, F, m)).toFixed(0)}%` : 'none'); log(`colmap: the layout explains ${fit(sub.slice(0, sub.length - again.length))} of the matches in filming order, ${fit(again)} of the places seen twice`);
     log(`colmap: the mapper placed ${placed} of ${sel.length}${step > 1 ? ` (every ${step}${step === 2 ? 'nd' : step === 3 ? 'rd' : 'th'} of ${n} frames)` : ''}${placed >= 0.9 * sel.length ? ': its cameras kept' : ': placing by depth instead'}`);
     if (placed >= 0.9 * sel.length) { rc = first; rc.subset = step > 1; byDepth = false; F.forEach((x, k) => { features[sel[k]] = x; }); const k = dropStrayPieces(rc.images); if (k) log(`colmap: ${k} frames dropped: placed in short pieces the walk jumps into and out of`); if (localStorage.getItem('splatlet.roomdump') === '1') dumpBench(rc, sel.map(i => files[i])); }

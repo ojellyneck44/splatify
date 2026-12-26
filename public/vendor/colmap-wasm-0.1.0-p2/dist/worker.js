@@ -2,6 +2,7 @@
 // time, or the mapping of a whole set (geometric verification, view-graph
 // calibration, global mapper). One request at a time per worker.
 import createModule from "../wasm/colmap.mjs";
+import { giveLens } from "./lens.js";
 /** COLMAP's default SIFT max image size (`FeatureExtractionOptions::EffMaxImageSize`). */
 const MAX_IMAGE_SIZE = 3200;
 const post = (m, transfer = []) => self.postMessage(m, transfer);
@@ -83,6 +84,7 @@ async function extract(m, data, maskData, id, maxSize = MAX_IMAGE_SIZE) {
 function map(m, req) {
     forwardLogs = true;
     check(m, m._cw_map_begin(req.width, req.height));
+    if (req.focal > 0) post({ kind: "log", text: giveLens(m.HEAPU8, req.width, req.height, req.focal) ? `lens given: focal ${req.focal.toFixed(0)}` : "lens not given: the camera's row wasn't found" });
     try {
         req.names.forEach((name, i) => {
             const kp = req.keypoints[i];

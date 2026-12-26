@@ -72,7 +72,7 @@ export async function reconstruct(names, features, matches, options = {}) {
     const w = newWorker();
     let r;
     try {
-        r = await request(w, { kind: "map", width, height, names, keypoints: features.map((f) => f.keypoints), matches, seed: options.seed ?? 0 }, options.onLog, options.signal);
+        r = await request(w, { kind: "map", width, height, names, keypoints: features.map((f) => f.keypoints), matches, seed: options.seed ?? 0, focal: options.focal ?? 0 /* splatlet patch: see giveLens in worker.js */ }, options.onLog, options.signal);
     }
     finally {
         w.terminate();

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url)), pub = join(here, '../public'), out = join(here, 'Sources/Splatify/Web'), cache = join(here, '.web-cache');
 rmSync(out, { recursive: true, force: true }); mkdirSync(out, { recursive: true }); mkdirSync(cache, { recursive: true });
 const copy = (from, to = from) => cpSync(join(pub, from), join(out, to), { recursive: true, filter: f => !f.endsWith('.DS_Store') });
-for (const d of ['js', 'css', 'fonts', 'anims', 'vendor/splatjs-a84620c', 'vendor/colmap-wasm-0.1.0-p1', 'models/body', 'models/face', 'models/face-landmarks.onnx', 'models/u2netp.onnx', 'icon.svg', 'lab/orbit.js']) copy(d);
+for (const d of ['js', 'css', 'fonts', 'anims', 'vendor/splatjs-a84620c', 'vendor/colmap-wasm-0.1.0-p2', 'models/body', 'models/face', 'models/face-landmarks.onnx', 'models/u2netp.onnx', 'icon.svg', 'lab/orbit.js']) copy(d);
 cpSync(join(here, 'Engine'), out, { recursive: true });
 
 const ver = (file, name) => readFileSync(join(pub, 'js', file), 'utf8').match(name)?.[1] ?? (() => { throw new Error(`no version in ${file}`); })();
