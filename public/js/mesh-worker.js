@@ -10,11 +10,11 @@ import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=9';
 import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=56';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=11';
 import { modelBox } from './isolate.js?v=13';
-import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=59';
+import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=60';
 import { roomSpans } from './room.js?v=15';
 import { paintHouse, readPhotos } from './housepaint.js?v=7';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=65';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=66';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -59,6 +59,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
     grass = !!(grass || print?.grass); // Shoes in grass, the same way
     costume = !!(costume || print?.costume); // Costume or mask: no human face fitted. Most animal heads are refused by the fit itself, but a big round one came out 5.1 mm from a face (6 is the limit; Nick's own is 5.3) and got one pressed into it (2026-12-22)
     relief = !!(relief || print?.relief); // Carve detail: js/relief.js
+    if (print && !print.bed && !print.floorPlan && (format === 'glb' || format === 'usdz') && splat.view.room && splat.view.shape?.house) print = { ...print, look: true }; // files to look at: chairs and tables on legs, which a print has solid (js/house.js legged)
     let { s } = splat; const { view } = splat, key = print ? `${url} print ${JSON.stringify(print)}${fine ? ' fine' : ''}` : `${url} ${scope}${fine ? ' fine' : ''}${grass ? ' grass' : ''}${costume ? ' costume' : ''}${relief ? ' relief' : ''}`;
     const asRoom = !!(view.room && view.shape?.planes?.length >= 3 && (print || scope === 'scene')); // a room: js/room-mesh.js
     if (!asRoom && (print || format === 'pose' || format === 'posed')) scope = 'subject';
@@ -99,7 +100,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         let maps = mapsCache.get(mapKey); if (!maps && !view.shape.house) mapsCache.set(mapKey, maps = roomViews(s, cams, { ...lean, onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) })); // a house's shape came with the scan (js/house.js)
         // the size chosen is the longest side; walls and floor 2.5 mm thick on the print
         const spans = roomSpans(view.shape), high = spans[1], long = Math.max(...spans);
-        mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3, things: print.things } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + (shapeOnly ? 0.75 : 0.1) * p }) });
+        mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3, things: print.things, look: print.look } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + (shapeOnly ? 0.75 : 0.1) * p }) });
         const ground = view.shape.planes.find(p => p.axis === 1 && p.side < 0); if (ground) box = { c: [0, 0, 0], up: view.shape.ax[1], floor: ground.at }; // for its real height
       } else mesh = await crew.run(tsdfSteps(s, cams, { box, up: view.box?.up || view.up || [0, -1, 0], floorPlane: view.box?.plane ?? null, grass, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => { if (!PHONE) mapsCache.set(mapKey, m); }, res: fine ? 400 : 300, /* fine: the model page's High detail (2026-12-22): a third finer grid, about twice the triangles (Splat 24: 219,642 -> 399,162) */ smooth: 12,
         // a sparse splat (a phone's: ~100k splats against 600-900k from a computer) draws noisy depth, and its models came out gouged

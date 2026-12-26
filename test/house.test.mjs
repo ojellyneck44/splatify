@@ -123,3 +123,8 @@ test('a chair and a table stand on four legs in the model that is looked at: ope
   assert.ok(full(0, 0.2, 0) > 0 && open(0, 0.2, 0) < 0 && open(0, 0.42, 0) > 0 && open(0, 0.7, 0.2) > 0 && open(0.175, 0.2, 0.175) > 0 && open(0, -0.05, 0) > 0);
   assert.equal(legged({ name: 'Sofa', blocks: chair.blocks }, 1), chair.blocks);
 });
+test('a file to look at takes less material than a print, whose furniture is solid', () => {
+  const G = { ...S, house: { ...S.house, things: S.house.things.map((t, i) => (i ? t : { ...t, name: 'Table', blocks: [{ h: 0.75, x: t.x, z: t.z, w: 1.4 * S.house.u, d: 1.4 * S.house.u, turn: 0, r: 0.7 * S.house.u /* round */ }] })) } };
+  const [print, look] = [{ passes: 3 }, { passes: 3, look: true }].map(massing => printCheck(houseMesh(G, { surfaceNets, windsOutward }, { res: 220, wall: 0.06, massing })));
+  assert.ok(look.volume < print.volume); assert.deepEqual([look.pieces, look.openEdges, look.pinchedEdges], [1, 0, 0]);
+});
