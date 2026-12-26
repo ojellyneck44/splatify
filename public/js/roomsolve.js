@@ -71,7 +71,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     let out = null;
     if (m && m.ia.length >= 12) {
       const A = [], B = []; for (let k = 0; k < m.ia.length; k++) { A.push(xn(m.a, m.ia[k])); B.push(xn(m.b, m.ib[k])); }
-      const e = ransacE(A, B, TH, rng, 600);
+      const e = ransacE(A, B, TH, rng, m.b - m.a >= LOOP_GAP && m.ia.length >= 60 ? 6000 : 600); // another pass's matches are mostly wrong ones: 600 tries missed a kitchen seen twice (2026-12-26)
       if (e && e.inliers.length >= 12) out = { a: m.a, b: m.b, ia: e.inliers.map(k => m.ia[k]), ib: e.inliers.map(k => m.ib[k]) };
     }
     checked.set(key, out); return out;
