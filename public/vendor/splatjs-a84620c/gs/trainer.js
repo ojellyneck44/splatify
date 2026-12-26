@@ -690,7 +690,8 @@ export class GSTrainer {
       this.shAdamData = new Float32Array([
         0.9, 0.999, 1e-15, 1,
         this.opts.shLr ?? 1.25e-4, this.n * this.shK * 3, this.shK * 3, 0,
-        1, 1, 0, 0,   // bc: 1/(1-b1^t), 1/(1-b2^t) — set per step by _adamBias()
+        // z: splatify (2026-12-25): how much of the angle-dependent colour's hue (not its brightness: shine is mostly white) is let go each step. Nothing held it where no frame looked from: a beige wall by house 1's stairs was purple from across the room
+        1, 1, this.opts.shPull ?? 0, 0,   // bc: 1/(1-b1^t), 1/(1-b2^t) — set per step by _adamBias()
       ]);
       new Uint32Array(this.shAdamData.buffer)[7] = this.cap * 16; // proj tail (compact list)
     }

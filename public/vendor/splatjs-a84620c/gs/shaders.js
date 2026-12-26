@@ -1555,7 +1555,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u,
   vBuf[j] = v;
   let mh = m * au.bc.x;
   let vh = v * au.bc.y;
-  sh[j] = sh[j] - au.cfg.x * mh / (sqrt(vh) + au.hp.z);
+  var pull = 0.0;
+  if (au.bc.z > 0.0) { // splatify, opts.shPull: towards the mean of red, green and blue. The other two may already have moved this step: no matter, a step is tiny
+    let K3 = u32(au.cfg.z); let K = K3 / 3u; let o = j - j % K3 + (j % K3) % K;
+    pull = au.bc.z * (sh[j] - (sh[o] + sh[o + K] + sh[o + 2u * K]) / 3.0);
+  }
+  sh[j] = sh[j] - pull - au.cfg.x * mh / (sqrt(vh) + au.hp.z);
 }
 `;
 
