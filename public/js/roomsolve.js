@@ -20,7 +20,7 @@ const BACK = 6, LOOP_EVERY = 2, LOOP_GAP = 60, SEED_EVERY = 4;
 // depthOf(i): { d (metres, w x h), w, h, rgb (RGBA at w x h) } for frame i; by default the metric model on files[i] (tests give their own).
 // geom: Splat.js's geometry module (tests import it from disk). Bundle adjustment on keyframes was tried and made no difference
 // on room_living.mov (23.06 -> 22.94 dB), so there's none.
-export async function roomSolve(files, features, matches, { f, width, height, matcher = null, depthOf = null, geom = null, dump = null, pieces = null, log = () => {}, onProgress = () => {} }) {
+export async function roomSolve(files, features, matches, { f, width, height, matcher = null, depthOf = null, geom = null, dump = null, layout = null, log = () => {}, onProgress = () => {} }) {
   const G = geom || await import(GEOM);
   const { ransacE, refinePose, triangulateN, so3Log, rodrigues, m3mul, m3t, m3mulv, jacobiEigen, makeRng, p3pBearings, reprojError } = G;
   // PnP by P3P (three points a hypothesis): Splat.js's pnpRansac builds each from six by DLT, which depth's noise defeats (on the same
@@ -160,33 +160,6 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   }
   log(`room solve: chain placed ${n} of ${n}, ${fallbacks - byDepth} by turning alone and ${byDepth} by lining up their depth (too few matches ${why.few}, no PnP ${why.pnp}, too few inliers ${why.inliers}, too far a step ${why.step})`);
 
-  // 2b. COLMAP's pieces (js/colmap.js roomPieces), where it placed a stretch: each scaled to metres against the chain, and the chain
-  // rebuilt from them, so a step inside a piece is COLMAP's and only the gaps between pieces (a plain hallway) are the depth's. Their
-  // frames 3, 10 and 30 apart are tied in the pose graph too, which keeps each piece whole while the loops bend the gaps.
-  const pieceE = [];
-  if (pieces?.length) {
-    // a piece split where it jumps: a step over 8x its median between frames (COLMAP dropping a few frames on a look-alike place)
-    pieces = pieces.flatMap(p => { const C = p.R.map((Rk, k) => centre(Rk, p.t[k])), st = C.slice(1).map((c, k) => Math.hypot(...sub(c, C[k])) / Math.max(1, p.frames[k + 1] - p.frames[k])), med = [...st].sort((x, y) => x - y)[st.length >> 1] || 0, out = []; let from = 0;
-      const cut = k => { if (k - from >= 20) out.push({ frames: p.frames.slice(from, k), R: p.R.slice(from, k), t: p.t.slice(from, k), depths: p.depths?.filter(([fr]) => fr >= p.frames[from] && fr <= p.frames[k - 1]) }); from = k; };
-      st.forEach((d, k) => { if (d > 8 * med) cut(k + 1); }); cut(p.frames.length); return out; });
-    const owner = new Int32Array(n).fill(-1), at = pieces.map(p => new Map(p.frames.map((fr, k) => [fr, k])));
-    pieces.forEach((p, pi) => { const C = p.R.map((Rk, k) => centre(Rk, p.t[k])), r = [];
-      for (let k = 0; k + 5 < p.frames.length; k++) { const a = p.frames[k], b = p.frames[k + 5]; if (b - a > 12 || weak[a] || weak[b]) continue; const pd = Math.hypot(...sub(C[k], C[k + 5])), cd = Math.hypot(...sub(centre(R[a], T[a]), centre(R[b], T[b]))); if (pd > 1e-9 && cd > 0.02) r.push(cd / pd); }
-      r.sort((x, y) => x - y); p.s = r.length >= 5 ? r[r.length >> 1] : null;
-      if (p.depths?.length >= 50) { const q = p.depths.map(([fr, k, z]) => depthAt(fr, k) / z).filter(x => x > 0 && isFinite(x)).sort((x, y) => x - y); if (q.length >= 50) p.s = q[q.length >> 1]; } // its points' depth against the depth maps: metres without the chain
-      if (p.s) for (const fr of p.frames) if (owner[fr] < 0 || pieces[owner[fr]].frames.length < p.frames.length) owner[fr] = pi; });
-    const rel = (pi, a, b) => { const p = pieces[pi], ka = at[pi].get(a), kb = at[pi].get(b), Rab = m3mul(Float64Array.from(p.R[kb]), m3t(Float64Array.from(p.R[ka]))), tab = sub(p.t[kb], m3mulv(Rab, p.t[ka])); return { Rab, tab: tab.map(x => x * p.s) }; };
-    let kept = 0; const Rc = R.map(x => Float64Array.from(x)), Tc = T.map(x => [...x]); // the depth chain as it was: its steps fill the gaps
-    for (let i = 1; i < n; i++) {
-      const o = owner[i]; let Rab, tab;
-      if (o >= 0 && at[o].has(i - 1)) { ({ Rab, tab } = rel(o, i - 1, i)); weak[i] = 0; kept++; }
-      else { Rab = m3mul(Rc[i], m3t(Rc[i - 1])); tab = sub(Tc[i], m3mulv(Rab, Tc[i - 1])); }
-      R[i] = m3mul(Rab, R[i - 1]); T[i] = sub(m3mulv(Rab, T[i - 1]), [-tab[0], -tab[1], -tab[2]]);
-    }
-    pieces.forEach((p, pi) => { if (!p.s) return; for (const gap of [3, 10, 30]) for (let k = 0; k + gap < p.frames.length; k += Math.max(1, gap >> 1)) { const a = p.frames[k], b = p.frames[k + gap]; if (owner[a] !== pi || owner[b] !== pi) continue; const { Rab, tab } = rel(pi, a, b); pieceE.push({ a, b, Rab, tab, wr: 50, wt: 33 }); } /* only frames it owns: where chunks overlap, two pieces scaled apart told the graph two sizes */ });
-    log(`room solve: ${pieces.filter(p => p.s).length} of ${pieces.length} COLMAP pieces joined (${kept} steps theirs, ${n - 1 - kept} the depth chain's; scales ${pieces.map(p => p.s ? p.s.toFixed(2) : '-').join(' ')})`);
-  }
-
   // 3. places seen again: every LOOP_EVERY-th frame against every other, LOOP_GAP or more apart, on the GPU matcher
   const loops = [], cand = [];
   for (let a = 0; a < n; a += LOOP_EVERY) for (let b = a + LOOP_GAP; b < n; b += LOOP_EVERY) if (!raw.has(a * n + b)) cand.push([a, b]);
@@ -203,7 +176,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   }
   // dump: the solve's inputs as they stand here (keypoints, every pair's matches with the places seen twice, half-size depth), for
   // replaying it in Node in a minute (scripts/dev/roomreplay.mjs) instead of an hour's app run
-  if (dump) await dump({ f, width, height, keypoints: features.map(x => x.keypoints), matches: [...raw.values()].map(m => ({ a: m.a, b: m.b, ia: m.ia, ib: m.ib })), depth: D });
+  if (dump) await dump({ f, width, height, keypoints: features.map(x => x.keypoints), matches: [...raw.values()].map(m => ({ a: m.a, b: m.b, ia: m.ia, ib: m.ib })), depth: D, layout });
   for (const [key, m] of raw) {
     if (m.b - m.a < LOOP_GAP) continue;
     const p = verify(m.a, m.b); if (!p || p.ia.length < 30) continue;
@@ -213,6 +186,29 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     loops.push({ a: p.a, b: p.b, R: r.R, t: r.t });
   }
   log(`room solve: ${loops.length} places seen twice`);
+
+  // 3b. COLMAP's layout, where it placed most of the walk in one go (js/colmap.js: every 2nd or 3rd frame, refined all together): its cameras are held and the others hang between them.
+  // On house 2, 416 of 587 frames: the passes agreed in 34% of depths where the chain and the graph had 26% on the same frames.
+  const hangs = [], anchor = new Map();
+  if (layout?.frames.length >= 60) {
+    const p = layout, C = p.R.map((Rk, k) => centre(Rk, p.t[k])), scale = ks => { const has = new Set(ks.map(k => p.frames[k])), q = p.depths.filter(d => has.has(d[0])).map(([fr, k, z]) => depthAt(fr, k) / z).filter(x => x > 0 && isFinite(x)).sort((x, y) => x - y); return q.length >= 30 ? q[q.length >> 1] : null; };
+    // stretches without a jump; first without the odd frame thrown far off, which would cut the walk either side of it
+    const step = (a, b) => Math.hypot(...sub(C[a], C[b])) / (p.frames[b] - p.frames[a]), all = C.map((_, k) => k), med = all.slice(1).map(k => step(k - 1, k)).sort((x, y) => x - y)[C.length >> 1], runs = ks => { const o = [[ks[0]]]; for (let k = 1; k < ks.length; k++) step(ks[k - 1], ks[k]) > 8 * med ? o.push([ks[k]]) : o.at(-1).push(ks[k]); return o; };
+    const parts = runs(runs(all).filter(r => r.length >= 4).flat()).filter(r => r.length >= 10).sort((a, b) => b.length - a.length), s = parts.length ? scale(parts[0]) : null, take = ks => { for (const k of ks) anchor.set(p.frames[k], { R: Float64Array.from(p.R[k]), t: p.t[k].map(v => v * s) }); };
+    const fits = ({ a, b, R: Rl, t: tl }, A, B) => { const Rab = m3mul(B.R, m3t(A.R)), d = sub(B.t, m3mulv(Rab, A.t)); return Math.hypot(...so3Log(m3mul(m3t(Rl), Rab))) < 0.2 && Math.hypot(d[0] - tl[0], d[1] - tl[1], d[2] - tl[2]) < 0.6; };
+    if (s) { take(parts[0]); for (const r of parts.slice(1)) { // another stretch only at the same size, and where the places seen twice say so too
+      const z = scale(r), at = new Map(r.map(k => [p.frames[k], { R: Float64Array.from(p.R[k]), t: p.t[k].map(v => v * s) }])), L = loops.filter(l => at.has(l.a) !== at.has(l.b) && (at.has(l.a) || anchor.has(l.a)) && (at.has(l.b) || anchor.has(l.b))), ok = L.filter(l => fits(l, at.get(l.a) ?? anchor.get(l.a), at.get(l.b) ?? anchor.get(l.b))).length;
+      const good = z && Math.abs(Math.log(z / s)) < Math.log(1.35) && L.length >= 3 && ok >= 0.5 * L.length; log(`room solve: layout frames ${p.frames[r[0]]}-${p.frames[r.at(-1)]}: ${z?.toFixed(2)} m a unit against ${s.toFixed(2)}, ${ok} of ${L.length} places seen twice agree${good ? '' : ': left out'}`); if (good) take(r); } }
+    if (anchor.size < 0.15 * n) { log(`room solve: COLMAP's layout not used (${anchor.size} of ${n} frames)`); anchor.clear(); }
+    else {
+      const Rc = R.map(x => Float64Array.from(x)), Tc = T.map(x => [...x]), A = [...anchor.keys()].sort((a, b) => a - b), by = (a, i) => { const Rab = m3mul(Rc[i], m3t(Rc[a])), tab = sub(Tc[i], m3mulv(Rab, Tc[a])), P = anchor.get(a), w = m3mulv(Rab, P.t); return [m3mul(Rab, P.R), [0, 1, 2].map(k => w[k] + tab[k])]; };
+      for (let i = 0, k = 0; i < n; i++) { while (k + 1 < A.length && A[k + 1] <= i) k++; const a = A[k], b = A[k + 1]; if (anchor.has(i)) { const P = anchor.get(i); R[i] = P.R; T[i] = [...P.t]; } else [R[i], T[i]] = by(b != null && i > a && b - i < i - a ? b : a, i); }
+      for (let i = 1; i < n; i++) if (!anchor.has(i) || !anchor.has(i - 1)) { const Rab = m3mul(Rc[i], m3t(Rc[i - 1])); hangs.push({ a: i - 1, b: i, Rab, tab: sub(Tc[i], m3mulv(Rab, Tc[i - 1])), wr: weak[i] === 1 ? 2 : weak[i] === 2 ? 25 : 50, wt: weak[i] === 1 ? 2 : weak[i] === 2 ? 12 : 33 }); }
+      for (const i of anchor.keys()) weak[i] = 0;
+      log(`room solve: ${anchor.size} of ${n} frames held where COLMAP placed them (${p.frames.length - anchor.size} of its own left out, ${s.toFixed(2)} m a unit)`);
+    }
+  }
+  const agreed = loops.filter(l => { const a = anchor.get(l.a), b = anchor.get(l.b); if (!a || !b) return false; const Rab = m3mul(b.R, m3t(a.R)), d = sub(b.t, m3mulv(Rab, a.t)); return Math.hypot(...so3Log(m3mul(m3t(l.R), Rab))) < 0.2 && Math.hypot(d[0] - l.t[0], d[1] - l.t[1], d[2] - l.t[2]) < 0.6; }); // between two held frames: for the tightening
 
   // 4. pose graph: the chain's steps (loose where it turned alone) and the loops; Levenberg-Marquardt, sparse 6x6 blocks,
   // solved by conjugate gradients
@@ -224,12 +220,14 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   // Loops that the rest won't agree with are dropped and the graph solved again from the chain: a house has many doors and walls
   // alike, and one wrong "seen twice" bends the whole path (house 2: 228 loops, cost left at 266,000; 2026-12-19). A loop is wrong
   // when, solved with the others, it is still off by over 3x the loops' median and over 5° or 30 cm.
-  const chainE = E.slice(0, n - 1).concat(pieceE), R0 = P.R.map(x => Float64Array.from(x)), T0 = P.T.map(x => [...x]);
+  if (anchor.size) E.splice(0, n - 1, ...hangs); const nChain = anchor.size ? hangs.length : n - 1;
+  const holds = [...anchor].map(([i, A]) => ({ nodes: [i], f: (Ri, ti) => { const w = so3Log(m3mul(m3t(A.R), Ri)), c = m3mulv(m3t(Ri), ti), d = m3mulv(m3t(A.R), A.t); return [60 * w[0], 60 * w[1], 60 * w[2], 30 * (c[0] - d[0]), 30 * (c[1] - d[1]), 30 * (c[2] - d[2])]; } }));
+  const chainE = E.slice(0, nChain), R0 = P.R.map(x => Float64Array.from(x)), T0 = P.T.map(x => [...x]);
   const loopOff = e => { const Rp = m3mul(P.R[e.b], m3t(P.R[e.a])), tp = sub(P.T[e.b], m3mulv(Rp, P.T[e.a])), w = so3Log(m3mul(m3t(e.Rab), Rp)); return [Math.hypot(...w) * 180 / Math.PI, Math.hypot(tp[0] - e.tab[0], tp[1] - e.tab[1], tp[2] - e.tab[2])]; };
-  let keptLoops = E.slice(n - 1), g1, dropped = 0;
+  let keptLoops = E.slice(nChain).filter(e => !anchor.has(e.a) || !anchor.has(e.b)), g1, dropped = 0;
   for (let round = 0; round < 5; round++) {
     P.R = R0.map(x => Float64Array.from(x)); P.T = T0.map(x => [...x]);
-    const terms = chainE.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) }));
+    const terms = chainE.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) })).concat(holds);
     g1 = solveGraph(P, terms, n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.7 + 0.1 * it / k, 'Taking out the drift'));
     if (keptLoops.length < 3) break;
     const off = keptLoops.map(loopOff), med = k => off.map(o => o[k]).sort((x, y) => x - y)[off.length >> 1], mr = med(0), mt = med(1);
@@ -237,7 +235,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     if (keep.length === keptLoops.length) break;
     dropped += keptLoops.length - keep.length; keptLoops = keep;
   }
-  const terms = chainE.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) }));
+  const terms = chainE.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) })).concat(holds);
   log(`room solve: pose graph ${g1.start.toFixed(0)} -> ${g1.end.toFixed(1)} (${keptLoops.length} loops${dropped ? `, ${dropped} dropped that the rest disagreed with` : ''})`);
 
   let floors = [], ways = null, held = [];
@@ -299,7 +297,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   // 4d. every place two frames both saw, held to the pixel (js/tighten.js): the graph above knows only each pair's best guess, and left passes centimetres to decimetres apart.
   let tight = null; if (globalThis.localStorage?.getItem('splatlet.tighten') !== '0') try {
     onProgress(0.88, 'Fine-tuning the cameras');
-    const good = new Set(keptLoops.map(e => e.a * n + e.b)), ms = [...checked.values()].filter(p => p && (Math.abs(p.b - p.a) < LOOP_GAP || good.has(Math.min(p.a, p.b) * n + Math.max(p.a, p.b)))) /* not the look-alikes the graph threw out */, r = await tightened({ R: P.R, T: P.T, f, cx, cy, kp: features.map(x => x.keypoints), matches: ms, log: s => log(`room solve: tighten ${s}`), onProgress: k => onProgress(0.88 + 0.02 * k, 'Fine-tuning the cameras') }), held = r.seen.filter(v => v >= 12).length;
+    const good = new Set(keptLoops.concat(agreed).map(e => e.a * n + e.b)), ms = [...checked.values()].filter(p => p && (Math.abs(p.b - p.a) < LOOP_GAP || good.has(Math.min(p.a, p.b) * n + Math.max(p.a, p.b)))) /* not the look-alikes the graph threw out */, r = await tightened({ R: P.R, T: P.T, f, cx, cy, kp: features.map(x => x.keypoints), matches: ms, log: s => log(`room solve: tighten ${s}`), onProgress: k => onProgress(0.88 + 0.02 * k, 'Fine-tuning the cameras') }), held = r.seen.filter(v => v >= 12).length;
     if (held > n / 2) { tight = r; P.R = r.R; P.T = r.T; r.seen.forEach((v, i) => { if (v >= 12) weak[i] = 0; }); } else log(`room solve: cameras left as they were (points hold only ${held} of ${n})`);
   } catch (e) { log(`room solve: cameras not tightened (${e.message})`); }
 

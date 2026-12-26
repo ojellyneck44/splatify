@@ -37,3 +37,23 @@ test('a worktop filmed close up is not the floor', () => {
   assert.ok(!on.some(i => i >= 25 && i < 40), 'the 15 frames over the worktop are left out');
   assert.ok(on.length >= 40, `the rest are kept (${on.length} of 45)`);
 });
+
+test('the cameras COLMAP placed are held, all but a stretch in the wrong place, and the rest hang between them', async () => {
+  // as above, but the depth model is up to 15% off from frame to frame, slowly, as the real one is: the chain alone drifts
+  const W = 160, H = 240, f = 150, N = 160, LO = [-3, -1.3, -2.5], HI = [3, 1.3, 2.5]; let seed = 5; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const pts = Array.from({ length: 1800 }, () => { const a = (rnd() * 3) | 0, p = [0, 1, 2].map(k => LO[k] + rnd() * (HI[k] - LO[k])); p[a] = rnd() < 0.5 ? LO[a] : HI[a]; return p; }), yaw = a => Float64Array.from([Math.cos(a), 0, -Math.sin(a), 0, 1, 0, Math.sin(a), 0, Math.cos(a)]);
+  const cams = Array.from({ length: N }, (_, i) => { const a = i * 2 * Math.PI / N, C = [1.2 * Math.cos(a), 0.1, 0.9 * Math.sin(a)], R = yaw(a); return { R, t: geom.m3mulv(R, C).map(v => -v), C }; }), off = i => 1 + 0.15 * Math.sin(i / 9);
+  const seen = cams.map(c => { const m = new Map(); pts.forEach((X, k) => { const q = geom.m3mulv(c.R, X), z = q[2] + c.t[2]; if (z < 0.1) return; const u = f * (q[0] + c.t[0]) / z + W / 2, v = f * (q[1] + c.t[1]) / z + H / 2; if (u >= 0 && v >= 0 && u < W && v < H) m.set(k, [u, v, z]); }); return m; }), index = seen.map(m => new Map([...m.keys()].map((k, j) => [k, j])));
+  const features = seen.map(m => { const kp = new Float32Array(6 * m.size); [...m.values()].forEach((p, j) => kp.set([p[0], p[1]], 6 * j)); return { keypoints: kp }; }), matches = [];
+  for (let a = 0; a < N; a++) for (let b = a + 1; b < N; b++) { if (b - a > 6 && b - a < N - 8) continue; /* neighbours, and the walk's end where it began */ const ks = [...seen[a].keys()].filter(k => index[b].has(k)); if (ks.length) matches.push({ a, b, ia: Uint32Array.from(ks, k => index[a].get(k)), ib: Uint32Array.from(ks, k => index[b].get(k)) }); }
+  const depthOf = async i => { const c = cams[i], w = 2 * W, h = 2 * H, d = new Float32Array(w * h), Rt = geom.m3t(c.R); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const r = geom.m3mulv(Rt, [(x / 2 - W / 2) / f, (y / 2 - H / 2) / f, 1]); let z = Infinity; for (let a = 0; a < 3; a++) for (const s of [LO[a], HI[a]]) { const t = (s - c.C[a]) / r[a]; if (t > 0 && t < z) z = t; } d[y * w + x] = z * off(i); } return { d, w, h, rgb: new Uint8Array(4 * w * h) }; };
+  // COLMAP's: every 2nd frame, half the size, turned its own way; frames 100 to 126 carried 4 m off to a place that looks the same
+  const turn = yaw(0.7), frames = cams.map((_, i) => i).filter(i => i % 2 === 0), away = i => i >= 100 && i <= 126, layout = { frames, R: [], t: [], depths: [] };
+  for (const i of frames) { const R = geom.m3mul(cams[i].R, geom.m3t(turn)), C = geom.m3mulv(turn, cams[i].C.map((v, k) => v + (away(i) && k === 0 ? 4 : 0))); layout.R.push(Array.from(R)); layout.t.push(geom.m3mulv(R, C).map(v => -v / 2)); [...seen[i].values()].forEach((p, j) => { if (j % 5 === 0) layout.depths.push([i, j, p[2] / 2]); }); }
+  const said = [], solve = l => roomSolve(cams.map((_, i) => ({ name: `${i}.jpg` })), features, matches, { f, width: W, height: H, depthOf, geom, layout: l, log: m => said.push(m) });
+  // how far the cameras are from the truth, both laid on each other at three frames
+  const err = r => { const D = r.images.map(im => geom.m3mulv(geom.m3t(im.R), im.t).map(v => -v)), h = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); const e = []; for (let i = 0; i < N; i += 7) for (let j = i + 1; j < N; j += 7) e.push(Math.abs(h(D[i], D[j]) - h(cams[i].C, cams[j].C))); return e.sort((a, b) => a - b)[Math.floor(0.9 * e.length)]; };
+  const held = err(await solve(layout));
+  assert.ok(said.some(m => /frames 100-126: .*left out/.test(m)), said.filter(m => /layout|held/.test(m)).join('\n')); assert.ok(said.some(m => /^room solve: 66 of 160 frames held/.test(m)));
+  assert.ok(held < 0.06, `9 in 10 distances between cameras within ${held.toFixed(3)} m, the stretch put elsewhere included`);
+});
