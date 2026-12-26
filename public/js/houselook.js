@@ -28,6 +28,14 @@ export function phantoms(look, L, u, log = () => {}) {
   return L.filter(t => { if (t.kind !== 'chair' || t.seat || t.frames > 4 || empty(t) < 0.9) return true; log(`a chair at ${(t.x / u).toFixed(1)}, ${(t.z / u).toFixed(1)}: looked through, left out`); return false; });
 }
 
+// Chairs, those at a table too, that nearly every frame facing them looks straight through: 84 to 100% for three in house 1, 55% at most for all other furniture there and in house 2 (2026-12-26).
+export function unseen({ maps }, { ax }, floor, yaw, L, u, log = () => {}) {
+  const c0 = Math.cos(yaw), s0 = Math.sin(yaw); return L.filter(t => {
+    if (t.kind !== 'chair') return true; const P = []; for (const [n, B] of t.blocks.entries()) { const cs = Math.cos(B.turn), sn = Math.sin(B.turn); for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (const y of n ? [B.h - 0.1, B.h - 0.25] : [B.h - 0.02]) { const X = i / 5 * B.w, Z = j / 5 * B.d, x = B.x + X * cs - Z * sn, z = B.z + X * sn + Z * cs, a = x * c0 - z * s0, c = x * s0 + z * c0, b = floor + y * u; P.push([0, 1, 2].map(k => a * ax[0][k] + b * ax[1][k] + c * ax[2][k])); } }
+    let n = 0, through = 0; for (const m of maps) { let on = 0, past = 0; for (const p of P) { const [x, y, z] = [0, 1, 2].map(k => m.R[3 * k] * p[0] + m.R[3 * k + 1] * p[1] + m.R[3 * k + 2] * p[2] + m.t[k]); if (z < 0.4 * u || z > 4 * u) continue; const i = Math.floor(m.fx * x / z + m.cx), j = Math.floor(m.fy * y / z + m.cy); if (i < 0 || j < 0 || i >= m.w || j >= m.h) continue; const d = m.depth[j * m.w + i]; if (!(d > 0)) continue; if (d - z > 0.3 * u + 0.06 * z) past++; else if (d - z > -0.35 * u) on++; } if (on + past > 8) { n++; if (past > 0.7 * (on + past)) through++; } }
+    if (n < 12 || through < 0.8 * n) return true; log(`a chair at ${(t.x / u).toFixed(1)}, ${(t.z / u).toFixed(1)}: ${through} of ${n} frames look through it, left out`); return false; });
+}
+
 // A table as high as a worktop that the frames can't look under is a kitchen island: 41% of the looks under house 1's went through, 69 to 91% under real tables.
 export function filled(look, t, u) {
   const B = t.blocks[0]; if (t.kind !== 'table' || B.h < 0.8) return false; const G = places(look, B, [0.3, 0.45, 0.6], u, 8); return G.filter(v => v === v).length > 32 && mean(G) < 0.45;

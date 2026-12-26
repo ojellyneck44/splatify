@@ -1,7 +1,7 @@
 // A made-up house, drawn as depth from places walked through it: its walls, its furniture and the solid made of them (js/house.js), and its empty air (js/houseair.js).
 import { mostlySeen } from '../public/js/houseplan.js';
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { surfaceNets, windsOutward } from '../public/js/mesh.js'; import { houseShape, houseMesh, bare } from '../public/js/house.js'; import { houseAir, inAir, floorField, floorAt } from '../public/js/houseair.js'; import { printCheck } from '../public/js/print.js';
+import { surfaceNets, windsOutward } from '../public/js/mesh.js'; import { houseShape, houseMesh, houseSolid, legged, bare } from '../public/js/house.js'; import { houseAir, inAir, floorField, floorAt } from '../public/js/houseair.js'; import { printCheck } from '../public/js/print.js';
 const H = 2.5, WALLS = [[0, 0, 10, 0], [10, 0, 10, 4], [10, 4, 6, 4], [6, 4, 6, 5], [6, 5, 0, 5], [0, 5, 0, 0], [6, 0, 6, 1.5], [6, 2.7, 6, 4]], BOX = [2, 1.8, 3.6, 2.6, 0.75]; // two rooms and the wall between them, with a doorway; a table
 const cast = (o, d) => { let best = 1e9; const y = d[1] > 0 ? (H - o[1]) / d[1] : -o[1] / d[1]; if (y > 0) best = y; for (const [a, b, c, e] of WALLS) { const dx = c - a, dz = e - b, k = d[0] * dz - d[2] * dx; if (Math.abs(k) < 1e-9) continue; const s = ((a - o[0]) * dz - (b - o[2]) * dx) / k, v = ((a - o[0]) * d[2] - (b - o[2]) * d[0]) / k; if (s > 1e-6 && v >= 0 && v <= 1) best = Math.min(best, s); }
   let n = 0, f = 1e9; [[0, BOX[0], BOX[2]], [1, 0, BOX[4]], [2, BOX[1], BOX[3]]].forEach(([k, l, h]) => { const p = (l - o[k]) / d[k], q = (h - o[k]) / d[k]; n = Math.max(n, Math.min(p, q)); f = Math.min(f, Math.max(p, q)); }); return n < f && n > 1e-6 ? Math.min(best, n) : best; };
@@ -111,4 +111,15 @@ test('a scrap of colour in a part nobody filmed is left out, and what was filmed
 test('a table with a corner through a wall is pulled back to it, and one inside stays as it is', async () => {
   const { pulled } = await import('../public/js/house.js'), in_ = (x, z) => x <= 1 || z <= 0.6, B = { x: 0.5, z: 0.5, w: 1.4, d: 0.9, h: 0.75, turn: 0, r: 0 }; // the house's wall is at x = 1 past z = 0.6
   const q = pulled(B, in_, 1); assert.ok(q.x + q.w / 2 <= 1.001, `right side at ${q.x + q.w / 2}`); assert.ok(Math.abs(q.x - q.w / 2 + 0.2) < 1e-6 && q.d === 0.9); assert.deepEqual(pulled({ ...B, x: 0.2 }, in_, 1), { ...B, x: 0.2 });
+});
+test('a chair the frames look straight through is left out, one they stop at stays, and one few frames faced stays too', async () => {
+  const { unseen } = await import('../public/js/houselook.js'), ax = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], t = { kind: 'chair', seat: true, x: 0, z: 0, blocks: [{ h: 0.45, x: 0, z: 0, w: 0.45, d: 0.45, turn: 0 }, { h: 0.9, x: 0, z: 0.2, w: 0.45, d: 0.08, turn: 0 }] };
+  const map = z => ({ R: [1, 0, 0, 0, -1, 0, 0, 0, -1], t: [0, 0.6, 2], fx: 50, fy: 50, cx: 40, cy: 40, w: 80, h: 80, depth: new Float32Array(6400).fill(z) }), left = (n, z) => unseen({ maps: Array.from({ length: n }, () => map(z)) }, { ax }, 0, 0, [t], 1).length;
+  assert.equal(left(20, 4), 0); assert.equal(left(20, 2), 1); assert.equal(left(5, 4), 1);
+});
+test('a chair and a table stand on four legs in the model that is looked at: open under the seat, solid at a leg', () => {
+  const house = { u: 1, cells: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]], edges: [[-2, -2, 2, -2], [2, -2, 2, 2], [2, 2, -2, 2], [-2, 2, -2, -2]], inner: [] }, chair = { name: 'Chair', seat: true, blocks: [{ h: 0.45, x: 0, z: 0, w: 0.45, d: 0.45, turn: 0, r: 0 }, { h: 0.9, x: 0, z: 0.2, w: 0.45, d: 0.08, turn: 0, r: 0 }] };
+  const at = blocks => houseSolid(house, { floor: 0, top: 2.5, T: 0.1, h: 0.025, blocks }), open = at(legged(chair, 1)), full = at(chair.blocks);
+  assert.ok(full(0, 0.2, 0) > 0 && open(0, 0.2, 0) < 0 && open(0, 0.42, 0) > 0 && open(0, 0.7, 0.2) > 0 && open(0.175, 0.2, 0.175) > 0 && open(0, -0.05, 0) > 0);
+  assert.equal(legged({ name: 'Sofa', blocks: chair.blocks }, 1), chair.blocks);
 });
