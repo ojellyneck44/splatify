@@ -21,7 +21,7 @@ const BACK = 6, LOOP_EVERY = 2, LOOP_GAP = 60, SEED_EVERY = 4;
 // geom: Splat.js's geometry module (tests import it from disk). Bundle adjustment on keyframes was tried and made no difference
 // on room_living.mov (23.06 -> 22.94 dB), so there's none.
 export async function roomSolve(files, features, matches, { f, width, height, matcher = null, depthOf = null, geom = null, dump = null, layout = null, more = null, log = () => {}, onProgress = () => {} }) {
-  const G = geom || await import(GEOM);
+  geom ??= await import(GEOM); const G = geom;
   const { ransacE, refinePose, triangulateN, so3Log, rodrigues, m3mul, m3t, m3mulv, jacobiEigen, makeRng, p3pBearings, reprojError } = G;
   // PnP by P3P (three points a hypothesis): Splat.js's pnpRansac builds each from six by DLT, which depth's noise defeats (on the same
   // data, 90 frames with no pose at all and 89 with too few inliers against the prototype's EPnP)

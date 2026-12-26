@@ -2,7 +2,7 @@
 // a walk through several rooms in small steps is kept whole.
 import test from 'node:test'; import assert from 'node:assert/strict';
 globalThis.localStorage ??= { getItem: () => null };
-const { dropStrayPieces } = await import('../public/js/colmap.js');
+const { dropStrayPieces, holdsTogether } = await import('../public/js/colmap.js');
 const cam = (x, y = 0) => ({ registered: true, R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [-x, -y, 0] });
 test('a stretch placed elsewhere is dropped, the walk kept', () => {
   const ims = Array.from({ length: 200 }, (_, i) => cam(0.1 * i));
@@ -14,4 +14,9 @@ test('a stretch placed elsewhere is dropped, the walk kept', () => {
 test('a walk in small steps loses nothing', () => {
   const ims = Array.from({ length: 200 }, (_, i) => cam(Math.cos(i / 10), Math.sin(i / 10) + 0.05 * i));
   assert.equal(dropStrayPieces(ims), 0);
+});
+test('placed in number but all in short pieces is not a layout to keep', () => {
+  const pieces = Array.from({ length: 200 }, (_, i) => cam(0.1 * i + 40 * (Math.floor(i / 10) % 2), 7 * Math.floor(i / 10)));
+  assert.equal(holdsTogether(pieces, 200), false); assert.ok(pieces.every(im => im.registered)); // only asked, nothing dropped
+  const walk = Array.from({ length: 200 }, (_, i) => cam(0.1 * i)); assert.equal(holdsTogether(walk, 200), true); assert.equal(holdsTogether(walk, 240), false);
 });

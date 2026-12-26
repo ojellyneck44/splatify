@@ -169,15 +169,15 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, ben
     const step = Math.ceil(n / (+localStorage.getItem('splatlet.roomcap') || 600)), sel = [...Array(n).keys()].filter(i => i % step === 0), pos = new Map(sel.map((i, k) => [i, k]));
     const sub = step === 1 ? matches.slice() : matches.filter(m => pos.has(m.a) && pos.has(m.b)).map(m => ({ ...m, a: pos.get(m.a), b: pos.get(m.b) }));
     const again = await seenAgain(sel.map(i => features[i]), sub, await matcher(SiftMatcher), { log, onProgress }); sub.push(...again); const F = sel.map(i => features[i]); if (loma) loma.join(F, sub, loma.thinned(loma.found, step)); onProgress({ stage: 'mapping', done: 0, total: 1 });
-    const first = await reconstruct(sel.map(i => files[i].name), F, sub, { seed: 0, focal: lens.f /* measured over 60 frames: house 1 386 -> 473 of 566 placed, house 2 410 -> 499 of 587 (2026-12-26) */, onLog: m => log(`colmap: ${m}`) }), placed = first.images.filter(i => i.registered).length;
+    const first = await reconstruct(sel.map(i => files[i].name), F, sub, { seed: 0, focal: lens.f /* measured over 60 frames: house 1 386 -> 473 of 566 placed, house 2 410 -> 499 of 587 (2026-12-26) */, onLog: m => log(`colmap: ${m}`) }), placed = first.images.filter(i => i.registered).length, whole = holdsTogether(first.images, sel.length);
     const { explained } = await import('./prune.js?v=2'), fit = m => (m.length ? `${(100 * explained(first, F, m)).toFixed(0)}%` : 'none'); log(`colmap: the layout explains ${fit(sub.slice(0, sub.length - again.length))} of the matches in filming order, ${fit(again)} of the places seen twice`);
-    log(`colmap: the mapper placed ${placed} of ${sel.length}${step > 1 ? ` (every ${step}${step === 2 ? 'nd' : step === 3 ? 'rd' : 'th'} of ${n} frames)` : ''}${placed >= 0.9 * sel.length ? ': its cameras kept' : ': placing by depth instead'}`);
-    if (placed >= 0.9 * sel.length) { rc = first; rc.subset = step > 1; byDepth = false; F.forEach((x, k) => { features[sel[k]] = x; }); const k = dropStrayPieces(rc.images); if (k) log(`colmap: ${k} frames dropped: placed in short pieces the walk jumps into and out of`); if (localStorage.getItem('splatlet.roomdump') === '1') dumpBench(rc, sel.map(i => files[i])); }
+    log(`colmap: the mapper placed ${placed} of ${sel.length}${step > 1 ? ` (every ${step}${step === 2 ? 'nd' : step === 3 ? 'rd' : 'th'} of ${n} frames)` : ''}${whole ? ': its cameras kept' : placed >= 0.9 * sel.length ? ', but in short pieces: placing by depth instead' : ': placing by depth instead'}`);
+    if (whole) { rc = first; rc.subset = step > 1; byDepth = false; F.forEach((x, k) => { features[sel[k]] = x; }); const k = dropStrayPieces(rc.images); if (k) log(`colmap: ${k} frames dropped: placed in short pieces the walk jumps into and out of`); if (localStorage.getItem('splatlet.roomdump') === '1') dumpBench(rc, sel.map(i => files[i])); }
     // under that its cameras are still the best there are where it has them: the depth solve holds them and fills in the rest (splatlet.layout = 0: without, for tests)
     else if (localStorage.getItem('splatlet.layout') !== '0') try { layout = await layoutOf(first, sel, F, lens.f, log); } catch (e) { log(`colmap: its layout not kept (${e.message})`); }
   }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
-    const { roomSolve } = await import('./roomsolve.js?v=23'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
+    const { roomSolve } = await import('./roomsolve.js?v=24'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
     try { rc = await roomSolve(files, features, matches, { layout, more: loma && ((f, m) => loma.join(f, m, loma.found)), f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
     catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
   }
@@ -724,6 +724,8 @@ async function layoutOf(r, sel, features, f, log) {
   return { frames: reg.map(([, i]) => sel[i]), R: cams.map(c => Array.from(c.R)), t: cams.map(c => [...c.t]), depths: depths.filter((_, j) => j % every === 0) };
 }
 
+// Placed in number and in one piece: house 2 with LoMa had 541 of 587 placed, but all in short pieces, and all 541 were dropped (2026-12-26). House 3 keeps 81%.
+export const holdsTogether = (images, n) => { const reg = images.filter(im => im.registered).length; return reg >= 0.9 * n && dropStrayPieces(images.map(im => ({ ...im }))) <= reg / 3; };
 export function dropStrayPieces(images) {
   const reg = images.filter(im => im.registered); if (reg.length < 30) return 0;
   const C = reg.map(im => [0, 1, 2].map(k => -(im.R[k] * im.t[0] + im.R[3 + k] * im.t[1] + im.R[6 + k] * im.t[2])));
