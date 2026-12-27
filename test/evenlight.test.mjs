@@ -31,3 +31,10 @@ test('even light is left alone', () => {
   assert.equal(evenLight(pics, [0, -1, 0], [0, 0, 0]), null);
   assert.ok(pics.every(q => Math.abs(lum(q) - (0.5 + 0.02 * Math.cos(3 * q.th))) < 1e-6));
 });
+
+test('a side in the shade that is bluer too comes to the sunny side\'s colour; bluer on the bright side is left, as are clothes of another colour', () => {
+  const grey = (way, base = [0.5, 0.5, 0.5]) => { const pics = ring(() => 0.5); for (const q of pics) for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = base[i % 3] * Math.exp(0.12 * Math.cos(q.th) - way * [0.05, 0, -0.05][i % 3] * (1 - Math.cos(q.th))); return pics; }, blue = q => q.rgb[2] / q.rgb[0];
+  const a = grey(1); assert.ok(blue(a[8]) > 1.2); const r = evenLight(a, [0, -1, 0], [0, 0, 0]); assert.ok(r.blue > 0.15 && Math.abs(blue(a[8]) - 1) < 0.03 && Math.abs(blue(a[0]) - 1) < 0.01, JSON.stringify([r, blue(a[8]), blue(a[0])]));
+  const b = grey(-1); assert.equal(evenLight(b, [0, -1, 0], [0, 0, 0]).blue, 0);
+  const red = grey(1, [0.6, 0.2, 0.2]); assert.equal(evenLight(red, [0, -1, 0], [0, 0, 0]).blue, 0);
+});

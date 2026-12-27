@@ -194,6 +194,12 @@ export function sharpenFace(rgb, w, h, { amount = 1, sigma = 1.2, cap = 0.12 } =
 // against where round the subject it looks from, is fitted with a smooth curve (log brightness = c0 + c1 cos + c2 sin of the
 // direction): what one side has more of is the light, not the clothes. All are brought to one level (at most 1.8x):
 // a little over their average, or the brightest side's for a print; a difference under 15% is left alone. In place; returns { gain, before } or null.
+// How blue a picture's greyish cloth is, log(blue / red): skin (redder by over 15%) and coloured cloth are left out; null where there's little of it.
+function blueOf({ rgb, depth }, n) {
+  const K = new Float32Array(depth.length); let m = 0;
+  for (let i = 0; i < depth.length; i++) { if (!(depth[i] > 0 && depth[i] < Infinity)) continue; const r = rgb[3 * i], g = rgb[3 * i + 1], b = rgb[3 * i + 2], hi = Math.max(r, b), lo = Math.min(r, b); if (hi > 0.2 && hi < 0.98 && (b >= r ? b - r < 0.35 * b : r - b < 0.15 * r) && Math.abs(g - (r + b) / 2) < 0.08 * hi) K[m++] = Math.log(b / r); }
+  return m >= 200 && m >= 0.1 * n ? middle(K, m) : null;
+}
 export function evenLight(pics, up, mid, level = 0.3) {
   const u = norm(up), a = norm(cross(u, Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0])), b = cross(u, a), rows = [];
   for (const q of pics) {
@@ -201,24 +207,31 @@ export function evenLight(pics, up, mid, level = 0.3) {
     const L = new Float32Array(q.depth.length); let n = 0; for (let i = 0; i < q.depth.length; i++) if (q.depth[i] > 0 && q.depth[i] < Infinity) L[n++] = (0.299 * q.rgb[3 * i] + 0.587 * q.rgb[3 * i + 1] + 0.114 * q.rgb[3 * i + 2]);
     if (n < 200) continue;
     const d = sub(q.C, mid), th = Math.atan2(dot(d, b), dot(d, a));
-    rows.push({ q, th, y: Math.log(Math.max(0.02, middle(L, n))) });
+    rows.push({ q, th, y: Math.log(Math.max(0.02, middle(L, n))), blue: blueOf(q, n) });
   }
   if (rows.length < 6) return null;
-  const M = new Float64Array(9), g = new Float64Array(3);
-  for (const r of rows) { const f = [1, Math.cos(r.th), Math.sin(r.th)]; for (let i = 0; i < 3; i++) { g[i] += f[i] * r.y; for (let j = 0; j < 3; j++) M[3 * i + j] += f[i] * f[j]; } }
-  const det3 = m => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]), D = det3(M); if (Math.abs(D) < 1e-9) return null;
-  const c = [0, 1, 2].map(k => { const m = Float64Array.from(M); for (let i = 0; i < 3; i++) m[3 * i + k] = g[i]; return det3(m) / D; }), amp = Math.hypot(c[1], c[2]);
+  const fit = (rows, y) => { // y = c0 + c1 cos + c2 sin
+    const M = new Float64Array(9), g = new Float64Array(3);
+    for (const r of rows) { const f = [1, Math.cos(r.th), Math.sin(r.th)]; for (let i = 0; i < 3; i++) { g[i] += f[i] * y(r); for (let j = 0; j < 3; j++) M[3 * i + j] += f[i] * f[j]; } }
+    const det3 = m => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]), D = det3(M); if (Math.abs(D) < 1e-9) return null;
+    return [0, 1, 2].map(k => { const m = Float64Array.from(M); for (let i = 0; i < 3; i++) m[3 * i + k] = g[i]; return det3(m) / D; });
+  };
+  const c = fit(rows, r => r.y); if (!c) return null; const amp = Math.hypot(c[1], c[2]);
   if (amp < Math.log(1.15) / 2) return null; // the brightest and darkest sides within 15%
   const at = th => c[0] + c[1] * Math.cos(th) + c[2] * Math.sin(th), top = c[0] + level * amp; // a little over the average of all sides: at the brightest side's level a white hoodie lost its camouflage (the owner's two scans, 2026-12-26)
+  // the side in shade is lit by the sky: bluer as well as darker (a grey T-shirt came out light blue behind, the owner's backyard scan, 2026-12-26). Brought to the sunny side's colour (at the middle of the two a face went pale), and only where bluer and darker go together, or it may be the clothes
+  const grey = rows.filter(r => r.blue != null), e = grey.length >= 6 && grey.length >= 0.8 * rows.length ? fit(grey, r => r.blue) : null, tint = e ? Math.hypot(e[1], e[2]) : 0, cool = tint > 0.02 && (e[1] * c[1] + e[2] * c[2]) / (tint * amp) < -0.5 ? th => Math.min(0.2, tint + e[1] * Math.cos(th) + e[2] * Math.sin(th)) : () => 0;
   for (const q of pics) {
     if (!q.C) continue;
-    const d = sub(q.C, mid), k = Math.min(1.8, Math.exp(top - at(Math.atan2(dot(d, b), dot(d, a))))), lift = v => { const x = v * k; return x < 0.8 ? x : 1 - 0.2 * Math.exp((0.8 - x) / 0.2); }; if (Math.abs(k - 1) < 0.01) continue; // lift: near white it bends over instead of clipping
-    for (let i = 0; i < q.rgb.length; i++) q.rgb[i] = lift(q.rgb[i]);
+    const d = sub(q.C, mid), th = Math.atan2(dot(d, b), dot(d, a)), k = Math.min(1.8, Math.exp(top - at(th))), w = cool(th) / 2, lift = v => { const x = v * k; return x < 0.8 ? x : 1 - 0.2 * Math.exp((0.8 - x) / 0.2); }; if (Math.abs(k - 1) < 0.01 && w < 0.005) continue; // lift: near white it bends over instead of clipping
+    // skin is warm already: a third of it, or bare arms came out orange from behind
+    const all = p => { for (let i = 0; i < p.length; i += 3) { const r = p[i], b = p[i + 2], m = w && Math.exp(w * (1 - 0.7 * Math.min(1, Math.max(0, (r - b) / (r || 1) / 0.2 - 0.25)))); p[i] = lift(m ? r * m : r); p[i + 1] = lift(p[i + 1]); p[i + 2] = lift(m ? b / m : b); } };
+    all(q.rgb);
     // a face photo is matched to the splat's own drawing from its camera (textureMesh): lifted with it, or the face came out at the
     // unlifted level inside lifted skin, a pink face on a pale neck with a jagged edge (the owner's figurine, 2026-12-21)
-    if (q.splatRgb) for (let i = 0; i < q.splatRgb.length; i++) q.splatRgb[i] = lift(q.splatRgb[i]);
+    if (q.splatRgb) all(q.splatRgb);
   }
-  return { gain: +Math.min(1.8, Math.exp(2 * amp)).toFixed(2), before: +Math.exp(2 * amp).toFixed(2) };
+  return { gain: +Math.min(1.8, Math.exp(2 * amp)).toFixed(2), before: +Math.exp(2 * amp).toFixed(2), blue: +cool(Math.atan2(-c[2], -c[1])).toFixed(3) };
 }
 
 // The pictures a model is painted from: what the splat looks like from the filming cameras, with the photos' detail on it. Steps, so helpers
