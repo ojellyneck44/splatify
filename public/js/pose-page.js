@@ -149,7 +149,7 @@ export async function mountPose(stage, F, onPick) {
   const mesh = new pc.Mesh(app.graphicsDevice); mesh.setPositions(cur); mesh.setUvs(0, S.st); mesh.setColors32(col); mesh.setIndices(S.idx); mesh.update();
   const mat = new pc.StandardMaterial(); mat.emissiveMap = tex; mat.emissive = new pc.Color(1, 1, 1); mat.emissiveVertexColor = true; mat.diffuse = new pc.Color(0, 0, 0); mat.useLighting = false; mat.cull = pc.CULLFACE_NONE; mat.update();
   const mi = new pc.MeshInstance(mesh, mat); mi.cull = false; // its bounds move as it bends
-  const ent = new pc.Entity('figure'); ent.addComponent('render', { meshInstances: [mi] }); app.root.addChild(ent);
+  const ent = new pc.Entity('figure', app); ent.addComponent('render', { meshInstances: [mi] }); app.root.addChild(ent);
   const bend = (W, G) => { // W: 9 per joint, G: 3 per joint
     for (let i = 0; i < n; i++) {
       const b0 = S.j[2 * i], b1 = S.j[2 * i + 1], w0 = S.w[2 * i], w1 = S.w[2 * i + 1];
@@ -164,7 +164,7 @@ export async function mountPose(stage, F, onPick) {
   };
   // the camera orbits the figure's middle; it starts in front of it (the figure faces +z)
   let H = 0; for (const jt of J) H = Math.max(H, jt.pos[1]); H = Math.max(H * 1.1, 0.1);
-  const target = new pc.Vec3(0, H / 2, 0), cam = new pc.Entity('camera'); cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 40, nearClip: H / 200, farClip: H * 50 }); app.root.addChild(cam);
+  const target = new pc.Vec3(0, H / 2, 0), cam = new pc.Entity('camera', app); cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 40, nearClip: H / 200, farClip: H * 50 }); app.root.addChild(cam);
   let yaw = 0, pitch = 8, dist = H * 2.3; // room for arms overhead (jumping jacks)
   const place = () => { const y = yaw * Math.PI / 180, p = pitch * Math.PI / 180; cam.setPosition(target.x + dist * Math.sin(y) * Math.cos(p), target.y + dist * Math.sin(p), target.z + dist * Math.cos(y) * Math.cos(p)); cam.lookAt(target); };
   place();

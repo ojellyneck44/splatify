@@ -16,7 +16,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
 
   const view = await fetch(viewUrl).then(r => (r.ok ? r.json() : null)).catch(() => null)
     || { target: [0, 0, 0], eye: [0, 0, -3], up: [0, -1, 0] };
-  const cam = new pc.Entity('camera');
+  const cam = new pc.Entity('camera', app);
   cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 60 });
   app.root.addChild(cam);
   const { farBehind, mountControls, roomWalls } = await import('./viewer-controls.js?v=27');
@@ -61,7 +61,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     backer.onmessage = ({ data }) => {
       backer.terminate(); if (!data || dead) return; backUrl = URL.createObjectURL(data);
       const a = new pc.Asset('floor', 'gsplat', { url: backUrl, filename: 'floor.ply' });
-      a.ready(() => { URL.revokeObjectURL(backUrl); if (dead) return; back = new pc.Entity('floor'); back.addComponent('gsplat', { asset: a }); app.root.addChild(back); wake(); }); app.assets.add(a); app.assets.load(a);
+      a.ready(() => { URL.revokeObjectURL(backUrl); if (dead) return; back = new pc.Entity('floor', app); back.addComponent('gsplat', { asset: a }); app.root.addChild(back); wake(); }); app.assets.add(a); app.assets.load(a);
     };
     backer.postMessage({ url: new URL(sogUrl, location.href).href, shape: view.shape, sky: sky && { c: sky.c, from: sky.from, up: view.up } });
   };
@@ -71,7 +71,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   let video = null;
   asset.ready(async () => {
     if (dead) return;
-    const e = new pc.Entity('splat');
+    const e = new pc.Entity('splat', app); // named: the "current" view PlayCanvas would take can be none while another closes, and the splat never showed
     e.addComponent('gsplat', { asset });
     app.root.addChild(e); wake(); app.on('update', underFloor); if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => { soon = true; }, 1500); // a phone waits until it's needed: a big room's file is read a second time
     onReady?.();
