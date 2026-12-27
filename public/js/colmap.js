@@ -147,7 +147,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, ben
   onProgress({ stage: 'mapping', done: 0, total: 1 });
   // The pairs with nothing in common are left out first (js/prune.js), and a layout that explains too few of its matches is solved again from
   // another start: on a video with a weak link between its laps, 1 in 38 came out with the laps 19 degrees off each other (person.mov, 2026-12-14).
-  const solve = (given, seed) => reconstruct(files.map(f => f.name), features, given, { seed, focal: lens && localStorage.getItem('splatlet.givelens') === '1' ? lens.f : 0 /* people and things: being tried */, onLog: m => log(`colmap: ${m}`) }); let rc = null;
+  const solve = (given, seed) => reconstruct(files.map(f => f.name), features, given, { seed, focal: lens?.f || 0 /* the lens measured first: Thomas 101 -> 109 of 123 placed, held out +0.1 to +0.7 dB on four clips (2026-12-26) */, onLog: m => log(`colmap: ${m}`) }); let rc = null;
   if (keep && !byDepth) try {
     const { pruneAll, explained } = await import('./prune.js?v=2'), score = (r, g) => ({ share: explained(r, features, g), n: r.images.filter(i => i.registered).length });
     const g = await pruneAll(features, matches, { loose: room }); rc = await solve(g, 0); const one = score(rc, g); log(`colmap: ${g.length} of ${matches.length} pairs have something in common; the layout explains ${(100 * one.share).toFixed(1)}% of their matches`);
