@@ -42,3 +42,7 @@ export function leftover(good, bad, { ax, house: H }) {
   const { within, wall } = outline(H), shows = (maps, X) => maps.some(m => { const z = m.R[6] * X[0] + m.R[7] * X[1] + m.R[8] * X[2] + m.t[2]; if (!(z > 0)) return false; const u = Math.floor(m.fx * (m.R[0] * X[0] + m.R[1] * X[1] + m.R[2] * X[2] + m.t[0]) / z + m.cx), v = Math.floor(m.fy * (m.R[3] * X[0] + m.R[4] * X[1] + m.R[5] * X[2] + m.t[1]) / z + m.cy); if (u < 0 || v < 0 || u >= m.w || v >= m.h) return false; const D = m.depth[v * m.w + u]; return D > 0 && Math.abs(z / D - 1) < 0.12; });
   return X => { const p = [dot(ax[0], X), dot(ax[2], X)]; return !within(p) && wall(p) >= 0.3 * H.u && shows(bad, X) && !shows(good, X); };
 }
+
+// Frames placed on next to nothing (2026-12-27): under 40 of the solve's points, mostly close to a blank wall. Their place is a guess, and what they show was smeared over things others saw well.
+// counts: each frame's points. Over a quarter of them so and the whole solve is thin: then none is left out.
+export function adrift(counts, least = 40) { const L = counts.flatMap((n, i) => n < least ? [i] : []); return L.length > counts.length / 4 ? [] : L; }

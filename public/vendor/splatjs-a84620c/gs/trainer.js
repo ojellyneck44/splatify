@@ -763,7 +763,8 @@ export class GSTrainer {
       // truck +0.2, synthetic +0.15 (cap 2 regressed synthetic -1.6, its
       // room-scale giants overfit). Runaway sanity beyond that is anisoReg
       // + scaleReg's job, not an absolute ceiling's.
-      Math.log(r * (this.opts.minScale ?? 1e-5)), Math.log(r * (this.opts.maxScale ?? 0.5)), 8.0, this.n * STRIDE,
+      // maxSize (splatify, 2026-12-27): the same in the scene's own units
+      Math.log(r * (this.opts.minScale ?? 1e-5)), Math.log(this.opts.maxSize ?? r * (this.opts.maxScale ?? 0.5)), 8.0, this.n * STRIDE,
       // 0.01 (was 0.05): matches standard 3DGS-MCMC; the strong early-era pull
       // kept splats semi-transparent and layered ("milky")
       this.v2 ? (this.opts.opacityReg ?? 0) : (this.opts.opacityReg ?? 0.01),
@@ -2040,6 +2041,9 @@ export class GSTrainer {
     // above it stayed dead FOREVER (a monotonic capacity leak; the reference
     // relocates every dead splat every 100 iters)
     const moveCap = Math.ceil(this.n * (this.opts.moveCap ?? 0.05) * this._relocTaperFactor());
+    // What hangs in empty air and can't be moved this round is faded where it is (splatify, 2026-12-27): a house has more faded rows than a round
+    // moves, always the first in the list, so a giant blob across a room was hardly ever reached
+    for (let k = moveCap; k < dead.length; k++) { const i = dead[k]; if (sig(params[i * STRIDE + 13]) >= deadThr) { params[i * STRIDE + 13] = -6; touch(i, { zeroMV: true, zeroShMV: true }); } }
     if (dead.length > moveCap) dead = dead.slice(0, moveCap);
 
     const gauss = () => {

@@ -275,7 +275,10 @@ async function run() {
   await s.load(frames); mark('decoded');
   let recon;
   if (KNOWN) { const j = await fetch(`_bench/${IMAGES}/cameras.json`).then(r => r.json()); if (q.get('tint') === '1') { const { tintsOf, evened } = await import('/js/tint.js'), t0 = Date.now(), t = tintsOf(s.frames, parseCameras(j).map((c, i) => ({ ...c, name: j.cameras[i].image, fx: j.cameras[i].fx, fy: j.cameras[i].fy, cx: j.cameras[i].cx, cy: j.cameras[i].cy })), j.points); if (t) evened(s.frames, t.by); log(`tint: ${t ? [t.spread, t.was, t.now].map(v => v.toFixed(3)) : 'none'}, ${Date.now() - t0} ms`); } recon = s.useKnownCameras(parseCameras(j), { points: j.points });
-    if (q.has('depthw')) { // depth in training (rooms): each frame's metric depth, its scale against the set's points seen in it
+    if (q.has('depths')) { // the app's own depth for each frame, put right by its house (saved with the set)
+      const b = await fetch(`_bench/${IMAGES}/${q.get('depthfile') || 'depths'}.bin`).then(r => r.arrayBuffer()), [n, w, h] = new Uint32Array(b, 0, 3), at = new Map(j.cameras.map((c, i) => [c.image, i])), G = +q.get('depths') || 1;
+      for (const f of s.frames) { const i = at.get(f.name); if (i < n) f.depth = { d: new Float32Array(b, 12 + 4 * w * h * i, w * h), w, h, k: 1 }; } s.opts.trainer = { ...s.opts.trainer, depthW: 0.2, depthRange: [0.1 * G, 30 * G] };
+    } else if (q.has('depthw')) { // depth in training (rooms): each frame's metric depth, its scale against the set's points seen in it
       const { loadDepth, estimateMetric } = await import('/js/depth.js'), model = await loadDepth('metric'), byName = new Map(j.cameras.map(c => [c.image, c])), P = j.points.filter((_, i) => i % 7 === 0).map(p => p.X);
       for (let i = 0; i < s.frames.length; i++) {
         const fr = s.frames[i], c = byName.get(fr.name); if (!c) continue;
@@ -305,6 +308,7 @@ async function run() {
     window.benchResult = R; $('result').textContent = JSON.stringify(R, null, 1);
     say(`Solved: ${R.registered}/${R.frames} placed`, 'ok'); s.dispose(); return;
   }
+  if (q.get('good')) { const G = new Set((await fetch(`_bench/${IMAGES}/${q.get('good')}`).then(r => r.text())).split('\n')); s.opts.lossCams = c => G.has(frames[c.imgIdx]?.name); log(`· ${G.size} of ${recon.cams.length} frames teach, as the app does with badly placed ones`); }
   if (WALK) {
     const w = walkAround(recon.cams, { near: WALK }); walkKeep = w.keep; R.walkRun = w.run;
     s.opts.lossCams = (c, i) => w.keep[i];
@@ -337,7 +341,9 @@ async function run() {
   if (q.get('noise') === '1') { const { floorNoise } = await import('../js/noise.js?v=1'); noise = floorNoise(s.recon.cams, s.recon.points); say(noise ? noise.note : 'noise: no floor and ceiling found'); }
   await s.seed(noise ? { appendGaussians: { ...noise, note: 'noise under the floor' } } : {});
   if (noise) { const { attachNoise } = await import('../js/noise.js?v=1'); attachNoise(s.trainer, s._appendedSeed.from, noise.data, { horizon: ITERS }); }
-  if (q.get('air')) { const { shape, air } = await fetch(`_bench/${IMAGES}/${q.get('air')}.json`).then(r => r.json()), { inAir } = await import('../js/houseair.js?v=2'); s.trainer.hullKill = inAir({ ...air, air: Uint8Array.from(atob(air.air), c => c.charCodeAt(0)) }, shape); log('· air kept clear, as the app does in a house'); } // a house's empty air (js/houseair.js), saved with the set
+  if (q.get('air')) { const { shape, air } = await fetch(`_bench/${IMAGES}/${q.get('air')}.json`).then(r => r.json()), { inAir } = await import('../js/houseair.js?v=2'); let kill = inAir({ ...air, shown: air.shown && Object.values(air.shown), air: Uint8Array.from(atob(air.air), c => c.charCodeAt(0)) }, shape);
+    if (q.get('behind') === '1') { const { behindWalls, shownBehind } = await import('../js/houseair.js?v=2'), D = new Map(s.frames.map(f => [f.name, f.depth])), j = await fetch(`_bench/${IMAGES}/cameras.json`).then(r => r.json()), was = kill, b = behindWalls(shownBehind(j.cameras.filter(c => D.get(c.image)).map(c => { const d = D.get(c.image); return { R: c.R_w2c_rowmajor, t: c.t_w2c, w: d.w, h: d.h, fx: c.fx * d.w / c.width, fy: c.fy * d.h / c.height, cx: c.cx * d.w / c.width, cy: c.cy * d.h / c.height, depth: d.d }; }), shape), shape); kill = (x, y, z) => was(x, y, z) || b(x, y, z); }
+    s.trainer.hullKill = kill; log('· air kept clear, as the app does in a house'); } // a house's empty air (js/houseair.js), saved with the set
   const metas = s.trainer.camMeta, canvas = document.createElement('canvas');
   canvas.width = metas[0].w; canvas.height = metas[0].h;
   $('stage').prepend(canvas); s.view.attach(canvas);
