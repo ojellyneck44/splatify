@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { cameraView } from '../mac/view.mjs';
-import { skyHeight, farBehind } from '../public/js/viewer-controls.js';
+import { skyHeight, farBehind, offGround } from '../public/js/viewer-controls.js';
 
 // Four identity-rotation cameras can't converge, so the target falls back to a point ahead of them.
 // Then a ring of cameras at radius 4 all looking at the origin should give a target near (0,0,0).
@@ -68,3 +68,6 @@ console.log('view ok');
 // The backdrop stays put inside the walk, follows the eye outside it and is gone from far off
 { const I = [1, 0, 0, 0, 1, 0, 0, 0, 1], cams = Array.from({ length: 8 }, (_, i) => ({ R: I, t: [-2 * Math.cos(i * Math.PI / 4), 0, -2 * Math.sin(i * Math.PI / 4)] })), far = farBehind({ cams });
   assert.ok(Math.abs(far.from - 17) < 1e-6 && far.along([1.5, 0, 0]).every(v => Math.abs(v) < 1e-9) && Math.abs(far.along([4, 0, 0])[0] - 2) < 1e-6 && far.along([20, 0, 0])[0] > 1e5); assert.equal(farBehind({ cams: cams.slice(0, 4) }), null); }
+// the eye never goes under the ground: slides in first, then stops
+{ const under = ({ el, dist }, h) => dist * Math.sin(-el) > h + 1e-9, a = offGround(1, -0.3, 4), b = offGround(1, -1.2, 4); assert.deepEqual(offGround(1, -0.2, 4), { el: -0.2, dist: 4 }); assert.deepEqual(offGround(1, 0.5, 4), { el: 0.5, dist: 4 }); assert.deepEqual(offGround(0, -1, 4), { el: -1, dist: 4 });
+  assert.ok(!under(a, 1) && a.el === -0.3 && a.dist < 4 && a.dist > 2.4); assert.ok(!under(b, 1) && Math.abs(b.dist - 2.4) < 1e-9 && b.el > -1.2); }

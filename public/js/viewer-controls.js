@@ -110,6 +110,13 @@ export function roomCeiling(view) {
   return { up: up.map(v => v / l), eye: hi.at / l, cut: hi.at / l - 0.35 * metre }; // the ceiling's splats are thick and hang a little under it
 }
 
+// The eye stays over the ground: turned lower it slides in along its line of sight, as a game's camera does, to 0.6 of the way at most, and stops there. A small swipe
+// had put it under the grass, looking up through its back (the owner's Splat 34, 2026-12-26). h: how high the point looked at stands over the ground.
+export function offGround(h, el, dist) {
+  if (!(h > 0) || el >= 0 || dist * Math.sin(-el) <= h) return { el, dist };
+  const d = Math.max(h / Math.sin(-el), 0.6 * dist); return { el: -Math.asin(Math.min(Math.sin(-el), h / d)), dist: d };
+}
+
 // The dome of backdrop hung far behind a scan (js/backdrop.js) keeps its distance as the eye leaves the filming walk, as a real sky does: it had shown as a ring round the scene and slid against it.
 // Within the walk nothing moves. { c: the walk's middle, from: how far off the backdrop starts, along(eye): how far to draw it shifted }
 export function farBehind(view) {
@@ -230,22 +237,24 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // Wall cut (patchNearCut): 10% outside the walk, so the walk's own edge and what's on it stay
   const ring = view.room ? null : walkRing(view), ringV = new Float32Array(ring ? [...ring.c, 1.1 * ring.r] : [0, 0, 0, 1e30]), ringU = app.graphicsDevice.scope.resolve('sv_ring'), eyePosU = app.graphicsDevice.scope.resolve('sv_eye'), eyeP = new Float32Array(3);
   const bx = view.box, floorH = bx?.floor != null && bx.top != null ? bx.c[0] * U.x + bx.c[1] * U.y + bx.c[2] * U.z + bx.floor + 0.1 * (bx.top - bx.floor) : -1e30, floorU = app.graphicsDevice.scope.resolve('sv_floor');
+  const groundH = view.room || !(floorH > -1e29) ? null : floorH - 0.06 * (bx.top - bx.floor); // a little over the ground itself
 
   const far = view.room ? null : farBehind(view), farU = app.graphicsDevice.scope.resolve('sv_far'), withU = app.graphicsDevice.scope.resolve('sv_with');
   const walls = roomWalls(view), wallU = [0, 1, 2].map(i => app.graphicsDevice.scope.resolve(`sv_wall${i}`));
 
   const mask = houseMask(view.shape), planT = new pc.Texture(app.graphicsDevice, { width: 128, height: 128, format: pc.PIXELFORMAT_RGBA8, mipmaps: false, minFilter: pc.FILTER_NEAREST, magFilter: pc.FILTER_NEAREST, levels: [mask?.rgba || new Uint8Array(4 * 128 * 128)] }), planU = ['sv_plan', 'sv_planx', 'sv_planz'].map(n => app.graphicsDevice.scope.resolve(n));
   const place = () => {
+    const over = offGround(groundH == null ? 0 : st.T.dot(U) - groundH, st.el, st.dist), D = over.dist; st.el = over.el;
     const ce = Math.cos(st.el), p = st.T.clone()
-      .add(a.clone().mulScalar(Math.cos(st.az) * ce * st.dist))
-      .add(b.clone().mulScalar(Math.sin(st.az) * ce * st.dist))
-      .add(U.clone().mulScalar(Math.sin(st.el) * st.dist));
+      .add(a.clone().mulScalar(Math.cos(st.az) * ce * D))
+      .add(b.clone().mulScalar(Math.sin(st.az) * ce * D))
+      .add(U.clone().mulScalar(Math.sin(st.el) * D));
     cam.setPosition(p); cam.lookAt(st.T, U);
     // Clear view at 0 hides nothing at all: the sky and wall cuts go off with it. Zoomed out past the start, the hidden
     // part stops growing: it was a share of the whole distance, and ate the scene from the front (the user, 2026-12-12).
     const all = st.clear === 0; skyV[3] = all || sky == null ? 1e30 : sky; ringV[3] = all || !ring ? 1e30 : 1.1 * ring.r;
     // Clear view: nothing nearer the camera than this share of the way to the target is drawn (rooms keep a tiny clip so furniture isn't hidden when walking inside).
-    cam.camera.nearClip = Math.max(dist0 / 300, Math.min(st.dist, dist0) * (view.room ? Math.min(st.clear, 0.12) : st.clear));
+    cam.camera.nearClip = Math.max(dist0 / 300, Math.min(D, dist0) * (view.room ? Math.min(st.clear, 0.12) : st.clear));
     cam.camera.farClip = (metre ? 100 * metre : dist0 * 80) + 2 * p.distance(T0); // a room's opening distance is a step: 80 of them cut off a big room's far end
     const eyeH = p.dot(skyUp);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < (ceil ? ceil.eye : sky) ? -1e30 : ceil ? 1e30 : eyeH); // eye below the sky line: nothing hidden; over a room, all of its ceiling is
