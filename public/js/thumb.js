@@ -2,7 +2,7 @@
 // the same first frame of the same video. A person's shows the head and shoulders from the front, so the faces can be told apart; anything
 // else is shown whole. Runs in the page (phone.js, once the splat is made) and in Node (scripts/dev/thumbs.mjs, for older splats).
 import { covariances, renderView } from './mesh.js?v=36';
-import { roomStart } from './viewer-controls.js?v=27';
+import { roomStart } from './viewer-controls.js?v=28';
 import { lookAt } from './texture.js?v=59';
 
 const W = 480, H = 360;

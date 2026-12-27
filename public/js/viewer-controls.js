@@ -84,6 +84,10 @@ function patchNearCut(pc, device) {
   ]) {
     const chunks = pc.ShaderChunks?.get(device, lang), src = chunks?.get('gsplatCenterVS');
     if (!src || src.includes('svNearCut') || !src.includes(anchor) || !src.includes(decl)) continue; // another PlayCanvas version: Clear view and the sky cut just do nothing
+    // sv_dome, sv_melt: the backdrop (from sv_dome.w to 5 times as far) fades as the eye leaves the walk (x), and further out so do the scraps of roof and wall past 1.6 to 2.5 walks off (y); the surround hung further out stays
+    const mod = chunks.get('gsplatModifyVS'), glsl = lang === pc.SHADERLANGUAGE_GLSL, head = glsl ? 'void modifySplatColor(vec3 center, inout vec4 color) {' : 'fn modifySplatColor(center: vec3f, color: ptr<function, vec4f>) {';
+    if (mod?.includes(head)) chunks.set('gsplatModifyVS', mod.replace(head, glsl ? `uniform vec4 sv_dome;\nuniform vec2 sv_melt;\n${head}\n\tfloat svD = distance(center, sv_dome.xyz); if (svD > sv_dome.w && svD < 5.0 * sv_dome.w) { color.a *= 1.0 - sv_melt.x; } else if (svD <= sv_dome.w) { color.a *= 1.0 - sv_melt.y * smoothstep(0.19 * sv_dome.w, 0.29 * sv_dome.w, svD); }`
+      : `uniform sv_dome: vec4f;\nuniform sv_melt: vec2f;\n${head}\n\tlet svD: f32 = distance(center, uniform.sv_dome.xyz); if (svD > uniform.sv_dome.w && svD < 5.0 * uniform.sv_dome.w) { (*color).a = (*color).a * (1.0 - uniform.sv_melt.x); } else if (svD <= uniform.sv_dome.w) { (*color).a = (*color).a * (1.0 - uniform.sv_melt.y * smoothstep(0.19 * uniform.sv_dome.w, 0.29 * uniform.sv_dome.w, svD)); }`));
     chunks.set('gsplatCenterVS', src.replace(decl, `${decl}\n${declAdd}`).replace(anchor, `${centre}\n#ifndef GSPLAT_CENTER_NOPROJ\n\t${line} // svNearCut\n#endif`));
   }
 }
@@ -118,11 +122,14 @@ export function offGround(h, el, dist) {
 }
 
 // The dome of backdrop hung far behind a scan (js/backdrop.js) keeps its distance as the eye leaves the filming walk, as a real sky does: it had shown as a ring round the scene and slid against it.
-// Within the walk nothing moves. { c: the walk's middle, from: how far off the backdrop starts, along(eye): how far to draw it shifted }
+// Within the walk nothing moves. It never goes away, however far off you are: cut off at five walks, it blinked out (the owner, 2026-12-26).
+// { c: the walk's middle, walk: its reach, from: how far off the backdrop starts, along(eye): how far to draw it shifted, melt(eye): how much of the
+// backdrop, and of what's nearer but past the filming, has given way to the plain surround (js/sky-fill.js), 0 to 1: they only hold together as seen from the walk }
 export function farBehind(view) {
   if (!(view.cams?.length >= 8)) return null;
   const C = view.cams.map(k => [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))), c = [0, 1, 2].map(a => C.reduce((s, p) => s + p[a], 0) / C.length), walk = Math.max(...C.map(p => Math.hypot(...p.map((v, a) => v - c[a]))));
-  return { c, from: 8.5 * walk, along: eye => { const d = c.map((v, a) => eye[a] - v), l = Math.hypot(...d), k = l > 5 * walk ? 1e6 : l > walk ? 1 - walk / l : 0; return d.map(v => v * k); } }; // from far off the scene stands alone: the backdrop is sent out of sight
+  const off = eye => Math.hypot(...c.map((v, a) => eye[a] - v));
+  return { c, walk, from: 8.5 * walk, along: eye => { const l = off(eye), k = l > walk ? 1 - walk / l : 0; return c.map((v, a) => (eye[a] - v) * k); }, melt: eye => [[1.05, 0.75], [1.5, 1.7]].map(([a, b]) => { const t = Math.max(0, Math.min(1, (off(eye) / walk - a) / b)); return t * t * (3 - 2 * t); }) };
 }
 
 // Looked at from outside or above, a room shows no further than its walls and floor: what's half a metre behind them is streaks and stray blobs, drawn
@@ -239,7 +246,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const bx = view.box, floorH = bx?.floor != null && bx.top != null ? bx.c[0] * U.x + bx.c[1] * U.y + bx.c[2] * U.z + bx.floor + 0.1 * (bx.top - bx.floor) : -1e30, floorU = app.graphicsDevice.scope.resolve('sv_floor');
   const groundH = view.room || !(floorH > -1e29) ? null : floorH - 0.06 * (bx.top - bx.floor); // a little over the ground itself
 
-  const far = view.room ? null : farBehind(view), farU = app.graphicsDevice.scope.resolve('sv_far'), withU = app.graphicsDevice.scope.resolve('sv_with');
+  const far = view.room ? null : farBehind(view), farU = app.graphicsDevice.scope.resolve('sv_far'), withU = app.graphicsDevice.scope.resolve('sv_with'), domeU = app.graphicsDevice.scope.resolve('sv_dome'), meltU = app.graphicsDevice.scope.resolve('sv_melt'); let surround = 0; // when the surround was ready: the backdrop melts into it from then, over 0.4 s
   const walls = roomWalls(view), wallU = [0, 1, 2].map(i => app.graphicsDevice.scope.resolve(`sv_wall${i}`));
 
   const mask = houseMask(view.shape), planT = new pc.Texture(app.graphicsDevice, { width: 128, height: 128, format: pc.PIXELFORMAT_RGBA8, mipmaps: false, minFilter: pc.FILTER_NEAREST, magFilter: pc.FILTER_NEAREST, levels: [mask?.rgba || new Uint8Array(4 * 128 * 128)] }), planU = ['sv_plan', 'sv_planx', 'sv_planz'].map(n => app.graphicsDevice.scope.resolve(n));
@@ -255,11 +262,12 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     const all = st.clear === 0; skyV[3] = all || sky == null ? 1e30 : sky; ringV[3] = all || !ring ? 1e30 : 1.1 * ring.r;
     // Clear view: nothing nearer the camera than this share of the way to the target is drawn (rooms keep a tiny clip so furniture isn't hidden when walking inside).
     cam.camera.nearClip = Math.max(dist0 / 300, Math.min(D, dist0) * (view.room ? Math.min(st.clear, 0.12) : st.clear));
-    cam.camera.farClip = (metre ? 100 * metre : dist0 * 80) + 2 * p.distance(T0); // a room's opening distance is a step: 80 of them cut off a big room's far end
+    cam.camera.farClip = Math.max(metre ? 100 * metre : dist0 * 80, far ? 9 * far.from : 0) + 2 * p.distance(T0); // a room's opening distance is a step: 80 of them cut off a big room's far end
     const eyeH = p.dot(skyUp);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < (ceil ? ceil.eye : sky) ? -1e30 : ceil ? 1e30 : eyeH); // eye below the sky line: nothing hidden; over a room, all of its ceiling is
     eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(mask ? mask.floor : floorH);
     farU.setValue(new Float32Array(far ? [...far.c, far.from] : [0, 0, 0, 1e30])); withU.setValue(new Float32Array(far ? far.along(eyeP) : 3));
+    domeU.setValue(new Float32Array(far ? [...far.c, far.from] : [0, 0, 0, 1e30])); meltU.setValue(new Float32Array(far && surround ? far.melt(eyeP).map(v => v * Math.min(1, (performance.now() - surround) / 400)) : 2));
     const W = walls(eyeP), cut = mask && !all && W.some(w => w.some(Boolean)); W.forEach((w, i) => wallU[i].setValue(new Float32Array(all ? 4 : w)));
     planU[0].setValue(planT); planU[1].setValue(new Float32Array(cut ? mask.x : 4)); planU[2].setValue(new Float32Array(cut ? mask.z : 4));
     if (unfilmed) { const up = st.el > elTop, down = st.el < elLow; unfilmed.classList.toggle('is-visible', up || down); if (up || down) unfilmed.textContent = up ? 'Not filmed from this high: the top may look thin' : 'Not filmed from this low'; }
@@ -370,6 +378,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     state: st,
     bar: ui,
     drive: fn => { drive = fn; pts.clear(); keys.clear(); ui?.querySelectorAll('input, .sv-play, .sv-reset').forEach(el => { el.disabled = !!fn; }); ui?.classList.toggle('busy', !!fn); },
+    surrounded: () => { surround = performance.now(); },
     angle: () => ({ az: st.az, el: st.el, zoom: st.dist / dist0 }),
     reset: home,
     setAuto: on => setAuto(on),

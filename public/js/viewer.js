@@ -19,7 +19,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   const cam = new pc.Entity('camera', app);
   cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 60 });
   app.root.addChild(cam);
-  const { farBehind, mountControls, roomWalls } = await import('./viewer-controls.js?v=27');
+  const { farBehind, mountControls, roomWalls } = await import('./viewer-controls.js?v=28');
   const controls = mountControls(pc, app, cam, stage, view);
 
   // Drawn only while something changes, and never behind an open sheet: a still splat was drawn over and over, which kept a phone
@@ -50,20 +50,23 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
 
   // A room's floor gets its backing the first time you look from outside or above, and only while you do (js/floor-back.js)
   const outside = roomWalls(view); let back = null, backer = null, backUrl = null, sky = view.room ? null : farBehind(view), asked = !/\.ply$/.test(filename) || !(view.shape || sky), soon = false;
-  // A person or thing gets the sky nobody filmed (js/sky-fill.js); a phone waits until you look up
+  // A person or thing gets a surround of the colours that were seen (js/sky-fill.js); a phone waits until you look up or leave the walk
   const underFloor = () => {
-    if (sky) { if ((soon || cam.forward.dot(new pc.Vec3(...view.up).normalize()) > 0.1) && !asked) { asked = true; make(); } return; }
+    if (sky) { if ((soon || cam.forward.dot(new pc.Vec3(...view.up).normalize()) > 0.1 || sky.along(cam.getPosition().toArray()).some(Boolean)) && !asked) { asked = true; make(); } return; }
     const p = cam.getPosition(), out = outside([p.x, p.y, p.z]).some(w => w.some(Boolean)); if (back && back.enabled !== out) { back.enabled = out; wake(); }
     if ((out || soon) && !asked) { asked = true; make(); }
   };
   const make = () => {
-    backer = new Worker(new URL('./floor-back-worker.js?v=12', import.meta.url), { type: 'module' });
+    backer = new Worker(new URL('./floor-back-worker.js?v=14', import.meta.url), { type: 'module' });
     backer.onmessage = ({ data }) => {
       backer.terminate(); if (!data || dead) return; backUrl = URL.createObjectURL(data);
       const a = new pc.Asset('floor', 'gsplat', { url: backUrl, filename: 'floor.ply' });
-      a.ready(() => { URL.revokeObjectURL(backUrl); if (dead) return; back = new pc.Entity('floor', app); back.addComponent('gsplat', { asset: a }); app.root.addChild(back); wake(); }); app.assets.add(a); app.assets.load(a);
+      a.ready(() => { URL.revokeObjectURL(backUrl); if (dead) return; back = new pc.Entity('floor', app); 
+        if (sky) { const under = new pc.Layer({ name: 'surround' }); app.scene.layers.insert(under, 0); cam.camera.layers = [under.id, ...cam.camera.layers]; back.addComponent('gsplat', { asset: a, layers: [under.id] }); controls.surrounded(); } // drawn first, so it's behind everything from anywhere
+        else back.addComponent('gsplat', { asset: a });
+        app.root.addChild(back); wake(); }); app.assets.add(a); app.assets.load(a);
     };
-    backer.postMessage({ url: new URL(sogUrl, location.href).href, shape: view.shape, sky: sky && { c: sky.c, from: sky.from, up: view.up } });
+    backer.postMessage({ url: new URL(sogUrl, location.href).href, shape: view.shape, sky: sky && { c: sky.c, from: sky.from, walk: sky.walk, up: view.up } });
   };
 
   const asset = new pc.Asset('splat', 'gsplat', { url: sogUrl, filename });
