@@ -693,7 +693,10 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       // where the photo sees the surface nearly edge-on: there its pixels are the face's edge blended with what's behind
       // (sky), painted at full strength onto the cheek as a pale patch with a sharp edge (Hank in profile, 2026-12-08)
       const g = Math.min(1, Math.max(0, (c - 0.15) / 0.25)), graze = g * g * (3 - 2 * g);
-      wv[v] = Math.max(t * t * (3 - 2 * t), graze * Math.min(1, Math.max(0, 2 * (FW[v] - 0.25))));
+      const own = graze * Math.min(1, Math.max(0, 2 * (FW[v] - 0.25)));
+      // only round the eyes, nose and mouth, which need one sharp picture: elsewhere it stood a little off from what it was laid over, as flecks of
+      // hood along Gabe's jaw, curls twice on their forehead and a dark mark at the owner's collar (2026-12-26)
+      wv[v] = mesh.feat ? own * mesh.feat[v] : Math.max(t * t * (3 - 2 * t), own);
     }
     const lay = []; // each texel the photo goes on: atlas offset, weight, its colour (applied below, matched where it fades)
     for (let f = 0; f < nt; f++) {

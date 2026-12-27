@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { refineFace, findFeatures, seenMarks, marksFrom, manyMarks, makeFace, closedFace } from '../public/js/face.js';
+import { refineFace, findFeatures, seenMarks, marksFrom, manyMarks, makeFace, closedFace, byFeature } from '../public/js/face.js';
 import { carve } from '../public/js/relief.js';
 import { MARKS } from '../public/js/face-marks.js';
 
@@ -78,4 +78,9 @@ test('the many places come out where the photos show them, nose and all', () => 
   const got = manyMarks(F, X, pics, 0.012); assert.ok(got.length > 60, `${got.length} places`);
   for (const { v, to } of got) assert.ok(Math.hypot(...to.map((x, k) => x - true_[3 * v + k])) < 2e-4);
   assert.deepEqual(manyMarks(F, X, pics.slice(0, 2), 0.012), []); // two photos aren't enough to tell a wrong one
+});
+
+test('the face photo counts at the eyes, nose and mouth and nowhere on the cheek, jaw, forehead or neck', () => {
+  for (const [x, y] of [[0, 0], [32, 25], [-32, 50], [0, -36], [-25, -30]]) assert.equal(byFeature(x, y), 1);
+  for (const [x, y] of [[55, -20], [-45, -45], [0, 75], [0, -80]]) assert.equal(byFeature(x, y), 0);
 });

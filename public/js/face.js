@@ -276,6 +276,13 @@ export function closedFace(F) {
   return { T, n, at, caps };
 }
 
+// How near a place on the face is to an eye or brow, the nose or the mouth: 1 on them, 0 from a centimetre away. x, y: mm from the nose's tip, on the
+// face model. Exported for test/face.test.mjs.
+export function byFeature(x, y) {
+  const off = ([x0, x1, y0, y1]) => Math.hypot(Math.max(0, x0 - Math.abs(x), Math.abs(x) - x1), Math.max(0, y0 - y, y - y1));
+  return smooth(1 - Math.min(...[[8, 50, 8, 54], [0, 16, -16, 20], [0, 30, -50, -22]].map(off)) / 10);
+}
+
 // the scan's face made finer (edges split twice where the fitted face is near) and pulled onto the fitted face
 const SNAP = 0.6, HOLD = 1; // HOLD: the photo's features together count as much as the whole scanned face (10 times that from the landmark finder: glasses leave the scan's own face shapeless)
 function drawOnto(mesh, X, F, unit, snap = SNAP) {
@@ -315,6 +322,7 @@ function drawOnto(mesh, X, F, unit, snap = SNAP) {
   // cheek (the user, 2026-12-05)
   let M = new Float32Array(K.n).fill(1); M.set(F.mask.subarray(0, F.skin));
   for (let it = 0; it < 25; it++) { const Q = new Float32Array(K.n); for (let v = 0; v < K.n; v++) { let m = M[v], c = 1; for (const u of nbr[v]) { m += M[u]; c++; } Q[v] = m / c; } M = Q; }
+  const near1 = K.at(F.tmpl), feature = Float32Array.from({ length: K.n }, (_, v) => byFeature(...[0, 1].map(a => 1000 * (near1[3 * v + a] - F.tmpl[3 * F.nose + a]))));
   // the place: between the two sides of the head (the face model's points nearest 7 cm out, 9 cm behind the eyes)
   const side = [-0.07, 0.07].map(x => { let b = 0, bd = Infinity; for (let v = 0; v < F.skin; v++) { const d = Math.hypot(F.tmpl[3 * v] - x, F.tmpl[3 * v + 1] - 0.023, F.tmpl[3 * v + 2] + 0.065); if (d < bd) { bd = d; b = v; } } return b; }), O = [0, 1, 2].map(a => (X[3 * side[0] + a] + X[3 * side[1] + a]) / 2);
   const ax = norm(sub3([X[3 * F.nose], X[3 * F.nose + 1], X[3 * F.nose + 2]], O)), ay = norm(cross(Math.abs(ax[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], ax)), az = cross(ax, ay), G = 0.04, bins = new Map(); // lines by direction, in squares of a cube-like map in front of the face
@@ -329,13 +337,14 @@ function drawOnto(mesh, X, F, unit, snap = SNAP) {
       const t = (gx * rx + gy * ry + gz * rz) / D; if (!(t > 0)) continue; const gap = Math.abs(t - 1) * L; /* the outermost of those near: between the lips the nearest jumped from lip to cap */
       if (!best || (gap < close && bg < close ? t > bt : gap < bg)) { best = true; bg = gap; bt = t; bf = f; bu = u; bv = v; }
     }
-    return best && { t: bt, d: bg, p: [0, 1, 2].map(k => O[k] + bt * d[k]), m: (1 - bu - bv) * M[ST[bf]] + bu * M[ST[bf + 1]] + bv * M[ST[bf + 2]] }; };
-  const n = P.length / 3, faceW = new Float32Array(n), pit = new Float32Array(n), on = new Map(); let moved = 0; // faceW: how much each point is the face (js/texture.js)
+    return best && { t: bt, d: bg, p: [0, 1, 2].map(k => O[k] + bt * d[k]), m: (1 - bu - bv) * M[ST[bf]] + bu * M[ST[bf + 1]] + bv * M[ST[bf + 2]], s: (1 - bu - bv) * feature[ST[bf]] + bu * feature[ST[bf + 1]] + bv * feature[ST[bf + 2]] }; };
+  const n = P.length / 3, faceW = new Float32Array(n), pit = new Float32Array(n), feat = new Float32Array(n), on = new Map(); let moved = 0; // faceW: how much each point is the face (js/texture.js)
   for (let i = 0; i < n; i++) { const c = place([P[3 * i], P[3 * i + 1], P[3 * i + 2]]); if (!c) continue; const w = c.m * smooth(2 - c.d / (0.025 * unit)); if (w < 0.01) continue; faceW[i] = w; on.set(i, c); }
   const first = new Map(on);
   // spread evenly over the face: its steep parts (the sides and underside of the nose) had few
   const nb = new Map(); for (const i of on.keys()) nb.set(i, new Set()); for (let f = 0; f < T.length; f += 3) for (let k = 0; k < 3; k++) { const a = T[f + k], b = T[f + (k + 1) % 3]; if (on.has(a) && on.has(b)) { nb.get(a).add(b); nb.get(b).add(a); } }
   for (let it = 0; it < 20; it++) { const Q = new Map(); for (const [i, c] of on) { const s = nb.get(i); if (s.size < 3) continue; const m = [0, 0, 0]; for (const j of s) for (let a = 0; a < 3; a++) m[a] += on.get(j).p[a] / s.size; const g = 0.7 * smooth(1.5 * faceW[i] - 0.25); if (g < 0.01) continue; const r = place(c.p.map((v, a) => v + g * (m[a] - v))); if (r && r.d < 0.01 * unit) Q.set(i, r); } for (const [i, r] of Q) on.set(i, r); }
+  for (const [i, c] of on) feat[i] = c.s;
   // a scan holding the person's own shape (a computer's) keeps some of it: how far it stood off the face along each line, smoothed over about 2 cm
   let off = new Map(); if (snap < 0.9) { for (const [i] of on) { const p = [P[3 * i], P[3 * i + 1], P[3 * i + 2]], c = first.get(i); off.set(i, dot(sub3(p, c.p), norm(sub3(p, O)))); } for (let it = 0; it < 80; it++) { const Q = new Map(); for (const [i, v] of off) { let m = v, k = 1; for (const j of nb.get(i)) { m += off.get(j); k++; } Q.set(i, m / k); } off = Q; } }
   for (const [i, c] of on) { const w = faceW[i], d = norm(sub3(c.p, O)), h = (1 - snap) * (off.get(i) ?? 0); for (let a = 0; a < 3; a++) P[3 * i + a] += w * (c.p[a] + h * d[a] - P[3 * i + a]); moved++; }
@@ -343,7 +352,7 @@ function drawOnto(mesh, X, F, unit, snap = SNAP) {
   // the nostrils: whatever is at one of their openings (the caps not an eye's nor, lowest, the mouth's), dark in js/texture.js
   { const own = K.caps.filter(c => !c.eye), at = c => c.L.reduce((q, v) => q + F.tmpl[3 * v + 1], 0) / c.L.length, mouth = own.reduce((a, c) => (!a || at(c) < at(a) ? c : a), null), in_ = [], mm = unit / 1000; for (const c of own) if (c !== mouth) for (let i = 0; i < 4 * c.L.length + 1; i++) in_.push(c.first + i);
     if (in_.length) { const near = hashPoints(X1, in_, 4 * mm); for (const [i] of on) { const d = near(P[3 * i], P[3 * i + 1], P[3 * i + 2])[1]; pit[i] = d < 3.5 * mm ? Math.min(1, (3.5 * mm - d) / (2.5 * mm)) : 0; } } }
-  return { ...mesh, positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T), moved, faceW, pit };
+  return { ...mesh, positions: Float32Array.from(P), colors: Float32Array.from(C), indices: Uint32Array.from(T), moved, faceW, pit, feat };
 }
 
 // from the turned 1.75 m frame (js/rig.js after js/mesh.js placeMesh) back to the splat's own coordinates
