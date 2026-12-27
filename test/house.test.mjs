@@ -138,3 +138,14 @@ test('a sofa loses what the frames look straight through and keeps what they sto
   const cut = run('couch', -0.1); assert.ok(cut.moved && cut.at(0, 0.5, 0.45) < 0 && cut.at(0, 0.5, -0.3) > 0 && cut.at(0, 0.1, 0.45) < 0 && cut.at(0, -0.1, 0.45) > 0); // the front gone down to the floor, the back and the floor there
   assert.ok(run('couch', 0.6).at(0, 0.5, 0.45) > 0); assert.equal(run('table', -0.1).moved, null);
 });
+test('a table most frames call a worktop is an island, with as many stools as their outlines gather in, not one more', async () => {
+  const { named } = await import('../public/js/house.js'), seat = z => ({ kind: 'chair', seat: true, name: 'Chair', x: -0.6, z, blocks: [{ h: 0.45, x: -0.6, z, w: 0.45, d: 0.45, turn: 0, r: 0 }] }), table = () => ({ kind: 'table', name: 'Table', tall: 0.74, blocks: [{ h: 0.74, x: 0, z: 0, w: 1, d: 2.2, turn: 0, r: 0 }] });
+  const F = { counter: (x, z) => z > -0.6, abreast: [-0.45, -0.4, -0.4, -0.35, 0.4, 0.4, 0.45, 0.5, 1].map(z => [-0.7, z]) }, L = [table(), seat(-0.65), seat(-0.06), seat(0.54)]; named(F, L, 1);
+  assert.deepEqual(L.map(t => t.name), ['Kitchen island', 'Bar stool', 'Bar stool']); assert.ok(Math.abs(L[1].z + 0.4) < 0.11 && Math.abs(L[2].z - 0.42) < 0.11 && L[2].blocks[0].z === L[2].z);
+  const D = [table(), seat(-0.65), seat(0.54)]; named({ ...F, counter: () => false }, D, 1); assert.deepEqual(D.map(t => t.name), ['Table', 'Chair', 'Chair']); // a dining table keeps its chairs
+});
+test("the plan's names lie on their things and never over each other", async () => {
+  const { planOf } = await import('../public/js/room-plan.js'), box = (name, x, z) => ({ id: x, name, x, z, w: 1, d: 1, tall: 0.7, area: 1, blocks: [{ h: 0.7, x, z, w: 1, d: 1, turn: 0, r: 0 }] });
+  const shape = { ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], planes: [[0, -1, -4], [0, 1, 4], [1, -1, 0], [1, 1, 2.6], [2, -1, -3], [2, 1, 3]].map(([axis, side, at]) => ({ axis, side, at })), house: { u: 1, cells: [[[-4, -3], [4, -3], [4, 3], [-4, 3]]], edges: [], inner: [], things: [box('Sofa', 0, 0), box('Beanbag', 0.1, 0.05), box('Table', 2, 2)], spots: [{ name: 'Lamp', x: -2, z: -2 }] } };
+  const p = planOf(shape); assert.deepEqual(p.labels.map(l => l.text), ['Sofa', 'Table', 'Lamp']); assert.ok(p.label > 0 && p.labels.every(l => l.x > 0 && l.x < p.w && l.y > 0 && l.y < p.h));
+});

@@ -2,11 +2,11 @@
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
 import { housePlan, lineUp } from './houseplan.js?v=4';
 import { heights, things, inBlock } from './housethings.js?v=1';
-import { looker, trimmed, worktops, phantoms, filled, reseat, unseen } from './houselook.js?v=9';
+import { looker, trimmed, worktops, phantoms, filled, reseat, unseen } from './houselook.js?v=10';
 import { flatten } from './flatten.js?v=2';
-import { carve } from './housecarve.js?v=1';
+import { carve } from './housecarve.js?v=2';
 import { dropLoose } from './room-pieces.js?v=18';
-import { label, anchor, furnish, tidy, whole, places } from './houseseen.js?v=8';
+import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=9';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 
 // From the filming frames' measured depth: { shape } with `house` in it, its directions along the walls and its planes round the whole of it, or null when there's too little to go by.
@@ -17,7 +17,7 @@ export function houseShape(maps, shape, { log = () => {}, tell = () => {} } = {}
   shape = levels(maps, shape, log); const pl = (a, s) => shape.planes.find(p => p.axis === a && p.side === s); if (!pl(1, -1) || !pl(1, 1) || maps.length < 12) return null;
   const scales = lineUp(maps, shape, { log }), first = housePlan(maps, shape, { log }), look = looker(maps, shape, first), again = housePlan(maps, shape, { look: looker(maps, shape, first, 0.03), known: first.walls, log }), plan = again.cells.some(c => c.room) && again.walls.length > 3 ? again : first; const rooms = plan.cells.filter(c => c.room); if (!rooms.length || !plan.walls.length) return null;
   maps.forEach((m, i) => { m.sure = true; }); if (maps !== every) { const mid = [...scales].sort((a, b) => a - b)[scales.length >> 1]; for (const m of every) if (!m.sure) for (let i = 0; i < m.depth.length; i++) m.depth[i] *= mid; } const T = furniture(every, shape, plan, look, log), [x, up, z] = shape.ax, cs = Math.cos(plan.yaw), sn = Math.sin(plan.yaw), ax = [x.map((v, i) => v * cs + z[i] * sn), up, x.map((v, i) => -v * sn + z[i] * cs)], m = plan.mid, P = rooms.flatMap(c => c.p), span = a => [Math.min(...P.map(p => p[a])), Math.max(...P.map(p => p[a]))], X = span(0), Z = span(1), pt = p => p.map(round);
-  const house = { u: round(plan.u), cells: rooms.map(c => c.p.map(pt)), edges: plan.near.filter(e => plan.cells[e.i].room !== plan.cells[e.j].room).map(e => [e.A[0] + m[0], e.A[1] + m[1], e.B[0] + m[0], e.B[1] + m[1]].map(round)), inner: plan.inner.map(e => [...e.A, ...e.B].map(round)), things: T.map(t => ({ ...t, x: round(t.x), z: round(t.z), w: round(t.w), d: round(t.d), area: round(t.area), turn: round(t.turn), blocks: t.blocks.map(b => (b.p ? { h: b.h, p: b.p.map(pt) } : { ...b, x: round(b.x), z: round(b.z), w: round(b.w), d: round(b.d), turn: round(b.turn), r: round(b.r) })) })) };
+  const house = { u: round(plan.u), cells: rooms.map(c => c.p.map(pt)), edges: plan.near.filter(e => plan.cells[e.i].room !== plan.cells[e.j].room).map(e => [e.A[0] + m[0], e.A[1] + m[1], e.B[0] + m[0], e.B[1] + m[1]].map(round)), inner: plan.inner.map(e => [...e.A, ...e.B].map(round)), things: T.map(t => ({ ...t, x: round(t.x), z: round(t.z), w: round(t.w), d: round(t.d), area: round(t.area), turn: round(t.turn), blocks: t.blocks.map(b => (b.p ? { h: b.h, p: b.p.map(pt) } : { ...b, x: round(b.x), z: round(b.z), w: round(b.w), d: round(b.d), turn: round(b.turn), r: round(b.r) })) })), ...(plan.spots?.length ? { spots: plan.spots.map(s => ({ name: s.name, x: round(s.x), z: round(s.z) })) } : {}) };
   const mid = [...scales].sort((a, b) => a - b)[scales.length >> 1]; tell(plan, maps === every ? scales : every.map(m => (maps.includes(m) ? scales[maps.indexOf(m)] : mid))); return { ...shape, ax: ax.map(a => a.map(v => Math.round(v * 1e7) / 1e7)), planes: [{ axis: 0, side: -1, at: X[0], n: 0 }, { axis: 0, side: 1, at: X[1], n: 0 }, pl(1, -1), pl(1, 1), { axis: 2, side: -1, at: Z[0], n: 0 }, { axis: 2, side: 1, at: Z[1], n: 0 }], house };
 }
 
@@ -46,9 +46,23 @@ function furniture(maps, shape, plan, look, log) {
     const L = some.map(m => label(m, m.see)); anchor(L, { log }); const tops = heights(L.map(whole), shape, plan), F = furnish(L, shape, plan, tops, { log }); plan.join(); const all = unseen(look, shape, plan.floor, plan.yaw, trim([...phantoms(look, F, u, log), ...bare(tidy(things(tops, plan, { log, seen: true }), F, plan), L, shape, plan, log)]), u, log);
     const rest = all.filter(t => t.name !== 'Counter'), part = new Set(rest.filter(t => t.name === 'Sideboard' || filled(look, t, u))), on = (x, z) => [...part].some(t => t.kind === 'table' && inBlock(t.blocks[0], x, z)); // these go with the counter they turn out to be part of: house 1's island was half a table
     const W = F.counter ? worktops(look, tops, rest.filter(t => !part.has(t)), (x, z) => F.counter(x, z) || on(x, z), plan, log) : [];
+    named(F, all, u, log); plan.spots = spotted(L, shape, plan).filter(s => rooms.some(c => poly(c.p, s.x, s.z) > (s.name === 'Lamp' ? 0.1 : -0.4) * u)).filter((s, i, A) => s.name !== 'Stove' || A.findIndex(o => o.name === 'Stove') === i); /* one stove: the best seen comes first */
+    // a worktop with floor all round it is an island
+    for (const w of W) if (!w.blocks.some(b => { const [x0, z0, x1, z1] = reach(b); return E.some(([A, B]) => { for (let i = 0; i <= 20; i++) { const x = A[0] + i / 20 * (B[0] - A[0]), z = A[1] + i / 20 * (B[1] - A[1]); if (x > x0 && x < x1 && z > z0 && z < z1 && Math.max(block(b, x, z)) > -0.45 * u) return true; } return false; }); })) w.name = 'Kitchen island';
     return number(within(housed(W.length ? [...rest.filter(t => !part.has(t) || !W.some(w => w.blocks.some(b => inBlock(b, t.x, t.z)))), ...W] : all)));
   } catch (e) { log(`furniture found by its height alone: ${e.message}`); }
   return number(within(housed(trim(things(heights(maps, shape, plan), plan, { log })))));
+}
+
+// A table that most of the frames call a worktop is a kitchen island (77 and 66% of the two filmed so far, 36% at most of ten tables): solid, and the chairs at it are stools. Its height is left as measured, so the pictures still fit it.
+export function named(F, L, u, log = () => {}) {
+  if (F.counter) for (const t of L) { if (t.kind !== 'table' || t.tall < 0.62) continue; const B = t.blocks[0], cs = Math.cos(B.turn), sn = Math.sin(B.turn); let n = 0, k = 0; for (let a = -0.45; a < 0.5; a += 0.1) for (let b = -0.45; b < 0.5; b += 0.1) { n++; if (F.counter(B.x + a * B.w * cs - b * B.d * sn, B.z + a * B.w * sn + b * B.d * cs)) k++; } t.worktop = k / n; if (k < 0.55 * n) continue;
+    t.name = 'Kitchen island'; 
+    // stools stand where the frames' own outlines of them gather: passes a little apart had made three of two
+    for (const s of [0, 1, 2, 3]) { const X = s < 2, g = s % 2 ? -1 : 1, side = (x, z, far) => { const dx = x - B.x, dz = z - B.z, p = dx * cs + dz * sn, q = -dx * sn + dz * cs, [o, e, O, E] = X ? [g * p, q, B.w, B.d] : [g * q, p, B.d, B.w]; return o > O / 2 - 0.25 * u && o < O / 2 + far * u && Math.abs(e) < E / 2 + 0.2 * u ? e : null; }; const mine = L.filter(c => c.seat && side(c.x, c.z, 0.35) !== null); if (!mine.length) continue; for (const c of mine) c.name = 'Bar stool';
+      const E = (F.abreast || []).map(p => side(...p, 0.9)).filter(e => e !== null).map(e => e / u), V = []; for (let v = -2; v <= 2; v += 0.05) V.push([v, E.reduce((n, e) => n + Math.max(0, 1 - Math.abs(e - v) / 0.3), 0)]); V.sort((a, b) => b[1] - a[1]);
+      const at = []; for (const [v, n] of V) if (n > 0.25 * V[0][1] && n > 1.5 && at.every(o => Math.abs(o - v) > 0.55)) at.push(v); if (!at.length || at.length >= mine.length) continue; at.sort((a, b) => a - b); mine.sort((a, b) => side(a.x, a.z, 0.35) - side(b.x, b.z, 0.35));
+      mine.forEach((c, i) => { if (i >= at.length) { L.splice(L.indexOf(c), 1); return; } const e = at[i] * u - side(c.x, c.z, 0.35), v = X ? [-sn * e, cs * e] : [cs * e, sn * e]; c.x += v[0]; c.z += v[1]; for (const b of c.blocks) { b.x += v[0]; b.z += v[1]; } }); log(`stools at the island: ${mine.length} -> ${at.length}, from ${E.length} outlines`); } }
 }
 
 // A block with each corner that is outside brought in, by a third of its length at most, along whichever of its two sides that takes less from. in_(x, z): inside the house.
@@ -68,7 +82,7 @@ const reach = B => { if (!B.p) { const r = Math.hypot(B.w, B.d) / 2; return [B.x
 // Inside two faces at once, the edge between them rounded by e.
 const eased = (a, b, e) => (e && a < e && b < e ? e - Math.hypot(e - a, e - b) : Math.min(a, b));
 // Things as they're made: cushions and arms are round, a table's or a chair's corners eased, worktops and cupboards square. u: about a metre.
-const SOFT = [[/^(Sofa|Corner sofa|Armchair|Bed)/, 0.1, 0.08], [/^Suitcase/, 0.08, 0.05], [/^Toilet/, 0.16, 0.05], [/^Chair/, 0.07, 0.03], [/able$/, 0.05, 0], [/^Fridge/, 0.03, 0.02]];
+const SOFT = [[/^(Sofa|Corner sofa|Armchair|Bed)/, 0.1, 0.08], [/^Beanbag/, 1, 0.3], [/^Suitcase/, 0.08, 0.05], [/^Toilet/, 0.16, 0.05], [/^Chair/, 0.07, 0.03], [/able$/, 0.05, 0], [/^Fridge/, 0.03, 0.02]];
 export const softened = (t, u) => { const s = SOFT.find(([k]) => k.test(t.name || '')); return s ? t.blocks.map(b => (b.p || b.cone ? b : { ...b, r: Math.max(b.r, Math.min(s[1] * u, 0.49 * Math.min(b.w, b.d))), e: Math.min(s[2] * u, 0.49 * Math.min(b.w, b.d)) })) : t.blocks; };
 
 // A table, and a chair at one, on four legs: as solid blocks they hid the floor and whatever stood behind them. Only where it's looked at: a print needs them solid.

@@ -2,7 +2,7 @@
 // Only soft things: straight furniture came out torn, thin chair backs went altogether, and a glass table was cut to rags, as the depth is a few cm off.
 import { inBlock } from './housethings.js?v=1';
 
-export const soft = t => t.kind === 'couch' || t.kind === 'bed' || /sofa|armchair|bed/i.test(t.name || '');
+export const soft = t => t.kind === 'couch' || t.kind === 'bed' || t.kind === 'beanbag' || /sofa|armchair|bed/i.test(t.name || '');
 
 // grid: the house's solid ({ field (> 0 inside), NX, NY, NZ, lo, h }, in the house's own directions), changed in place; things: its furniture; photos: housepaint.js readPhotos'.
 // Returns which places of the grid were moved (null: none).

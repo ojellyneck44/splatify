@@ -1,7 +1,7 @@
 // The walls and furniture of a scanned house (js/house.js), off the page's own thread: it takes some 10 s. In: { maps, shape }; out: { shape, depths, air, log }.
-import { houseShape, ontoPlanes } from './house.js?v=25';
+import { houseShape, ontoPlanes } from './house.js?v=26';
 import { bend } from './housebend.js?v=1';
-import { misplaced } from './misplaced.js?v=1';
+import { misplaced, outside } from './misplaced.js?v=2';
 import { houseAir, floorField, floorAt } from './houseair.js?v=2';
 onmessage = ({ data: { maps, shape } }) => {
   const log = []; try {
@@ -10,7 +10,7 @@ onmessage = ({ data: { maps, shape } }) => {
     let plan = null, scales = null; const S = houseShape(small, shape, { log: s => log.push(s), tell: (p, k) => { plan = p; scales = k; } }); if (!S) return postMessage({ shape: null, log });
     maps.forEach((m, n) => { for (let i = 0; i < m.depth.length; i++) m.depth[i] *= scales[n]; }); log.push(`${bend(maps, { smooth: 0.1, hold: 0.02 })} of ${maps.length} frames' depth bent onto their points`);
     // the plan is drawn from all of them (without the misplaced ones house 1's got stray chairs), but nothing after it is: not the empty air, the model's colours or the training
-    const all = maps; let bad = misplaced(maps, S.house.u); if (bad.length > 0.4 * maps.length) bad = []; if (bad.length) { log.push(`${bad.length} of ${all.length} frames show things where the others look straight through: left out`); maps = all.filter((_, i) => !bad.includes(i)); }
+    const all = maps, beyond = outside(maps, S); if (beyond.length) log.push(`${beyond.length} frames stand behind a wall where no other pass went: left out`); let bad = [...new Set([...misplaced(maps, S.house.u), ...beyond])].sort((a, b) => a - b); if (bad.length > 0.4 * maps.length) bad = []; if (bad.length) { log.push(`${bad.length} of ${all.length} frames show things where the others look straight through: left out`); maps = all.filter((_, i) => !bad.includes(i)); }
     const pts = maps.flatMap(m => m.seen || []), low = floorField(pts, S), ys = [...low.y].sort((a, b) => a - b); log.push(`its floor lies ${Math.round(100 * ys[Math.floor(0.05 * ys.length)] / S.house.u)} to ${Math.round(100 * ys[Math.floor(0.95 * ys.length)] / S.house.u)} cm over the plan's`);
     let put = 0; for (const m of maps) put += ontoPlanes(m, S, plan, floorAt(low)) / maps.length; log.push(`${Math.round(100 * put)}% of the depth put on its walls, floor and ceiling`);
     const air = { ...houseAir(maps, S, pts), floor: low }; log.push(`${Math.round(100 * air.share)}% of it kept clear as empty air`);

@@ -21,3 +21,24 @@ export function misplaced(maps, metre, { most = 0.35, reach = 3 } = {}) {
   maps.forEach((a, i) => { const by = []; maps.forEach((b, j) => { if (Math.abs(i - j) < 3 /* placed from each other */ || dot(F[i], F[j]) < 0.3 || Math.hypot(...C[i].map((v, k) => v - C[j][k])) > reach * metre) return; const s = through(a, b, Math.max(4, Math.round(a.w / 21))); if (s != null) by.push(s); }); if (by.length > 3 && mid(by) > most) out.push(i); });
   return out;
 }
+
+const outline = H => ({
+  within: ([x, z]) => H.cells.some(c => { let q = false; for (let i = 0, j = c.length - 1; i < c.length; j = i++) if ((c[i][1] > z) !== (c[j][1] > z) && x < (c[j][0] - c[i][0]) * (z - c[i][1]) / (c[j][1] - c[i][1]) + c[i][0]) q = !q; return q; }),
+  wall: ([x, z]) => Math.min(...H.edges.map(([a, b, c, d]) => { const X = c - a, Z = d - b, k = Math.max(0, Math.min(1, ((x - a) * X + (z - b) * Z) / (X * X + Z * Z || 1))); return Math.hypot(x - a - k * X, z - b - k * Z); })),
+});
+
+// A stretch of the walk that stands outside the house its own frames helped to draw, over 30 cm through an outer wall, where no other pass ever stood: house 2's three hallway doors were filmed
+// a second time and put a metre to the side, a ghost of the hallway behind its wall (2026-12-26). A nook the plan misses is kept, as people pass it more than once. maps as above, house: shape.house.
+export function outside(maps, { ax, house: H }) {
+  const u = H.u, P = maps.map(({ R, t }) => { const C = [0, 1, 2].map(k => -(R[k] * t[0] + R[3 + k] * t[1] + R[6 + k] * t[2])); return [dot(ax[0], C), dot(ax[2], C)]; });
+  const { within, wall } = outline(H);
+  const off = P.map(p => !within(p) && wall(p) > 0.15 * u), far = P.map((p, i) => off[i] && wall(p) > 0.3 * u && !P.some((q, j) => Math.abs(i - j) > 15 && Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.5 * u)), out = [];
+  for (let i = 0; i < off.length; i++) { if (!off[i]) continue; let j = i; while (off[j + 1]) j++; let n = 0; for (let k = i; k <= j; k++) if (far[k]) n++; if (n >= 4 && n > 0.3 * (j - i + 1)) for (let k = i; k <= j; k++) out.push(k); i = j; }
+  return out;
+}
+
+// What such frames leave behind: a place over 30 cm outside the outer walls that they show a surface at and none of the good frames does (the view out of a window stays). X => true where it's a leftover.
+export function leftover(good, bad, { ax, house: H }) {
+  const { within, wall } = outline(H), shows = (maps, X) => maps.some(m => { const z = m.R[6] * X[0] + m.R[7] * X[1] + m.R[8] * X[2] + m.t[2]; if (!(z > 0)) return false; const u = Math.floor(m.fx * (m.R[0] * X[0] + m.R[1] * X[1] + m.R[2] * X[2] + m.t[0]) / z + m.cx), v = Math.floor(m.fy * (m.R[3] * X[0] + m.R[4] * X[1] + m.R[5] * X[2] + m.t[1]) / z + m.cy); if (u < 0 || v < 0 || u >= m.w || v >= m.h) return false; const D = m.depth[v * m.w + u]; return D > 0 && Math.abs(z / D - 1) < 0.12; });
+  return X => { const p = [dot(ax[0], X), dot(ax[2], X)]; return !within(p) && wall(p) >= 0.3 * H.u && shows(bad, X) && !shows(good, X); };
+}

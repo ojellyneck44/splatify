@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { cameraView } from '../mac/view.mjs';
-import { skyHeight } from '../public/js/viewer-controls.js';
+import { skyHeight, farBehind } from '../public/js/viewer-controls.js';
 
 // Four identity-rotation cameras can't converge, so the target falls back to a point ahead of them.
 // Then a ring of cameras at radius 4 all looking at the origin should give a target near (0,0,0).
@@ -64,3 +64,7 @@ console.log('view ok');
   assert.equal(walkRing({ up: [0, -1, 0] }), null);
   console.log('walk ring ok');
 }
+
+// The backdrop stays put inside the walk, follows the eye outside it and is gone from far off
+{ const I = [1, 0, 0, 0, 1, 0, 0, 0, 1], cams = Array.from({ length: 8 }, (_, i) => ({ R: I, t: [-2 * Math.cos(i * Math.PI / 4), 0, -2 * Math.sin(i * Math.PI / 4)] })), far = farBehind({ cams });
+  assert.ok(Math.abs(far.from - 17) < 1e-6 && far.along([1.5, 0, 0]).every(v => Math.abs(v) < 1e-9) && Math.abs(far.along([4, 0, 0])[0] - 2) < 1e-6 && far.along([20, 0, 0])[0] > 1e5); assert.equal(farBehind({ cams: cams.slice(0, 4) }), null); }

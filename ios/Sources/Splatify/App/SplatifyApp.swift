@@ -21,6 +21,11 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("toured") private var toured = false
     @Namespace private var growth
+    /// A splat's page says its name
+    private func title(_ p: Page) -> String {
+        if case .splat(let id) = p, let n = store.splats.first(where: { $0.id == id })?.name ?? store.jobs[id]?.name, !n.isEmpty { return n }
+        return p.title
+    }
     var body: some View {
         ZStack {
             Ink.bg.ignoresSafeArea()
@@ -39,7 +44,7 @@ struct RootView: View {
                         case .orders: OwnerOrders()
                         }
                     }
-                    .opened(by: page, in: growth).bar(store, page.title)
+                    .opened(by: page, in: growth).bar(store, title(page))
                 }
             }
             if let t = store.toast {
@@ -116,7 +121,7 @@ extension View {
 
 private struct Where: View {
     let title: String
-    var body: some View { Text(title).font(.geist(17, .semibold)).foregroundStyle(Ink.paper).accessibilityAddTraits(.isHeader) }
+    var body: some View { Text(title).font(.geist(17, .semibold)).foregroundStyle(Ink.paper).lineLimit(1).accessibilityAddTraits(.isHeader) }
 }
 extension Page {
     var title: String { switch self { case .splat: "Splat"; case .model: "3D model"; case .pose: "Pose"; case .figurine: "Figurine"; case .figurines: "Figurines"; case .order: "Order"; case .orders: "Orders" } }

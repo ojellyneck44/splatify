@@ -579,6 +579,7 @@ canvas.ghost.in { opacity: 1; }
 .rm-plan .rm-svg { display: block; width: 100%; height: auto; max-height: 60vh; border-radius: var(--r-row); background: var(--ink-1); touch-action: manipulation; }
 .rp-floor { fill: var(--ink-3); stroke: var(--ink-3); stroke-width: .02; }
 .rp-wall { stroke: var(--paper); stroke-width: .12; stroke-linecap: square; }
+.rp-name { fill: var(--paper); stroke: var(--ink-0, #0b0c0a); stroke-width: 0.06; paint-order: stroke; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
 .rp-thing { cursor: pointer; outline: none; }
 .rp-thing polygon { fill: var(--paper-3); stroke: var(--ink-1); stroke-width: .03; stroke-linejoin: round; transition: fill var(--dur-fast) var(--ease-out); }
 .rp-thing.apart polygon { fill: var(--lamp); }

@@ -7,7 +7,8 @@ struct RoomThing: Codable, Equatable, Identifiable { var id = 0, wall = false, x
 struct RoomPlan: Decodable, Equatable {
     struct Shape: Decodable, Equatable { var p: [[Double]] = [] }
     struct Thing: Decodable, Equatable, Identifiable { var id = 0, name = "", x = 0.0, z = 0.0, w = 0.0, d = 0.0, tall = 0.0, small = false, shapes: [Shape] = [] }
-    var w = 1.0, h = 1.0, cells: [[[Double]]] = [], walls: [[Double]] = [], things: [Thing] = []
+    var w = 1.0, h = 1.0, cells: [[[Double]]] = [], walls: [[Double]] = [], things: [Thing] = [], label = 0.3, labels: [Label] = []
+    struct Label: Decodable, Equatable { var text = "", x = 0.0, y = 0.0 }
 }
 /// Its size: metres in the real one, millimetres in print, and the splat's own height between floor and ceiling.
 struct RoomSize: Decodable, Equatable { struct Side: Decodable, Equatable, Identifiable { var id = 0, name = "" }; var mmPer = 1.0, room: [Double] = [], print: [Double] = [], high = 1.0, sides: [Side] = [], bad = false; var plan: RoomPlan? }
@@ -137,6 +138,7 @@ struct RoomCard: View {
                         .accessibilityElement().accessibilityLabel("\(v.name), \(ways.first { $0.0 == w }?.1 ?? "")").accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
                 }
                 Path { q in for e in p.walls where e.count == 4 { q.move(to: CGPoint(x: e[0] * k + dx, y: e[1] * k + dy)); q.addLine(to: CGPoint(x: e[2] * k + dx, y: e[3] * k + dy)) } }.stroke(Ink.paper, style: StrokeStyle(lineWidth: max(2, 0.12 * k), lineCap: .square)).allowsHitTesting(false).accessibilityHidden(true)
+                if !floorPlan { ForEach(p.labels.indices, id: \.self) { i in let l = p.labels[i]; Text(l.text).font(.custom("Geist", fixedSize: max(8, p.label * k)).weight(.semibold)).foregroundStyle(Ink.paper).shadow(color: Ink.bg, radius: 1).shadow(color: Ink.bg, radius: 1).fixedSize().position(x: l.x * k + dx, y: l.y * k + dy) }.allowsHitTesting(false).accessibilityHidden(true) }
             }
         }
         .aspectRatio(p.w / p.h, contentMode: .fit).frame(maxWidth: .infinity, maxHeight: 460)
