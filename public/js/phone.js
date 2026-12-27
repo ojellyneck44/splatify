@@ -536,7 +536,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // Isolate the object: the model's cut-outs mask every frame before seeding (js/cutout.js, then
       // js/isolate.js maskFrames), so training spends its splats on the object and treats the rest as empty. Everywhere,
       // the crop after training removes what's left outside the object's box.
-      let isoBox, cutDone = false, air = null, lastAir = null, roundHead = null, veil = null;
+      let isoBox, cutDone = false, air = null, lastAir = null, rimHead = null, roundHead = null, veil = null;
       // the cameras of whole frames (head crops are cameras too, with their principal point moved off the frame's middle)
       const frameCams = () => recon.cams.filter(c => !/-head\.jpg$/.test(session?.frames?.[c.imgIdx]?.name || ''));
       const isHead = c => /-head\.\w+$/.test(session?.frames?.[c.imgIdx]?.name || '');
@@ -592,19 +592,20 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         else await session.seed(colmapInfo?.behind ? { appendGaussians: colmapInfo.behind } : {});
         // nothing grows in the empty air over the subject (js/air.js); splatlet.air = 0 turns it off for tests
         if (!isolate && !room && localStorage.getItem('splatlet.air') !== '0') try {
-          const { emptyAir, headAir, walkVeil } = await import('./air.js?v=8'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
-          let round = null; roundHead = veil = null;
+          const { emptyAir, headAir, walkVeil } = await import('./air.js?v=9'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
+          let round = null; roundHead = rimHead = veil = null;
           if (outlines.some(o => o.crop)) {
             const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=22'), up = isolationBox(frameCams(), solved)?.up;
             for (const o of outlines) if (o.crop) { const m = session.trainer?.camMeta.find(m => m.imgIdx === o.i); if (m) Object.defineProperties(o, { R: { get: () => m.R }, t: { get: () => m.t } }); }
-            if (up) round = headAir(outlines, headOf(outlines.filter(o => o.crop).map(o => ({ ...o, w: o.fw, h: o.fh }))), up, solved, { followed: !!headForTrain?.tracked }); if (round) keepLog(`air: kept clear round the head (${outlines.length} outlines)`);
+            if (up) { const head = headOf(outlines.filter(o => o.crop).map(o => ({ ...o, w: o.fw, h: o.fh }))), followed = !!headForTrain?.tracked; round = headAir(outlines, head, up, solved, { followed }); rimHead = followed ? headAir(outlines, head, up, solved, { followed, rim: true }) : null; } if (round) keepLog(`air: kept clear round the head (${outlines.length} outlines)`);
           }
           roundHead = round; veil = walkVeil(frameCams(), solved); const e = Math.exp; air = over || round || veil ? (x, y, z, m, P, b) => !!(over?.(x, y, z) || round?.(x, y, z) || (P && veil?.(x, y, z, [e(P[b + 3]), e(P[b + 4]), e(P[b + 5])], [P[b + 6], P[b + 7], P[b + 8], P[b + 9]], 1 / (1 + e(-P[b + 13]))))) : null; if (air && session.trainer) { session.trainer.hullKill = air; keepLog(`air: kept clear over the subject (${outlines.length} outlines)`); }
         } catch (e) { keepLog(`air: ${e.message}`); }
         // a phone's splats spent on the subject (trainer focus): its hair and hood were a dozen big blobs (the owner's Splat 28). 4 with 70% of the splits
         // (focusSplit) and growing every 1000 steps: twice the splats on the person, three times on the head. Stronger (8, 90%, every 700)
         // fed the pale haze beside a head too, and Gabe got a fin at his neck; with the air round the head kept clear it was no surer (better once, worse once). splatlet.focus = weight for tests, 0 off
-        const FOCUS = +(localStorage.getItem('splatlet.focus') ?? (PHONE ? 4 : 0));
+        // On computers for people too (2026-12-26): stamp, held out, head likeness 0.818 -> 0.837 (Hank), 0.849 -> 0.868 (Gabe outdoors: curls, 27.3 -> 28.2 dB); whole frames 0 to 0.3 dB less, not seen by eye.
+        const FOCUS = +(localStorage.getItem('splatlet.focus') ?? (PHONE || headForTrain ? 4 : 0));
         if (FOCUS > 1 && !room && session.trainer) try {
           const { isolationBox, looseBox } = await import('./isolate.js?v=13'), b0 = isoBox || isolationBox(frameCams(), subjectPoints());
           if (b0) { const b = looseBox(b0), lo = b.floor ?? -b.r, u = b.up; session.trainer.opts.focus = (x, y, z) => { const v = [x - b.c[0], y - b.c[1], z - b.c[2]], h = v[0] * u[0] + v[1] * u[1] + v[2] * u[2]; return h >= lo && h <= b.top + 0.05 * (b.top - lo) && Math.hypot(v[0] - u[0] * h, v[1] - u[1] * h, v[2] - u[2] * h) <= b.r; }; session.trainer.opts.focusWeight = FOCUS; keepLog(`focus: the subject's splats count ${FOCUS}x when growing`);
@@ -858,7 +859,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         }
       } catch (e) { keepLog(`room cleanup: ${e.message}`); }
       let trimmed = 0; if (air) try { // what drifted over the subject after the last clear-out
-        const { filterPly } = await import('./isolate.js?v=13'), { trimTips } = await import('./air.js?v=8'), o = await filterPly(raw, (d, n, st, x, names) => { if (roundHead) { trimmed = trimTips(d, n, st, names, roundHead); keepLog(`air: ${trimmed} splats reaching out from the head trimmed`); } const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = (lastAir || air)(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; if (veil) { let v = 0; const [sc, ro, op] = ['scale_0', 'rot_0', 'opacity'].map(k => names.indexOf(k)), e = Math.exp; for (let i = 0, b = 0; i < n; i++, b += st) if (keep[i] && veil(d[b + x], d[b + x + 1], d[b + x + 2], [e(d[b + sc]), e(d[b + sc + 1]), e(d[b + sc + 2])], [d[b + ro], d[b + ro + 1], d[b + ro + 2], d[b + ro + 3]], 1 / (1 + e(-d[b + op])))) { keep[i] = 0; v++; } keepLog(`air: ${v} veils of background dropped`); } return keep; });
+        const { filterPly } = await import('./isolate.js?v=13'), { trimTips } = await import('./air.js?v=9'), o = await filterPly(raw, (d, n, st, x, names) => { if (roundHead) { trimmed = trimTips(d, n, st, names, roundHead); keepLog(`air: ${trimmed} splats reaching out from the head trimmed`); } const keep = new Uint8Array(n); for (let i = 0; i < n; i++) keep[i] = (lastAir || air)(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2]) ? 0 : 1; if (rimHead) { let m = 0; for (let i = 0; i < n; i++) if (keep[i] && rimHead(d[i * st + x], d[i * st + x + 1], d[i * st + x + 2])) { keep[i] = 0; m++; } keepLog(`air: ${m} splats of a pale rim round the hair dropped`); } if (veil) { let v = 0; const [sc, ro, op] = ['scale_0', 'rot_0', 'opacity'].map(k => names.indexOf(k)), e = Math.exp; for (let i = 0, b = 0; i < n; i++, b += st) if (keep[i] && veil(d[b + x], d[b + x + 1], d[b + x + 2], [e(d[b + sc]), e(d[b + sc + 1]), e(d[b + sc + 2])], [d[b + ro], d[b + ro + 1], d[b + ro + 2], d[b + ro + 3]], 1 / (1 + e(-d[b + op])))) { keep[i] = 0; v++; } keepLog(`air: ${v} veils of background dropped`); } return keep; });
         if (trimmed) raw = o.blob; if (o.kept < o.of) { raw = o.blob; keepLog(`air: ${o.of - o.kept} splats ${room ? 'in empty air' : 'over the subject'} dropped`); }
       } catch (e) { keepLog(`air: ${e.message}`); }
       if (room && localStorage.getItem('splatlet.palette') !== '0') try { // no splat in a colour the video never shows (js/palette.js); phones have let go of the frames by now

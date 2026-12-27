@@ -9,7 +9,7 @@ import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from '.
 import { openVideo, videoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=18';
 import { cameraSupported, openCamera } from './capture.js?v=8';
 import { canAsk, askNotes, showProgress, endProgress, tellDone } from './done.js?v=1';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=204';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=206';
 
 const $ = id => document.getElementById(id);
 // Focus rings only while tabbing: opening a sheet or a page moves the focus by script, and the ring then showed seemingly at random (the owner, 2026-12-22)
@@ -935,7 +935,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   }
   try {
-    const { mountViewer } = await import('./viewer.js?v=41');
+    const { mountViewer } = await import('./viewer.js?v=42');
     const v = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
@@ -1000,7 +1000,7 @@ for (const ev of ['pointerover', 'pointerdown']) $('rows').addEventListener(ev, 
   if (!j || j.status !== 'ready' || !j.format || navigator.connection?.saveData) return;
   setTimeout(() => {
     if (ev === 'pointerover' && !document.querySelector(`#rows a[data-id="${id}"]:hover`)) return; // only passing over it
-    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=41').catch(() => {});
+    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=42').catch(() => {});
     if (ev === 'pointerover' && j.size < 8e6) fetch(`/api/jobs/${id}/splat.${ext(j)}?r=2`, { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => warmed.delete(id));
   }, ev === 'pointerover' ? 150 : 0);
 }, { passive: true });
