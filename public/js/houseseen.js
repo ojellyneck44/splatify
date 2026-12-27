@@ -86,6 +86,14 @@ export function cornerOf(patches, boxes, eye, nx, nz, m, deep = 0.95) {
   best.share = best.v / all.length; best.plain = plain / all.length; return ends.every(v => v > 0) && best.v > plain - 0.08 * (boxes.length - 1) * all.length /* the fewer pieces it takes, the better */ ? best : null;
 }
 
+// A strip of "chair" nobody could sit on, with a couch along it, is the end of that couch (house 3's two-seater came out as an armchair and a 30 cm chair). who: the thing each place belongs to, -1 none.
+export function couchEnds(things, who, nx, nz, m, log = () => {}) {
+  things.forEach((t, k) => { if (t.kind !== 'chair') return; let on = new Uint8Array(nx * nz); const r = Math.ceil(0.15 / m); for (const q of t.at.keys()) if (who[q] === k) on[q] = 1; on = grow(grow(on, 1.5, nx, nz), -1.5, nx, nz);
+    for (const q of partsOf(on, nx, nz)) { if (q.length * m * m < LEAST.chair) continue; const span = f => { const v = q.map(f); return (pick(v, 0.96) - pick(v, 0.04) + 1) * m; }, W = span(i => i % nx), D = span(i => Math.floor(i / nx)); if (Math.min(W, D) > 0.36 || Math.max(W, D) < 0.6) continue;
+      const by = new Map(); for (const i of q) { const seen = new Set(); for (let z = -r; z <= r; z++) for (let x = -r; x <= r; x++) { const w = who[i + z * nx + x]; if (w >= 0 && things[w].kind === 'couch') seen.add(w); } for (const w of seen) by.set(w, (by.get(w) || 0) + 1); } const [cc, n] = [...by].sort((a, b) => b[1] - a[1])[0] || []; if (!(n > 0.3 * q.length)) continue;
+      for (const i of q) if (who[i] === k || who[i] < 0) { who[i] = cc; things[cc].at.set(i, t.at.get(i) || t.cut); } log(`a ${W.toFixed(2)} by ${D.toFixed(2)} m strip of chair is the end of a couch`); } });
+}
+
 // The things as built: seats with backs, table tops on a foot, steps, a tree that comes to a point. Sizes in the plan's units, heights in metres. tops: housethings.js heights, cleared where
 // these stand, so that what's left there isn't found again. Returns [{ name, kind, x, z, w, d, turn, tall, area, blocks }].
 export function furnish(maps, shape, plan, tops, { log = () => {} } = {}) {
@@ -103,6 +111,7 @@ export function furnish(maps, shape, plan, tops, { log = () => {} } = {}) {
     for (let i = 0; i < n; i++) for (let y = 0.4; y < 2; y += 0.2) { const p = [e.A[0] + (i + 0.5) / n * dx, ground + y * u, e.A[1] + (i + 0.5) / n * dz], X = [0, 1, 2].map(k => p[0] * shape.ax[0][k] + p[1] * shape.ax[1][k] + p[2] * shape.ax[2][k]); for (const m of maps) { const h = through(m, X); if (!h) continue; const d = m.depth[h[0]]; if (d > 1.15 * h[1] + 0.1 * u) thru++; else if (d > 0.85 * h[1] - 0.1 * u) { const w = m.what[h[0]], k = m.segs[m.who[h[0]]]?.k; if (w === REST && WALL.has(k)) wall++; else if (w && w < REST) thing++; } } }
 return wall > thing + thru; });
   for (let i = walls.length - 1; i >= 0; i--) { const w = walls[i], T = (w.a + w.b) / 2; if (inRoom(...spot(w, T, 0.2)) && inRoom(...spot(w, T, -0.2)) && !inner(w, T)) walls.splice(i, 1); }
+  couchEnds(S.out, who, nx, nz, m, log);
   S.out.forEach((t, k) => {
     if (['counter', 'cabinet', 'oven', 'tv'].includes(t.kind)) return; // as outlines: housethings.js, from their heights
     const beside = (q, main) => q.some(i => main.some(j => Math.hypot(i % nx - j % nx, Math.floor(i / nx) - Math.floor(j / nx)) * m < 0.5)); // a scrap of a table's outline, cut off by a chair, is no second table
@@ -131,7 +140,7 @@ return wall > thing + thru; });
     const facing = ([a, b]) => { let v = 0, n = 0; at.forEach(([x, z], i) => { const e = a ? a * x / (B.w / 2) : b * z / (B.d / 2); if (e > 0.45) { v += keep(Y[i], 0.3, 1.1); n++; } }); const X = B.x + (a * B.w / 2 * cs - b * B.d / 2 * sn) * u, Z = B.z + (a * B.w / 2 * sn + b * B.d / 2 * cs) * u, wall = walls.some(w => Math.abs(w.n[0] * X + w.n[1] * Z - w.at) < 0.35 * u && w.n[0] * (a * cs - b * sn) + w.n[1] * (a * sn + b * cs) < -0.8); const ex = t.eye[0] - B.x, ez = t.eye[1] - B.z, away = -((a * cs - b * sn) * ex + (a * sn + b * cs) * ez) / (Math.hypot(ex, ez) || 1); /* people film a couch from its front */ return (n > 8 ? v / n : 0) + 0.25 * away + (wall ? 0.2 : 0) + ((a ? B.d : B.w) > 1.2 * (a ? B.w : B.d) ? 0.15 : 0); };
     if (t.kind === 'couch' || t.kind === 'bed') {
       const s = side.map(v => [facing(v), v]).sort((a, b) => b[0] - a[0])[0][1], long = s[0] ? B.d : B.w, deep = keep(s[0] ? B.w : B.d, 0.8, t.kind === 'bed' ? 2.2 : 1.7), back = keep(tall, 0.7, 1.05), seat = t.kind === 'bed' ? 0.55 : 0.45, D = 0.24, put = (l, d0, wide, dep, h, r) => s[0] ? part(s[0] * (d0 + dep / 2 - deep / 2), l, dep, wide, h, { r }) : part(l, s[1] * (d0 + dep / 2 - deep / 2), wide, dep, h, { r }); // l: along the back; d0: from the front
-      blocks = [put(0, 0, long, deep, seat, 0.06 * u), put(0, deep - D, long, D, back, 0.05 * u)]; if (t.kind === 'couch') for (const e of [-1, 1]) blocks.push(put(e * (long / 2 - 0.11), 0, 0.22, deep, seat + 0.17, 0.05 * u)); if (long < 1.25 && t.kind === 'couch') name = 'Armchair';
+      blocks = [put(0, 0, long, deep, seat, 0.06 * u), put(0, deep - D, long, D, back, 0.05 * u)]; if (t.kind === 'couch') for (const e of [-1, 1]) blocks.push(put(e * (long / 2 - 0.11), 0, 0.22, deep, seat + 0.17, 0.05 * u)); if (long < 1.1 && t.kind === 'couch') name = 'Armchair';
     } else if (t.kind === 'chair') {
       if (Math.max(B.w, B.d) > 0.9 && !S.out.some(o => o.kind === 'table' && o.frames > 5 && [...o.at.keys()].some(i => Math.hypot(lo[0] + (i % nx) * c - B.x, lo[1] + Math.floor(i / nx) * c - B.z) < 0.5 * u))) return; // a piano with its stool: found by its height
       const s = side.map(v => [facing(v), v]).sort((a, b) => b[0] - a[0])[0][1], w = keep(s[0] ? B.d : B.w, 0.42, 0.6), d = keep(s[0] ? B.w : B.d, 0.42, 0.6), put = (d0, dep, h) => s[0] ? part(s[0] * (d0 + dep / 2 - d / 2), 0, dep, w, h) : part(0, s[1] * (d0 + dep / 2 - d / 2), w, dep, h); blocks = [put(0, d, 0.45), put(d - 0.08, 0.08, keep(tall, 0.8, 1))];

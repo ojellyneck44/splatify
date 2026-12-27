@@ -149,3 +149,8 @@ test("the plan's names lie on their things and never over each other", async () 
   const shape = { ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], planes: [[0, -1, -4], [0, 1, 4], [1, -1, 0], [1, 1, 2.6], [2, -1, -3], [2, 1, 3]].map(([axis, side, at]) => ({ axis, side, at })), house: { u: 1, cells: [[[-4, -3], [4, -3], [4, 3], [-4, 3]]], edges: [], inner: [], things: [box('Sofa', 0, 0), box('Beanbag', 0.1, 0.05), box('Table', 2, 2)], spots: [{ name: 'Lamp', x: -2, z: -2 }] } };
   const p = planOf(shape); assert.deepEqual(p.labels.map(l => l.text), ['Sofa', 'Table', 'Lamp']); assert.ok(p.label > 0 && p.labels.every(l => l.x > 0 && l.x < p.w && l.y > 0 && l.y < p.h));
 });
+test('a strip of chair along a couch is the end of it; a chair beside one stays', async () => {
+  const { couchEnds } = await import('../public/js/houseseen.js'), n = 80, m = 0.05, at = (a, b, c, d) => { const q = new Map(); for (let z = b; z < d; z++) for (let x = a; x < c; x++) q.set(z * n + x, 1); return q; };
+  const T = [{ kind: 'couch', at: at(10, 20, 28, 38) }, { kind: 'chair', at: at(28, 20, 34, 38), cut: 0.1 }, { kind: 'chair', at: at(10, 40, 20, 50), cut: 0.1 }], who = new Int32Array(n * n).fill(-1); T.forEach((t, k) => { for (const i of t.at.keys()) who[i] = k; });
+  couchEnds(T, who, n, n, m); assert.equal(who[25 * n + 31], 0); assert.ok(T[0].at.has(25 * n + 31)); assert.equal(who[45 * n + 15], 2);
+});
