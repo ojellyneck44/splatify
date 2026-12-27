@@ -72,23 +72,20 @@ const ICONS = {
 // (sv_floor: the subject's floor plus a tenth of its height): it hid the grass outside the walk as a black crescent seen
 // from above (you, outside, 2026-12-06). Rooms have no floor saved, so their cut is as before.
 // sv_wall0/1/2: a room's own, from outside or above it (roomWalls below); sv_plan: the same by the house's real outline (houseMask).
-// sv_far, sv_with: what hangs far behind a person or thing (js/backdrop.js: a dome over 9 times as far as the walk) goes along with an eye that leaves
-// the walk, as a real sky does. Standing still, it was a ring round a blob from outside, and slid the wrong way (the owner, 2026-12-26). Inside the
-// walk nothing moves: it was trained as seen from there.
+// sv_dome, sv_show: the backdrop hung far behind a person or thing (domeOf below) is only drawn while the eye is about where the filming was.
 function patchNearCut(pc, device) {
-  for (const [lang, decl, declAdd, anchor, centre, line] of [
-    [pc.SHADERLANGUAGE_GLSL, 'uniform mat4 matrix_view;', 'uniform vec4 sv_sky;\nuniform float sv_eyeh;\nuniform vec4 sv_ring;\nuniform vec3 sv_eye;\nuniform float sv_floor;\nuniform vec4 sv_wall0;\nuniform vec4 sv_wall1;\nuniform vec4 sv_wall2;\nuniform highp sampler2D sv_plan;\nuniform vec4 sv_planx;\nuniform vec4 sv_planz;\nuniform vec4 sv_far;\nuniform vec3 sv_with;', 'vec4 centerView = modelView * vec4(modelCenter, 1.0);', 'bool svFar = distance(modelCenter, sv_far.xyz) > sv_far.w; vec4 centerView = modelView * vec4(svFar ? modelCenter + sv_with : modelCenter, 1.0);',
-      'if (max(max(abs(dot(modelCenter, sv_wall0.xyz) - sv_wall0.w), abs(dot(modelCenter, sv_wall1.xyz) - sv_wall1.w)), abs(dot(modelCenter, sv_wall2.xyz) - sv_wall2.w)) > 1.0) { return false; }\n\tif (camera_params.w != 1.0 && -centerView.z < camera_params.z) { return false; }\n\tfloat svH = dot(modelCenter, sv_sky.xyz); if (!svFar && svH > sv_sky.w && svH < sv_eyeh) { return false; }\n\tvec3 svQ = modelCenter - sv_ring.xyz; vec3 svP = svQ - dot(svQ, sv_sky.xyz) * sv_sky.xyz; vec3 svE = sv_eye - sv_ring.xyz; svE -= dot(svE, sv_sky.xyz) * sv_sky.xyz; float svR = length(svP); if (!svFar && svR > sv_ring.w && svH > sv_floor && dot(svP, svE) > svR * svR) { return false; }\n\tif (dot(sv_planx.xyz, sv_planx.xyz) > 0.0) { vec2 svG = vec2(dot(modelCenter, sv_planx.xyz) + sv_planx.w, dot(modelCenter, sv_planz.xyz) + sv_planz.w); vec4 svM = texelFetch(sv_plan, ivec2(clamp(svG, 0.0, 127.0)), 0); vec2 svO = vec2(dot(sv_eye, sv_planx.xyz) + sv_planx.w, dot(sv_eye, sv_planz.xyz) + sv_planz.w); if (svM.r > 0.5 || (svM.a > 0.5 && svH > sv_floor && dot(svM.gb - 0.5, svO - svG) > 0.0)) { return false; } }'],
-    [pc.SHADERLANGUAGE_WGSL, 'uniform matrix_view: mat4x4f;', 'uniform sv_sky: vec4f;\nuniform sv_eyeh: f32;\nuniform sv_ring: vec4f;\nuniform sv_eye: vec3f;\nuniform sv_floor: f32;\nuniform sv_wall0: vec4f;\nuniform sv_wall1: vec4f;\nuniform sv_wall2: vec4f;\nvar sv_plan: texture_2d<f32>;\nuniform sv_planx: vec4f;\nuniform sv_planz: vec4f;\nuniform sv_far: vec4f;\nuniform sv_with: vec3f;', 'let centerView: vec4f = modelView * vec4f(modelCenter, 1.0);', 'let svFar: bool = distance(modelCenter, uniform.sv_far.xyz) > uniform.sv_far.w; let centerView: vec4f = modelView * vec4f(select(modelCenter, modelCenter + uniform.sv_with, svFar), 1.0);',
-      'if (max(max(abs(dot(modelCenter, uniform.sv_wall0.xyz) - uniform.sv_wall0.w), abs(dot(modelCenter, uniform.sv_wall1.xyz) - uniform.sv_wall1.w)), abs(dot(modelCenter, uniform.sv_wall2.xyz) - uniform.sv_wall2.w)) > 1.0) { return false; }\n\tif (uniform.camera_params.w != 1.0 && -centerView.z < uniform.camera_params.z) { return false; }\n\tlet svH: f32 = dot(modelCenter, uniform.sv_sky.xyz); if (!svFar && svH > uniform.sv_sky.w && svH < uniform.sv_eyeh) { return false; }\n\tlet svQ: vec3f = modelCenter - uniform.sv_ring.xyz; let svP: vec3f = svQ - dot(svQ, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; var svE: vec3f = uniform.sv_eye - uniform.sv_ring.xyz; svE = svE - dot(svE, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; let svR: f32 = length(svP); if (!svFar && svR > uniform.sv_ring.w && svH > uniform.sv_floor && dot(svP, svE) > svR * svR) { return false; }\n\tif (dot(uniform.sv_planx.xyz, uniform.sv_planx.xyz) > 0.0) { let svG: vec2f = vec2f(dot(modelCenter, uniform.sv_planx.xyz) + uniform.sv_planx.w, dot(modelCenter, uniform.sv_planz.xyz) + uniform.sv_planz.w); let svM: vec4f = textureLoad(sv_plan, vec2i(clamp(svG, vec2f(0.0), vec2f(127.0))), 0); let svO: vec2f = vec2f(dot(uniform.sv_eye, uniform.sv_planx.xyz) + uniform.sv_planx.w, dot(uniform.sv_eye, uniform.sv_planz.xyz) + uniform.sv_planz.w); if (svM.r > 0.5 || (svM.a > 0.5 && svH > uniform.sv_floor && dot(svM.gb - 0.5, svO - svG) > 0.0)) { return false; } }'],
+  for (const [lang, decl, declAdd, anchor, line] of [
+    [pc.SHADERLANGUAGE_GLSL, 'uniform mat4 matrix_view;', 'uniform vec4 sv_sky;\nuniform float sv_eyeh;\nuniform vec4 sv_ring;\nuniform vec3 sv_eye;\nuniform float sv_floor;\nuniform vec4 sv_wall0;\nuniform vec4 sv_wall1;\nuniform vec4 sv_wall2;\nuniform highp sampler2D sv_plan;\nuniform vec4 sv_planx;\nuniform vec4 sv_planz;', 'vec4 centerView = modelView * vec4(modelCenter, 1.0);',
+      'if (max(max(abs(dot(modelCenter, sv_wall0.xyz) - sv_wall0.w), abs(dot(modelCenter, sv_wall1.xyz) - sv_wall1.w)), abs(dot(modelCenter, sv_wall2.xyz) - sv_wall2.w)) > 1.0) { return false; }\n\tif (camera_params.w != 1.0 && -centerView.z < camera_params.z) { return false; }\n\tfloat svH = dot(modelCenter, sv_sky.xyz); if (svH > sv_sky.w && svH < sv_eyeh) { return false; }\n\tvec3 svQ = modelCenter - sv_ring.xyz; vec3 svP = svQ - dot(svQ, sv_sky.xyz) * sv_sky.xyz; vec3 svE = sv_eye - sv_ring.xyz; svE -= dot(svE, sv_sky.xyz) * sv_sky.xyz; float svR = length(svP); if (svR > sv_ring.w && svH > sv_floor && dot(svP, svE) > svR * svR) { return false; }\n\tif (dot(sv_planx.xyz, sv_planx.xyz) > 0.0) { vec2 svG = vec2(dot(modelCenter, sv_planx.xyz) + sv_planx.w, dot(modelCenter, sv_planz.xyz) + sv_planz.w); vec4 svM = texelFetch(sv_plan, ivec2(clamp(svG, 0.0, 127.0)), 0); vec2 svO = vec2(dot(sv_eye, sv_planx.xyz) + sv_planx.w, dot(sv_eye, sv_planz.xyz) + sv_planz.w); if (svM.r > 0.5 || (svM.a > 0.5 && svH > sv_floor && dot(svM.gb - 0.5, svO - svG) > 0.0)) { return false; } }'],
+    [pc.SHADERLANGUAGE_WGSL, 'uniform matrix_view: mat4x4f;', 'uniform sv_sky: vec4f;\nuniform sv_eyeh: f32;\nuniform sv_ring: vec4f;\nuniform sv_eye: vec3f;\nuniform sv_floor: f32;\nuniform sv_wall0: vec4f;\nuniform sv_wall1: vec4f;\nuniform sv_wall2: vec4f;\nvar sv_plan: texture_2d<f32>;\nuniform sv_planx: vec4f;\nuniform sv_planz: vec4f;', 'let centerView: vec4f = modelView * vec4f(modelCenter, 1.0);',
+      'if (max(max(abs(dot(modelCenter, uniform.sv_wall0.xyz) - uniform.sv_wall0.w), abs(dot(modelCenter, uniform.sv_wall1.xyz) - uniform.sv_wall1.w)), abs(dot(modelCenter, uniform.sv_wall2.xyz) - uniform.sv_wall2.w)) > 1.0) { return false; }\n\tif (uniform.camera_params.w != 1.0 && -centerView.z < uniform.camera_params.z) { return false; }\n\tlet svH: f32 = dot(modelCenter, uniform.sv_sky.xyz); if (svH > uniform.sv_sky.w && svH < uniform.sv_eyeh) { return false; }\n\tlet svQ: vec3f = modelCenter - uniform.sv_ring.xyz; let svP: vec3f = svQ - dot(svQ, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; var svE: vec3f = uniform.sv_eye - uniform.sv_ring.xyz; svE = svE - dot(svE, uniform.sv_sky.xyz) * uniform.sv_sky.xyz; let svR: f32 = length(svP); if (svR > uniform.sv_ring.w && svH > uniform.sv_floor && dot(svP, svE) > svR * svR) { return false; }\n\tif (dot(uniform.sv_planx.xyz, uniform.sv_planx.xyz) > 0.0) { let svG: vec2f = vec2f(dot(modelCenter, uniform.sv_planx.xyz) + uniform.sv_planx.w, dot(modelCenter, uniform.sv_planz.xyz) + uniform.sv_planz.w); let svM: vec4f = textureLoad(sv_plan, vec2i(clamp(svG, vec2f(0.0), vec2f(127.0))), 0); let svO: vec2f = vec2f(dot(uniform.sv_eye, uniform.sv_planx.xyz) + uniform.sv_planx.w, dot(uniform.sv_eye, uniform.sv_planz.xyz) + uniform.sv_planz.w); if (svM.r > 0.5 || (svM.a > 0.5 && svH > uniform.sv_floor && dot(svM.gb - 0.5, svO - svG) > 0.0)) { return false; } }'],
   ]) {
     const chunks = pc.ShaderChunks?.get(device, lang), src = chunks?.get('gsplatCenterVS');
     if (!src || src.includes('svNearCut') || !src.includes(anchor) || !src.includes(decl)) continue; // another PlayCanvas version: Clear view and the sky cut just do nothing
-    // sv_dome, sv_melt: the backdrop (from sv_dome.w to 5 times as far) fades as the eye leaves the walk (x), and further out so do the scraps of roof and wall past 1.6 to 2.5 walks off (y); the surround hung further out stays
     const mod = chunks.get('gsplatModifyVS'), glsl = lang === pc.SHADERLANGUAGE_GLSL, head = glsl ? 'void modifySplatColor(vec3 center, inout vec4 color) {' : 'fn modifySplatColor(center: vec3f, color: ptr<function, vec4f>) {';
-    if (mod?.includes(head)) chunks.set('gsplatModifyVS', mod.replace(head, glsl ? `uniform vec4 sv_dome;\nuniform vec2 sv_melt;\n${head}\n\tfloat svD = distance(center, sv_dome.xyz); if (svD > sv_dome.w && svD < 5.0 * sv_dome.w) { color.a *= 1.0 - sv_melt.x; } else if (svD <= sv_dome.w) { color.a *= 1.0 - sv_melt.y * smoothstep(0.19 * sv_dome.w, 0.29 * sv_dome.w, svD); }`
-      : `uniform sv_dome: vec4f;\nuniform sv_melt: vec2f;\n${head}\n\tlet svD: f32 = distance(center, uniform.sv_dome.xyz); if (svD > uniform.sv_dome.w && svD < 5.0 * uniform.sv_dome.w) { (*color).a = (*color).a * (1.0 - uniform.sv_melt.x); } else if (svD <= uniform.sv_dome.w) { (*color).a = (*color).a * (1.0 - uniform.sv_melt.y * smoothstep(0.19 * uniform.sv_dome.w, 0.29 * uniform.sv_dome.w, svD)); }`));
-    chunks.set('gsplatCenterVS', src.replace(decl, `${decl}\n${declAdd}`).replace(anchor, `${centre}\n#ifndef GSPLAT_CENTER_NOPROJ\n\t${line} // svNearCut\n#endif`));
+    if (mod?.includes(head)) chunks.set('gsplatModifyVS', mod.replace(head, glsl ? `uniform vec4 sv_dome;\nuniform float sv_show;\n${head}\n\tif (distance(center, sv_dome.xyz) > sv_dome.w) { color.a *= sv_show; }`
+      : `uniform sv_dome: vec4f;\nuniform sv_show: f32;\n${head}\n\tif (distance(center, uniform.sv_dome.xyz) > uniform.sv_dome.w) { (*color).a = (*color).a * uniform.sv_show; }`));
+    chunks.set('gsplatCenterVS', src.replace(decl, `${decl}\n${declAdd}`).replace(anchor, `${anchor}\n#ifndef GSPLAT_CENTER_NOPROJ\n\t${line} // svNearCut\n#endif`));
   }
 }
 
@@ -114,22 +111,14 @@ export function roomCeiling(view) {
   return { up: up.map(v => v / l), eye: hi.at / l, cut: hi.at / l - 0.35 * metre }; // the ceiling's splats are thick and hang a little under it
 }
 
-// The eye stays over the ground: turned lower it slides in along its line of sight, as a game's camera does, to 0.6 of the way at most, and stops there. A small swipe
-// had put it under the grass, looking up through its back (the owner's Splat 34, 2026-12-26). h: how high the point looked at stands over the ground.
-export function offGround(h, el, dist) {
-  if (!(h > 0) || el >= 0 || dist * Math.sin(-el) <= h) return { el, dist };
-  const d = Math.max(h / Math.sin(-el), 0.6 * dist); return { el: -Math.asin(Math.min(Math.sin(-el), h / d)), dist: d };
-}
-
-// The dome of backdrop hung far behind a scan (js/backdrop.js) keeps its distance as the eye leaves the filming walk, as a real sky does: it had shown as a ring round the scene and slid against it.
-// Within the walk nothing moves. It never goes away, however far off you are: cut off at five walks, it blinked out (the owner, 2026-12-26).
-// { c: the walk's middle, walk: its reach, from: how far off the backdrop starts, along(eye): how far to draw it shifted, melt(eye): how much of the
-// backdrop, and of what's nearer but past the filming, has given way to the plain surround (js/sky-fill.js), 0 to 1: they only hold together as seen from the walk }
-export function farBehind(view) {
-  if (!(view.cams?.length >= 8)) return null;
+// The dome of sky and far background put behind a person or thing for training (js/backdrop.js, since 2026-12-24) is a painted shell ten walks off: from outside the filming it
+// showed as a ring round the scene. It fades as the eye leaves the walk; everything really filmed stays where it is, solid. Tried and thrown out at the owner's word
+// (2026-12-26): moving the shell along with the eye, and melting it and the far scenery into a blurred surround: nothing to hold on to, you lose your place.
+// { c: the walk's middle, from: how far off the shell starts, show(eye): 1 in the walk, 0 well outside }
+export function domeOf(view) {
+  if (view.room || !(view.cams?.length >= 8)) return null;
   const C = view.cams.map(k => [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))), c = [0, 1, 2].map(a => C.reduce((s, p) => s + p[a], 0) / C.length), walk = Math.max(...C.map(p => Math.hypot(...p.map((v, a) => v - c[a]))));
-  const off = eye => Math.hypot(...c.map((v, a) => eye[a] - v));
-  return { c, walk, from: 8.5 * walk, along: eye => { const l = off(eye), k = l > walk ? 1 - walk / l : 0; return c.map((v, a) => (eye[a] - v) * k); }, melt: eye => [[1.05, 0.75], [1.5, 1.7]].map(([a, b]) => { const t = Math.max(0, Math.min(1, (off(eye) / walk - a) / b)); return t * t * (3 - 2 * t); }) };
+  return { c, from: 8.5 * walk, show: eye => { const t = Math.max(0, Math.min(1, (Math.hypot(...c.map((v, a) => eye[a] - v)) / walk - 1.1) / 0.9)); return 1 - t * t * (3 - 2 * t); } };
 }
 
 // Looked at from outside or above, a room shows no further than its walls and floor: what's half a metre behind them is streaks and stray blobs, drawn
@@ -244,30 +233,27 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   // Wall cut (patchNearCut): 10% outside the walk, so the walk's own edge and what's on it stay
   const ring = view.room ? null : walkRing(view), ringV = new Float32Array(ring ? [...ring.c, 1.1 * ring.r] : [0, 0, 0, 1e30]), ringU = app.graphicsDevice.scope.resolve('sv_ring'), eyePosU = app.graphicsDevice.scope.resolve('sv_eye'), eyeP = new Float32Array(3);
   const bx = view.box, floorH = bx?.floor != null && bx.top != null ? bx.c[0] * U.x + bx.c[1] * U.y + bx.c[2] * U.z + bx.floor + 0.1 * (bx.top - bx.floor) : -1e30, floorU = app.graphicsDevice.scope.resolve('sv_floor');
-  const groundH = view.room || !(floorH > -1e29) ? null : floorH - 0.06 * (bx.top - bx.floor); // a little over the ground itself
 
-  const far = view.room ? null : farBehind(view), farU = app.graphicsDevice.scope.resolve('sv_far'), withU = app.graphicsDevice.scope.resolve('sv_with'), domeU = app.graphicsDevice.scope.resolve('sv_dome'), meltU = app.graphicsDevice.scope.resolve('sv_melt'); let surround = 0; // when the surround was ready: the backdrop melts into it from then, over 0.4 s
+  const dome = domeOf(view), domeU = app.graphicsDevice.scope.resolve('sv_dome'), showU = app.graphicsDevice.scope.resolve('sv_show'), domeV = new Float32Array(dome ? [...dome.c, dome.from] : [0, 0, 0, 1e30]);
   const walls = roomWalls(view), wallU = [0, 1, 2].map(i => app.graphicsDevice.scope.resolve(`sv_wall${i}`));
 
   const mask = houseMask(view.shape), planT = new pc.Texture(app.graphicsDevice, { width: 128, height: 128, format: pc.PIXELFORMAT_RGBA8, mipmaps: false, minFilter: pc.FILTER_NEAREST, magFilter: pc.FILTER_NEAREST, levels: [mask?.rgba || new Uint8Array(4 * 128 * 128)] }), planU = ['sv_plan', 'sv_planx', 'sv_planz'].map(n => app.graphicsDevice.scope.resolve(n));
   const place = () => {
-    const over = offGround(groundH == null ? 0 : st.T.dot(U) - groundH, st.el, st.dist), D = over.dist; st.el = over.el;
     const ce = Math.cos(st.el), p = st.T.clone()
-      .add(a.clone().mulScalar(Math.cos(st.az) * ce * D))
-      .add(b.clone().mulScalar(Math.sin(st.az) * ce * D))
-      .add(U.clone().mulScalar(Math.sin(st.el) * D));
+      .add(a.clone().mulScalar(Math.cos(st.az) * ce * st.dist))
+      .add(b.clone().mulScalar(Math.sin(st.az) * ce * st.dist))
+      .add(U.clone().mulScalar(Math.sin(st.el) * st.dist));
     cam.setPosition(p); cam.lookAt(st.T, U);
     // Clear view at 0 hides nothing at all: the sky and wall cuts go off with it. Zoomed out past the start, the hidden
     // part stops growing: it was a share of the whole distance, and ate the scene from the front (the user, 2026-12-12).
     const all = st.clear === 0; skyV[3] = all || sky == null ? 1e30 : sky; ringV[3] = all || !ring ? 1e30 : 1.1 * ring.r;
     // Clear view: nothing nearer the camera than this share of the way to the target is drawn (rooms keep a tiny clip so furniture isn't hidden when walking inside).
-    cam.camera.nearClip = Math.max(dist0 / 300, Math.min(D, dist0) * (view.room ? Math.min(st.clear, 0.12) : st.clear));
-    cam.camera.farClip = Math.max(metre ? 100 * metre : dist0 * 80, far ? 9 * far.from : 0) + 2 * p.distance(T0); // a room's opening distance is a step: 80 of them cut off a big room's far end
+    cam.camera.nearClip = Math.max(dist0 / 300, Math.min(st.dist, dist0) * (view.room ? Math.min(st.clear, 0.12) : st.clear));
+    cam.camera.farClip = (metre ? 100 * metre : dist0 * 80) + 2 * p.distance(T0); // a room's opening distance is a step: 80 of them cut off a big room's far end
     const eyeH = p.dot(skyUp);
     skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < (ceil ? ceil.eye : sky) ? -1e30 : ceil ? 1e30 : eyeH); // eye below the sky line: nothing hidden; over a room, all of its ceiling is
     eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(mask ? mask.floor : floorH);
-    farU.setValue(new Float32Array(far ? [...far.c, far.from] : [0, 0, 0, 1e30])); withU.setValue(new Float32Array(far ? far.along(eyeP) : 3));
-    domeU.setValue(new Float32Array(far ? [...far.c, far.from] : [0, 0, 0, 1e30])); meltU.setValue(new Float32Array(far && surround ? far.melt(eyeP).map(v => v * Math.min(1, (performance.now() - surround) / 400)) : 2));
+    domeU.setValue(domeV); showU.setValue(dome ? dome.show(eyeP) : 1);
     const W = walls(eyeP), cut = mask && !all && W.some(w => w.some(Boolean)); W.forEach((w, i) => wallU[i].setValue(new Float32Array(all ? 4 : w)));
     planU[0].setValue(planT); planU[1].setValue(new Float32Array(cut ? mask.x : 4)); planU[2].setValue(new Float32Array(cut ? mask.z : 4));
     if (unfilmed) { const up = st.el > elTop, down = st.el < elLow; unfilmed.classList.toggle('is-visible', up || down); if (up || down) unfilmed.textContent = up ? 'Not filmed from this high: the top may look thin' : 'Not filmed from this low'; }
@@ -378,7 +364,6 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     state: st,
     bar: ui,
     drive: fn => { drive = fn; pts.clear(); keys.clear(); ui?.querySelectorAll('input, .sv-play, .sv-reset').forEach(el => { el.disabled = !!fn; }); ui?.classList.toggle('busy', !!fn); },
-    surrounded: () => { surround = performance.now(); },
     angle: () => ({ az: st.az, el: st.el, zoom: st.dist / dist0 }),
     reset: home,
     setAuto: on => setAuto(on),
