@@ -3,7 +3,7 @@
 // camera so the seams are few, and each camera's patches are cut out and packed into one image (an atlas). Detail is
 // what the splat holds (a face, the print on a shirt), not what fits in one colour per vertex.
 // Also: cameras for splats that kept none (a ring where the video was filmed), and the subject's box for them.
-import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=35';
+import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=36';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -545,6 +545,19 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   const gl = mesh.grassLine;
   if (gl) for (let f = 0; f < nt; f++) if (dot(G.subarray(3 * f, 3 * f + 3), gl.up) < gl.at && dot(N.subarray(3 * f, 3 * f + 3), gl.up) < 0.5) { label[f] = -1; med[3 * f] = -1; }
 
+  // worn (mesh.js shoesOf): round the soles the pictures show grass over the shoes. What was filled in under it, and any face at the rim whose picture has the
+  // ground's colour there (7 x 7 px), takes the colour of the shoe above it, as unseen faces do
+  const sh = mesh.worn;
+  if (sh) for (let f = 0; f < nt; f++) {
+    const at = G.subarray(3 * f, 3 * f + 3); if (!sh.low(...at)) continue; let off = sh.hid(...at, N.subarray(3 * f, 3 * f + 3));
+    if (!off && label[f] >= 0 && sh.rim(...at)) {
+      const q = pics[label[f]], o = 2 * label[f] * nv, mid = c => ((proj[o + 2 * T[3 * f] + c] + proj[o + 2 * T[3 * f + 1] + c] + proj[o + 2 * T[3 * f + 2] + c]) / 3) | 0, x = mid(0), y = mid(1), m = [0, 0, 0];
+      for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const k = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))); for (let c = 0; c < 3; c++) m[c] += q.rgb[k + c] / 49; }
+      off = sh.like(...m) < 1.5; // 2.5 took a white stripe for pale grass
+    }
+    if (off) { label[f] = -1; med[3 * f] = -1; }
+  }
+
   // stood (mesh.js standsOn): beside a cushion taken off the model, a shoe's side is the cushion's colour or black in the pictures, as the
   // cushion hid it (red smudges on both heels, 2026-12-24). Those faces and the ones touching them take the colour of the shoe round them
   const st = mesh.stood, hid = [];
@@ -643,6 +656,20 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       for (const v of reached) dist[v] = Infinity; reached.length = 0;
     }
     onProgress(0.88);
+    // The broad colour of a picture (over about 12 px, of what the splat drew only), a quarter its size: on hair only this is blended widely across a seam. Whole
+    // pictures blended were a mush of locks a little apart, as on bumpy hair the picture changes every centimetre or two (the owner, 2026-12-26)
+    const broad = q => {
+      if (q.broad) return q.broad; const w = Math.ceil(q.w / 4), h = Math.ceil(q.h / 4), M = new Float32Array(w * h), L = [0, 1, 2].map(() => new Float32Array(w * h));
+      for (let y = 0; y < q.h; y++) for (let x = 0; x < q.w; x++) { const i = y * q.w + x; if (!(q.depth[i] > 0 && q.depth[i] < Infinity)) continue; const o = (y >> 2) * w + (x >> 2); M[o]++; for (let c = 0; c < 3; c++) L[c][o] += q.rgb[3 * i + c]; }
+      const m = blur1(M, w, h, 3); return q.broad = { w, h, L: L.map(a => { const b = blur1(a, w, h, 3); for (let i = 0; i < b.length; i++) b[i] = m[i] > 0.05 ? b[i] / m[i] : 0; return b; }), m };
+    };
+    const sampleBroad = (q, X, Y, Z, out, wt) => {
+      const R2 = q.R, t2 = q.t, z = R2[6] * X + R2[7] * Y + R2[8] * Z + t2[2]; if (z < 1e-3) return 0;
+      const B = broad(q), u = (q.fx * (R2[0] * X + R2[1] * Y + R2[2] * Z + t2[0]) / z + q.cx) / 4 - 0.5, v = (q.fy * (R2[3] * X + R2[4] * Y + R2[5] * Z + t2[1]) / z + q.cy) / 4 - 0.5; if (u < 0 || v < 0 || u >= B.w - 1 || v >= B.h - 1) return 0;
+      const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, i = y0 * B.w + x0; if (Math.min(B.m[i], B.m[i + 1], B.m[i + B.w], B.m[i + B.w + 1]) <= 0.05) return 0;
+      for (let c = 0; c < 3; c++) { const a = B.L[c]; out[c] += wt * ((a[i] * (1 - fx) + a[i + 1] * fx) * (1 - fy) + (a[i + B.w] * (1 - fx) + a[i + B.w + 1] * fx) * fy); } return wt;
+    };
+    const fine = [0, 0, 0], base = [0, 0, 0], whole = [0, 0, 0], low = [0, 0, 0], hairy = mesh.locks?.length === nv ? mesh.locks : null; // how much each point is hair (hair.js)
     // redraw the texels of triangles near a seam
     const sample = (q, X, Y, Z, out, w) => {
       const R2 = q.R, t2 = q.t, z = R2[6] * X + R2[7] * Y + R2[8] * Z + t2[2]; if (z < 1e-3) return 0;
@@ -675,7 +702,19 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
         const X = b0 * P[3 * vs[0]] + b1 * P[3 * vs[1]] + b2 * P[3 * vs[2]], Y = b0 * P[3 * vs[0] + 1] + b1 * P[3 * vs[1] + 1] + b2 * P[3 * vs[2] + 1], Z = b0 * P[3 * vs[0] + 2] + b1 * P[3 * vs[1] + 2] + b2 * P[3 * vs[2] + 2];
         acc[0] = acc[1] = acc[2] = 0; let ws = 0;
         for (let k = 0; k < ls.length; k++) { const wk = wv[k], w = Math.max(0, b0 * wk[0] + b1 * wk[1] + b2 * wk[2]); if (w > 0) ws += sample(pics[ls[k]], X, Y, Z, acc, w * w * (3 - 2 * w)); } // smoothstep: no crease at the band's edge
-        if (ws > 0) { const o = 4 * (y * A + x); rgba[o] = 255 * acc[0] / ws; rgba[o + 1] = 255 * acc[1] / ws; rgba[o + 2] = 255 * acc[2] / ws; }
+        if (!(ws > 0)) continue; const o = 4 * (y * A + x); for (let c = 0; c < 3; c++) acc[c] /= ws;
+        // hair: the broad colour blended as widely, the detail only over the last sixth of the way
+        const hw = hairy ? b0 * hairy[vs[0]] + b1 * hairy[vs[1]] + b2 * hairy[vs[2]] : 0;
+        if (hw > 0.01) {
+          base[0] = base[1] = base[2] = fine[0] = fine[1] = fine[2] = 0; let wb = 0, wf = 0;
+          for (let k = 0; k < ls.length; k++) {
+            const q = pics[ls[k]], wk = wv[k], w = Math.max(0, b0 * wk[0] + b1 * wk[1] + b2 * wk[2]); if (!(w > 0) || q.face) continue;
+            whole[0] = whole[1] = whole[2] = low[0] = low[1] = low[2] = 0; if (!sample(q, X, Y, Z, whole, 1) || !sampleBroad(q, X, Y, Z, low, 1)) continue;
+            const a = w * w * (3 - 2 * w), n = Math.max(0, 6 * w - 5); wb += a; wf += n; for (let c = 0; c < 3; c++) { base[c] += a * low[c]; fine[c] += n * (whole[c] - low[c]); }
+          }
+          if (wb > 0 && wf > 0) for (let c = 0; c < 3; c++) acc[c] += Math.min(1, hw) * (base[c] / wb + fine[c] / wf - acc[c]);
+        }
+        for (let c = 0; c < 3; c++) rgba[o + c] = 255 * acc[c];
       }
     }
   }

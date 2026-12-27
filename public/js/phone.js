@@ -127,7 +127,7 @@ async function houseOf(c, info, log, see, files) {
   const maps = has.map(k => { const { d, w, h, k: scale } = c.depths.get(k.name), W = k.width ?? k.w, H = k.height ?? k.h, fx = k.fx * w / W, fy = (k.fy ?? k.fx) * h / H; return { R: [...k.R], t: [...k.t], w, h, fx, fy, cx: (k.cx ?? W / 2) * w / W, cy: (k.cy ?? H / 2) * h / H, depth: Float32Array.from(d, v => v * scale), seen: seen.get(k.name), see: see?.get(k.name) }; });
   if (!maps.every(m => m.fx > 0 && m.cx > 0)) throw new Error('a camera without its size');
   if (localStorage.getItem('splatlet.roomdump') === '1') { const head = new TextEncoder().encode(JSON.stringify({ shape: info.shape, maps: maps.map(({ depth, see, ...m }) => ({ ...m, see: see && { ...see, of: [...see.of] } })) })), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint32Array.of(head.length), head, new Uint8Array((4 - head.length % 4) % 4), ...maps.map(m => m.depth)])); a.download = 'house.bin'; a.click(); } // for trying js/house.js in Node
-  const w = new Worker(new URL('./house-worker.js?v=25', import.meta.url), { type: 'module' });
+  const w = new Worker(new URL('./house-worker.js?v=26', import.meta.url), { type: 'module' });
   try {
     const o = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ maps, shape: info.shape }, maps.map(m => m.depth.buffer)); }); for (const l of o.log) if (!/^round/.test(l)) log(`house: ${l}`);
     if (o.shape) { info.shape = o.shape; info.air = o.air; has.forEach((k, i) => { const x = c.depths.get(k.name); x.d = o.depths[i].map(v => v / x.k); }); if (o.bad?.length && localStorage.getItem('splatlet.misplaced') !== '0') info.bad = o.bad.map(i => has[i].name); /* js/misplaced.js */ await keepPhotos().catch(e => log(`house: its frames not kept: ${e.message}`)); }
@@ -593,7 +593,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const { emptyAir, headAir, walkVeil } = await import('./air.js?v=8'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
           let round = null; roundHead = veil = null;
           if (outlines.some(o => o.crop)) {
-            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=20'), up = isolationBox(frameCams(), solved)?.up;
+            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=21'), up = isolationBox(frameCams(), solved)?.up;
             for (const o of outlines) if (o.crop) { const m = session.trainer?.camMeta.find(m => m.imgIdx === o.i); if (m) Object.defineProperties(o, { R: { get: () => m.R }, t: { get: () => m.t } }); }
             if (up) round = headAir(outlines, headOf(outlines.filter(o => o.crop).map(o => ({ ...o, w: o.fw, h: o.fh }))), up, solved, { followed: !!headForTrain?.tracked }); if (round) keepLog(`air: kept clear round the head (${outlines.length} outlines)`);
           }
@@ -873,7 +873,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const up0 = performance.now(), sent = (n, of) => { const left = (performance.now() - up0) / 1000 * (of - n) / Math.max(1, n); quiet = left < 15; set({ progress: 0.94 + 0.05 * n / of, eta: Math.ceil(left), detail: `Uploading ${MB(n)} of ${MB(of)} MB` }); };
       for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
       try { // its picture for the lists, drawn from the splat itself (js/thumb.js)
-        const { drawThumb } = await import('./thumb.js?v=20'), { readSplats } = await import('./mesh.js?v=35'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
+        const { drawThumb } = await import('./thumb.js?v=21'), { readSplats } = await import('./mesh.js?v=36'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
         if (T) { const c = new OffscreenCanvas(T.w, T.h); c.getContext('2d').putImageData(new ImageData(T.rgba, T.w, T.h), 0, 0); await put('pic.jpg', await c.convertToBlob({ type: 'image/jpeg', quality: 0.86 }), 'image/jpeg'); }
       } catch (e) { keepLog(`picture not made: ${e.message}`); }
       if (view.cloud) await put(view.cloud, colmapInfo.cloud, 'application/octet-stream').catch(e => { delete view.cloud; keepLog(`measured surfaces not kept: ${e.message}`); });

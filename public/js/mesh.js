@@ -327,6 +327,45 @@ export function clearNeck(s, cams, head, box, { near = 0.25, share = 0.6, from =
   const alpha = s.alpha.slice(); for (const i of gone) alpha[i] = 0; return { ...s, alpha };
 }
 
+// The splats of a person's shoes, for those that stick out past the trouser legs or stand under them: low, joined to the legs' footprint, and in patches of
+// another colour than the ground round about has in patches as big. Near the ground only what's straight under the legs used to be kept, so toes went
+// with the grass (the owner's white trainers and Gabe's tan ones, 2026-12-26). null when nothing tells them apart. bottom: the sole's height at a place, Infinity
+// off the shoes. of: 1 theirs, 2 plainly so. toe: past the legs. like: how unlike the ground a colour is (under 2: it could be ground).
+export function shoesOf(s, { c, up: u, r, plane, top }, no = null) {
+  const H = top - plane, a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm([a[1]*u[2]-a[2]*u[1], a[2]*u[0]-a[0]*u[2], a[0]*u[1]-a[1]*u[0]]), z = [u[1]*x[2]-u[2]*x[1], u[2]*x[0]-u[0]*x[2], u[0]*x[1]-u[1]*x[0]];
+  const g = 0.008 * H, M = 2 * Math.ceil(2.3 * r / g) + 5, N = M >> 1, key = (i, j) => (i + N) * M + j + N, around = [0, 1, -1, M, -M, M + 1, M - 1, 1 - M, -1 - M];
+  const legs = new Set(), low = [], sum = new Map(), C = [0, 0, 0];
+  for (let i = 0; i < s.n; i++) {
+    if (s.alpha[i] < 0.3 || no?.[i]) continue; const v = [0, 1, 2].map(k => s.pos[3 * i + k] - c[k]), h = (dot(v, u) - plane) / H; if (h < -0.05 || h > 0.09) continue;
+    const X = dot(v, x), Z = dot(v, z), d = Math.hypot(X, Z), k = key(Math.round(X / g), Math.round(Z / g)); if (d > 2.2 * r) continue;
+    if (h > 0.05) { if (d < r) legs.add(k); continue; }
+    for (let a = 0; a < 3; a++) C[a] = Math.min(1, Math.max(0, s.rgb[3 * i + a])); low.push(i, k);
+    const e = sum.get(k); if (e) { e[0]++; for (let a = 0; a < 3; a++) e[a + 1] += C[a]; } else sum.set(k, [1, ...C]);
+  }
+  if (legs.size < 20) return null;
+  // how far each place is from the legs' footprint
+  const dist = new Float32Array(M * M).fill(1e3); for (const k of legs) dist[k] = 0;
+  for (let p = 0; p < 2; p++) for (let q = 0; q < M * M; q++) { const k = p ? M * M - 1 - q : q, i = Math.floor(k / M), j = k % M, e = p ? 1 : -1; for (const [di, dj, w] of [[e, 0, 1], [0, e, 1], [e, e, 1.414], [e, -e, 1.414]]) { const a = i + di, b = j + dj; if (a >= 0 && b >= 0 && a < M && b < M) dist[k] = Math.min(dist[k], dist[a * M + b] + w); } }
+  // each place's colour, taken with its neighbours': two ways from grey, whatever the brightness (shade is darker, not another colour)
+  const tone = k => { let n = 0, R = 0, G = 0, B = 0; for (const o of around) { const e = sum.get(k + o); if (e) { n += e[0]; R += e[1]; G += e[2]; B += e[3]; } } if (n < 3) return null; const t = (R + G + B) / n + 0.3; return [(R - G) / n / t, (B - (R + G) / 2) / n / t]; };
+  const reach = 0.13 * H / g, far = 0.2 * H / g, ground = []; for (const k of sum.keys()) if (dist[k] > far) { const q = tone(k); if (q) ground.push(q); }
+  if (ground.length < 1000) return null;
+  const mid = a => ground.map(q => q[a]).sort((p, q) => p - q)[ground.length >> 1], m = [0, 1].map(mid), K = [[0, 0], [0, 0]]; let nk = 0;
+  for (const q of ground) { if (Math.abs(q[0] - m[0]) + Math.abs(q[1] - m[1]) > 0.15) continue; nk++; for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) K[a][b] += (q[a] - m[a]) * (q[b] - m[b]); }
+  const p = K[0][0] / nk + 1e-4, q0 = K[0][1] / nk, w = K[1][1] / nk + 1e-4, D = p * w - q0 * q0; if (Math.max(p, w) > 0.02 ** 2) return null; // a floor of several colours (Thomas's boards) can't tell
+  const from = t => { if (!t) return 0; const a = t[0] - m[0], b = t[1] - m[1]; return Math.sqrt((w * a * a - 2 * q0 * a * b + p * b * b) / D); }, odd = k => from(tone(k));
+  const T = 3, shoe = new Set(); for (const k of sum.keys()) if (dist[k] < reach && odd(k) > T) shoe.add(k);
+  const kept = new Set(), stack = [...shoe].filter(k => dist[k] <= 3); for (const k of stack) kept.add(k); while (stack.length) { const k = stack.pop(); for (const o of [...around, 2, -2, 2 * M, -2 * M]) if (shoe.has(k + o) && !kept.has(k + o)) { kept.add(k + o); stack.push(k + o); } }
+  // at a shoe's edge the places hold some ground too: its splats go by their own colour there
+  const like = (R, G, B) => { const t = R + G + B + 0.3; return from([(R - G) / t, (B - (R + G) / 2) / t]); }, own = i => like(...[0, 1, 2].map(a => Math.min(1, Math.max(0, s.rgb[3 * i + a]))));
+  const of = new Uint8Array(s.n), at = []; let count = 0; for (let j = 0; j < low.length; j += 2) { const i = low[j], k = low[j + 1]; if (!kept.has(k) || (around.some(o => !kept.has(k + o)) && own(i) < 2)) continue; of[i] = 1; count++; if (own(i) < 3) continue; of[i] = 2; const v = [0, 1, 2].map(a => s.pos[3 * i + a] - c[a]); at.push([dot(v, x), dot(v, z), dot(v, u)]); }
+  if (at.length < 60) return null;
+  // the sole: how low the shoe goes within a hand's width of each place, as the grass hides its lower edge here and there
+  const sole = new Map(), wide = 0.05 * H, solid = new Set([...kept, ...legs]);
+  const bottom = (X, Z) => { const k = key(Math.round(X / g), Math.round(Z / g)); if (dist[k] > 1 && !around.some(o => solid.has(k + o))) return Infinity; let b = sole.get(k); if (b === undefined) { const L = at.filter(q => (q[0] - X) ** 2 + (q[1] - Z) ** 2 < wide * wide).map(q => q[2]); sole.set(k, b = L.length < 8 ? Infinity : pct(L, 0.1)); } return b; };
+  return { of, count, floor: pct(at.map(q => q[2]), 0.01), like, toe: (X, Y, Z) => { const v = [X - c[0], Y - c[1], Z - c[2]]; return dist[key(Math.round(dot(v, x) / g), Math.round(dot(v, z) / g))] > 1.5; }, bottom: (X, Y, Z) => { const v = [X - c[0], Y - c[1], Z - c[2]]; return bottom(dot(v, x), dot(v, z)); } };
+}
+
 // The main colours of a person's shoes: what's 2 to 6% of their height up, straight under the legs.
 export function shoeColours(s, { c, up: u, r, plane, top }, mat = []) { // mat: hues of what they stand on, and -1 for its black creases
   const H = top - plane, g = 0.02 * H, a = Math.abs(u[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0], x = norm([a[1] * u[2] - a[2] * u[1], a[2] * u[0] - a[0] * u[2], a[0] * u[1] - a[1] * u[0]]), z = [u[1] * x[2] - u[2] * x[1], u[2] * x[0] - u[0] * x[2], u[0] * x[1] - u[1] * x[0]];
@@ -424,7 +463,7 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
   // leaves the crown of the hair, or a cap, just over it, and it was cut off flat (the user's head and Hank's cap in
   // their 3D models, 2026-12-08). Room above it, 8% of the height; anything loose up there goes with the loose pieces.
   if (feetBox) { const H = feetBox.top - (feetBox.plane ?? feetBox.floor ?? feetBox.top - 2 * feetBox.r); feetBox = { ...feetBox, r: Math.max(feetBox.r, 0.5 * H), top: feetBox.top + 0.08 * H }; }
-  const inside = feetBox ? insideOf(feetBox) : null, ids = [];
+  let inside = null; const ids = [];
   // and near the floor, only what stands under the subject itself: under something solid a little higher up (the
   // subject's footprint). Floor around a sneaker's sole came out as a ragged ring with the lower cut (2026-12-04).
   let underSubject = null;
@@ -439,13 +478,18 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
   const mat = fine && box ? standsOn(s, box) : null; // fine: a person
   // a person's shoes can be the floor's colour, and went with it (pale trainers on a pale mat, 2026-12-24): what's nearer the colours right under the legs stays
   const shoes = fine && floorRGB && box ? shoeColours(s, box, mat ? [-1, ...mat.all] : []) : [], off = (i, c) => Math.hypot(s.rgb[3 * i] - c[0], s.rgb[3 * i + 1] - c[1], s.rgb[3 * i + 2] - c[2]);
-  const floorLike = i => {
-    if (mat?.of[i]) return true;
+  let worn = fine && box && !mat && underSubject ? shoesOf(s, box) : null; const floor0 = feetBox?.floor;
+  const high = i => (s.pos[3 * i] - box.c[0]) * box.up[0] + (s.pos[3 * i + 1] - box.c[1]) * box.up[1] + (s.pos[3 * i + 2] - box.c[2]) * box.up[2];
+  const ground = i => {
     if (underSubject && !underSubject(i)) return true;
-    if (!floorRGB) return false; const c = box.c, u = box.up, h = (s.pos[3 * i] - c[0]) * u[0] + (s.pos[3 * i + 1] - c[1]) * u[1] + (s.pos[3 * i + 2] - c[2]) * u[2];
-    if (h >= nearFloor) return false; const d = Math.min(...floorRGB.map(c => off(i, c)));
+    if (!floorRGB || high(i) >= nearFloor) return false; const d = Math.min(...floorRGB.map(c => off(i, c)));
     return d < 0.1 && !shoes.some(c => off(i, c) < d);
   };
+  // shoes that are whole without it stay as they are (the owner's trainers on paving lost 4% of their splats, three pairs in grass 37 to 47%)
+  if (worn) { let n = 0, lost = 0; for (let i = 0; i < s.n; i++) if (worn.of[i] === 2) { n++; if (high(i) < floor0 || ground(i)) lost++; } if (lost < 0.25 * n) worn = null; }
+  if (worn) feetBox.floor = Math.min(floor0, worn.floor);
+  const floorLike = i => (mat?.of[i] ? true : worn?.of[i] ? false : worn && high(i) < floor0 ? true : ground(i));
+  inside = feetBox ? insideOf(feetBox) : null;
   for (let i = 0; i < s.n; i++) if (s.alpha[i] > 0.02 && (!inside || inside(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2])) && !floorLike(i)) ids.push(i);
   if (ids.length < 50) throw new Error('Too few splats to make a mesh from');
   // the grid: the middle 98% of the solid splats, plus a margin
@@ -502,6 +546,16 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
     }
     for (let c = 0; c < field.length; c++) if (seenThrough[c] >= 2 && field[c] > 0) field[c] = -tau;
   }
+  // under the shoes the solid ends at their soles, and at the floor's height anywhere else; what toes cover is solid down to there, as the
+  // grass hides their sides (Gabe's were thin flaps); under the legs too it gave trainers with their soles in full view a skirt
+  const filled = new Set();
+  if (worn && !grass) { const { c, up: u } = box, to = Math.max(floor0, box.plane + 0.05 * (box.top - box.plane)), src = field.slice(), steps = Math.ceil((to - feetBox.floor) / h) + 1;
+    const at = (X, Y, Z) => { const xi = Math.round((X - lo[0]) / h), yi = Math.round((Y - lo[1]) / h), zi = Math.round((Z - lo[2]) / h); return xi < 0 || yi < 0 || zi < 0 || xi >= NX || yi >= NY || zi >= NZ ? -tau : src[xi + yi * NX + zi * NXY]; };
+    for (let zi = 0; zi < NZ; zi++) for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
+      const k = xi + yi * NX + zi * NXY, X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h, hv = (X - c[0]) * u[0] + (Y - c[1]) * u[1] + (Z - c[2]) * u[2]; if (hv > to || hv < feetBox.floor - tau) continue;
+      const b = worn.bottom(X, Y, Z); let v = src[k]; if (b !== Infinity && worn.toe(X, Y, Z)) for (let j = 1; j <= steps && hv + j * h <= to; j++) v = Math.max(v, at(X + j * h * u[0], Y + j * h * u[1], Z + j * h * u[2]));
+      field[k] = Math.max(-tau, Math.min(v, hv - (b === Infinity ? floor0 : b))); if (field[k] > 0 && src[k] <= 0) filled.add(k);
+    } }
   // post: changes to the solid before its surface is made (js/print.js: thin parts, hollow, stand), its report kept
   // Standing on grass: the grass hid the sides of Gabe's shoes in every frame, so the splat holds only their tops and toes
   // between the jeans and the grass, and the model had thin flat toes (the owner, 2026-12-22). A shoe is solid to the
@@ -538,6 +592,10 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
   } else if (smooth > 0) taubin(piece, smooth);
   if (postReport) piece.print = postReport;
   if (grassLine) piece.grassLine = grassLine;
+  if (worn && !grass) { // its rim painted from the shoe above: js/texture.js. hid: whether the grass hid this place (filled in above)
+    const { c, up: u } = box, top = box.plane + 0.06 * (box.top - box.plane), cell = (X, Y, Z) => Math.round((X - lo[0]) / h) + Math.round((Y - lo[1]) / h) * NX + Math.round((Z - lo[2]) / h) * NXY;
+    piece.worn = { like: worn.like, low: (X, Y, Z) => (X - c[0]) * u[0] + (Y - c[1]) * u[1] + (Z - c[2]) * u[2] < top, rim: (X, Y, Z) => (X - c[0]) * u[0] + (Y - c[1]) * u[1] + (Z - c[2]) * u[2] < Math.min(worn.bottom(X, Y, Z), top) + 0.012 * (box.top - box.plane), hid: (X, Y, Z, n) => [0, 1, 2].some(q => filled.has(cell(X - q * h * n[0], Y - q * h * n[1], Z - q * h * n[2]))) };
+  }
   if (mat) { const at = []; for (let i = 0; i < s.n; i++) if (mat.of[i] && s.alpha[i] > 0.3) at.push(s.pos[3 * i], s.pos[3 * i + 1], s.pos[3 * i + 2]); piece.stood = { at, hues: mat.hues, reach: 0.025 * (box.top - box.plane), up: norm(box.up), shoe: dot(box.c, norm(box.up)) + box.plane + 0.04 * (box.top - box.plane) }; } // where it touched the shoes, the photos show it: js/texture.js
   tk('taubin');
   piece.cell = h; // the grid's spacing: how far the surface may sit from what a view drew (js/texture.js)

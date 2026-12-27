@@ -5,7 +5,7 @@ import { heights, things, inBlock } from './housethings.js?v=1';
 import { looker, trimmed, worktops, phantoms, filled, reseat, unseen } from './houselook.js?v=9';
 import { flatten } from './flatten.js?v=2';
 import { carve } from './housecarve.js?v=1';
-import { dropLoose } from './room-pieces.js?v=17';
+import { dropLoose } from './room-pieces.js?v=18';
 import { label, anchor, furnish, tidy, whole, places } from './houseseen.js?v=8';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 

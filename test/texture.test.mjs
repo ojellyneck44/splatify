@@ -29,6 +29,15 @@ test('nearly every triangle gets a picture, and the colours land where they belo
   assert.ok(right > 0.95 * n, `${right} of ${n} vertices the right colour`);
 });
 
+test('hair keeps its fine detail where pictures meet, and its colour', () => { // each picture with a fine pattern of its own, as locks a little apart
+  const pics = textureMesh(s, mesh, cams, { up: view.up, size: 256, picsOnly: true }); let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (const p of pics) for (let i = 0; i < p.rgb.length; i += 3) { const d = 0.2 * (rnd() - 0.5); for (let c = 0; c < 3; c++) p.rgb[i + c] = Math.min(1, Math.max(0, p.rgb[i + c] + d)); }
+  const nv = mesh.positions.length / 3, paint = locks => textureMesh(s, { ...mesh, locks }, cams, { up: view.up, size: 256, atlasSize: 1024, pics, smooth: 0, feather: 0.1 }).atlas;
+  const of = ({ w, rgba }) => { let d = 0, n = 0, m = 0; for (let i = 4; i < 4 * w * w; i += 4) if (rgba[i] > 60 && rgba[i - 4] > 60) { d += Math.abs(rgba[i + 1] - rgba[i - 3]); m += rgba[i]; n++; } return [d / n, m / n]; };
+  const [plain, a] = of(paint(null)), [hair, b] = of(paint(new Float32Array(nv).fill(1)));
+  assert.ok(hair > 1.1 * plain, `detail ${plain} -> ${hair}`); assert.ok(Math.abs(a - b) < 4, `colour ${a} -> ${b}`);
+});
+
 test('.glb, .zip (obj) and .usdz are well formed', async () => {
   const placed = { ...placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up: view.up, heightMm: 1 }), outward: tex.outward }, jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
   const glb = new DataView(await toGlb(placed, tex.uv, jpeg).arrayBuffer());

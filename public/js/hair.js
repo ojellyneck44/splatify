@@ -4,7 +4,7 @@
 //   wrap:  the hair's points drawn onto a head built on its own fine grid from the close-ups' cameras
 //   locks: the light and dark of the close-ups, evened and smoothed along the way the hair runs, raised and lowered on it
 // Skin is left alone: the fitted face (mesh.faceW), and whatever has the cheeks' colour rather than the crown's.
-import { tsdfSteps, inTurn, depthView, fuseSlab, blur1 as blur } from './mesh.js?v=35';
+import { tsdfSteps, inTurn, depthView, fuseSlab, blur1 as blur } from './mesh.js?v=36';
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -207,5 +207,5 @@ export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, k
   even(square, 1, 20); for (let i = 0; i < n; i++) up1[i] *= clamp((square[i] - 0.4) / 0.3, 0, 1); even(up1, 1, 2);
   { const R = rise(); for (let i = 0; i < n; i++) for (let a = 0; a < 3; a++) P[3 * i + a] += deep * mm * R[i] * up1[i] * N[3 * i + a]; }
   log(`hair: ${(T.length - mesh.indices.length) / 3} triangles added, ${hair.reduce((q, v) => q + (v > 0.5), 0)} points of hair`);
-  const { hair: _, gone: __, long: ___, ...rest } = m; return { ...rest, positions: P };
+  const { hair: _, gone: __, long: ___, ...rest } = m; return { ...rest, positions: P, locks: hair };
 }
