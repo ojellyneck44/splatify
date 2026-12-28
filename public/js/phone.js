@@ -610,7 +610,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const { emptyAir, headAir, walkVeil } = await import('./air.js?v=9'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
           let round = null; roundHead = rimHead = veil = null;
           if (outlines.some(o => o.crop)) {
-            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=26'), up = isolationBox(frameCams(), solved)?.up;
+            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=27'), up = isolationBox(frameCams(), solved)?.up;
             for (const o of outlines) if (o.crop) { const m = session.trainer?.camMeta.find(m => m.imgIdx === o.i); if (m) Object.defineProperties(o, { R: { get: () => m.R }, t: { get: () => m.t } }); }
             if (up) { const head = headOf(outlines.filter(o => o.crop).map(o => ({ ...o, w: o.fw, h: o.fh }))), followed = !!headForTrain?.tracked; round = headAir(outlines, head, up, solved, { followed }); rimHead = followed ? headAir(outlines, head, up, solved, { followed, rim: true }) : null; } if (round) keepLog(`air: kept clear round the head (${outlines.length} outlines)`);
           }
@@ -729,10 +729,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (box) view.box = { c: box.c, up: box.up, floor: box.floor, r: box.r, top: box.top };
       } catch (e) { keepLog(`subject box not saved: ${e.message}`); }
       try { // and the filming cameras (whole frames, at most 60), so a mesh can be fused from depth drawn from each of them
-        const fc = frameCams(), every = Math.max(1, Math.ceil(fc.length / (room ? 1250 : 60))), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const off = new Set([...colmapInfo?.bad || [], ...colmapInfo?.adrift || []]), fc = frameCams(), every = Math.max(1, Math.ceil(fc.length / (room ? 1250 : 60))), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         view.cams = fc.filter((_, i) => i % every === 0).map(c => {
           const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh;
-          return { R: Array.from(c.R, v => r5(v)), t: Array.from(c.t, v => r5(v)), f: r5(c.f), fy: r5(c.fy ?? c.f), cx: r5(c.cx ?? w / 2), cy: r5(c.cy ?? h / 2), w, h };
+          return { R: Array.from(c.R, v => r5(v)), t: Array.from(c.t, v => r5(v)), f: r5(c.f), fy: r5(c.fy ?? c.f), cx: r5(c.cx ?? w / 2), cy: r5(c.cy ?? h / 2), w, h, ...(off.has(fr?.name) ? { off: 1 } : {}) };
         }).filter(c => c.w && c.h && Number.isFinite(c.f));
       } catch (e) { view.camsError = e.message; keepLog(`cameras not saved with the view: ${e.message}`); }
       // A few photos of the head from all round it (up to 24, one in each 15° of the walk), cut at the frame's
@@ -891,7 +891,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const up0 = performance.now(), sent = (n, of) => { const left = (performance.now() - up0) / 1000 * (of - n) / Math.max(1, n); quiet = left < 15; set({ progress: 0.94 + 0.05 * n / of, eta: Math.ceil(left), detail: `Uploading ${MB(n)} of ${MB(of)} MB` }); };
       for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
       try { // its picture for the lists, drawn from the splat itself (js/thumb.js)
-        const { drawThumb } = await import('./thumb.js?v=26'), { readSplats } = await import('./mesh.js?v=36'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
+        const { drawThumb } = await import('./thumb.js?v=27'), { readSplats } = await import('./mesh.js?v=36'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
         if (T) { const c = new OffscreenCanvas(T.w, T.h); c.getContext('2d').putImageData(new ImageData(T.rgba, T.w, T.h), 0, 0); await put('pic.jpg', await c.convertToBlob({ type: 'image/jpeg', quality: 0.86 }), 'image/jpeg'); }
       } catch (e) { keepLog(`picture not made: ${e.message}`); }
       if (view.cloud) await put(view.cloud, colmapInfo.cloud, 'application/octet-stream').catch(e => { delete view.cloud; keepLog(`measured surfaces not kept: ${e.message}`); });

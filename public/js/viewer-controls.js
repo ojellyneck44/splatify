@@ -149,7 +149,7 @@ export function roomWalls(view) {
 }
 
 export function roomStart(view) {
-  const cams = view.cams || []; if (cams.length < 8) return null;
+  const good = (view.cams || []).filter(k => !k.off), cams = good.length < 8 ? view.cams || [] : good; if (cams.length < 8) return null; // off: a frame in the wrong place, which taught the splat nothing: house 1 opened on one, inside a smear (2026-12-28)
   const C = cams.map(k => [0, 1, 2].map(j => -(k.R[j] * k.t[0] + k.R[3 + j] * k.t[1] + k.R[6 + j] * k.t[2]))), M = [0, 1, 2].map(j => C.reduce((s, c) => s + c[j], 0) / C.length);
   const F = i => [cams[i].R[6], cams[i].R[7], cams[i].R[8]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   let best = -Infinity, k = 0;

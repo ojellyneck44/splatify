@@ -12,3 +12,7 @@ const view = { room: true, up: [0, 1, 0], cams, shape: { planes: [{ axis: 1, sid
 
 test('it opens in the room, not at the far end of the hallway', () => { const { eye } = roomStart(view); assert.ok(eye[0] < 4, `opened at ${eye}`); });
 test('the step back does not go through a wall', () => { const v = { ...view, cams: cams.slice(0, 12).map(c => ({ ...c, t: [...c.t] })) }, near = 0.2; v.cams = Array.from({ length: 12 }, (_, i) => cam(near, 2, 0.02 * i)); assert.ok(roomStart(v).eye[0] >= 0); });
+test('it never opens at a frame in the wrong place, unless there is nothing else', () => {
+  const first = roomStart(view).eye, on = cams.map(c => { const e = [0, 2].map(j => -(c.R[j] * c.t[0] + c.R[3 + j] * c.t[1] + c.R[6 + j] * c.t[2])); return Math.hypot(e[0] - 2, e[1] - 2) < 0.1 ? { ...c, off: 1 } : c; });
+  assert.ok(roomStart({ ...view, cams: on }).eye[0] > first[0] + 1); assert.deepEqual(roomStart({ ...view, cams: cams.map(c => ({ ...c, off: 1 })) }).eye, first);
+});
