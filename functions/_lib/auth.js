@@ -286,10 +286,10 @@ const STATUS = new Set(['uploading', 'queued', 'processing', 'ready', 'failed'])
 export function cleanData(input) {
   const splats = (Array.isArray(input?.splats) ? input.splats : []).filter(j => ID.test(String(j?.id || ''))).slice(0, 1000).map(j => ({
     id: j.id, name: typeof j.name === 'string' ? j.name.slice(0, 60) : '', createdAt: Number.isFinite(j.createdAt) ? j.createdAt : 0,
-    status: STATUS.has(j.status) ? j.status : 'queued', ...(j.saved === true ? { saved: true } : {}),
+    status: STATUS.has(j.status) ? j.status : 'queued', ...(j.saved === true ? { saved: true } : {}), ...(Number.isInteger(j.v) && j.v > 0 && j.v < 1e6 ? { v: j.v } : {}),
   }));
-  const ids = a => (Array.isArray(a) ? a : []).filter(id => ID.test(String(id))).slice(-1000);
-  return { splats, rooms: ids(input?.rooms), gone: ids(input?.gone) };
+  const ids = (a, re = ID) => (Array.isArray(a) ? a : []).filter(id => re.test(String(id))).slice(-1000);
+  return { splats, rooms: ids(input?.rooms), gone: ids(input?.gone, /^[A-Za-z0-9_-]{22}(~\d{1,6})?$/) };
 }
 
 export async function readData(env, user) {
@@ -301,15 +301,17 @@ export async function readData(env, user) {
 // removed on any device; the device's own entry wins for one both have, except that a finished status stays finished. Replacing
 // the list outright let a device that hadn't fetched lately wipe splats added since on another device or by the dev scripts
 // (a test scan vanished from the owner's account a minute after it was added, 2026-12-20).
+// A removal is the splat's id, and one saved again after that carries a count (v): only a removal with that count (id~v) takes it off again. As in js/account.js.
+const goneAt = gone => { const m = new Map(); for (const g of gone) { const [id, v] = g.split('~'); m.set(id, Math.max(m.get(id) ?? 0, +v || 0)); } return m; };
 export function mergeData(mine, stored) {
-  const gone = [...new Set([...(stored.gone || []), ...(mine.gone || [])])].slice(-1000), out = new Set(gone), byId = new Map(), done = st => st === 'ready' || st === 'failed';
+  const gone = [...new Set([...(stored.gone || []), ...(mine.gone || [])])].slice(-1000), off = goneAt(gone), byId = new Map(), done = st => st === 'ready' || st === 'failed';
   for (const j of [...(stored.splats || []), ...(mine.splats || [])]) {
-    if (out.has(j.id)) continue;
+    if ((j.v || 0) <= (off.get(j.id) ?? -1)) continue;
     const old = byId.get(j.id);
     byId.set(j.id, old && done(old.status) && !done(j.status) ? { ...j, status: old.status } : { ...old, ...j });
   }
   const splats = [...byId.values()].sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0)).slice(0, 1000);
-  const rooms = [...new Set([...(stored.rooms || []), ...(mine.rooms || [])])].filter(id => !out.has(id)).slice(-200);
+  const rooms = [...new Set([...(stored.rooms || []), ...(mine.rooms || [])])].filter(id => !off.has(id) || byId.has(id)).slice(-200);
   return { splats, rooms, gone };
 }
 

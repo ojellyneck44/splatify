@@ -48,7 +48,7 @@ function sync() {
 // otherwise may, after minutes hidden), so a model or a splat being made keeps going when you switch tabs (the owner, 2026-12-21).
 let unlockWeb = null;
 function webLock(on) {
-  if (on && !unlockWeb && navigator.locks?.request) navigator.locks.request('splatlet.busy', () => new Promise(r => { unlockWeb = r; })).catch(() => {});
+  if (on && !unlockWeb && navigator.locks?.request) navigator.locks.request('splatlet.busy', { mode: 'shared' }, () => (busy && !unlockWeb ? new Promise(r => { unlockWeb = r; }) : null)).catch(() => {}); // shared: every busy tab holds it. Granted a moment later, when it may no longer be wanted: it was then held for good
   if (!on && unlockWeb) { unlockWeb(); unlockWeb = null; }
 }
 export function hold(promise) {

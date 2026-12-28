@@ -162,3 +162,7 @@ test('a strip of chair along a couch is the end of it; a chair beside one stays'
   const T = [{ kind: 'couch', at: at(10, 20, 28, 38) }, { kind: 'chair', at: at(28, 20, 34, 38), cut: 0.1 }, { kind: 'chair', at: at(10, 40, 20, 50), cut: 0.1 }], who = new Int32Array(n * n).fill(-1); T.forEach((t, k) => { for (const i of t.at.keys()) who[i] = k; });
   couchEnds(T, who, n, n, m); assert.equal(who[25 * n + 31], 0); assert.ok(T[0].at.has(25 * n + 31)); assert.equal(who[45 * n + 15], 2);
 });
+test('a table with chairs at it is as high as one sits at; one without, or an island, stays', async () => {
+  const { seated } = await import('../public/js/house.js'), box = (x, z, w, d, h) => ({ h, x, z, w, d, turn: 0, r: 0 }), T = name => ({ kind: 'table', name, tall: 1.06, blocks: [box(0, 0, 1.3, 1.5, 1.06)] }), C = [-0.8, 0.8].map(x => ({ kind: 'chair', name: 'Chair', x, z: 0, tall: 0.9, blocks: [box(x, 0, 0.45, 0.45, 0.45)] }));
+  assert.equal(seated([T('Table'), ...C], 1)[0].blocks[0].h, 0.76); assert.equal(seated([T('Table'), C[0]], 1)[0].tall, 1.06); assert.equal(seated([T('Kitchen island'), ...C], 1)[0].tall, 1.06);
+});

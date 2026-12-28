@@ -11,6 +11,7 @@ struct Splat: Codable, Identifiable, Hashable, Sendable {
     var saved: Bool?
     var renderQueue: Bool?
     var prefer: String?
+    var v: Int? // counted up when it's saved again after being removed, as in js/account.js
 }
 
 /// A splat as the server tells it (functions/_lib/jobs.js PUBLIC).
@@ -142,8 +143,8 @@ final class Store: ObservableObject {
     private func pull() async {
         guard user != nil, let r: Kept = try? await get("auth/data") else { return }
         gone = Array(Set(gone).union(r.gone ?? [])).suffix(1000); rooms = Array(Set(rooms).union(r.rooms ?? [])).suffix(200)
-        var by: [String: Splat] = [:]; let out = Set(gone), done = ["ready", "failed"]
-        for s in r.splats + splats where !out.contains(s.id) { var n = s; if let old = by[s.id], done.contains(old.status), !done.contains(s.status) { n.status = old.status }; by[s.id] = n }
+        var by: [String: Splat] = [:]; let off = goneAt, done = ["ready", "failed"]
+        for s in r.splats + splats where (s.v ?? 0) > (off[s.id] ?? -1) { var n = s; n.v = s.v ?? by[s.id]?.v; if let old = by[s.id], done.contains(old.status), !done.contains(s.status) { n.status = old.status }; by[s.id] = n }
         splats = by.values.sorted { $0.createdAt > $1.createdAt }
         await push()
         // splats made here before signing in: their keys let the account delete them from any device
@@ -152,6 +153,8 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Which copy of a splat each removal took off the list: an id, or id~v for one saved again after it (js/account.js)
+    private var goneAt: [String: Int] { gone.reduce(into: [:]) { m, g in let p = g.split(separator: "~"); guard let id = p.first.map(String.init) else { return }; m[id] = max(m[id] ?? 0, p.count > 1 ? Int(p[1]) ?? 0 : 0) } }
     func entry(_ id: String) -> Splat? { splats.first { $0.id == id } }
     var shown: [Splat] { splats.filter { !hidden.contains($0.id) } }
     func isRoom(_ j: Job) -> Bool { j.room == true || rooms.contains(j.id) }
@@ -160,12 +163,14 @@ final class Store: ObservableObject {
     func remember(_ j: Job, saved: Bool? = nil) {
         var s = j.splat; let i = splats.firstIndex { $0.id == j.id }
         if let i { s.saved = splats[i].saved; s.renderQueue = s.renderQueue ?? splats[i].renderQueue; s.prefer = s.prefer ?? splats[i].prefer; if s.createdAt == 0 { s.createdAt = splats[i].createdAt } }
+        if let i { s.v = splats[i].v } else if saved == true, let was = goneAt[j.id] { s.v = was + 1 }
         if let saved { s.saved = saved }
         if let k = j.deleteKey { deleteKeys[j.id] = k; defaults.set(deleteKeys, forKey: "deleteKeys") }
-        if let i { if splats[i] != s { splats[i] = s } } else { gone.removeAll { $0 == j.id }; splats = ([s] + splats).sorted { $0.createdAt > $1.createdAt } }
+        if let i { if splats[i] != s { splats[i] = s } } else { splats = ([s] + splats).sorted { $0.createdAt > $1.createdAt } }
     }
     func forget(_ id: String) {
-        gone = Array((gone.filter { $0 != id } + [id]).suffix(1000)); deleteKeys[id] = nil; defaults.set(deleteKeys, forKey: "deleteKeys"); splats.removeAll { $0.id == id }; jobs[id] = nil
+        let mark = entry(id)?.v.map { "\(id)~\($0)" } ?? id
+        gone = Array((gone.filter { $0 != mark } + [mark]).suffix(1000)); deleteKeys[id] = nil; defaults.set(deleteKeys, forKey: "deleteKeys"); splats.removeAll { $0.id == id }; jobs[id] = nil
     }
     func hide(_ id: String) { hidden.insert(id); defaults.set(Array(hidden), forKey: "hidden"); if entry(id)?.saved == true { forget(id) } }
 
@@ -219,14 +224,20 @@ final class Store: ObservableObject {
     func start(video: URL, name: String, version v: String? = nil, remake: String? = nil, room: Bool) {
         guard sending == nil || sending?.error != nil else { return }
         let ext = video.pathExtension.lowercased() == "mov" ? "mov" : "mp4", at = work.appendingPathComponent("sending.\(ext)")
-        sending = Sending(name: name); videoURL = at; remakeOf = remake; awake()
-        defaults.set(name, forKey: "sendingName")
+        sending = Sending(name: name); videoURL = at; scan = [:]
         do { try? FileManager.default.removeItem(at: at); try FileManager.default.moveItem(at: video, to: at) } catch { sending?.error = "This video can't be opened here. Try recording a new one."; return }
         scan = ["video": "/local/\(at.lastPathComponent)", "type": ext == "mov" ? "video/quicktime" : "video/mp4", "name": name, "version": v ?? version, "where": place, "isolate": !room && isolate, "room": room]
         if let remake { scan["remake"] = remake }
-        let args = scan
-        Task { do { try await engine.call("scan", args) } catch { sending?.error = error.localizedDescription } }
+        send(name)
     }
+    private func send(_ name: String) {
+        sending = Sending(name: name); remakeOf = scan["remake"] as? String; awake(); defaults.set(name, forKey: "sendingName")
+        let args = scan
+        Task { do { try await engine.call("scan", args) } catch { sending?.error = error.localizedDescription; awake() } }
+    }
+    /// The video stays here until the next one: a dropped connection mustn't cost a walk just filmed.
+    var canSendAgain: Bool { sending?.error != nil && !scan.isEmpty && videoURL.map { FileManager.default.fileExists(atPath: $0.path) } == true }
+    func sendAgain() { if canSendAgain, let name = sending?.name { send(name) } }
     func cancelSend() { Task { _ = try? await engine.call("cancelSend") }; sending = nil; defaults.removeObject(forKey: "sendingName"); defaults.removeObject(forKey: "sendingID"); awake() }
 
     /// A send the app didn't live to finish: said once, its half-sent splat deleted.
@@ -265,7 +276,7 @@ final class Store: ObservableObject {
     }
 
     // ── Making splats here ──
-    private func awake() { UIApplication.shared.isIdleTimerDisabled = running != nil || busyMaking > 0 || (sending != nil && sending?.error == nil) }
+    func awake() { UIApplication.shared.isIdleTimerDisabled = running != nil || busyMaking > 0 || (sending != nil && sending?.error == nil) }
     var busyMaking = 0 { didSet { awake() } }
 
     private func heard(_ e: SplatEngine.Event) {

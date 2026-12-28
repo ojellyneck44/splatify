@@ -211,7 +211,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const a = toEye.clone().sub(U.clone().mulScalar(toEye.dot(U))).normalize(), b = new pc.Vec3().cross(U, a).normalize();
   const el0 = Math.asin(Math.max(-1, Math.min(1, toEye.dot(U) / dist0)));
   const metre = roomMetre(view);
-  const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: store('splatlet.orbit') !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? (view.room ? 0.05 : 0.35)) };
+  const st = { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0, auto: (store('splatlet.orbit') ?? (matchMedia('(prefers-reduced-motion: reduce)').matches ? '0' : '1')) !== '0', speed: +(store('splatlet.orbitSpeed') || 0.25), clear: +(store('splatlet.clear') ?? (view.room ? 0.05 : 0.35)) };
   const home = () => Object.assign(st, { T: T0.clone(), az: 0, el: el0, dist: dist0, vaz: 0, vel: 0 });
   if (start) Object.assign(st, { az: start.az, el: start.el, dist: dist0 * start.zoom });
   // The camera may orbit almost straight over and under the subject (89°: at 90° "up" is undefined). It was held to
@@ -325,9 +325,11 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const enter = () => { over = true; }, leave = () => { over = false; keys.clear(); };
   const MOVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
   const onKey = e => {
+    if (e.type === 'keyup') return keys.delete(e.code);
+    if (e.metaKey || e.ctrlKey || e.altKey) return; // the browser's own shortcuts: a Mac never says the S of Cmd+S was let go, and the view flew on
     if (!(over || stage.contains(document.activeElement)) || e.target.matches?.('input[type=text], textarea')) return;
     if (!MOVE.includes(e.code) || drive || e.target.matches?.('input')) return;
-    if (e.type === 'keydown') { keys.add(e.code); if (!e.code.startsWith('Shift')) { stopAuto(); e.preventDefault(); } } else keys.delete(e.code);
+    keys.add(e.code); if (!e.code.startsWith('Shift')) { stopAuto(); e.preventDefault(); }
   };
   stage.addEventListener('pointerenter', enter); stage.addEventListener('pointerleave', leave);
   addEventListener('keydown', onKey); addEventListener('keyup', onKey); addEventListener('blur', leave);

@@ -285,6 +285,9 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
       log(`room solve: upright by ${good.length} of ${n} frames' own walls and floor: ${before} leaned over 8 degrees -> ${good.filter(m => lean(m) > 8).length}`); terms.push(...floors); floors = []; // held so in all that follows
     }
   } catch (e) { log(`room solve: frames not stood upright (${e.message})`); }
+  // Once as it is, and once with the frames that see their floor too low pulled up four times as hard: nothing level lies under a floor. House 1's front entrance and dining corner stood 20 to 40 cm
+  // low and its table came out short and round; house 2, where such frames are mostly ones whose depth runs long, got worse by it. So each frame's depth, scaled by its own points, says which stays (2026-12-28).
+  let tight = null; const settle = async pull => {
   // 4a. a floor is level and one height all through: every frame that sees some says how high it is over it and which way is up. Tied by its neighbours and a few loops alone, house 2's walk
   // sank and rose 80 cm and its rooms stood at different heights (2026-12-25). shortcut: a sunken room is taken up to the rest; a floor over 1.2 m off (upstairs) is left alone.
   try {
@@ -294,7 +297,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
       const med = a => a.sort((x, y) => x - y)[a.length >> 1], near = seesFloor(all); if (near.length < 20) { log(`room solve: floor not used (${near.length} frames see it)`); break; }
       // measured from where the walk starts, as the first camera is the one that stays
       const first = near.slice(0, 30), U = [0, 1, 2].map(k => med(first.map(m => m3mulv(m3t(P.R[m.i]), m.n)[k]))), l = Math.hypot(...U); up = U.map(x => x / l); const at = m => { const c = m3mulv(m3t(P.R[m.i]), P.T[m.i]); return -(c[0] * up[0] + c[1] * up[1] + c[2] * up[2]) - m.d; }, F = med(first.map(at)), a0 = perp(up), b0 = cross(up, a0), kept = near.filter(m => Math.abs(at(m) - F) < 1.2), wide = () => { const v = kept.map(at).sort((x, y) => x - y); return v[Math.floor(0.95 * v.length)] - v[Math.floor(0.05 * v.length)]; }; spread ??= wide();
-      const high = r => (r > 0 ? r / Math.sqrt(1 + (r / 0.2) ** 2) : r); // what is taken for a floor and isn't is always over it
+      const high = r => (r > 0 ? r / Math.sqrt(1 + (r / 0.2) ** 2) : pull * r); // what is taken for a floor and isn't is always over it
       floors = kept.map(m => ({ nodes: [m.i], f: (Ri, ti) => { const Rt = m3t(Ri), w = m3mulv(Rt, m.n), c = m3mulv(Rt, ti); return [10 * (w[0] * a0[0] + w[1] * a0[1] + w[2] * a0[2]), 10 * (w[0] * b0[0] + w[1] * b0[1] + w[2] * b0[2]), 6 * high(-(c[0] * up[0] + c[1] * up[1] + c[2] * up[2]) - m.d - F)]; } }));
       solveGraph(P, terms.concat(floors), n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.78 + 0.02 * it / k, 'Levelling the floor')); if (round === 2) log(`room solve: one level floor, seen by ${kept.length} of ${n} frames: ${spread.toFixed(2)} m of ups and downs -> ${wide().toFixed(2)}`);
     }
@@ -341,11 +344,18 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   } catch (e) { log(`room solve: walls not joined (${e.message})`); }
 
   // 4d. every place two frames both saw, held to the pixel (js/tighten.js): the graph above knows only each pair's best guess, and left passes centimetres to decimetres apart.
-  let tight = null; if (globalThis.localStorage?.getItem('splatlet.tighten') !== '0') try {
+  tight = null; if (globalThis.localStorage?.getItem('splatlet.tighten') !== '0') try {
     onProgress(0.88, 'Fine-tuning the cameras');
     const good = new Set(keptLoops.concat(HOLD < 1 ? [] : agreed).map(e => e.a * n + e.b)), ms = [...checked.values()].filter(p => p && (Math.abs(p.b - p.a) < LOOP_GAP || good.has(Math.min(p.a, p.b) * n + Math.max(p.a, p.b)))) /* not the look-alikes the graph threw out */, r = await tightened({ R: P.R, T: P.T, f, cx, cy, kp: features.map(x => x.keypoints), matches: ms, log: s => log(`room solve: tighten ${s}`), onProgress: k => onProgress(0.88 + 0.02 * k, 'Fine-tuning the cameras') }), held = r.seen.filter(v => v >= 12).length;
     if (held > n / 2) { tight = r; P.R = r.R; P.T = r.T; r.seen.forEach((v, i) => { if (v >= 12) weak[i] = 0; }); } else log(`room solve: cameras left as they were (points hold only ${held} of ${n})`);
   } catch (e) { log(`room solve: cameras not tightened (${e.message})`); }
+  };
+  // each frame's depth against the points placed in it: the model's metres drift from frame to frame
+  const scales = points => { const ratios = Array.from({ length: n }, () => []); for (const p of points) for (const [i, k] of p.track) { const z = P.R[i][6] * p.xyz[0] + P.R[i][7] * p.xyz[1] + P.R[i][8] * p.xyz[2] + P.T[i][2], d = depthAt(i, k); if (d > 0 && z > 0) ratios[i].push(z / d); }
+    const own = ratios.map(r => (r.length >= 20 ? r.sort((a, b) => a - b)[r.length >> 1] : null)); return own.map((_, i) => { let d = 0; while (d < n && own[i - d] == null && own[i + d] == null) d++; return own[i - d] ?? own[i + d] ?? 1; }); };
+  { const now = () => ({ R: P.R.map(r => r.slice()), T: P.T.map(t => [...t]), terms: [...terms], floors, held, ways, weak: weak.slice(), tight }), back = s => { P.R = s.R.map(r => r.slice()); P.T = s.T.map(t => [...t]); terms.splice(0, terms.length, ...s.terms); floors = s.floors; held = s.held; ways = s.ways; weak.set(s.weak); tight = s.tight; }, apart = () => depthApart(D, P, { f, width, height, scale: scales(tight.points) });
+    const start = now(); await settle(1);
+    if (tight && floors.length) { const one = now(), a = apart(); back(start); log('room solve: once more, frames too low pulled up harder'); await settle(4); const b = tight ? apart() : Infinity, better = b < 0.97 * a; log(`room solve: ten frames on, scaled depth is off by ${(100 * a).toFixed(1)}%, ${(100 * b).toFixed(1)}% pulled up harder: ${better ? 'kept' : 'left as it was'}`); if (!better) back(one); } }
 
   // 5. tracks over the checked matches (frames near each other, and the loops), triangulated
   const parent = new Map(), find = x => { while (parent.has(x) && parent.get(x) !== x) { const p = parent.get(x); parent.set(x, parent.get(p) ?? p); x = p; } return x; };
@@ -362,10 +372,8 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
     if (!ok) continue;
     const [i0, k0] = tr[0], c = colors[i0]; points.push({ xyz: X, color: [c[3 * k0], c[3 * k0 + 1], c[3 * k0 + 2]], track: tr });
   }
-  // each frame's depth against the points placed in it: the model's metres drift from frame to frame. Only with the cameras tightened: before that, scales from the
-  // (mostly two-frame) tracks made depth agree worse across frames (9.4% -> 14.3%, house 2 replay, 2026-12-19).
-  const depthK = new Array(n).fill(1); if (tight) { const ratios = Array.from({ length: n }, () => []); for (const p of points) for (const [i, k] of p.track) { const z = P.R[i][6] * p.xyz[0] + P.R[i][7] * p.xyz[1] + P.R[i][8] * p.xyz[2] + P.T[i][2], d = depthAt(i, k); if (d > 0 && z > 0) ratios[i].push(z / d); }
-    const own = ratios.map(r => (r.length >= 20 ? r.sort((a, b) => a - b)[r.length >> 1] : null)); for (let i = 0; i < n; i++) { let d = 0; while (d < n && own[i - d] == null && own[i + d] == null) d++; depthK[i] = own[i - d] ?? own[i + d] ?? 1; } const v = [...depthK].sort((a, b) => a - b); log(`room solve: depth scaled frame by frame, ${v[Math.floor(0.1 * n)].toFixed(2)} to ${v[Math.floor(0.9 * n)].toFixed(2)} (middle ${v[n >> 1].toFixed(2)})`); }
+  // only with the cameras tightened: before that, scales from the (mostly two-frame) tracks made depth agree worse across frames (9.4% -> 14.3%, house 2 replay, 2026-12-19)
+  let depthK = new Array(n).fill(1); if (tight) { depthK = scales(points); const v = [...depthK].sort((a, b) => a - b); log(`room solve: depth scaled frame by frame, ${v[Math.floor(0.1 * n)].toFixed(2)} to ${v[Math.floor(0.9 * n)].toFixed(2)} (middle ${v[n >> 1].toFixed(2)})`); }
   // 6. seeds for training on every surface a camera saw, from depth: plain walls, the ceiling and the floor have no features, so no
   // triangulated points, and training started them from nothing (see-through walls, no ceiling). One per 8 cm cube; not on depth edges.
   const seeds = [], taken = new Set(), cube = 0.08;
@@ -584,11 +592,11 @@ export function letGo(anchor, loops, fits) {
 }
 
 // How far each frame's depth is off the depth of the frame ten later, carried there by the cameras: the middle one, as a share of the distance.
-export function depthApart(D, P, { f, width, height }, gap = 10) {
+export function depthApart(D, P, { f, width, height, scale = null }, gap = 10) { // scale: what each frame's depth is multiplied by
   const e = []; for (let i = 0; i + gap < P.R.length; i += 2) {
     const s = D[i], q = D[i + gap], R = P.R[i], t = P.T[i], S = P.R[i + gap], u = P.T[i + gap]; if (!s || !q) continue; const fx = f * s.w / width, fy = f * s.h / height;
-    for (let y = 2; y < s.h; y += 5) for (let x = 2; x < s.w; x += 5) { const z = s.d[y * s.w + x]; if (!(z > 0.2 && z < 8)) continue; const c = [(x + 0.5 - s.w / 2) / fx * z - t[0], (y + 0.5 - s.h / 2) / fy * z - t[1], z - t[2]], X = [0, 1, 2].map(k => R[k] * c[0] + R[3 + k] * c[1] + R[6 + k] * c[2]), Q = [0, 1, 2].map(k => S[3 * k] * X[0] + S[3 * k + 1] * X[1] + S[3 * k + 2] * X[2] + u[k]); if (Q[2] < 0.2) continue;
-      const a = fx * Q[0] / Q[2] + q.w / 2, b = fy * Q[1] / Q[2] + q.h / 2; if (a < 0 || b < 0 || a >= q.w || b >= q.h) continue; const w = q.d[(b | 0) * q.w + (a | 0)]; if (w > 0) e.push(Math.abs(Q[2] - w) / w); } }
+    for (let y = 2; y < s.h; y += 5) for (let x = 2; x < s.w; x += 5) { const z = s.d[y * s.w + x] * (scale?.[i] ?? 1); if (!(z > 0.2 && z < 8)) continue; const c = [(x + 0.5 - s.w / 2) / fx * z - t[0], (y + 0.5 - s.h / 2) / fy * z - t[1], z - t[2]], X = [0, 1, 2].map(k => R[k] * c[0] + R[3 + k] * c[1] + R[6 + k] * c[2]), Q = [0, 1, 2].map(k => S[3 * k] * X[0] + S[3 * k + 1] * X[1] + S[3 * k + 2] * X[2] + u[k]); if (Q[2] < 0.2) continue;
+      const a = fx * Q[0] / Q[2] + q.w / 2, b = fy * Q[1] / Q[2] + q.h / 2; if (a < 0 || b < 0 || a >= q.w || b >= q.h) continue; const w = q.d[(b | 0) * q.w + (a | 0)] * (scale?.[i + gap] ?? 1); if (w > 0) e.push(Math.abs(Q[2] - w) / w); } }
   return e.length ? e.sort((a, b) => a - b)[e.length >> 1] : Infinity;
 }
 

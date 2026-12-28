@@ -3,13 +3,13 @@
 import './move-first.js?v=2'; // first: the move from splattle.com (js/move.js)
 import { visit, count as tally } from './visit.js?v=1'; // not `count`: start() has its own, and calling that ended every scan as it was sent (2026-12-14)
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullScreen, fold } from './motion.js?v=9';
-import { startWake, hold, awake, awakeWhy } from './wake.js?v=4';
-import { initAccount, push as pushAccount, removed as removedFromAccount, syncCard, accountUser } from './account.js?v=13';
+import { startWake, hold, awake, awakeWhy } from './wake.js?v=5';
+import { initAccount, push as pushAccount, removed as removedFromAccount, savedAgain, syncCard, accountUser } from './account.js?v=14';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=18';
-import { cameraSupported, openCamera } from './capture.js?v=8';
+import { cameraSupported, openCamera } from './capture.js?v=9';
 import { canAsk, askNotes, showProgress, endProgress, tellDone } from './done.js?v=1';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=225';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=227';
 
 const $ = id => document.getElementById(id);
 // Focus rings only while tabbing: opening a sheet or a page moves the focus by script, and the ring then showed seemingly at random (the owner, 2026-12-22)
@@ -95,7 +95,7 @@ const mine = () => JSON.parse(localStorage.getItem(KEY) || '[]');
 const saveMine = list => { localStorage.setItem(KEY, JSON.stringify(list)); pushAccount(); };
 // Entries are splats made on this phone, or (saved: true) ones someone shared that were saved here: those can be
 // removed from the list but never deleted from the server, and this phone never makes them.
-const remember = job => { const old = mine().find(j => j.id === job.id); saveMine([{ id: job.id, name: job.name, createdAt: job.createdAt, status: job.status, saved: job.saved ?? old?.saved, ...(job.renderQueue || old?.renderQueue ? { renderQueue: true, prefer: 'link' } : {}) }, ...mine().filter(j => j.id !== job.id)]); };
+const remember = job => { const old = mine().find(j => j.id === job.id), v = old ? old.v : job.saved ? savedAgain(job.id) : undefined; saveMine([{ id: job.id, name: job.name, createdAt: job.createdAt, status: job.status, saved: job.saved ?? old?.saved, ...(v ? { v } : {}), ...(job.renderQueue || old?.renderQueue ? { renderQueue: true, prefer: 'link' } : {}) }, ...mine().filter(j => j.id !== job.id)]); };
 const entry = id => mine().find(j => j.id === id);
 const isSaved = id => !!entry(id)?.saved;
 // Deleted with no signal: off the list at once, and off the server when it can be reached again
@@ -108,7 +108,7 @@ async function sendDeletes() {
   }
 }
 addEventListener('online', sendDeletes); addEventListener('splatify-account', sendDeletes); setTimeout(sendDeletes, 3000);
-const forget = id => { localStorage.removeItem(`splatlet.d.${id}`); localStorage.removeItem(`splatlet.dk.${id}`); saveMine(mine().filter(j => j.id !== id)); removedFromAccount(id); };
+const forget = id => { const v = entry(id)?.v; localStorage.removeItem(`splatlet.d.${id}`); localStorage.removeItem(`splatlet.dk.${id}`); saveMine(mine().filter(j => j.id !== id)); removedFromAccount(id, v); };
 const final = s => s === 'ready' || s === 'failed';
 
 // ── Words ──
@@ -136,7 +136,8 @@ function statusLine(j) {
 const mins = s => (s < 90 ? 'Under 2 minutes' : `About ${Math.round(s / 60)} minutes`);
 function ago(t) {
   const m = Math.round((Date.now() - t) / 60000);
-  return m < 2 ? 'just now' : m < 60 ? `${m} minutes ago` : m < 1440 ? `${Math.round(m / 60)} hours ago` : `${Math.round(m / 1440)} days ago`;
+  const say = (n, what) => `${n} ${what}${n === 1 ? '' : 's'} ago`;
+  return m < 2 ? 'just now' : m < 60 ? say(m, 'minute') : m < 1440 ? say(Math.round(m / 60), 'hour') : say(Math.round(m / 1440), 'day');
 }
 
 // ── Where splats are made ──
@@ -549,7 +550,10 @@ addEventListener('splatify-account', () => { paintKept(); uploads(); });
 
 // A send the page didn't live to finish (see start): said once, its half-sent splat deleted
 const SEND_KEY = 'splatlet.sending';
-function unfinishedSend() {
+// The page sending holds this lock, which goes with it: splatify opened in a second tab took the first one's send for a lost one, and deleted it
+const SENDING = 'splatlet.sending', sendLock = () => { let free = () => {}; navigator.locks?.request(SENDING, () => new Promise(r => { free = r; })).catch(() => {}); return () => free(); };
+async function unfinishedSend() {
+  if (navigator.locks && !(await navigator.locks.request(SENDING, { ifAvailable: true }, l => !!l).catch(() => true))) return;
   let m = null; try { m = JSON.parse(localStorage.getItem(SEND_KEY) || 'null'); } catch {}
   localStorage.removeItem(SEND_KEY);
   if (!m || Date.now() - m.at > 86400000) return;
@@ -578,7 +582,7 @@ async function start(files) {
   // time and said, not just a dashboard with nothing new on it (the user, 2026-12-07)
   const mark = (stage, extra = {}) => { try { localStorage.setItem(SEND_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(SEND_KEY) || '{}'), name, stage, at: Date.now(), ...extra })); } catch {} };
   localStorage.removeItem(SEND_KEY); mark('opening', { size: video?.size, type: video?.type });
-  let job = null, wake = null;
+  let job = null, wake = null; const unlock = sendLock();
   try {
     wake = hold(); // the screen stays on while sending (js/wake.js)
     if (!video) throw new Error('Choose a video. splatify makes splats from one video, not from photos.');
@@ -633,7 +637,7 @@ async function start(files) {
     }
     await Promise.all(inflight);
     opened?.close();
-    const done = await api(`jobs/${job.id}/submit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phone: local }), signal: ctrl.signal });
+    const done = await submit(job.id, local, ctrl.signal);
     remember({ ...job, status: done.status, prefer: done.prefer });
     tally('start');
     if (video) await keepVideo(job.id, video);
@@ -662,7 +666,15 @@ async function start(files) {
     label.textContent = "That didn't send";
     $('send-cancel').textContent = 'Close';
     cue(err, 'headShake');
-  } finally { wake?.(); }
+  } finally { wake?.(); unlock(); }
+}
+// The last word of a send, tried again when no answer comes: one dropped answer threw every frame away. The delete key gets back the token of an answer that was lost.
+async function submit(id, local, signal) {
+  for (let attempt = 0; ; attempt++) {
+    try { return await api(`jobs/${id}/submit`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-delete-key': localStorage.getItem(`splatlet.d.${id}`) || '' }, body: JSON.stringify({ phone: local }), signal }); }
+    catch (e) { if (e.name === 'AbortError' || (e.status && e.status < 500) || attempt >= 4) throw e; }
+    await new Promise(r => setTimeout(r, 1500 * (attempt + 1)));
+  }
 }
 async function putFrame(id, i, blob, signal) {
   for (let attempt = 0; ; attempt++) {
@@ -827,7 +839,7 @@ function renderSplat(page, j) {
     openNew(); // the sheet the send shows its progress in, with this device's last choices
     $('name').value = j.name;
     const v2 = document.querySelector(`input[name=version][value=${j.method || ''}]`); if (v2) v2.checked = true;
-    dropVideo(j.id); start([file]);
+    start([file]); // its kept copy stays until newer ones push it out (keepVideo): dropped first, there was nothing left to read
   });
   wireOwn(j);
   // The phone's solve log, to paste into a bug report. Safari keeps the tap's permission to copy only if the
@@ -935,7 +947,7 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   }
   try {
-    const { mountViewer } = await import('./viewer.js?v=47');
+    const { mountViewer } = await import('./viewer.js?v=48');
     const v = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
@@ -1000,7 +1012,7 @@ for (const ev of ['pointerover', 'pointerdown']) $('rows').addEventListener(ev, 
   if (!j || j.status !== 'ready' || !j.format || navigator.connection?.saveData) return;
   setTimeout(() => {
     if (ev === 'pointerover' && !document.querySelector(`#rows a[data-id="${id}"]:hover`)) return; // only passing over it
-    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=47').catch(() => {});
+    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=48').catch(() => {});
     if (ev === 'pointerover' && j.size < 8e6) fetch(`/api/jobs/${id}/splat.${ext(j)}?r=2`, { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => warmed.delete(id));
   }, ev === 'pointerover' ? 150 : 0);
 }, { passive: true });
@@ -1040,7 +1052,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=166').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=168').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -1080,7 +1092,7 @@ let leaveFig = null;
 function barTitle(t) { $('bar-title').textContent = t; $('bar-title').hidden = !t; }
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=128'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=130'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1091,7 +1103,7 @@ async function showFigPage(path) {
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
 const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=7'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
 const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=7'); openFilmingGuide(); };
-const figShop = () => import('./figurine.js?v=128').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const figShop = () => import('./figurine.js?v=130').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1099,14 +1111,14 @@ async function showPosePage(id) {
   const page = $('pose-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return; // left meanwhile
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderPosePage } = await import('./pose-page.js?v=109');
+  const { renderPosePage } = await import('./pose-page.js?v=111');
   if (location.hash === hash) renderPosePage(page, j, { toast });
 }
 async function showModelPage(id) {
   const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=166');
+  const { renderModelPage } = await import('./print-page.js?v=168');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });

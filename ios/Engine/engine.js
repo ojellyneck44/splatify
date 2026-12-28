@@ -20,6 +20,14 @@ async function putFrame(id, i, blob, signal) {
     await new Promise(r => setTimeout(r, 800 * (a + 1)));
   }
 }
+// As app.js submit(): one dropped answer threw every frame away
+async function submit(job, local, signal) {
+  for (let a = 0; ; a++) {
+    try { return await api(`jobs/${job.id}/submit`, { method: 'POST', headers: { ...json, 'x-delete-key': job.deleteKey || '' }, body: JSON.stringify({ phone: local }), signal }); }
+    catch (e) { if (e.name === 'AbortError' || (e.status && e.status < 500) || a >= 4) throw e; }
+    await new Promise(r => setTimeout(r, 1500 * (a + 1)));
+  }
+}
 const thumb = async blob => { const b = await createImageBitmap(blob), k = 120 / Math.max(b.width, b.height), c = document.createElement('canvas'); c.width = b.width * k; c.height = b.height * k; c.getContext('2d').drawImage(b, 0, 0, c.width, c.height); b.close(); return c.toDataURL('image/jpeg', 0.7); };
 
 let running = null, sending = null, painted = 0;
@@ -64,7 +72,7 @@ const engine = window.engine = {
           if (inflight.size >= 4) await Promise.race(inflight);
         }
         await Promise.all(inflight); opened?.close();
-        const done = await api(`jobs/${job.id}/submit`, { method: 'POST', headers: json, body: JSON.stringify({ phone: local }), signal: ctrl.signal });
+        const done = await submit(job, local, ctrl.signal);
         if (local && done.token) make(done, done.token, kept); else if (done.token) localStorage.setItem(tokenKey(job.id), done.token);
         say('sent', { job: { ...job, status: done.status, prefer: done.prefer }, local, token: done.token || null, where });
       } catch (e) {

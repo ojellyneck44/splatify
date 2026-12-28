@@ -3,7 +3,7 @@
 // share link and the list work exactly as they do for splats made on the Mac.
 // Settings are the lab's (public/lab/lab.js), measured on an iPhone and on the benchmark videos (test/BENCHMARK.md).
 const SPLATJS = '/vendor/splatjs-a84620c/index.js?v=1';
-import { hold } from './wake.js?v=4';
+import { hold } from './wake.js?v=5';
 import { walkSpan } from './walk.js?v=6';
 const ASIOS = globalThis.localStorage?.getItem('splatlet.asios') === '1'; // tests: Safari on a Mac takes the iPhone path (same WebKit WebGPU)
 export const PHONE = ASIOS || /iPhone|iPad|iPod|Android/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -127,7 +127,7 @@ async function houseOf(c, info, log, see, files) {
   const maps = has.map(k => { const { d, w, h, k: scale } = c.depths.get(k.name), W = k.width ?? k.w, H = k.height ?? k.h, fx = k.fx * w / W, fy = (k.fy ?? k.fx) * h / H; return { R: [...k.R], t: [...k.t], w, h, fx, fy, cx: (k.cx ?? W / 2) * w / W, cy: (k.cy ?? H / 2) * h / H, depth: Float32Array.from(d, v => v * scale), seen: seen.get(k.name), see: see?.get(k.name) }; });
   if (!maps.every(m => m.fx > 0 && m.cx > 0)) throw new Error('a camera without its size');
   if (localStorage.getItem('splatlet.roomdump') === '1') { const head = new TextEncoder().encode(JSON.stringify({ shape: info.shape, maps: maps.map(({ depth, see, ...m }) => ({ ...m, see: see && { ...see, of: [...see.of] } })) })), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint32Array.of(head.length), head, new Uint8Array((4 - head.length % 4) % 4), ...maps.map(m => m.depth)])); a.download = 'house.bin'; a.click(); } // for trying js/house.js in Node
-  const w = new Worker(new URL('./house-worker.js?v=39', import.meta.url), { type: 'module' });
+  const w = new Worker(new URL('./house-worker.js?v=40', import.meta.url), { type: 'module' });
   try {
     const o = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ maps, shape: info.shape }, maps.map(m => m.depth.buffer)); }); for (const l of o.log) if (!/^round/.test(l)) log(`house: ${l}`);
     if (o.shape) { info.shape = o.shape; info.air = o.air; has.forEach((k, i) => { const x = c.depths.get(k.name); x.d = o.depths[i].map(v => v / x.k); }); if (o.bad?.length && localStorage.getItem('splatlet.misplaced') !== '0') { info.bad = o.bad.map(i => has[i].name); /* js/misplaced.js */
@@ -143,11 +143,15 @@ async function houseOf(c, info, log, see, files) {
     }
   } finally { w.terminate(); }
 }
+// Depth maps for keeping: 16 bits each, to a tenth of a millimetre or so. Map(name -> { d, w, h, k }) and back.
+export const packDepths = m => [...m].map(([name, { d, w, h, k }]) => { let hi = 0; for (const v of d) if (v > hi && v < Infinity) hi = v; const s = hi / 65535 || 1; return { name, w, h, k, s, d: Uint16Array.from(d, v => Math.min(65535, Math.max(0, Math.round(v / s)) || 0)) }; });
+export const unpackDepths = L => new Map(L.map(({ name, w, h, k, s, d }) => [name, { w, h, k, d: Float32Array.from(d, v => v * s) }]));
 const DEPTHW = () => { const v = globalThis.localStorage?.getItem('splatlet.depthw'); return v != null && Number.isFinite(Number(v)) ? Number(v) : 0.2; };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 3; };
 // Frames a phone places the cameras from, by try (a computer too, after a crash: 2nd and 3rd): all 212 of Splat 5's (three laps) ran an iPhone out of memory three
 // times over (2026-12-09), where 189 had worked. Each try after a crash uses fewer, still spread over the whole walk.
 export const PHONE_SOLVE_MAX = [160, 110, 80];
+export const ROOM_SOLVE_MAX = [ROOM_COLMAP_MAX, 900, 600]; // the same for a house on a computer
 export const PHONE_COLMAP_MAX = 70; // frames of the walk a phone trains on after COLMAP places them (under PHONE_MAX_FRAMES, for memory)
 export const PHONE_MAX_FRAMES = 80; // iOS kills the tab for memory above about this many frames (lab runs, 2026-11-29)
 export const PHONE_FALLBACK_MAX = 50; // after colmap-wasm fails on a phone, 80x1080p frames in Splat.js OOM'd at "Reading frames 80 of 80" (Splat 6, 2026-12-10)
@@ -184,9 +188,9 @@ const idb = (mode, f) => new Promise((res, rej) => {
 export const runs = {
   get: id => idb('readonly', s => s.get(id)).catch(() => null),
   put: (id, v) => idb('readwrite', s => s.put(v, id)).catch(e => console.warn('could not keep the run', e)),
-  delete: id => idb('readwrite', s => s.delete(id)).catch(() => {}),
+  delete: id => idb('readwrite', s => s.delete(IDBKeyRange.bound(id, `${id}/\uffff`))).catch(() => {}), // and what goes with it, under `${id}/…`
   // the ones nobody will carry on: each can be hundreds of MB. statusOf(id): the splat's status, 'gone', or null when it can't be told
-  prune: async statusOf => { for (const id of await idb('readonly', s => s.getAllKeys()).catch(() => [])) if (/^(gone|ready|failed)$/.test(await statusOf(id).catch(() => null))) await runs.delete(id); },
+  prune: async statusOf => { for (const id of await idb('readonly', s => s.getAllKeys()).catch(() => [])) if (!id.includes('/') && /^(gone|ready|failed)$/.test(await statusOf(id).catch(() => null))) await runs.delete(id); },
 };
 
 // Where an iPhone video's camera solve starts. A video has no focal length in it, and Splat.js's search picked 1.20x the
@@ -201,7 +205,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 // `names`: what the solve called them. Fetched back they're numbered afresh, which gave cameras and close-ups the wrong frames (2026-12-22).
 async function prepared(files, { lens, windows = [], names }) {
   files = files.map((f, i) => new File([f], names[i], { type: f.type, lastModified: f.lastModified }));
-  const { straighten } = await import('./colmap.js?v=98'), { cutWindows } = await import('./head.js?v=13');
+  const { straighten } = await import('./colmap.js?v=99'), { cutWindows } = await import('./head.js?v=13');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -392,10 +396,14 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // A fresh session on cameras already solved, for a run carried on after a closed tab or a lost GPU. The frames are
       // decoded again: on a phone (lowMem) Splat.js drops their pixels once training starts, so the old ones are gone.
       let recon = kept?.recon || null;
+      // rooms: each frame's depth trains beside its colours. Kept with the run: read again after a lost GPU or a closed tab, the frames had none and the rest trained without
+      let depths = null;
+      const withDepth = () => { if (!depths) return; let m = 0; for (const fr of session.frames) if ((fr.depth = depths.get(fr.name))) m++; const k = [...depths.values()].map(d => d.k).sort((a, b) => a - b)[depths.size >> 1]; session.opts.trainer = { ...session.opts.trainer, depthW: DEPTHW(), depthRange: [0.1 * k, 30 * k] }; keepLog(`room: depth trains in ${m} frames`); };
+      if (room && kept) { const p = await runs.get(`${id}/depth`); if (p) depths = unpackDepths(p); }
       const sameTint = async () => { if (colmapInfo?.tint) (await import('./tint.js?v=2')).evened(session.frames, colmapInfo.tint); }; // frames read again are evened as they were
       async function reload() {
         session = newSession();
-        await session.load(files); check(); await sameTint();
+        await session.load(files); check(); await sameTint(); withDepth();
         session.useReconstruction(recon);
         undistortFrames(session.frames, session.recon);
         if (PHONE) for (const f of session.frames) f.gray = null; // solve-only, as lowMem frees after a solve
@@ -428,16 +436,17 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       if (kept?.cams && !recon) {
         await sizeFor(kept.cams);
         session = newSession();
-        await session.load(files); check(); await sameTint();
+        await session.load(files); check(); await sameTint(); withDepth();
         recon = session.useKnownCameras(kept.cams, { points: kept.points });
       }
       if (!recon && localStorage.getItem('splatlet.solver') !== 'splatjs') {
         // a try after a crash goes easy on memory on any device: Splat 5 was a desktop PC (Opera GX) dying three times (2026-12-09)
-        const cap = PHONE_SOLVE_MAX[Math.min(tries, PHONE_SOLVE_MAX.length) - 1], lean = PHONE || tries > 1;
+        // a house walk needs its frames close together: on a person's 110 it was a wreck, and most second tries come from a closed tab
+        const big = room && !PHONE, cap = (big ? ROOM_SOLVE_MAX : PHONE_SOLVE_MAX)[Math.min(tries, 3) - 1], lean = PHONE || tries > (big ? 2 : 1);
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=98');
+          const { appCameras } = await import('./colmap.js?v=99');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -446,7 +455,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           // the mapping's own log says which part it's in; each line is a sign of life too
           const PART = [[/geometric verification in/, 'finding the path'], [/Solving the global positioner/, 'putting every frame in its place'], [/iterative bundle adjustment ===/, 'fine-tuning']];
           const log = m => { keepLog(m); stillFor = 0; const w = PART.find(([r]) => r.test(m))?.[1]; if (w && lastStage === 'mapping') set({ detail: `Placing cameras: ${w} (a few minutes)` }, true); };
-          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, eyeFirst: PHONE && !room, onePass: IOS && !room, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap === PHONE_SOLVE_MAX[0] ? (room ? ROOM_COLMAP_MAX : cap) : cap), crops: room ? false : (PHONE ? PHONE_CROPS() : true), follow: !(IOS && tries > 1) /* not again after a lost tab */ && HEADFREE() && localStorage.getItem('splatlet.headtrack') !== '0' ? HEAD_MIN : 0, depth: !PHONE, sift: !lean ? {} : IOS && tries > 1 ? { ...PHONE_SIFT, maxKeypoints: 1500, scout: 0 } /* after a lost tab: the lighter matching every iPhone ran until 2026-12-23 */ : PHONE_SIFT, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
+          const c = await appCameras(allFiles, { kind: kind === 'photos' ? 'photos' : 'video', room, probe: COLMAP_PROBE, eyeFirst: PHONE && !room, onePass: IOS && !room, max: PHONE ? PHONE_COLMAP_MAX : Math.min(room ? ROOM_COLMAP_MAX : COLMAP_MAX, cap), crops: room ? false : (PHONE ? PHONE_CROPS() : true), follow: !(IOS && tries > 1) /* not again after a lost tab */ && HEADFREE() && localStorage.getItem('splatlet.headtrack') !== '0' ? HEAD_MIN : 0, depth: !PHONE, sift: !lean ? {} : IOS && tries > 1 ? { ...PHONE_SIFT, maxKeypoints: 1500, scout: 0 } /* after a lost tab: the lighter matching every iPhone ran until 2026-12-23 */ : PHONE_SIFT, share: !lean && localStorage.getItem('splatlet.share') !== '0', /* 0: each solve from scratch, for tests */ log, onProgress: progress });
           if (c.cams) {
             pick = c.sel.map(i => all[i]);
             colmapInfo = { lens: c.lens, windows: c.windows, names: c.sel.map(i => allFiles[i].name), real: c.points.map(p => p.X) }; // real: the solve's own points, before any ground is planted (subjectPoints)
@@ -472,13 +481,15 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
               }
               else { const { plantGround, smallViews } = await import('./floor.js?v=5'), views = await smallViews(files, c.cams), real = c.points; c.points = real.concat(await plantGround(views, c.cams, real, keepLog)); if (localStorage.getItem('splatlet.backdrop') !== '0') { const { backdrop } = await import('./backdrop.js?v=1'); colmapInfo.behind = backdrop(c.cams, real.map(p => p.X), views); /* kept with the run: a reload starts from it too */ } }
             } catch (e) { keepLog(`ground not planted: ${e.message}`); }
-            await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {});
             // rooms train on at most the pixels 582 frames at 960 px come to: chisel's 1280 px over all of them lost the GPU at the start of
             // training, twice (room_living.mov, 2026-12-19). The cameras were placed with all of them; training takes the sharpest of each run of
             // neighbours: a phone held in two hands while walking shakes, and about a quarter of the frames were soft (house 2, 2026-12-19).
             if (room && !PHONE) { const placedNames = new Set(c.cams.map(k => k.name)); files = files.filter(f => placedNames.has(f.name)); } // only frames with cameras (COLMAP may place an even share of them)
             if (room && !PHONE) { const cap = Math.floor(582 * 960 * 960 / (DIM * DIM)); if (files.length > cap) { const keep = await sharpestOf(files, cap), names = new Set(keep.map(i => files[i].name)); files = keep.map(i => files[i]); c.cams = c.cams.filter(k => names.has(k.name)); keepLog(`room: training on ${files.length} of the placed frames (${DIM} px)`); } }
+            // a run carried on reads these frames again, so its list is thinned like them: it had all of the walk's, each with another's camera
+            if (room && !PHONE) { const left = new Set(files.map(f => f.name)), i = colmapInfo.names.map((n, i) => (left.has(n) ? i : -1)).filter(i => i >= 0); pick = i.map(k => pick[k]); colmapInfo.names = i.map(k => colmapInfo.names[k]); }
             await sizeFor(c.cams);
+            await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {});
             session = newSession();
             await session.load(files); check();
             if (room && localStorage.getItem('splatlet.tint') !== '0') try { const { tintsOf, evened } = await import('./tint.js?v=2'), T = tintsOf(session.frames, c.cams, c.points); if (T) { evened(session.frames, T.by); colmapInfo.tint = T.by; } keepLog(T ? `colours: each frame evened to the others, the same place ${Math.round(100 * (Math.exp(T.was) - 1))}% apart before, ${Math.round(100 * (Math.exp(T.now) - 1))}% after` : 'colours: left as filmed'); } catch (e) { keepLog(`colours: ${e.message}`); }
@@ -490,7 +501,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             const see = room && !PHONE && localStorage.getItem('splatlet.house') !== '0' ? import('./seen.js?v=1').then(m => m.seeFrames(files.filter(f => c.cams.some(k => k.name === f.name)), { log: s => keepLog(`house: ${s}`) })).catch(e => { keepLog(`house: ${e.message}`); }) : null; // on the processor, while the GPU measures depth
             if (room && !PHONE && DEPTHW() > 0) try { c.depths = await sceneDepths(files, c.cams, c.points, (i, n) => set({ stage: 'cameras', progress: 0.25, detail: `Measuring depth ${i} of ${n}` })); keepLog(`room: depth measured for ${c.depths.size} frames, ${c.depths.scales}`); } catch (e) { keepLog(`room depth: ${e.message}`); }
             if (room && c.depths?.size && colmapInfo?.shape && localStorage.getItem('splatlet.house') !== '0') { set({ detail: 'Finding the walls and furniture' }); try { await houseOf(c, colmapInfo, keepLog, await see, files); } catch (e) { keepLog(`house: ${e.message}`); } check(); await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {}); }
-            if (c.depths?.size && DEPTHW() > 0) { let m = 0; for (const fr of session.frames) if ((fr.depth = c.depths.get(fr.name))) m++; const k = [...c.depths.values()].map(d => d.k).sort((a, b) => a - b)[c.depths.size >> 1]; session.opts.trainer = { ...session.opts.trainer, depthW: DEPTHW(), depthRange: [0.1 * k, 30 * k] }; keepLog(`room: depth trains in ${m} frames`); }
+            if (c.depths?.size && DEPTHW() > 0) { depths = c.depths; withDepth(); await runs.put(`${id}/depth`, packDepths(depths)); }
             recon = session.useKnownCameras(c.cams, { points: c.seeds?.length ? c.points.concat(c.seeds) : c.points }); // rooms: seeds from depth too (js/roomsolve.js)
           } else { keepLog(`COLMAP placed ${c.placed} of ${c.of}: placing them with Splat.js instead`); }
         } catch (e) {
@@ -599,7 +610,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const { emptyAir, headAir, walkVeil } = await import('./air.js?v=9'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
           let round = null; roundHead = rimHead = veil = null;
           if (outlines.some(o => o.crop)) {
-            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=25'), up = isolationBox(frameCams(), solved)?.up;
+            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=26'), up = isolationBox(frameCams(), solved)?.up;
             for (const o of outlines) if (o.crop) { const m = session.trainer?.camMeta.find(m => m.imgIdx === o.i); if (m) Object.defineProperties(o, { R: { get: () => m.R }, t: { get: () => m.t } }); }
             if (up) { const head = headOf(outlines.filter(o => o.crop).map(o => ({ ...o, w: o.fw, h: o.fh }))), followed = !!headForTrain?.tracked; round = headAir(outlines, head, up, solved, { followed }); rimHead = followed ? headAir(outlines, head, up, solved, { followed, rim: true }) : null; } if (round) keepLog(`air: kept clear round the head (${outlines.length} outlines)`);
           }
@@ -880,7 +891,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const up0 = performance.now(), sent = (n, of) => { const left = (performance.now() - up0) / 1000 * (of - n) / Math.max(1, n); quiet = left < 15; set({ progress: 0.94 + 0.05 * n / of, eta: Math.ceil(left), detail: `Uploading ${MB(n)} of ${MB(of)} MB` }); };
       for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
       try { // its picture for the lists, drawn from the splat itself (js/thumb.js)
-        const { drawThumb } = await import('./thumb.js?v=25'), { readSplats } = await import('./mesh.js?v=36'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
+        const { drawThumb } = await import('./thumb.js?v=26'), { readSplats } = await import('./mesh.js?v=36'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
         if (T) { const c = new OffscreenCanvas(T.w, T.h); c.getContext('2d').putImageData(new ImageData(T.rgba, T.w, T.h), 0, 0); await put('pic.jpg', await c.convertToBlob({ type: 'image/jpeg', quality: 0.86 }), 'image/jpeg'); }
       } catch (e) { keepLog(`picture not made: ${e.message}`); }
       if (view.cloud) await put(view.cloud, colmapInfo.cloud, 'application/octet-stream').catch(e => { delete view.cloud; keepLog(`measured surfaces not kept: ${e.message}`); });

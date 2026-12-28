@@ -9,6 +9,7 @@ import SwiftUI
 struct CaptureView: View {
     let use: (URL) -> Void
     @StateObject private var cam = Camera()
+    @EnvironmentObject private var store: Store
     @Environment(\.dismiss) private var dismiss
     @State private var ask = false
     @State private var saved = false
@@ -19,7 +20,7 @@ struct CaptureView: View {
             Preview(session: cam.session).ignoresSafeArea()
             VStack(spacing: 14) {
                 HStack {
-                    Button { if cam.recording { ask = true } else { dismiss() } } label: { Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Ink.paper).frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle()) }.accessibilityLabel("Close the camera")
+                    Button { if cam.recording || (cam.clip != nil && !saved) { ask = true } else { dismiss() } } label: { Image(systemName: "xmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Ink.paper).frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle()) }.accessibilityLabel("Close the camera")
                     Spacer()
                     if cam.recording { HStack(spacing: 6) { Circle().fill(Ink.signal).frame(width: 8, height: 8); Text(clock(cam.seconds)).font(.mono(15, .medium)).foregroundStyle(Ink.paper) }.padding(.horizontal, 14).frame(minHeight: 36).background(.ultraThinMaterial, in: Capsule()).accessibilityElement(children: .combine).accessibilityLabel("Recording") }
                 }
@@ -44,8 +45,8 @@ struct CaptureView: View {
             .padding(16)
         }
         .preferredColorScheme(.dark).statusBarHidden()
-        .task { await cam.open() }.onDisappear { cam.close() }
-        .alert("Stop filming and throw this video away?", isPresented: $ask) { Button("Throw it away", role: .destructive) { cam.discard(); dismiss() }; Button("Keep filming", role: .cancel) {} }
+        .task { await cam.open() }.onDisappear { cam.close(); store.awake() } // the video just filmed may be sending: the screen going off would stop it
+        .alert(cam.recording ? "Stop filming and throw this video away?" : "Throw this video away?", isPresented: $ask) { Button("Throw it away", role: .destructive) { cam.discard(); dismiss() }; Button(cam.recording ? "Keep filming" : "Keep it", role: .cancel) {} }
     }
 
     private func review(_ clip: URL) -> some View {
@@ -157,7 +158,7 @@ final class Camera: NSObject, ObservableObject {
         if motion.isDeviceMotionAvailable { motion.deviceMotionUpdateInterval = 0.05; motion.startDeviceMotionUpdates() }
         UIApplication.shared.isIdleTimerDisabled = true; ready = true
     }
-    func close() { let s = session; queue.async { s.stopRunning() }; motion.stopDeviceMotionUpdates(); if recording { thrown = true; out.stopRecording() }; UIApplication.shared.isIdleTimerDisabled = false }
+    func close() { let s = session; queue.async { s.stopRunning() }; motion.stopDeviceMotionUpdates(); if recording { thrown = true; out.stopRecording() } }
 
     private func newJudge() {
         if js == nil, let src = try? String(contentsOf: Store.web.appendingPathComponent("js/capture-analysis.js"), encoding: .utf8) {

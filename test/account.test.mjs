@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { cleanData, mergeData } from '../functions/_lib/auth.js';
 globalThis.localStorage ??= { getItem: () => null, setItem() {}, removeItem() {} };
 globalThis.addEventListener ??= () => {}; // motion.js listens for taps
-const { mergeLists } = await import('../public/js/account.js');
+const { mergeLists, savedAgain } = await import('../public/js/account.js');
 
 const id = c => c.repeat(22);
 test('merge: union of both lists, newest first, minus anything removed on either', () => {
@@ -12,6 +12,15 @@ test('merge: union of both lists, newest first, minus anything removed on either
   const m = mergeLists(phone, acct);
   assert.deepEqual(m.splats.map(j => j.name), ['D', 'A']);
   assert.deepEqual(m.gone.sort(), [id('b'), id('c')].sort());
+});
+test('a splat removed and saved again stays, on every device, until it is removed again', () => {
+  const acct = { splats: [], rooms: [], gone: [id('a')] }, again = { splats: [{ id: id('a'), createdAt: 1, status: 'ready', saved: true, v: savedAgain(id('a'), [id('a')]) }], rooms: [id('a')], gone: [id('a')] };
+  for (const merge of [mergeLists, mergeData]) {
+    const m = cleanData(merge(again, acct)); assert.equal(m.splats[0].v, 1); assert.deepEqual(m.rooms, [id('a')]);
+    assert.equal(merge({ splats: [{ id: id('a'), createdAt: 1, status: 'ready' }], gone: [] }, m).splats[0].v, 1); // an old copy elsewhere doesn't undo it
+    const off = cleanData({ gone: [`${id('a')}~1`] }); assert.deepEqual(merge(off, m).splats, []); assert.equal(savedAgain(id('a'), merge(off, m).gone), 2);
+  }
+  assert.equal(savedAgain(id('b'), [id('a')]), undefined);
 });
 test('merge: a finished status is never undone by an older copy', () => {
   const m = mergeLists({ splats: [{ id: id('a'), status: 'processing' }] }, { splats: [{ id: id('a'), status: 'ready' }] });

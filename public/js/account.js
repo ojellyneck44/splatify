@@ -7,18 +7,23 @@ const LIST = 'splatlet.v1', ROOMS = 'splatlet.rooms', GONE = 'splatlet.gone', SI
 const read = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
 const $ = id => document.getElementById(id);
 
+// A removal is the splat's id, and one saved again after that carries a count (v): only a removal with that count (id~v) takes it off again. Without it a splat
+// you took off your list and saved once more was gone at the next sync. The server's copy: functions/_lib/auth.js.
+const goneAt = gone => { const m = new Map(); for (const g of gone) { const [id, v] = g.split('~'); m.set(id, Math.max(m.get(id) ?? 0, +v || 0)); } return m; };
+// The count for a splat saved now: over any removal of it (undefined: it was never removed)
+export const savedAgain = (id, gone = read(GONE)) => { const v = goneAt(gone).get(id); return v == null ? undefined : v + 1; };
 // Pure, for tests: two copies of the list (this device's and the account's) as one.
 export function mergeLists(a, b) {
-  const gone = [...new Set([...(a.gone || []), ...(b.gone || [])])].slice(-1000), out = new Set(gone);
+  const gone = [...new Set([...(a.gone || []), ...(b.gone || [])])].slice(-1000), off = goneAt(gone);
   const byId = new Map();
   for (const j of [...(b.splats || []), ...(a.splats || [])]) { // a (this device) wins for an entry both have…
-    if (out.has(j.id)) continue;
+    if ((j.v || 0) <= (off.get(j.id) ?? -1)) continue;
     const old = byId.get(j.id);
     const done = s => s === 'ready' || s === 'failed';
     byId.set(j.id, old && done(old.status) && !done(j.status) ? { ...j, status: old.status } : { ...old, ...j }); // …except a finished status
   }
   const splats = [...byId.values()].sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0));
-  const rooms = [...new Set([...(a.rooms || []), ...(b.rooms || [])])].filter(id => !out.has(id)).slice(-200);
+  const rooms = [...new Set([...(a.rooms || []), ...(b.rooms || [])])].filter(id => !off.has(id) || byId.has(id)).slice(-200);
   return { splats, rooms, gone };
 }
 
@@ -52,7 +57,7 @@ export function push(now = false) {
   return Promise.resolve();
 }
 // A splat removed from the list on this device stays removed on the others.
-export function removed(id) { localStorage.setItem(GONE, JSON.stringify([...read(GONE).filter(x => x !== id), id].slice(-1000))); push(); }
+export function removed(id, v = 0) { const mark = v ? `${id}~${v}` : id; localStorage.setItem(GONE, JSON.stringify([...read(GONE).filter(x => x !== mark), mark].slice(-1000))); push(); }
 
 // ── The sheet ──
 const sheet = () => $('account-sheet');
@@ -111,12 +116,12 @@ export async function initAccount({ toast, changed }) {
   });
   $('acct-back').addEventListener('click', () => showCode(false));
   $('acct-signout').addEventListener('click', async () => {
-    await api('logout', { method: 'POST', body: '{}' }).catch(() => {});
+    try { await api('logout', { method: 'POST', body: '{}' }); } catch { return toast('You’re still signed in: splatify couldn’t be reached. Try again.'); }
     user = null; localStorage.removeItem(SIGNED); paint(); closeSheet(s); toast('Signed out. Your splats stay on this device too.');
   });
   $('acct-delete').addEventListener('click', async () => {
     if (!confirm('Delete your account? Your splats stay on this device and their links keep working; the list and the videos kept with your account are deleted.')) return;
-    await api('delete', { method: 'POST', body: '{}' }).catch(() => {});
+    try { await api('delete', { method: 'POST', body: '{}' }); } catch { return toast('Your account wasn’t deleted: splatify couldn’t be reached. Try again.'); } // it said it was, whatever the server answered
     user = null; localStorage.removeItem(SIGNED); paint(); closeSheet(s); toast('Account deleted');
   });
 

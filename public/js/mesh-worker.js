@@ -5,16 +5,16 @@
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
 import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=36';
-import { headOf } from './thumb.js?v=25';
+import { headOf } from './thumb.js?v=26';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=9';
 import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=59';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=12';
 import { modelBox } from './isolate.js?v=13';
-import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=77';
+import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=79';
 import { roomSpans } from './room.js?v=15';
 import { paintHouse, readPhotos } from './housepaint.js?v=9';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=85';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=87';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -181,7 +181,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);
         c.getContext('2d', { willReadFrequently: true }).putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
         const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer());
-        if (tex.atlas.w <= 4096) tex.atlas = { w: tex.atlas.w, h: tex.atlas.h }; // free 67 MB raw RGBA buffer once JPEG is encoded
+        tex.atlas = { w: tex.atlas.w, h: tex.atlas.h }; // only its JPEG is kept: as plain pixels an 8192 px one is 268 MB, for every size tried
         made.set(key, { mesh: { ...mesh, colors: tex.colors, outward: tex.outward }, tex, jpeg, box, photo: mesh.face && view.faces?.length ? !!face : null });
         postMessage({ progress: 0.96 });
       }
@@ -388,8 +388,8 @@ const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 // The texture as a JPEG no larger than max pixels a side (the atlas is square; UVs are 0..1, so the mesh is unchanged).
 async function jpegAtMost(tex, max, jpeg) {
   if (tex.atlas.w <= max) return jpeg;
-  const big = new OffscreenCanvas(tex.atlas.w, tex.atlas.h); big.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0);
+  const big = await createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' }));
   const k = max / tex.atlas.w, c = new OffscreenCanvas(max, Math.round(tex.atlas.h * k)), g = c.getContext('2d');
-  g.imageSmoothingQuality = 'high'; g.drawImage(big, 0, 0, c.width, c.height);
+  g.imageSmoothingQuality = 'high'; g.drawImage(big, 0, 0, c.width, c.height); big.close();
   return new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 })).arrayBuffer());
 }

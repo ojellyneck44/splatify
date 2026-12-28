@@ -51,7 +51,7 @@ function furniture(maps, shape, plan, look, log) {
     // a worktop with floor all round it is an island
     for (const w of W) if (!w.blocks.some(b => { const [x0, z0, x1, z1] = reach(b); return E.some(([A, B]) => { for (let i = 0; i <= 20; i++) { const x = A[0] + i / 20 * (B[0] - A[0]), z = A[1] + i / 20 * (B[1] - A[1]); if (x > x0 && x < x1 && z > z0 && z < z1 && Math.max(block(b, x, z)) > -0.45 * u) return true; } return false; }); })) w.name = 'Kitchen island';
     const built = clear(joined(S, tops, withKitchen(within(housed(W.length ? [...rest.filter(t => !part.has(t) || !W.some(w => w.blocks.some(b => inBlock(b, t.x, t.z)))), ...W] : all)), levelled(look, F.kitchen || [], u, log), u), u, log), u, log);
-    backed(built, S, inside, u, log); return number(snug([...built, ...bare(within(extras(S, tops, built, plan, log)), L, shape, plan, log)], inside, u));
+    seated(built, u, log); backed(built, S, inside, u, log); return number(snug([...built, ...bare(within(extras(S, tops, built, plan, log)), L, shape, plan, log)], inside, u));
   } catch (e) { log(`furniture found by its height alone: ${e.message}`); }
   return number(within(housed(trim(things(heights(maps, shape, plan), plan, { log })))));
 }
@@ -68,6 +68,13 @@ export function snug(L, inside, u) {
       const g = gaps(t, b, i, j, t.name === 'Fridge' ? 0.3 : 0.22, (x, z) => !inside(x, z) || (t.name === 'Fridge' && L.some(o => (o.kind === 'lower' || /ounter|cupboard/.test(o.name || '')) && o.blocks.some(q => inBlock({ ...q, r: 0 }, x, z)))))[1]; if (!(g > 0.03 && g < 0.31)) continue;
       // not off what it already touches on the other side
       if (gaps(t, b, -i, -j, 0.06, (x, z) => !inside(x, z))[2] < 0.06) continue; const cs = Math.cos(b.turn), sn = Math.sin(b.turn), X = i * g * u, Z = j * g * u, dx = X * cs - Z * sn, dz = X * sn + Z * cs; t.x += dx; t.z += dz; for (const q of t.blocks) { if (q.p) q.p = q.p.map(p => [p[0] + dx, p[1] + dz]); else { q.x += dx; q.z += dz; } } } }
+  return L;
+}
+
+// A table with chairs set at it is as high as one sits at. House 1's came out 1.06 m high, where the scan's floor and its passes lie apart, with chairs of 45 cm under it (2026-12-28).
+export function seated(L, u, log = () => {}) {
+  for (const t of L) { const b = t.blocks[0]; if (t.kind !== 'table' || t.name !== 'Table' || b.p || t.tall < 0.85) continue; const n = L.filter(c => c.kind === 'chair' && c.name === 'Chair' && inBlock({ ...b, w: b.w + 0.7 * u, d: b.d + 0.7 * u, r: 0 }, c.x, c.z)).length; if (n < 2) continue;
+    log(`a table ${t.tall.toFixed(2)} high with ${n} chairs at it: 0.76`); for (const q of t.blocks) q.h = Math.round(100 * q.h * 0.76 / t.tall) / 100; t.tall = 0.76; }
   return L;
 }
 

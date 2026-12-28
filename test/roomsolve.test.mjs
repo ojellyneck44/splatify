@@ -87,3 +87,10 @@ test('a held stretch most of its links speak against is let go, one they are spl
   const L = [...Array(9).keys()].map(i => ({ a: i, b: 40 + i, ok: i < 2 })).concat([...Array(9).keys()].map(i => ({ a: 10 + i, b: 70 + i, ok: i % 2 === 0 }))), A = held();
   assert.deepEqual(letGo(A, L, l => l.ok), ['40-49 (7 of 9)']); assert.ok(A.has(5) && A.has(75) && !A.has(45) && A.size === 30);
 });
+
+test('how far depths are apart goes by each frame scaled to its own points: one that runs long is no camera out of place', async () => {
+  const { depthApart } = await import('../public/js/roomsolve.js'), I = [1, 0, 0, 0, 1, 0, 0, 0, 1], w = 40, h = 40, wall = z => ({ d: new Float32Array(w * h).fill(z), w, h }), o = { f: 40, width: w, height: h };
+  const D = Array.from({ length: 12 }, (_, i) => wall(i < 10 ? 2 : 2.6)), P = { R: D.map(() => I), T: D.map(() => [0, 0, 0]) }, scale = D.map((_, i) => (i < 10 ? 1 : 2 / 2.6));
+  assert.ok(depthApart(D, P, o) > 0.2); assert.ok(depthApart(D, P, { ...o, scale }) < 0.001);
+  P.T = D.map((_, i) => [0, 0, i < 10 ? 0 : 0.5]); assert.ok(depthApart(D, P, { ...o, scale }) > 0.15, 'a camera half a metre off still shows');
+});

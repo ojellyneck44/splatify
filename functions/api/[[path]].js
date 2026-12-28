@@ -182,7 +182,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     }
 
     if (sub === 'submit' && m === 'POST') {
-      if (job.status !== 'uploading') return json(publicJob(job));
+      if (job.status !== 'uploading') return json({ ...publicJob(job), ...(key && key === job.deleteKey ? { token: job.phoneToken || job.linkToken || undefined } : {}) }); // asked again, as the first answer was lost
       const have = (await listAll(B, `jobs/${id}/frames/`)).length;
       if (have < job.frames) return err(409, `Only ${have} of ${job.frames} frames arrived. Try sending again.`);
       await B.delete(upKey(job));

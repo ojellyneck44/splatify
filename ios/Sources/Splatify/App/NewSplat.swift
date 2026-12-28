@@ -83,6 +83,7 @@ struct NewSplatSheet: View {
         HStack(spacing: 6) { ForEach(Array(s.film.prefix(4).enumerated()), id: \.offset) { _, d in if let i = UIImage(data: d) { Image(uiImage: i).resizable().scaledToFill().frame(width: 70, height: 92).clipShape(RoundedRectangle(cornerRadius: 5)) } } }.frame(minHeight: 92).accessibilityHidden(true)
         if let e = s.error {
             Callout(e, kind: .bad)
+            if store.canSendAgain { Button("Try again with the same video") { store.sendAgain() }.buttonStyle(.big(.primary)) }
             Button("Back") { store.sending = nil }.buttonStyle(.big())
         } else {
             Meter(value: s.progress)
