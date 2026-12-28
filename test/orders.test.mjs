@@ -54,3 +54,9 @@ test('how well it was filmed: three laps all round, and one half-way round at ey
   const cam = (deg, h) => { const a = deg * Math.PI / 180, C = [2.5 * Math.cos(a), h, 2.5 * Math.sin(a)]; return { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: C.map(v => -v) }; }, box = { c: [0, 0, 0], up: [0, 1, 0], floor: 0, top: 1.8 };
   const all = coverage({ box, cams: [0, 2.8].flatMap(h => Array.from({ length: 36 }, (_, i) => cam(10 * i + 1, h))) }), half = coverage({ box, cams: Array.from({ length: 18 }, (_, i) => cam(10 * i + 1, 1.6)) }); assert.equal(all.sides, 12); assert.ok(all.top > 20); assert.ok(half.sides <= 7 && half.top < 5); assert.equal(coverage({}), null);
 });
+
+test('asked again within the hour, Stripe gets the very same form, and the page lasts 21 to 22 hours', async () => {
+  const { checkoutForm, checkoutEnds } = await import('../functions/_lib/orders.js'), hour = 3600000, t = 490000 * hour, o = { id: 'x', job: 'y', name: 'Mug', mm: 75, price: 7900 }, form = now => String(checkoutForm(o, 'https://s.test', checkoutEnds(now)));
+  assert.equal(form(t), form(t + hour - 1)); assert.notEqual(form(t), form(t + hour));
+  for (const now of [t, t + hour - 1]) { const left = checkoutEnds(now) - now / 1000; assert.ok(left > 21 * 3600 && left <= 22 * 3600); }
+});

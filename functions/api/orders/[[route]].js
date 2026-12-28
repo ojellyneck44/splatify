@@ -8,7 +8,7 @@
 //   owner only (OWNER_EMAIL, signed in): GET /api/orders, GET /api/orders/<id>/model, POST /api/orders/<id>/status { status, tracking }
 import { currentUser, sameOrigin, rateOk, isOwner } from '../../_lib/auth.js';
 import { newId } from '../../_lib/jobs.js';
-import { SIZES, MODEL_BYTES, DRAFT_MS, ID, NEXT, isOpen, customerPrice, atCost, betaCode, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm } from '../../_lib/orders.js';
+import { SIZES, MODEL_BYTES, DRAFT_MS, ID, NEXT, isOpen, customerPrice, atCost, betaCode, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm, checkoutEnds } from '../../_lib/orders.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, error) => json({ error }, status);
 
@@ -74,7 +74,7 @@ export async function onRequest({ request, env, params }) {
         const r = await otto(env, `/models/${o.otto_model}`);
         if (r.ok && r.body.status === 'ready') {
           const p = await otto(env, '/prices', { method: 'POST', body: JSON.stringify({ items: [{ model_id: o.otto_model, longest_dimension_mm: o.longest, quantity: 1 }] }) }), it = p.ok && p.body.items?.[0];
-          if (it) { const cost = it.unit_price + (it.repair?.fee || 0); await set(db, id, { status: 'quoted', otto_price: cost, price: customerPrice(cost) }); }
+          if (it) { const cost = it.unit_price + (it.repair?.fee || 0); await db.prepare("UPDATE orders SET status = 'quoted', otto_price = ?, price = ?, updated_at = ? WHERE id = ? AND status = 'pricing'").bind(cost, customerPrice(cost), Date.now(), id).run(); } // once: a second answer, late, put the full price back over a beta code's
         } else if (r.ok && r.body.status !== 'processing') await set(db, id, { status: 'failed', reason: (r.body.status_reasons || []).map(x => x.message || x.code).join('; ').slice(0, 300) || 'the printer refused it' });
         o = await get(db, id);
       }
@@ -99,8 +99,8 @@ export async function onRequest({ request, env, params }) {
       if (body.agreed !== true) return err(400, 'Tick the box first.');
       // the same page again while it lasts (it runs out after 22 hours), so one order can't be paid for twice
       if (o.session_url && Date.now() - o.session_at < 22 * 3600000) return json({ url: o.session_url });
-      const r = await stripe(env, '/checkout/sessions', checkoutForm(o, url.origin), `${id}-${o.price}-${Math.floor(Date.now() / 86400000)}`); if (!r.ok || !r.body.url) return err(502, 'The payment page didn’t open. Nothing was charged. Try again in a minute.');
-      await set(db, id, { session: r.body.id, session_url: r.body.url, session_at: Date.now() }); return json({ url: r.body.url });
+      const ends = checkoutEnds(), r = await stripe(env, '/checkout/sessions', checkoutForm(o, url.origin, ends), `${id}-${o.price}-${ends}`); if (!r.ok || !r.body.url) return err(502, 'The payment page didn’t open. Nothing was charged. Try again in a minute.');
+      await set(db, id, { session: r.body.id, session_url: r.body.url, session_at: (ends - 22 * 3600) * 1000 }); return json({ url: r.body.url });
     }
     if (sub === 'status') {
       if (!(NEXT[o.status] || []).includes(body.status)) return err(409, `An order that’s ${o.status} can’t become ${body.status}.`);

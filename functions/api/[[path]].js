@@ -7,22 +7,24 @@
 //   mac.json            (the worker's last heartbeat)
 //   samples/<id>.json, samples/<id>.<ext>  (whole test videos sent from a phone in sample mode, for the developer)
 import { newId, frameKey, queueKey, validateCreate, publicJob, cleanProgress, isJpeg, versionOf, macState, canClaim, mayDelete, macMayTake, LIMITS, PAUSED, ABANDONED_MS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
-import { repackOldRotations } from '../../public/js/ply-rot.js';
+import { repackOldRotations, OLD_COMMENT } from '../../public/js/ply-rot.js';
 import { authDb, currentUser, isOwner, rateOk, sameOrigin } from '../_lib/auth.js';
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, message) => json({ error: message }, status);
 const cacheFor = file => (['view.json', 'log.txt', 'splat.ply'].includes(file) ? 'no-cache' : 'public, max-age=86400'); // no-cache: kept, but asked about each time
 
-const getJob = async (B, id) => { const o = await B.get(`jobs/${id}/job.json`); const j = o ? await o.json() : null; if (j?.method) j.method = versionOf(j.method); return j; };
+const etags = new WeakMap(); // the version of the record each job was read from, for putJob's `unchanged`
+const getJob = async (B, id) => { const o = await B.get(`jobs/${id}/job.json`); const j = o ? await o.json() : null; if (j?.method) j.method = versionOf(j.method); if (j && o.etag) etags.set(j, o.etag); return j; };
 // live/<id>: a small index of the jobs waiting or being made, for the live count (/api/status `live`). It changes only
 // when a job's status does (job.liveAs remembers what the index holds), so progress posts cost no extra writes.
 const upKey = j => `up/${String(j.createdAt).padStart(15, '0')}-${j.id}`;
 const LIVE = new Set(['queued', 'processing']);
-const putJob = async (B, job) => {
+// unchanged: written only if nobody else has written it since it was read; null when they have.
+const putJob = async (B, job, unchanged = false) => {
   const live = LIVE.has(job.status) ? job.status : null;
   if ((job.liveAs ?? null) !== live) { job.liveAs = live; await (live ? B.put(`live/${job.id}`, '') : B.delete(`live/${job.id}`)); }
-  return B.put(`jobs/${job.id}/job.json`, JSON.stringify({ ...job, updatedAt: Date.now() }));
+  return B.put(`jobs/${job.id}/job.json`, JSON.stringify({ ...job, updatedAt: Date.now() }), unchanged && etags.has(job) ? { onlyIf: { etagMatches: etags.get(job) } } : undefined);
 };
 // How many splats are being made right now and how many wait for their device, across everyone. A phone that went
 // quiet (closed tab) past PHONE_STALE_MS isn't counted as making one; a job that's gone or finished leaves the index.
@@ -234,7 +236,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
       if (!phoneOwns()) return err(409, 'This phone is no longer making this splat.');
       const u = await request.json().catch(() => ({}));
       Object.assign(job, cleanProgress(u));
-      if (u.status === 'failed') {
+      if (u.status !== 'failed') { await putJob(B, job, true); return json({ ok: true }); } // one that crosses the finished splat is dropped: it put a splat that was ready back to "making"
+      {
         Object.assign(job, { status: 'failed', error: String(u.error || 'Something went wrong making the splat.').slice(0, 300) });
         job.hasLog = typeof u.log === 'string' && u.log.length > 0; // Splat.js's log from the phone, for working out why
         if (job.hasLog) await B.put(`jobs/${id}/log.txt`, u.log.slice(-60000), { httpMetadata: { contentType: 'text/plain; charset=utf-8' } });
@@ -270,9 +273,11 @@ export async function onRequest({ request, env, params, waitUntil }) {
       if (sub === 'splat.ply') {
         const head = await B.get(`jobs/${id}/${sub}`, { range: { offset: 0, length: 3 } }).then(o => o?.text()); // looked at once it's stored: too big to hold on the way in
         if (head !== 'ply') { await B.delete(`jobs/${id}/${sub}`); return err(415, 'That isn’t a splat.'); }
-        Object.assign(job, { status: 'ready', stage: 'ready', progress: 1, eta: 0, finishedAt: Date.now(), size: len, format: 'ply', phoneToken: null });
-        await putJob(B, job);
-        await dropFrames(B, job);
+        const now = await getJob(B, id); // read again: sending took minutes, and a video kept meanwhile, or a delete, was undone by the record from before it
+        if (!now) { await deletePrefix(B, `jobs/${id}/`); return err(404, 'This splat was deleted.'); }
+        Object.assign(now, { status: 'ready', stage: 'ready', progress: 1, eta: 0, finishedAt: Date.now(), size: len, format: 'ply', phoneToken: null });
+        await putJob(B, now);
+        await dropFrames(B, now);
       }
       return json({ ok: true });
     }
@@ -291,7 +296,8 @@ export async function onRequest({ request, env, params, waitUntil }) {
       // splat.ply revalidates: its bytes can change as served (old rotations put right, below)
       h.set('cache-control', cacheFor(sub));
       if (sub.startsWith('splat.')) h.set('content-disposition', `inline; filename="${(job.name || 'splat').replace(/[^\w .-]/g, '')}.${sub.slice(6)}"`);
-      if (sub === 'splat.ply') { // splats saved before 2026-12-03 carry their rotations in the wrong order: put right as they're served
+      // splats saved before 2026-12-03 carry their rotations in the wrong order: put right as they're served. Only those are held whole: a house is 75 MB and a Worker has 128
+      if (sub === 'splat.ply' && (await B.get(`jobs/${id}/${sub}`, { range: { offset: 0, length: 4096 } }).then(x => x?.text()))?.includes(OLD_COMMENT)) {
         const bytes = new Uint8Array(await o.arrayBuffer());
         repackOldRotations(bytes);
         return new Response(bytes, { headers: h });
@@ -300,6 +306,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     }
     return err(405, 'Not allowed');
   } catch (e) {
+    console.log('api', m, p[0], p[2], e?.stack || JSON.stringify(e));
     return err(500, 'Something went wrong on our side. Try again.');
   }
 }

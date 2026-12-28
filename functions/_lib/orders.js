@@ -47,9 +47,12 @@ export async function stripeSigned(body, header, secret, now = Date.now()) {
 // What the buyer agreed to, kept on the payment itself: for a dispute, the card company sees the policy they saw (the terms page, and
 // figurine.js's two ticks). Change POLICY's date when the refund terms change.
 export const POLICY = 'refunds-2026-12-15', SUBMIT = 'Made to order, just for you: no returns or refunds for a change of mind once printing starts. Arrived broken? Report it within 7 days, with photos of it and its box, for a reprint.';
-export function checkoutForm(o, origin) {
+// A page lasts 21 to 22 hours, to the same second for everyone who asks within an hour: asked again with the same key, Stripe wants the very same form
+// (a retry after a lost answer was refused until midnight).
+export const checkoutEnds = (now = Date.now()) => (Math.floor(now / 3600000) + 22) * 3600;
+export function checkoutForm(o, origin, ends = checkoutEnds()) {
   const f = new URLSearchParams(), cm = o.mm / 10;
-  for (const [k, v] of Object.entries({ mode: 'payment', expires_at: Math.floor(Date.now() / 1000) + 22 * 3600, client_reference_id: o.id, 'metadata[order]': o.id, 'payment_intent_data[metadata][order]': o.id, 'payment_intent_data[metadata][policy]': POLICY, 'metadata[policy]': POLICY, 'line_items[0][quantity]': 1, 'line_items[0][price_data][currency]': 'usd', 'line_items[0][price_data][unit_amount]': o.price,
+  for (const [k, v] of Object.entries({ mode: 'payment', expires_at: ends, client_reference_id: o.id, 'metadata[order]': o.id, 'payment_intent_data[metadata][order]': o.id, 'payment_intent_data[metadata][policy]': POLICY, 'metadata[policy]': POLICY, 'line_items[0][quantity]': 1, 'line_items[0][price_data][currency]': 'usd', 'line_items[0][price_data][unit_amount]': o.price,
     'line_items[0][price_data][product_data][name]': `${cm} cm figurine: ${o.name}`, 'line_items[0][price_data][product_data][description]': atCost(o) ? 'Beta price: what the print costs to make. Shipping is not included.' : 'Printed in full colour from your scan. Shipping in the US included.',
     'shipping_address_collection[allowed_countries][0]': 'US', 'custom_text[submit][message]': SUBMIT, success_url: `${origin}/#/order/${o.id}`, cancel_url: `${origin}/#/s/${o.job}/figurine` })) f.set(k, String(v));
   return f;

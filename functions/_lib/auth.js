@@ -104,6 +104,7 @@ async function startSessionRaw(db, userId) {
   await db.batch([
     db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').bind(await sha256(t), userId, now + SESSION_DAYS * DAY),
     db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
+    db.prepare('DELETE FROM rate WHERE reset_at < ?').bind(now), db.prepare('DELETE FROM login_codes WHERE expires_at < ?').bind(now), // addresses and emails aren't kept past their use
     db.prepare('UPDATE users SET seen_at = ? WHERE id = ?').bind(now, userId),
   ]);
   return { token: t, setCookie: cookie(COOKIE, t, SESSION_DAYS * 86400) };
