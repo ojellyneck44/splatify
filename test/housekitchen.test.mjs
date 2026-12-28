@@ -47,3 +47,7 @@ test('a counter is as high and as deep as the frames saw it, its back kept at th
   assert.ok(Math.abs(b.h - 0.85) < 0.03 && Math.abs(b.d - 0.5) < 0.04, `${b.h} ${b.d}`); assert.ok(Math.abs(b.z - b.d / 2) < 1e-9);
   const same = [{ kind: 'lower', tall: 0.92, blocks: [{ ...b, h: 0.92, d: 0.63 }] }]; levelled(() => [0, 0], same, 1); assert.equal(same[0].blocks[0].h, 0.92); assert.equal(same[0].blocks[0].d, 0.63); // nobody looked: as it was
 });
+test('no seat stands inside an island; one pushed up to it stays', async () => {
+  const { clear } = await import('../public/js/house.js'), chair = z => ({ name: 'Bar stool', kind: 'chair', x: 0, z, blocks: [] }), island = { name: 'Kitchen island', kind: 'table', blocks: [{ x: 0, z: 0, w: 2, d: 1, turn: 0, r: 0, h: 0.95 }] };
+  assert.deepEqual(clear([island, chair(0.4), chair(0.6)]).map(t => t.z), [undefined, 0.6]);
+});
