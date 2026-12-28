@@ -26,12 +26,12 @@
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=57">
+<link rel="stylesheet" href="/css/app.css?v=58">
 <link rel="stylesheet" href="/vendor/animate-4.1.1.min.css" media="print">
 <script src="/vendor/gsap-3.15.1.min.js" defer></script>
 <script src="/vendor/gsap-flip-3.15.1.min.js" defer></script>
 <script src="/js/mixed.js?v=1" defer></script>
-<script src="/js/app.js?v=341" type="module"></script>
+<script src="/js/app.js?v=342" type="module"></script>
 </head>
 <body data-view="home">
 <div class="aura" aria-hidden="true"><img id="aura-img" alt=""></div>
@@ -162,31 +162,41 @@
         </svg>
         <ol class="laps-key"><li><b>1</b> Eye level</li><li><b>2</b> Arm up, tilted down</li><li><b>3</b> Low, tilted up</li></ol>
       </div></li>
-      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 7h4M7 7v4"/></svg><div><strong>Circle the middle of the room, facing across it</strong><p>Walk slowly round the middle of the room, a big step from it (round a coffee table is ideal), the phone pointing across the room as if someone stood in the middle and you were filming them. Go round twice: at chest height, then at knee height. About a minute a room. At the end, sweep the phone slowly down over the floor where you walked: it's the one place the laps never point at. Keep it steady: both hands, elbows against your sides, soft knees. Indoors, film at 60 fps if your phone can (iPhone: Settings, Camera, Record Video): each frame is exposed half as long, so a shake blurs it half as much. Even light helps (lights on, curtains open), and nobody moving through it; mirrors, windows and screens come out blurry.</p>
-        <!-- a room from above: the phone circles the middle, its view pointing across the room (css: .room-walk) -->
-        <svg class="room-walk" viewBox="0 0 260 150" role="img" aria-label="A room seen from above: the phone circles a table in the middle, its view pointing across the room.">
+      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 7h4M7 7v4"/></svg><div><strong>Back to the wall, facing across the room</strong><p>Walk slowly round the edge of the room, your back close to the walls and the phone pointing at the far side. Where furniture is in the way, go round it. Two laps: chest height, then knee height, the phone level both times. End each lap where it began. About a minute a room.</p>
+        <!-- a room from above: someone walks round its edge, the phone's view reaching across it (css: .room-walk) -->
+        <svg class="room-walk" viewBox="0 0 260 150" role="img" aria-label="A room seen from above: someone walks round the edge with their back to the wall, the phone's view reaching across the room.">
+          <clipPath id="rw-in"><rect x="10" y="6" width="240" height="138" rx="4"/></clipPath>
           <rect class="rw-wall" x="10" y="6" width="240" height="138" rx="4"/>
-          <rect class="rw-thing" x="22" y="14" width="56" height="22" rx="3"/><rect class="rw-thing" x="186" y="108" width="52" height="26" rx="3"/><circle class="rw-thing" cx="130" cy="75" r="11"/>
-          <path class="rw-path" d="M130 45a30 30 0 1 1 0 60a30 30 0 1 1 0-60z"/>
-          <path class="rw-phone" d="M-5-4h10v8h-10z M-4 4l-14 40h36l-14-40z"/>
+          <rect class="rw-thing" x="26" y="7" width="66" height="20" rx="3"/><rect class="rw-thing" x="102" y="60" width="56" height="30" rx="4"/>
+          <path class="rw-path" d="M130 26H214a14 14 0 0 1 14 14V110a14 14 0 0 1-14 14H46a14 14 0 0 1-14-14V60C32 48 38 43 50 43H88C106 43 112 26 130 26z"/>
+          <g clip-path="url(#rw-in)"><g class="rw-phone"><circle class="rw-me" cy="-10" r="5"/><path d="M-5-3h10v6h-10z M-4 3l-32 84h72l-32-84z"/></g></g>
+        </svg>
+        <!-- the same laps from the side: once round at chest height, then at knee height (css: .room-heights) -->
+        <svg class="room-heights" viewBox="0 0 260 120" role="img" aria-label="The same laps seen from the side: once round at chest height, then once round at knee height, the phone always level and facing across the room.">
+          <path class="rh-room" d="M10 10H250V112H10z"/><rect class="rw-thing" x="102" y="94" width="56" height="18" rx="2"/>
+          <path class="rh-lap l1" d="M40 52h180"/><path class="rh-lap l2" d="M40 86h180"/>
+          <text class="rh-n l1" x="20" y="56">1</text><text class="rh-n l2" x="20" y="90">2</text>
+          <g class="rh-level"><g class="rh-walk"><g class="rh-face"><path class="rh-view" d="M0 0l44-13v26z"/></g><rect class="rh-phone" x="-3" y="-6" width="6" height="12" rx="1.5"/></g></g>
         </svg>
         <ol class="laps-key"><li><b>1</b> Chest height</li><li><b>2</b> Knee height</li></ol>
-        <!-- the same loop from the side: once round at chest height, then at knee height (css: .room-heights) -->
-        <svg class="room-heights" viewBox="0 0 260 120" role="img" aria-label="The same loop seen from the side: once round at chest height, then once round at knee height, the phone always facing across the room.">
-          <path class="rh-room" d="M10 10h240M10 112h240"/><rect class="rw-thing" x="196" y="84" width="46" height="28" rx="3"/><rect class="rw-thing" x="118" y="98" width="24" height="14" rx="2"/>
-          <path class="rh-lap l1" d="M70 52h120"/><path class="rh-lap l2" d="M70 86h120"/>
-          <text class="rh-n l1" x="22" y="56">1</text><text class="rh-n l2" x="22" y="90">2</text>
-          <g class="rh-level"><g class="rh-walk"><g class="rh-face"><path class="rh-view" d="M0 0l30-9v18z"/></g><rect class="rh-phone" x="-3" y="-6" width="6" height="12" rx="1.5"/></g></g>
-        </svg>
       </div></li>
-      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/><path d="M3 12a2 2 0 0 1 4 0v2h10v-2a2 2 0 0 1 4 0v5H3z"/></svg><div><strong>Show the big things from two sides</strong><p>Hold each couch, table and counter in view with its feet on the floor and its top showing, then again from another side. That's how the 3D model knows its size, and a side nobody films is left plain.</p></div></li>
-      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18c3-8 13-8 16 0"/><path d="M17 14l3 4-4 1"/></svg><div><strong>Walk, don't spin</strong><p>Depth comes from seeing each thing from two places. Turning on the spot shows it from one, and those frames can't be placed. Keep each part of the room in view for a few seconds, and finish where you started. One room comes out sharpest. For a whole floor in one video (up to 8 minutes), circle each room, then walk on slowly with the phone on something with detail (a door frame, a picture, a shelf), not a plain wall: a blank stretch is where a walk comes apart.</p>
-        <svg class="room-spin" viewBox="0 0 260 96" role="img" aria-label="Two rooms from above. Left, crossed out: standing in one place and turning. Right, ticked: walking a loop.">
+      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18c3-8 13-8 16 0"/><path d="M17 14l3 4-4 1"/></svg><div><strong>Walk, don't spin</strong><p>Depth comes from seeing each thing from two places. Turning on the spot shows it from one, and those frames can't be placed.</p>
+        <svg class="room-spin" viewBox="0 0 260 96" role="img" aria-label="Two rooms from above. Left, crossed out: standing in one place and turning. Right, ticked: walking round the edge.">
           <rect class="rw-wall" x="6" y="6" width="116" height="84" rx="4"/><rect class="rw-wall" x="138" y="6" width="116" height="84" rx="4"/>
           <g class="rs-spin"><path class="rw-phone-still" d="M-4-3h8v6h-8z M-3 3l-10 28h26l-10-28z"/></g>
-          <path class="rw-path" d="M196 28a20 20 0 1 1 0 40a20 20 0 1 1 0-40z"/><path class="rs-walk" d="M-4-3h8v6h-8z M-3 3l-10 28h26l-10-28z"/>
-          <path class="rs-no" d="M100 14l14 14M114 14l-14 14"/><path class="rs-yes" d="M228 22l6 6 12-12"/>
+          <path class="rw-path" d="M196 18H232a10 10 0 0 1 10 10V68a10 10 0 0 1-10 10H160a10 10 0 0 1-10-10V28a10 10 0 0 1 10-10z"/><path class="rs-walk" d="M-4-3h8v6h-8z M-3 3l-6 17h18l-6-17z"/>
+          <path class="rs-no" d="M100 14l14 14M114 14l-14 14"/><path class="rs-yes" d="M188 48l6 6 12-12"/>
         </svg></div></li>
+      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/><path d="M3 12a2 2 0 0 1 4 0v2h10v-2a2 2 0 0 1 4 0v5H3z"/></svg><div><strong>Then the big things, the ceiling and the floor</strong><p>Show each couch, table and counter from two sides, feet and top in view: that's how the 3D model knows its size. For a close look, step in and back out again without stopping. Last, tilt slowly up along the ceiling, then down over the floor where you walked.</p></div></li>
+      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM12 4v5M12 15v5"/></svg><div><strong>A whole floor: one lap for each area</strong><p>One room comes out sharpest. For a whole floor in one video (up to 8 minutes), do the laps in each area, then walk slowly on to the next. Film hallways, doorways and stairs there and back. Keep something with detail in view, like a door frame or a shelf: where a blank wall fills the picture, the walk comes apart.</p>
+        <!-- two rooms from above: a lap of the first, through the doorway, a lap of the second (css: .room-floor) -->
+        <svg class="room-floor" viewBox="0 0 260 110" role="img" aria-label="Two rooms from above, joined by a doorway: a lap of the first room, through the doorway, then a lap of the second.">
+          <path class="rw-wall" d="M130 38V6H254V104H130V72M130 38V6H6V104H130V72"/>
+          <text class="rf-n" x="64" y="60">1</text><text class="rf-n" x="188" y="60">2</text>
+          <path class="rw-path" d="M112 55V80a8 8 0 0 1-8 8H30a8 8 0 0 1-8-8V30a8 8 0 0 1 8-8H104a8 8 0 0 1 8 8V47a8 8 0 0 0 8 8H140a8 8 0 0 0 8-8V30a8 8 0 0 1 8-8H230a8 8 0 0 1 8 8V80a8 8 0 0 1-8 8H156a8 8 0 0 1-8-8V55"/>
+          <path class="rf-phone" d="M-4-3h8v6h-8z M-3 3l-12 34h30l-12-34z"/>
+        </svg></div></li>
+      <li class="room-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M3 9v6M21 9v6"/></svg><div><strong>Keep it steady and bright</strong><p>Both hands, elbows against your sides, soft knees. Lights on, curtains open, nobody moving through it. Film at 60 fps if your phone can: a shake blurs each frame half as much. On an iPhone, Settings, Camera, Record Video has that, and Lock White Balance, which keeps the colors from drifting. Mirrors, windows and screens come out blurry.</p></div></li>
       <li class="thing-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="12" cy="12" r="3"/></svg><div><strong>Keep it in the middle</strong><p>Fill about half the frame, all of it in view the whole way round: a head cut off at the top stays missing. Don't zoom or switch lenses.</p></div></li>
       <li class="thing-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg><div><strong>It stays still, you move</strong><p>The subject must not move or turn, even a person: they stand still while you walk around them. Even light helps; shiny and see-through things come out blurry.</p></div></li>
       <li class="thing-tip"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-5 4 4 3-3 6 6"/></svg><div><strong>Something behind it</strong><p>Not a plain wall: a blank wall gives splatify nothing to line up, and it comes out as haze round the subject. Furniture, shelves or a busy room work best.</p></div></li>

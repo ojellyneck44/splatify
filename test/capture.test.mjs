@@ -43,12 +43,12 @@ assert.deepEqual(j.gaps, [], 'the unwalked half is not a gap');
 assert.equal(j.coverage.filter(c => c === 'none').length, 12, 'half the ring still grey');
 assert.equal(clockAt(0, 0), "12 o'clock"); assert.equal(clockAt(0, 1), "12 to 1 o'clock"); assert.equal(clockAt(11, 12), "6 o'clock");
 assert.deepEqual([0, 329, 330, 689, 690, 2000].map(lapOf), [1, 1, 2, 2, 3, 3], 'laps');
-// a room: the same laps, tilted up then down, in its own words
+// a room: chest height, knee height, then the ceiling and floor
 j = new Judge({ room: true });
 for (let t = 0; t < 25; t += 0.1) j.push(sample(t));
-assert.match(j.advice(25).text, /ceiling/, 'a room: lap 2 tilted up at the ceiling');
+assert.match(j.advice(25).text, /knee height/, 'a room: lap 2 at knee height');
 for (let t = 25; t < 49; t += 0.1) j.push(sample(t));
-assert.match(j.advice(49).text, /floor/, 'a room: lap 3 tilted down at the floor');
+assert.match(j.advice(49).text, /floor/, 'a room: last, the ceiling and the floor');
 console.log('capture ok');
 
 import { isInterlaced, deinterlace } from '../public/js/frames.js';

@@ -44,10 +44,12 @@ struct NewSplatSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             DropHead(title: "How to film it", open: tips, line: tips) { withAnimation(.spring(duration: 0.38, bounce: 0.08)) { tips.toggle() } }.background(Ink.raised).zIndex(1)
             if tips, store.filmsRoom {
-                Tip("arrow.trianglehead.2.clockwise", "Circle the middle of the room, facing across it", "Walk slowly round the middle of the room, a big step from it (round a coffee table is ideal), the phone pointing across the room. Go round twice: at chest height, then at knee height. About a minute a room. At the end, sweep the phone slowly down over the floor where you walked.").drops(0)
-                Tip("sofa", "Show the big things from two sides", "Hold each couch, table and counter in view with its feet on the floor and its top showing, then again from another side. That's how the 3D model knows its size, and a side nobody films is left plain.").drops(1)
-                Tip("figure.walk", "Walk, don't spin", "Turning on the spot shows a thing from one place only, and those frames can't be placed. One room comes out sharpest. For a whole floor in one video (up to 8 minutes), circle each room, then walk on slowly with the phone on something with detail (a door frame, a picture, a shelf), not a plain wall.").drops(2)
-                Tip("hand.raised", "Keep it steady", "Both hands, elbows against your sides, soft knees. Lights on, curtains open, and nobody moving through it. Mirrors, windows and screens come out blurry.").drops(3)
+                Tip("arrow.trianglehead.2.clockwise", "Back to the wall, facing across the room", "Walk slowly round the edge of the room, your back close to the walls and the phone pointing at the far side. Where furniture is in the way, go round it. Two laps: chest height, then knee height, the phone level both times. End each lap where it began. About a minute a room.").drops(0)
+                RoomLap().drops(1)
+                Tip("figure.walk", "Walk, don't spin", "Depth comes from seeing each thing from two places. Turning on the spot shows it from one, and those frames can't be placed.").drops(2)
+                Tip("sofa", "Then the big things, the ceiling and the floor", "Show each couch, table and counter from two sides, feet and top in view: that's how the 3D model knows its size. For a close look, step in and back out again without stopping. Last, tilt slowly up along the ceiling, then down over the floor where you walked.").drops(3)
+                Tip("door.left.hand.open", "A whole floor: one lap for each area", "One room comes out sharpest. For a whole floor in one video (up to 8 minutes), do the laps in each area, then walk slowly on to the next. Film hallways, doorways and stairs there and back. Keep something with detail in view, like a door frame or a shelf: where a blank wall fills the picture, the walk comes apart.").drops(4)
+                Tip("hand.raised", "Keep it steady and bright", "Both hands, elbows against your sides, soft knees. Lights on, curtains open, nobody moving through it. Film at 60 fps if your phone can: a shake blurs each frame half as much. Settings, Camera, Record Video has that, and Lock White Balance, which keeps the colors from drifting. Mirrors, windows and screens come out blurry.").drops(5)
             } else if tips {
                 Tip("arrow.trianglehead.2.clockwise", "Three slow laps around it", "First at eye level. Then with your arm up, the phone above your head (higher than the top of theirs), tilted down at it. Then low, near your waist, tilted up. Keep them head to toe in the picture the whole way round. Twice as slow as feels natural: the top of a head and under a chin only come out if a lap filmed them.").drops(0)
                 Laps().drops(1)
@@ -145,5 +147,32 @@ struct Laps: View {
             .accessibilityElement().accessibilityLabel("A figure with three rings around it: lap 1 at eye level, lap 2 high with the phone tilted down, lap 3 low with the phone tilted up.")
             Flow(spacing: 14) { ForEach(Array(["Eye level", "Arm up, tilted down", "Low, tilted up"].enumerated()), id: \.offset) { i, t in Text("\(i + 1) ").font(.mono(12, .semibold)).foregroundStyle(Ink.lime) + Text(t).font(.geist(12)).foregroundStyle(Ink.paper2) } }
         }
+    }
+}
+
+/// A room from above: someone walks round its edge, the phone's view reaching across it (the site's .room-walk).
+struct RoomLap: View {
+    @Environment(\.accessibilityReduceMotion) private var still
+    private static let walk = Path { p in
+        p.move(to: CGPoint(x: 130, y: 26)); p.addArc(tangent1End: CGPoint(x: 228, y: 26), tangent2End: CGPoint(x: 228, y: 124), radius: 14); p.addArc(tangent1End: CGPoint(x: 228, y: 124), tangent2End: CGPoint(x: 32, y: 124), radius: 14)
+        p.addArc(tangent1End: CGPoint(x: 32, y: 124), tangent2End: CGPoint(x: 32, y: 43), radius: 14); p.addLine(to: CGPoint(x: 32, y: 60)); p.addCurve(to: CGPoint(x: 50, y: 43), control1: CGPoint(x: 32, y: 48), control2: CGPoint(x: 38, y: 43))
+        p.addLine(to: CGPoint(x: 88, y: 43)); p.addCurve(to: CGPoint(x: 130, y: 26), control1: CGPoint(x: 106, y: 43), control2: CGPoint(x: 112, y: 26)); p.closeSubpath()
+    }
+    private static func at(_ f: Double) -> CGPoint { walk.trimmedPath(from: 0, to: min(max(f, 0.0005), 1)).currentPoint ?? .zero }
+    var body: some View {
+        TimelineView(.animation(paused: still)) { t in
+            Canvas { c, size in
+                let k = min(size.width / 260, size.height / 150), f = still ? 0.1 : t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 12) / 12, a = Self.at(f - 0.004), b = Self.at(f + 0.004), room = Path(roundedRect: CGRect(x: 10, y: 6, width: 240, height: 138), cornerRadius: 4)
+                c.scaleBy(x: k, y: k)
+                for r in [CGRect(x: 26, y: 7, width: 66, height: 20), CGRect(x: 102, y: 60, width: 56, height: 30)] { let q = Path(roundedRect: r, cornerRadius: 3); c.fill(q, with: .color(Ink.track)); c.stroke(q, with: .color(Ink.lineStrong), lineWidth: 1) }
+                c.stroke(Self.walk, with: .color(Ink.lineStrong), style: StrokeStyle(lineWidth: 1.5, dash: [3, 4])); c.stroke(room, with: .color(Ink.paper3), lineWidth: 1.5)
+                var ph = c; ph.clip(to: room); let p = Self.at(f); ph.translateBy(x: p.x, y: p.y); ph.rotate(by: .radians(atan2(b.y - a.y, b.x - a.x)))
+                let view = Path { q in q.move(to: CGPoint(x: -4, y: 3)); q.addLine(to: CGPoint(x: -36, y: 87)); q.addLine(to: CGPoint(x: 36, y: 87)); q.addLine(to: CGPoint(x: 4, y: 3)); q.closeSubpath() }
+                ph.fill(view, with: .color(Ink.lime.opacity(0.16))); ph.stroke(view, with: .color(Ink.lime), lineWidth: 1.5)
+                ph.fill(Path(CGRect(x: -5, y: -3, width: 10, height: 6)), with: .color(Ink.lime)); ph.fill(Path(ellipseIn: CGRect(x: -5, y: -15, width: 10, height: 10)), with: .color(Ink.paper2))
+            }
+        }
+        .aspectRatio(260 / 150, contentMode: .fit).frame(maxWidth: 300).frame(maxWidth: .infinity)
+        .accessibilityElement().accessibilityLabel("A room seen from above: someone walks round the edge with their back to the wall, the phone's view reaching across the room.")
     }
 }

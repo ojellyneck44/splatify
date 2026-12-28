@@ -144,14 +144,14 @@ export class Judge {
     else if ((r.turn ?? 0) > L.turnFast || r.slide > L.slideFast) a = { level: 'bad', key: 'fast', text: 'Slow down.' };
     else if (r.edge > 20 && r.center < L.closeRatio * r.edge) a = { level: 'warn', key: 'close', text: 'Too close to focus. Step back a little.' };
     else if (this.peakSharp > 20 && r.sharp < L.blurry * this.peakSharp) a = { level: 'warn', key: 'blurry', text: 'Blurry. Slow down and hold steady.' };
-    else if (r.turn != null && secs > L.stillAfter && this.around < L.still) a = { level: 'warn', key: 'still', text: this.room ? 'Walk round the middle of the room, facing across it.' : 'Walk around it. The phone has barely turned.' };
+    else if (r.turn != null && secs > L.stillAfter && this.around < L.still) a = { level: 'warn', key: 'still', text: this.room ? 'Walk round the edge of the room, facing across it.' : 'Walk around it. The phone has barely turned.' };
     else if (r.turn != null && this.around >= L.fullCircle && this.gaps.length) a = { level: 'warn', key: 'gaps', text: 'Full circle. Walk back over the amber part of the ring.' };
     // three laps: eye level, high tilted down, low tilted up. A walk round at head height leaves the top of a head and
     // under a chin unfilmed, and they came out a mess seen from above or below (the user, 2026-12-05)
     else if (r.turn != null && this.around >= L.lap3) a = { level: 'good', key: 'done', text: 'All three laps. Stop whenever you like.' };
-    else if (r.turn != null && this.around >= L.lap2) a = { level: 'good', key: 'lap3', text: this.room ? 'Lap 2 done. Last lap: the phone tilted down at the floor.' : 'Lap 2 done. Last lap: hold the phone low, near your waist, tilted up at it.' };
-    else if (r.turn != null && this.around >= L.fullCircle) a = { level: 'good', key: 'lap2', text: this.room ? 'Lap 1 done. Now go round again with the phone tilted up at the ceiling.' : 'Lap 1 done. Now go round again holding the phone up high, tilted down at it.' };
-    else a = { level: 'good', key: 'good', text: this.room ? 'Good. Keep walking slowly along the walls.' : 'Good. Keep walking slowly, all of it in the frame.' };
+    else if (r.turn != null && this.around >= L.lap2) a = { level: 'good', key: 'lap3', text: this.room ? 'Lap 2 done. Last, tilt slowly up along the ceiling, then down over the floor.' : 'Lap 2 done. Last lap: hold the phone low, near your waist, tilted up at it.' };
+    else if (r.turn != null && this.around >= L.fullCircle) a = { level: 'good', key: 'lap2', text: this.room ? 'Lap 1 done. Now go round again at knee height, the phone level.' : 'Lap 1 done. Now go round again holding the phone up high, tilted down at it.' };
+    else a = { level: 'good', key: 'good', text: this.room ? 'Good. Keep walking slowly, your back to the wall.' : 'Good. Keep walking slowly, all of it in the frame.' };
     this.tally[a.key in this.tally ? a.key : 'good']++;
     return a;
   }
@@ -162,7 +162,7 @@ export class Judge {
     const notes = [];
     if (seconds < 15) notes.push(`It's only ${Math.round(seconds)} seconds. 20 to 60 works best.`);
     if (this.samples.some(s => s.turn != null) && this.around < 270) notes.push(`You went ${Math.round(this.around)}° of the way round. A full circle (360°) works best.`);
-    else if (this.samples.some(s => s.turn != null) && this.around < LIMITS.lap2) notes.push(this.room ? 'One lap. Add one tilted up at the ceiling and one tilted down at the floor, or they come out blurry.' : 'One lap. Add one with the phone held high and one held low, or the top of the head and under the chin come out blurry.');
+    else if (this.samples.some(s => s.turn != null) && this.around < LIMITS.lap2) notes.push(this.room ? 'One lap. Add one at knee height, then tilt over the ceiling and the floor, or they come out blurry.' : 'One lap. Add one with the phone held high and one held low, or the top of the head and under the chin come out blurry.');
     if (part('fast') > 0.2) notes.push(`Too fast for ${Math.round(part('fast') * 100)}% of it.`);
     if (part('dark') > 0.2) notes.push(`Too dark for ${Math.round(part('dark') * 100)}% of it.`);
     if (part('close') > 0.2) notes.push(`Too close to focus for ${Math.round(part('close') * 100)}% of it.`);
