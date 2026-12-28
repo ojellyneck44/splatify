@@ -4,7 +4,7 @@
 //          link      the iPhone sends it to another device; a computer opens the link and makes it
 //          computer  a computer picks the video and makes the splat
 // Prints the job id and the device's log; the splat stays as a local job (/api/jobs/<id>/splat.ply).
-import { spawn, execSync } from 'node:child_process'; import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs'; import { join } from 'node:path'; import { homedir } from 'node:os';
+import { spawn, execSync } from 'node:child_process'; import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs'; import { join } from 'node:path'; import { homedir } from 'node:os';
 const [ROUTE, VIDEO, VERSION = 'chisel', NAME = 'apptest'] = process.argv.slice(2), PORT = +process.env.PORT || 9345;
 const UDD = mkdtempSync(join(process.env.TMPDIR, 'app-'));
 // peak memory (MB) of this Chrome's renderers (the page, its workers) and of all its processes, sampled every 2 s
@@ -15,7 +15,8 @@ const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chro
   '--enable-unsafe-webgpu', '--use-angle=metal', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const LIVE = join(homedir(), '.splattle', 'bench-live.json'); mkdirSync(join(homedir(), '.splattle'), { recursive: true });
-const beat = running => writeFileSync(LIVE, JSON.stringify({ running, index: 1, total: 1, at: Date.now() })); beat(1); const hb = setInterval(() => beat(1), 20_000);
+const queued = () => { try { return +readFileSync(join(homedir(), '.splattle', 'queued'), 'utf8') || 0; } catch { return 0; } }; // runs waiting behind this one, written by whatever queues them
+const beat = running => writeFileSync(LIVE, JSON.stringify({ running, index: 1, total: 1 + queued(), at: Date.now() })); beat(1); const hb = setInterval(() => beat(1), 20_000);
 for (let i = 0; i < 50; i++) { await sleep(200); if (await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => 1).catch(() => 0)) break; }
 // DUMP=dir: the room solve's inputs and frames are saved there (splatlet.roomdump, js/colmap.js dumpRoom) for scripts/dev/roomreplay.mjs
 if (process.env.DUMP) { mkdirSync(process.env.DUMP, { recursive: true }); const v = await fetch(`http://127.0.0.1:${PORT}/json/version`).then(r => r.json()), bw = new WebSocket(v.webSocketDebuggerUrl); await new Promise(r => bw.addEventListener('open', r)); bw.send(JSON.stringify({ id: 1, method: 'Browser.setDownloadBehavior', params: { behavior: 'allow', downloadPath: process.env.DUMP } })); await sleep(300); }
@@ -54,7 +55,7 @@ if (ROUTE !== 'computer') await sender.js(`document.querySelector('input[name=wh
 await sender.js(`document.querySelector('input[name=version][value=${VERSION}]')?.click(); const n = document.getElementById('name'); if (n) n.value = ${JSON.stringify(NAME)};`);
 await pick(sender, VIDEO);
 let hash = ''; for (let i = 0; i < 900 && !hash.startsWith('#/s/'); i++) // up to 30 min: a long room video's sharp-frame scan comes before the job
-  { await sleep(2000); hash = await sender.js('location.hash') || ''; }
+  { await sleep(2000); hash = await sender.js('location.hash') || ''; const no = await sender.js(`[...document.querySelectorAll('dialog[open]')].map(d => d.innerText).find(t => t.includes("That didn't send")) || ''`); if (no) { console.log(no.replace(/\s+/g, ' ')); process.exit(1); } }
 const id = hash.slice(4); if (!id) { console.log('never reached a splat page:', await sender.js("document.body.innerText.slice(0, 400)")); process.exit(1); }
 console.log('job', id);
 let maker = sender;

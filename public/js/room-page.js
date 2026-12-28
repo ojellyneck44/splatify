@@ -1,7 +1,7 @@
 // Printing a room (the Model export page, js/print-page.js, for a room whose walls were found): how big the real one is, from
 // one side the user measured; the scale to print at; and the printer, so a larger model is cut into pieces that fit it.
 import { roomSpans } from './room.js?v=15';
-import { planOf } from './room-plan.js?v=28';
+import { planOf } from './room-plan.js?v=30';
 const UNITS = { m: ['metres', 1], cm: ['centimetres', 0.01], ft: ['feet', 0.3048], in: ['inches', 0.0254] };
 const SCALES = [[87, 'Small'], [48, 'Medium'], [24, 'Large'], [12, 'Doll’s house']];
 export const PRINTERS = { one: ['In one piece, whatever the size', null], 180: ['180 × 180 × 180 mm', [180, 180, 180]], 220: ['220 × 220 × 250 mm', [220, 220, 250]], prusa: ['250 × 210 × 220 mm', [250, 210, 220]], 256: ['256 × 256 × 256 mm', [256, 256, 256]], 300: ['300 × 300 × 300 mm', [300, 300, 300]], own: ['My printer’s size…', null] };
@@ -102,7 +102,7 @@ export function mountRoom(el, j, view, { run, save, toast }) {
   // the model itself, in its colours, as soon as it's made; its files wait in the same queue
   let look = null; const seen = async (mine, print) => {
     const box = $('.rm-stage'), gone = () => mine !== turn || !box.isConnected;
-    try { const r = await run({ format: 'glb', print: { ...print, ceiling: false, things: { all: print.things.all === 'apart' ? 'in' : print.things.all, at: print.things.at.map(c => (c.how === 'apart' ? { ...c, how: 'in' } : c)) } } }, p => { const e = box.querySelector('[data-q]'); if (e) e.textContent = `${Math.round(100 * p)}%`; }); if (gone()) return; const { mountModel } = await import('./model-view.js?v=6'), v = await mountModel(box, r.blob, 30, 42); if (gone()) return v.destroy(); look = v; box.querySelector('.loading')?.remove(); const go = new MutationObserver(() => { if (!box.isConnected) { go.disconnect(); v.destroy(); if (look === v) look = null; } }); go.observe(document.body, { childList: true, subtree: true }); }
+    try { const r = await run({ format: 'glb', print: { ...print, ceiling: false, things: { all: print.things.all === 'apart' ? 'in' : print.things.all, at: print.things.at.map(c => (c.how === 'apart' ? { ...c, how: 'in' } : c)) } } }, p => { const e = box.querySelector('[data-q]'); if (e) e.textContent = `${Math.round(100 * p)}%`; }); if (gone()) return; const { mountModel } = await import('./model-view.js?v=7'), v = await mountModel(box, r.blob, 30, 42); if (gone()) return v.destroy(); look = v; box.querySelector('.loading')?.remove(); const go = new MutationObserver(() => { if (!box.isConnected) { go.disconnect(); v.destroy(); if (look === v) look = null; } }); go.observe(document.body, { childList: true, subtree: true }); }
     catch { box.remove(); } // the files are there all the same
   };
   const line = (good, text) => `<li class="${good ? 'ok' : 'warn'}">${text}</li>`;

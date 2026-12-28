@@ -1,12 +1,13 @@
 // A house as a clean solid (2026-12-25): the walls and things js/houseplan.js and js/housethings.js found, as exact shapes. A model carved from depth
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
-import { housePlan, lineUp } from './houseplan.js?v=4';
-import { heights, things, inBlock } from './housethings.js?v=1';
+import { housePlan, lineUp } from './houseplan.js?v=5';
+import { heights, things, inBlock, inPoly } from './housethings.js?v=1';
 import { looker, trimmed, worktops, phantoms, filled, reseat, unseen } from './houselook.js?v=10';
 import { flatten } from './flatten.js?v=2';
 import { carve } from './housecarve.js?v=2';
 import { dropLoose } from './room-pieces.js?v=18';
-import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=10';
+import { solids, extras, joined, backed } from './housesolid.js?v=1';
+import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=11';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 
 // From the filming frames' measured depth: { shape } with `house` in it, its directions along the walls and its planes round the whole of it, or null when there's too little to go by.
@@ -43,15 +44,44 @@ function furniture(maps, shape, plan, look, log) {
   // and a table with a corner still through a wall is pulled back to it, on the side that loses less: house 2's dining table is longer than the corner it was drawn in is wide
   const within = L => L.map(t => (t.kind === 'table' && t.blocks.length === 1 ? { ...t, blocks: [pulled(t.blocks[0], (x, z) => rooms.some(c => poly(c.p, x, z) >= -0.02 * u), u)] } : t));
   if (some.length >= 12) try {
-    const L = some.map(m => label(m, m.see)); anchor(L, { log }); const tops = heights(L.map(whole), shape, plan), F = furnish(L, shape, plan, tops, { log }); plan.join(); const all = unseen(look, shape, plan.floor, plan.yaw, trim([...phantoms(look, F, u, log), ...bare(tidy(things(tops, plan, { log, seen: true }), F, plan), L, shape, plan, log)]), u, log);
-    const rest = all.filter(t => t.name !== 'Counter'), part = new Set(rest.filter(t => t.name === 'Sideboard' || filled(look, t, u))), on = (x, z) => [...part].some(t => t.kind === 'table' && inBlock(t.blocks[0], x, z)); // these go with the counter they turn out to be part of: house 1's island was half a table
+    const L = some.map(m => label(m, m.see)); anchor(L, { log }); const tops = heights(L.map(whole), shape, plan), S = solids((x, y, z) => look(x, y, z), tops), F = furnish(L, shape, plan, tops, { solid: S, log }); plan.join(); const all = unseen(look, shape, plan.floor, plan.yaw, trim([...phantoms(look, F, u, log), ...bare(tidy(things(tops, plan, { log, seen: true }), F, plan), L, shape, plan, log)]), u, log);
+    const inside = (x, z) => rooms.some(c => poly(c.p, x, z) >= 0) && !E.some(([A, B]) => { const dx = B[0] - A[0], dz = B[1] - A[1], k = Math.max(0, Math.min(1, ((x - A[0]) * dx + (z - A[1]) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - A[0] - k * dx, z - A[1] - k * dz) < 0.03 * u; }), rest = all.filter(t => t.name !== 'Counter'), part = new Set(rest.filter(t => t.name === 'Sideboard' || filled(look, t, u))), on = (x, z) => [...part].some(t => t.kind === 'table' && inBlock(t.blocks[0], x, z)); // these go with the counter they turn out to be part of: house 1's island was half a table
     const W = F.counter ? worktops(look, tops, rest.filter(t => !part.has(t)), (x, z) => F.counter(x, z) || on(x, z), plan, log) : [];
     named(F, all, u, log); plan.spots = spotted(L, shape, plan).filter(s => rooms.some(c => poly(c.p, s.x, s.z) > (s.name === 'Lamp' ? 0.1 : -0.4) * u)).filter((s, i, A) => s.name !== 'Stove' || A.findIndex(o => o.name === 'Stove') === i); /* one stove: the best seen comes first */
     // a worktop with floor all round it is an island
     for (const w of W) if (!w.blocks.some(b => { const [x0, z0, x1, z1] = reach(b); return E.some(([A, B]) => { for (let i = 0; i <= 20; i++) { const x = A[0] + i / 20 * (B[0] - A[0]), z = A[1] + i / 20 * (B[1] - A[1]); if (x > x0 && x < x1 && z > z0 && z < z1 && Math.max(block(b, x, z)) > -0.45 * u) return true; } return false; }); })) w.name = 'Kitchen island';
-    return number(within(housed(W.length ? [...rest.filter(t => !part.has(t) || !W.some(w => w.blocks.some(b => inBlock(b, t.x, t.z)))), ...W] : all)));
+    const built = joined(S, tops, withKitchen(within(housed(W.length ? [...rest.filter(t => !part.has(t) || !W.some(w => w.blocks.some(b => inBlock(b, t.x, t.z)))), ...W] : all)), F.kitchen || [], u), u, log);
+    backed(built, S, inside, u, log); return number(snug([...built, ...bare(within(extras(S, tops, built, plan, log)), L, shape, plan, log)], inside, u));
   } catch (e) { log(`furniture found by its height alone: ${e.message}`); }
   return number(within(housed(trim(things(heights(maps, shape, plan), plan, { log })))));
+}
+
+// What stands within a hand of a wall stands against it, and a fridge or a cupboard within a hand of the counter beside it touches that: measured apart by a few cm, they'd print apart (the owner, 2026-12-27).
+// inside(x, z): in a room and clear of its walls
+export function snug(L, inside, u) {
+  const free = (o, x, z) => inside(x, z) && !L.some(t => t !== o && t.blocks.some(b => (b.from ?? 0) < 1 && inBlock({ ...b, r: 0 }, x, z)));
+  // how far out from one side of a block the first thing is, up to `far` m: at each of five places along it
+  const gaps = (t, b, i, j, far, hit) => [-0.8, -0.4, 0, 0.4, 0.8].map(e => { const cs = Math.cos(b.turn), sn = Math.sin(b.turn); for (let g = 0.01; g <= far; g += 0.02) { const X = i ? i * (b.w / 2 + g * u) : e * b.w / 2, Z = j ? j * (b.d / 2 + g * u) : e * b.d / 2; if (hit(b.x + X * cs - Z * sn, b.z + X * sn + Z * cs)) return g; } return far + 1; }).sort((p, q) => p - q);
+  for (const t of L) { const b = t.blocks[0]; if (b.p || b.r > 0.2 * u || t.seat || ['chair', 'tree', 'stairs', 'case', 'beanbag'].includes(t.kind) || /offee/.test(t.name || '')) continue; const kitchen = t.kind === 'lower' || t.kind === 'hung';
+    // the whole of it, for a couch of several pieces: its first block is all of its floor
+    for (const [i, j] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { if (kitchen) { if (!i) continue; const g = gaps(t, b, i, 0, 0.25, (x, z) => (t.kind === 'hung' ? !inside(x, z) || L.some(o => o !== t && o.kind !== 'lower' && o.blocks.some(q => q.h > 1.5 && inBlock({ ...q, r: 0 }, x, z))) : !free(t, x, z)))[2]; if (g > 0.03 && g < 0.25) { b.w += g * u; b.x += i * g / 2 * u * Math.cos(b.turn); b.z += i * g / 2 * u * Math.sin(b.turn); t.x = b.x; t.z = b.z; t.w = b.w / u; } continue; }
+      const g = gaps(t, b, i, j, t.name === 'Fridge' ? 0.3 : 0.22, (x, z) => !inside(x, z) || (t.name === 'Fridge' && L.some(o => (o.kind === 'lower' || /ounter|cupboard/.test(o.name || '')) && o.blocks.some(q => inBlock({ ...q, r: 0 }, x, z)))))[1]; if (!(g > 0.03 && g < 0.31)) continue;
+      // not off what it already touches on the other side
+      if (gaps(t, b, -i, -j, 0.06, (x, z) => !inside(x, z))[2] < 0.06) continue; const cs = Math.cos(b.turn), sn = Math.sin(b.turn), X = i * g * u, Z = j * g * u, dx = X * cs - Z * sn, dz = X * sn + Z * cs; t.x += dx; t.z += dz; for (const q of t.blocks) { if (q.p) q.p = q.p.map(p => [p[0] + dx, p[1] + dz]); else { q.x += dx; q.z += dz; } } } }
+  return L;
+}
+
+// The kitchen's wall (js/housekitchen.js) put to the rest: a counter only where none was found already, cut off where a fridge or a cupboard from the floor up stands
+export function withKitchen(L, kit, u) {
+  const own = kit.filter(t => t.kind === 'lower').map(t => t.blocks[0]), size = t => t.blocks.reduce((v, b) => v + (b.p ? 1 : b.w * b.d), 0) / (u * u), share = (t, B) => { let n = 0, k = 0; const b = t.blocks[0]; if (b.p) return 0; for (let i = -0.4; i < 0.5; i += 0.2) for (let j = -0.4; j < 0.5; j += 0.2) { const X = i * b.w, Z = j * b.d, x = b.x + X * Math.cos(b.turn) - Z * Math.sin(b.turn), z = b.z + X * Math.sin(b.turn) + Z * Math.cos(b.turn); n++; if (B.some(o => inBlock(o, x, z))) k++; } return k / n; };
+  // what was made of a stretch of it by its height alone goes
+  // a gap in a counter's outline where a stretch of it was found from its fronts (a sink under a window): one counter, not two of two depths
+  const size2 = P => P.reduce((v, p, i) => v + p[0] * P[(i + 1) % P.length][1] - p[1] * P[(i + 1) % P.length][0], 0) / 2;
+  for (const t of L) if (t.name === 'Counter' && t.blocks[0].p) for (const o of own) { const b = t.blocks[0], g = { ...o, r: 0, w: o.w + 0.12 * u, d: o.d + 0.12 * u }; let best = null; for (let i = 0; i < b.p.length; i++) for (let n = 2; n < 5 && n < b.p.length - 3; n++) { const run = Array.from({ length: n }, (_, k) => b.p[(i + k) % b.p.length]); if (!run.every(p => inBlock(g, ...p))) break; const left = b.p.filter(p => !run.includes(p)), gain = Math.abs(size2(left)) - Math.abs(size2(b.p)); if (gain > (best?.gain || 0.05 * u * u)) best = { gain, left }; } if (best) { b.p = best.left; b.h = t.tall = Math.max(t.tall, o.h); } }
+  const rest = L.filter(t => !(['Counter', 'Sideboard', 'Cabinet', 'Tall cupboard', 'Table'].includes(t.name) && size(t) < 2.2 && share(t, own) > 0.45)), out = [];
+  for (const t of kit) { const b = t.blocks[0], cs = Math.cos(b.turn), sn = Math.sin(b.turn), n = Math.max(1, Math.round(b.w / (0.1 * u))), on = []; for (let i = 0; i < n; i++) { const X = ((i + 0.5) / n - 0.5) * b.w, at = [b.x + X * cs, b.z + X * sn]; on.push(!rest.some(o => (t.hung ? o.tall > 1.45 : true) && o.blocks.some(q => inBlock({ ...q, r: 0 }, ...at)))); }
+    for (let i = 0; i < n; i++) { if (!on[i]) continue; let j = i; while (j < n && on[j]) j++; const w = (j - i) / n * b.w, X = ((i + j) / 2 / n - 0.5) * b.w; if (w > 0.3 * u) { const q = { ...b, w, x: b.x + X * cs, z: b.z + X * sn }; out.push({ ...t, x: q.x, z: q.z, w: w / u, d: b.d / u, area: w * b.d / (u * u), blocks: [q] }); } i = j; } }
+  return [...rest, ...out];
 }
 
 // A table that most of the frames call a worktop is a kitchen island (77 and 66% of the two filmed so far, 36% at most of ten tables): solid, and the chairs at it are stools. Its height is left as measured, so the pictures still fit it.
@@ -88,6 +118,11 @@ export const softened = (t, u) => { const s = SOFT.find(([k]) => k.test(t.name |
 // A table, and a chair at one, on four legs: as solid blocks they hid the floor and whatever stood behind them. Only where it's looked at: a print needs them solid.
 export const legged = (t, u) => { if (!(t.seat || (/able$/.test(t.name || '') && t.blocks.length === 1 && !t.blocks[0].p && !t.blocks[0].cone && !t.round))) return t.blocks; const [top, back] = t.blocks, L = 0.05, cs = Math.cos(top.turn), sn = Math.sin(top.turn), at = (i, j) => { const c = L * u + 0.3 * (top.r || 0) /* under a round top too, or it floats */, x = i * (top.w / 2 - c), z = j * (top.d / 2 - c); return { h: top.h - 0.01, x: top.x + x * cs - z * sn, z: top.z + x * sn + z * cs, w: L * u, d: L * u, turn: top.turn, r: 0, e: 0 }; };
   return [{ ...top, inset: 0, slab: 0, from: top.h - (t.seat ? 0.09 : 0.06) }, ...(back ? [{ ...back, from: top.h - 0.09 }] : []), ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => at(i, j))]; };
+// A stair with a railing on its open side (t.rail: which, -1 or 1 across it): posts and a rail to look at, a thin wall as high for a print, which posts would break off
+export const railed = (t, u, look) => { if (!t.rail || t.blocks.length < 2) return t.blocks; const S = t.blocks, k = Math.abs(S.at(-1).w - S[0].w) > Math.abs(S.at(-1).d - S[0].d) ? 'w' : 'd', o = k === 'w' ? 'd' : 'w', cs = Math.cos(S[0].turn), sn = Math.sin(S[0].turn), along = b => (k === 'w' ? b.x * cs + b.z * sn : -b.x * sn + b.z * cs), mid = k === 'w' ? -S[0].x * sn + S[0].z * cs : S[0].x * cs + S[0].z * sn, up = Math.sign(along(S.at(-1)) - along(S[0])) || 1, side = mid + t.rail * (S[0][o] / 2 - 0.05 * u);
+  const put = (a, long, wide, from, h) => ({ h, from, x: k === 'w' ? a * cs - side * sn : side * cs - a * sn, z: k === 'w' ? a * sn + side * cs : side * sn + a * cs, w: k === 'w' ? long : wide, d: k === 'w' ? wide : long, turn: S[0].turn, r: 0 }), out = [...S];
+  S.forEach((b, i) => { const a = along(b) - up * b[k] / 2, run = i + 1 < S.length ? up * (along(S[i + 1]) - up * S[i + 1][k] / 2 - a) : b[k], rise = 0.18; if (!look) { out.push(put(a + up * run / 2, run + 0.03 * u, 0.12 * u, 0, b.h + 0.85)); return; }
+    out.push(put(a + up * run / 2, 0.04 * u, 0.04 * u, b.h - 0.02, b.h + 0.84)); for (let j = 0; j < 4; j++) { const y = b.h + (j / 4 - 0.4) * rise + 0.82; out.push(put(a + up * run * (j + 0.5) / 4, run / 4 + 0.01 * u, 0.06 * u, y, y + 0.09)); } }); return out; };
 // The solid as a function: at(x, y, z) > 0 inside, in the house's own directions. T: the walls' and floor's thickness. blocks: what stands in it.
 export function houseSolid(house, { floor, top, T, blocks, h }) {
   const wall = [], tile = 24 * h, tiles = new Map(), all = [];
@@ -133,11 +168,13 @@ export function crisp(solid, lo, h) {
 // ---- the model ----
 // What a thing most likely is, from its size alone (metres); the page shows it with a picture, so a wrong guess can be seen.
 // A swell in a long walk's floor stands 30 cm high to the depth, and house 1's hall got a bed 3 m long. Low things found by their height alone are left out where the frames say floor or rug.
-const GROUND = [118, 190, 200];
+const GROUND = [118, 190, 200], WALLS = [112, 171, 172, 173, 174, 175, 176, 177, 180, 181, 199];
 export function bare(T, maps, shape, plan, log) {
-  const low = T.filter(t => !t.name && t.tall < 0.5), n = low.map(() => [0, 0]); if (!low.length) return T;
-  places(maps, shape, plan, (x, z, y, g, f, w, k) => { if (y < 0.7) low.forEach((t, i) => { if (t.blocks.some(b => inBlock(b, x, z))) n[i][GROUND.includes(maps[f].segs[w].k) ? 0 : 1] += k; }); }, 3);
-  return T.filter(t => { const v = n[low.indexOf(t)]; if (!v || v[0] <= v[1]) return true; log(`nothing at ${t.w.toFixed(1)}x${t.d.toFixed(1)}x${t.tall.toFixed(2)}: the frames see floor there (${Math.round(v[0])} to ${Math.round(v[1])})`); return false; });
+  const votes = new Map(), low = T.filter(t => t.kind === 'box' || (!t.name && t.tall < 0.5)), n = low.map(() => [0, 0]); if (!low.length) return T;
+  places(maps, shape, plan, (x, z, y, g, f, w, k) => { if (y < 0.7) low.forEach((t, i) => { if (t.blocks.some(b => inBlock(b, x, z))) { if (t.kind === 'box') { const v = votes.get(t) || {}, q = maps[f].segs[w].k; v[q] = (v[q] || 0) + k; votes.set(t, v); } n[i][GROUND.includes(maps[f].segs[w].k) || (t.kind === 'box' && WALLS.includes(maps[f].segs[w].k)) ? 0 : 1] += k; } }); }, 3);
+  // what the frames call a table is one, whatever stands on it: a lamp and a picture over it had made a pillar of it
+  for (const t of low) if (t.kind === 'box') { const v = votes.get(t) || {}, sum = Object.values(v).reduce((s, x) => s + x, 0); if (sum > 8 && (v[189] || 0) + (v[67] || 0) > 0.45 * sum && Math.max(t.w, t.d) > 0.4) { t.name = 'Table'; if (t.tall > 0.85) t.tall = t.blocks[0].h = 0.78; } }
+  return T.filter(t => { const v = n[low.indexOf(t)]; if (!v || v[0] <= (t.kind === 'box' && t.tall >= 0.5 ? 2.5 : 1) * v[1]) return true; log(`nothing at ${t.w.toFixed(1)}x${t.d.toFixed(1)}x${t.tall.toFixed(2)}: the frames see floor or wall there (${Math.round(v[0])} to ${Math.round(v[1])})`); return false; });
 }
 export function nameOf({ name, blocks, tall, area, w, d }) {
   if (name) return name; // made out in the frames (js/houseseen.js)
@@ -150,7 +187,7 @@ export function nameOf({ name, blocks, tall, area, w, d }) {
 export function houseMesh(shape, { surfaceNets, windsOutward }, { res = 300, wall = 0.03, floorPlan = false, massing = false, post = null, keep = false, onProgress = () => {} } = {}) {
   const { ax, planes, house } = shape, P = (a, s) => planes.find(p => p.axis === a && p.side === s).at, ends = [0, 1, 2].map(a => [P(a, -1), P(a, 1)]), high = ends[1][1] - ends[1][0], T = wall * high, floor = ends[1][0], top = ends[1][1] - 0.028 * shape.size;
   const E = 1.42 * T /* how far a sharp corner's walls stick out, or the grid cut its tip open */, lo0 = [ends[0][0] - E, floor - T, ends[2][0] - E], hi0 = [ends[0][1] + E, top, ends[2][1] + E], h = Math.max(...hi0.map((v, a) => v - lo0[a])) / res, lo = lo0.map(v => v - 2.5 * h), N = hi0.map((v, a) => Math.ceil((v - lo[a]) / h) + 3), [NX, NY, NZ] = N;
-  let things = null; if (!floorPlan) { const choice = massing?.things || {}; things = house.things.map(t => { const name = nameOf(t); return { ...t, name, blocks: massing && !massing.look ? softened({ ...t, name }, house.u) : legged({ ...t, name, blocks: softened({ ...t, name }, house.u) }, house.u), how: choice.all ?? 'in' }; }); for (const c of choice.at || []) { const [d, t] = things.map(t => [Math.hypot(c.x - t.x, c.z - t.z), t]).sort((a, b) => a[0] - b[0])[0] || []; if (d < 0.12 * high) t.how = c.how; } }
+  let things = null; if (!floorPlan) { const choice = massing?.things || {}; things = house.things.map(t => { const name = nameOf(t); return { ...t, name, blocks: massing && !massing.look ? railed({ ...t, blocks: softened({ ...t, name }, house.u) }, house.u, false) : railed({ ...t, blocks: legged({ ...t, name, blocks: softened({ ...t, name }, house.u) }, house.u) }, house.u, true), how: choice.all ?? 'in' }; }); for (const c of choice.at || []) { const [d, t] = things.map(t => [Math.hypot(c.x - t.x, c.z - t.z), t]).sort((a, b) => a[0] - b[0])[0] || []; if (d < 0.12 * high) t.how = c.how; } }
   const solid = houseSolid(house, { floor, top, T, h, blocks: (things || []).filter(t => t.how === 'in').flatMap(t => t.blocks) }), field = new Float32Array(NX * NY * NZ); solid.fill(field, N, lo); onProgress(0.4);
   const cut = things && massing?.look?.length ? carve({ field, NX, NY, NZ, lo, h }, shape, floor, things.filter(t => t.how === 'in'), massing.look) : null, exact = crisp(solid, lo, h); if (cut) dropLoose({ field, NX, NY, NZ, h });
   const place = cut ? (c, ...r) => { const i = c[0] + c[1] * NX + c[2] * NX * NY; for (let k = 0; k < 8; k++) if (cut[i + (k & 1) + ((k >> 1) & 1) * NX + (k >> 2) * NX * NY]) return null; return exact(c, ...r); } : exact;
@@ -163,7 +200,7 @@ export function houseMesh(shape, { surfaceNets, windsOutward }, { res = 300, wal
     for (const t of things) {
       const R = t.blocks.map(reach), a = [Math.min(...R.map(r => r[0])), Math.min(...R.map(r => r[1]))], b = [Math.max(...R.map(r => r[2])), Math.max(...R.map(r => r[3]))];
       for (let z = Math.max(0, Math.floor((a[1] - lo[2]) / h)); z < Math.min(NZ, (b[1] - lo[2]) / h + 1); z++) for (let x = Math.max(0, Math.floor((a[0] - lo[0]) / h)); x < Math.min(NX, (b[0] - lo[0]) / h + 1); x++) for (const B of t.blocks) if (block(B, lo[0] + x * h, lo[2] + z * h) > 0 && B.h * house.u > up[x + z * NX]) { up[x + z * NX] = B.h * house.u; of[x + z * NX] = t.id; }
-      if (t.how !== 'apart') continue; const at = [a[0] - 3 * h, floor - 2.5 * h, a[1] - 3 * h], n = [(b[0] - at[0]) / h, t.tall * house.u / h + 2.5, (b[1] - at[2]) / h].map(v => Math.ceil(v) + 4), f = new Float32Array(n[0] * n[1] * n[2]), one = (x, y, z) => { let v = -4 * h; for (const B of t.blocks) v = Math.max(v, eased(block(B, x, z), floor + B.h * house.u - y, B.e || 0)); return Math.min(v, y - floor); };
+      if (t.how !== 'apart') continue; const foot = floor + Math.min(...t.blocks.map(B => B.from ?? 0)) * house.u /* what hangs on a wall has a bottom of its own */, at = [a[0] - 3 * h, foot - 2.5 * h, a[1] - 3 * h], n = [(b[0] - at[0]) / h, (t.tall + 1 /* a banister over the last step */) * house.u / h + 2.5, (b[1] - at[2]) / h].map(v => Math.ceil(v) + 4), f = new Float32Array(n[0] * n[1] * n[2]), one = (x, y, z) => { let v = -4 * h; for (const B of t.blocks) v = Math.max(v, Math.min(eased(block(B, x, z), floor + B.h * house.u - y, B.e || 0), B.from ? y - floor - B.from * house.u : 1e9)); return Math.min(v, y - foot); };
       for (let z = 0; z < n[2]; z++) for (let y = 0; y < n[1]; y++) for (let x = 0; x < n[0]; x++) f[x + n[0] * (y + n[1] * z)] = one(at[0] + x * h, at[1] + y * h, at[2] + z * h); t.mesh = net(f, n, at, one); t.mesh.room = piece.room; back(t.mesh.positions); if (flip) t.mesh.outward = !t.mesh.outward;
     }
     piece.things = Object.assign(things, { of, top: up, NX, NZ, lo, h, floorY: floor });
