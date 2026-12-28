@@ -3,6 +3,7 @@
 // estimate), and the files for 3D apps that the splat page used to list. The model is made in a worker
 // (js/mesh-worker.js), once per size and settings.
 import { mountWait } from './ghost.js?v=1';
+import { toScale, scaleNote, LOCAL } from './to-scale.js?v=1';
 import { showProgress, endProgress, tellDone } from './done.js?v=1';
 import { hold } from './wake.js?v=4';
 import { anim } from './motion.js?v=9';
@@ -29,6 +30,10 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
   const saved = (() => { try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch { return {}; } })();
   if (whole) Object.assign(saved, { hollow: false, stand: false }); // a room is solid and stands by itself
   const st = { sizeMm: saved.sizeMm >= 30 && saved.sizeMm <= 200 ? Math.round(saved.sizeMm) : 100, /* any size Otto prints (30-200 mm), typed under Other */ hollow: saved.hollow ?? true, thicken: saved.thicken ?? false, stand: saved.stand ?? false, fine: saved.fine ?? false, grass: false, costume: false, relief: false /* one scan's choices: not kept for the next */ };
+  // Print to scale: the other print is remembered for every splat, this one's real height for this splat. While it's set it decides the size; picking a size clears it
+  const SCALE = 'splatlet.toscale', scale = { as: LOCAL.as, mm: 100, of: {}, ...(() => { try { return JSON.parse(localStorage.getItem(SCALE) || '{}'); } catch { return {}; } })() }, own = { mm: st.sizeMm };
+  const asked = () => ({ real: scale.of[j.id], as: scale.as, mm: scale.mm, standMm: st.stand ? 3 : 0 }), scaled = () => { const s = toScale(asked()); return s.why ? null : s.mm; };
+  if (!whole && scaled()) st.sizeMm = scaled();
   const custom = !SIZES.includes(st.sizeMm);
   el.innerHTML = `
     <div class="pass"><h1 class="mp-title">${esc(j.name)}</h1><p class="muted">3D model, printing and files</p></div>
@@ -37,6 +42,11 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
       <p class="muted">A solid model in full colour, checked and made ready to print.</p>
       <div class="mp-result" id="mp-result" aria-live="polite"><p class="muted">Making the model…</p></div>
       <fieldset class="mp-sizes"><legend>Height</legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v}<span class="mm"> mm</span></span></label>`).join('')}<label class="method-opt mp-other${custom ? ' on' : ''}"><input type="number" id="mp-size-other" min="30" max="200" step="1" inputmode="numeric" enterkeyhint="done" placeholder="Other" aria-label="Other height in millimetres, 30 to 200" value="${custom ? st.sizeMm : ''}"></label></fieldset>
+      ${whole ? '' : `<details class="drop" id="mp-scale"><summary><span class="day-name">Print to scale</span><span class="day-count" id="mp-scale-on"></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary>
+      <div class="rm-set rm-in"><p class="muted">Print people in proportion to each other. The scale is kept for your next splats.</p>
+        <div class="rm-row"><label class="field"><span>Their real height</span><input type="text" autocomplete="off" enterkeyhint="done" data-s="real" placeholder="${LOCAL.eg}" value="${esc(scale.of[j.id] || '')}" aria-describedby="mp-scale-note"></label><label class="field"><span>Same scale as</span><input type="text" autocomplete="off" enterkeyhint="done" data-s="as" value="${esc(scale.as)}" aria-label="Same scale as someone this tall" aria-describedby="mp-scale-note"></label><label class="field"><span>Printed at, mm</span><input type="number" min="10" max="1000" inputmode="numeric" enterkeyhint="done" data-s="mm" value="${esc(scale.mm)}" aria-describedby="mp-scale-note"></label></div>
+        <p class="rm-note" id="mp-scale-note" aria-live="polite"></p></div>
+      </details>`}
       <details class="drop" id="mp-more"><summary><span class="day-name">Options</span><span class="day-count" id="mp-on"></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary>
       <div class="mp-opts">
         ${[['fine', 'High detail', 'A finer model: more shape in hair, eyes and folds, about twice the triangles. Takes longer to make and download'], ['relief', 'Carve detail (experimental)', 'Uses the photos’ shading to carve folds, seams and hair into the surface. Black and white patterns can get carved too'], ['grass', 'Shoes in grass', 'Filmed standing in grass? It hides the shoes, which come out thin. This builds them solid down to the ground. Leave it off if the feet look right'], ['costume', 'Costume or mask', 'For a head that isn’t a bare human face: a mask, an animal head, a helmet. It’s made as scanned, with no human face fitted to it'], ['hollow', 'Hollow', 'A 2 mm shell with a drain hole underneath: less resin, a lower price'], ['thicken', 'Thicken thin parts', 'Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap'], ['stand', 'Stand', 'A round base underneath, 3 mm thick, so it stands up']].filter(([k]) => !whole || k === 'thicken').map(([k, t, d]) => `<label class="mp-opt"><input type="checkbox" data-opt="${k}"${st[k] ? ' checked' : ''}><span><b>${t}</b><span class="muted">${d}</span></span></label>`).join('')}
@@ -100,7 +110,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
       </ul>`;
   };
   async function prepare() { if (whole) return;
-    if (!whole) localStorage.setItem(PREF, JSON.stringify({ ...st, grass: undefined, costume: undefined, relief: undefined }));
+    if (!whole) localStorage.setItem(PREF, JSON.stringify({ ...st, sizeMm: own.mm, grass: undefined, costume: undefined, relief: undefined }));
     // a change while a model is being made: that one is stopped (the worker replaced), not waited for
     if (busy) { stop(); queue = Promise.resolve(); }
     const mine = opts(); ready(false); last = null; pricing++; /* a price still on its way is for the old choices */
@@ -136,12 +146,25 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
   // Other: any whole size from 30 to 200 mm (what Otto prints), one cell like the sizes (a field with 'Other' as its hint), taken when
   // typed and confirmed, brought into range if outside it; while it's the size, the cell looks chosen and no size button does
   const other = el.querySelector('#mp-size-other'), otherCell = other?.closest('.mp-other');
-  const useOther = () => { const v = Math.round(+other.value); if (!other.value || !Number.isFinite(v)) { if (!SIZES.includes(st.sizeMm)) other.value = st.sizeMm; return; } const c = Math.min(200, Math.max(30, v)); other.value = c; otherCell.classList.add('on'); el.querySelectorAll('input[name=mp-size]').forEach(i => { i.checked = false; }); if (c !== st.sizeMm) { st.sizeMm = c; prepare(); } };
-  el.querySelectorAll('input[name=mp-size]').forEach(i => i.addEventListener('change', () => { other.value = ''; otherCell.classList.remove('on'); st.sizeMm = +i.value; prepare(); }));
+  const useOther = () => { const v = Math.round(+other.value); if (!other.value || !Number.isFinite(v)) { if (!SIZES.includes(st.sizeMm)) other.value = st.sizeMm; return; } const c = Math.min(200, Math.max(30, v)); other.value = c; otherCell.classList.add('on'); el.querySelectorAll('input[name=mp-size]').forEach(i => { i.checked = false; }); unscale(); own.mm = c; if (c !== st.sizeMm) { st.sizeMm = c; prepare(); } };
+  el.querySelectorAll('input[name=mp-size]').forEach(i => i.addEventListener('change', () => { other.value = ''; otherCell.classList.remove('on'); unscale(); own.mm = st.sizeMm = +i.value; prepare(); }));
   other?.addEventListener('change', useOther);
   other?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); other.blur(); } });
+  const boxes = [...el.querySelectorAll('[data-s]')], tellScale = () => {
+    if (!boxes.length) return; const q = asked(), s = toScale(q), set = !!String(q.real ?? '').trim(); el.querySelector('#mp-scale-note').textContent = scaleNote(q, s); el.querySelector('#mp-scale-on').textContent = set && !s.why ? `${q.real.trim()} at ${s.mm} mm` : '';
+    boxes.forEach(b => b.setAttribute('aria-invalid', String(set && s.why === b.dataset.s)));
+  };
+  const keepScale = () => { try { localStorage.setItem(SCALE, JSON.stringify(scale)); } catch {} };
+  const unscale = () => { if (whole || !scale.of[j.id]) return; delete scale.of[j.id]; keepScale(); boxes.find(b => b.dataset.s === 'real').value = ''; tellScale(); };
+  const sizeShown = mm => { const std = SIZES.includes(mm); el.querySelectorAll('input[name=mp-size]').forEach(i => { i.checked = +i.value === mm; }); other.value = std ? '' : mm; otherCell.classList.toggle('on', !std); st.sizeMm = mm; };
+  boxes.forEach(b => {
+    b.addEventListener('input', () => { const v = b.value; if (b.dataset.s === 'real') { if (v.trim()) scale.of[j.id] = v; else delete scale.of[j.id]; } else scale[b.dataset.s] = b.dataset.s === 'mm' ? +v : v; tellScale(); });
+    b.addEventListener('change', () => { keepScale(); const mm = scale.of[j.id] ? scaled() : own.mm; if (mm && mm !== st.sizeMm) { sizeShown(mm); prepare(); } });
+    b.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); b.blur(); } });
+  });
+  tellScale();
   const named = () => { el.querySelector('#mp-on').textContent = [['fine', 'High detail'], ['relief', 'Carved'], ['grass', 'Grass'], ['costume', 'Costume'], ['hollow', 'Hollow'], ['thicken', 'Thickened'], ['stand', 'Stand']].filter(([k]) => st[k]).map(x => x[1]).join(', ') || 'None on'; };
-  named(); el.querySelectorAll('[data-opt]').forEach(i => i.addEventListener('change', () => { st[i.dataset.opt] = i.checked; named(); prepare(); }));
+  named(); el.querySelectorAll('[data-opt]').forEach(i => i.addEventListener('change', () => { st[i.dataset.opt] = i.checked; named(); if (i.dataset.opt === 'stand' && !whole && scaled()) { sizeShown(scaled()); tellScale(); } prepare(); }));
   el.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', async () => {
     const span = b.querySelector('span'), label = span.textContent; ready(false); span.textContent = 'Writing the file…';
     try { const r = await run({ format: b.dataset.print, print: { ...st } }); save(r.blob, `${j.name} ${st.sizeMm} mm.${b.dataset.print}`); }
@@ -157,6 +180,6 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     finally { b.innerHTML = html; ready(true); }
   }));
   if (whole) ready(true);
-  if (whole) import('./room-page.js?v=52').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
+  if (whole) import('./room-page.js?v=53').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
   else prepare();
 }

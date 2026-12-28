@@ -45,6 +45,9 @@ struct Option: Identifiable { let id: String, title: String, note: String }
 let grassOption = Option(id: "grass", title: "Shoes in grass", note: "Filmed standing in grass? It hides the shoes, which come out thin. This builds them solid down to the ground. Leave it off if the feet look right")
 let costumeOption = Option(id: "costume", title: "Costume or mask", note: "For a head that isn’t a bare human face: a mask, an animal head, a helmet. It’s made as scanned, with no human face fitted to it")
 
+/// Printing someone in proportion to someone else: what the engine makes of the heights typed (js/to-scale.js).
+struct ToScale: Decodable, Equatable { var mm: Int?, why: String?, note = "", `as` = "", eg = "" }
+
 struct ModelPage: View {
     let job: Job
     @EnvironmentObject var store: Store
@@ -59,6 +62,14 @@ struct ModelPage: View {
     @State private var turn = 0
     @State private var more = false
     @FocusState private var typing: Bool
+    /// The other print is kept for every splat, this one's real height for this splat; while it's set it decides the size. own: the size picked by hand.
+    @State private var real = ""
+    @State private var like = ""
+    @State private var otherMm = "100"
+    @State private var scale: ToScale?
+    @State private var scaling = false
+    @State private var own = 100
+    @FocusState private var measuring: Bool
 
     private let sizes = [50, 75, 100, 150, 200], sold = [75, 100, 150]
     private let choices = [Option(id: "fine", title: "High detail", note: "A finer model: more shape in hair, eyes and folds, about twice the triangles. Takes longer to make and download"), Option(id: "relief", title: "Carve detail (experimental)", note: "Uses the photos’ shading to carve folds, seams and hair into the surface. Black and white patterns can get carved too"), grassOption, costumeOption, Option(id: "hollow", title: "Hollow", note: "A 2 mm shell with a drain hole underneath: less resin, a lower price"), Option(id: "thicken", title: "Thicken thin parts", note: "Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap"), Option(id: "stand", title: "Stand", note: "A round base underneath, 3 mm thick, so it stands up")]
@@ -81,8 +92,9 @@ struct ModelPage: View {
         .onAppear {
             guard stage == nil else { return }
             if let s = UserDefaults.standard.dictionary(forKey: "print") { mm = s["sizeMm"] as? Int ?? 100; for k in ["hollow", "thicken", "stand", "fine"] { if let v = s[k] as? Bool { opts[k] = v } } }
+            own = mm; let d = UserDefaults.standard; real = (d.dictionary(forKey: "heights") as? [String: String])?[job.id] ?? ""; like = d.string(forKey: "scaleAs") ?? ""; otherMm = d.string(forKey: "scaleMm") ?? "100"
             if !sizes.contains(mm) { other = "\(mm)" }
-            scene = room; stage = Stage(store); if !room { prepare() }
+            scene = room; stage = Stage(store); if !room { Task { await measure(); if let v = scaled { shown(v) }; prepare() } }
         }
         .onDisappear { if check == nil { Task { await stage?.stop() } } }
     }
@@ -100,11 +112,26 @@ struct ModelPage: View {
                 }
                 cell(TextField("Other", text: $other).keyboardType(.numberPad).multilineTextAlignment(.center).font(.geist(16, .semibold)).foregroundStyle(Ink.paper).focused($typing).accessibilityLabel("Other height in millimetres, 30 to 200"), !sizes.contains(mm))
             }
-            .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { typing = false } } }
+            .toolbar { ToolbarItemGroup(placement: .keyboard) { Spacer(); Button("Done") { typing = false; measuring = false } } }
             .onChange(of: typing) { _, t in if !t { useOther() } }
             VStack(alignment: .leading, spacing: 14) {
+                DropHead(title: "Print to scale", side: scaled.map { "\(real) at \($0) mm" } ?? "", open: scaling) { withAnimation(.spring(duration: 0.38, bounce: 0.08)) { scaling.toggle() } }.background(Ink.card).zIndex(1)
+                if scaling {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Print people in proportion to each other. The scale is kept for your next splats.").muted()
+                        measure("Their real height", scale?.eg ?? "", $real, bad: scale?.why == "real" && !real.isEmpty)
+                        HStack(spacing: 8) { measure("Same scale as", scale?.as ?? "", $like, bad: scale?.why == "as"); measure("Printed at, mm", "100", $otherMm, bad: scale?.why == "mm", pad: true) }
+                        if let scale { Text(scale.note).muted() }
+                    }
+                    .drops(0)
+                }
+            }
+            .clipped()
+            .task(id: "\(real) \(like) \(otherMm)") { await measure() }
+            .onChange(of: measuring) { _, m in if !m { Task { await useScale() } } }
+            VStack(alignment: .leading, spacing: 14) {
                 DropHead(title: "Options", side: choices.filter { on($0.id) }.map { $0.title.replacingOccurrences(of: " (experimental)", with: "") }.joined(separator: ", "), open: more) { withAnimation(.spring(duration: 0.38, bounce: 0.08)) { more.toggle() } }.background(Ink.card).zIndex(1)
-                if more { ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in Tick(title: c.title, note: c.note, on: on(c.id)) { opts[c.id] = !on(c.id); prepare() }.drops(i) } }
+                if more { ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in Tick(title: c.title, note: c.note, on: on(c.id)) { opts[c.id] = !on(c.id); if c.id == "stand", scaled != nil { Task { await measure(); if let v = scaled { shown(v) }; prepare() } } else { prepare() } }.drops(i) } }
             }
             .clipped()
             if let s = job.size, s < 8e6 { Text(job.video != nil ? "Made on a phone. For the most detailed model, open this splat on a computer signed in to your account and press Remake from the video: a computer trains it with far more detail." : "Made on a phone. For the most detailed model, choose Another device when you make a splat, and let a computer train it.").fine() }
@@ -171,13 +198,25 @@ struct ModelPage: View {
         }
     }
 
-    private func pick(_ v: Int) { if v != mm { mm = v; prepare() } }
+    private var scaled: Int? { real.isEmpty || scale?.why != nil ? nil : scale?.mm }
+    private func measure(_ name: String, _ hint: String, _ text: Binding<String>, bad: Bool, pad: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(name).font(.geist(14, .semibold)).foregroundStyle(Ink.paper2)
+            TextField(hint, text: text).keyboardType(pad ? .numberPad : .numbersAndPunctuation).font(.geist(16)).foregroundStyle(Ink.paper).focused($measuring).submitLabel(.done).padding(12).background(Ink.raised, in: RoundedRectangle(cornerRadius: 10)).overlay(RoundedRectangle(cornerRadius: 10).stroke(bad ? Ink.signal : Ink.lineStrong, lineWidth: 1)).accessibilityLabel(name)
+        }
+    }
+    private func measure() async { guard let stage, let v = try? await stage.engine.call("toScale", ["real": real, "as": like, "mm": Double(otherMm) ?? 0, "standMm": on("stand") ? 3 : 0]), !Task.isCancelled, let s: ToScale = stage.read(v) else { return }; scale = s }
+    private func shown(_ v: Int) { mm = v; other = sizes.contains(v) ? "" : "\(v)" }
+    private func keepScale() { let d = UserDefaults.standard; var h = d.dictionary(forKey: "heights") as? [String: String] ?? [:]; h[job.id] = real.isEmpty ? nil : real; d.set(h, forKey: "heights"); d.set(like, forKey: "scaleAs"); d.set(otherMm, forKey: "scaleMm") }
+    private func useScale() async { keepScale(); await measure(); let v = real.isEmpty ? own : scaled ?? mm; if v != mm { shown(v); prepare() } }
+    /// A size picked by hand: this splat's real height no longer decides it.
+    private func pick(_ v: Int) { guard v != mm else { return }; own = v; if !real.isEmpty { real = ""; keepScale() }; mm = v; prepare() }
     /// Any whole size from 30 to 200 mm, brought into range.
     private func useOther() { guard let v = Int(other) else { if !sizes.contains(mm) { other = "\(mm)" }; return }; let c = min(200, max(30, v)); other = sizes.contains(c) ? "" : "\(c)"; pick(c) }
 
     private func prepare() {
         guard let stage else { return }
-        UserDefaults.standard.set(["sizeMm": mm, "hollow": on("hollow"), "thicken": on("thicken"), "stand": on("stand"), "fine": on("fine")], forKey: "print")
+        UserDefaults.standard.set(["sizeMm": own, "hollow": on("hollow"), "thicken": on("thicken"), "stand": on("stand"), "fine": on("fine")], forKey: "print")
         turn += 1; let mine = turn, size = mm, p = print
         check = nil; problem = nil
         Task {

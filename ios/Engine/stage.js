@@ -41,6 +41,8 @@ const engine = window.engine = {
   async model({ id, name, msg, keep, file }) { const r = await run(id, name, inOrder(msg)); if (keep) made = r.blob; if (r.zipped) file = file?.replace(/\.(\w+)$/, ' $1.zip'); if (file) await save(r.blob, file);
     if (r.map) await save(r.map, 'room-pieces.png'); // a room: its numbered pieces from above
     return { check: plain(r.check), file: file || null, pieces: plain(r.pieces), things: plain(r.things?.list) }; },
+  // Printing someone in proportion to someone else (js/to-scale.js)
+  async toScale(q) { const { toScale, scaleNote, LOCAL } = await import('/js/to-scale.js'), k = { ...q, as: q.as || LOCAL.as }, r = toScale(k); return { mm: r.mm ?? null, why: r.why ?? null, note: scaleNote(k, r), as: k.as, eg: LOCAL.eg }; },
   // A room's real size and its size in print, from one measured side (js/room-page.js); null: its walls weren't found
   // things: what the model found standing in it, for a scan without a house's shape; plan: the picture to tap (js/room-plan.js)
   async room({ id, side, text, unit, scale, things }) {
