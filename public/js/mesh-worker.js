@@ -10,11 +10,12 @@ import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=9';
 import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=59';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=12';
 import { modelBox } from './isolate.js?v=13';
-import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=85';
+import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=86';
 import { roomSpans } from './room.js?v=15';
-import { paintHouse, readPhotos } from './housepaint.js?v=10';
+import { paintHouse, readPhotos } from './housepaint.js?v=13';
+import { slabs } from './houseedge.js?v=2';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=93';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=94';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -100,6 +101,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         let maps = mapsCache.get(mapKey); if (!maps && !view.shape.house) mapsCache.set(mapKey, maps = roomViews(s, cams, { ...lean, onProgress: p => postMessage({ progress: 0.02 + 0.2 * p }) })); // a house's shape came with the scan (js/house.js)
         // the size chosen is the longest side; walls and floor 2.5 mm thick on the print
         const spans = roomSpans(view.shape), high = spans[1], long = Math.max(...spans);
+        if (print?.look && splat.photos && view.shape.house && !splat.tops) try { splat.tops = await slabs(splat.photos, view.shape); view.shape.house.things.forEach((t, i) => { t.top = splat.tops[i]; }); } catch { splat.tops = []; } // how thick each table's and worktop's top is, from the video's frames
         mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3, things: print.things, look: print.look && (splat.photos || true) /* sofas take their shape from them (js/housecarve.js) */ } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + (shapeOnly ? 0.75 : 0.1) * p }) });
         const ground = view.shape.planes.find(p => p.axis === 1 && p.side < 0); if (ground) box = { c: [0, 0, 0], up: view.shape.ax[1], floor: ground.at }; // for its real height
       } else mesh = await crew.run(tsdfSteps(s, cams, { box, up: view.box?.up || view.up || [0, -1, 0], floorPlane: view.box?.plane ?? null, grass, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => { if (!PHONE) mapsCache.set(mapKey, m); }, res: fine ? 400 : 300, /* fine: the model page's High detail (2026-12-22): a third finer grid, about twice the triangles (Splat 24: 219,642 -> 399,162) */ smooth: 12,

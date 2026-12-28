@@ -1,0 +1,35 @@
+// How thick a table's or a worktop's top really is, from the frames kept with a scan (js/housepaint.js readPhotos). The front of its edge is straightened out of each frame that sees it well; a slab shows there as two
+// lines side by side. A frame lies some cm off, so where the lines are says little, but how far apart they are is the slab's thickness whatever the frame's place, and the frames vote on that.
+const STEP = 0.0025, UP = 0.12, ROWS = 152, COLS = 72, TOP = /able$|sland|ounter|^Coffee|^Sideboard|^Piano/;
+export const slabbed = t => TOP.test(t.name || '') && !t.blocks[0].cone;
+
+// The straight sides of a block seen from above: [[ax, az, bx, bz, out x, out z]]
+export function sides(B) {
+  const cs = Math.cos(B.turn || 0), sn = Math.sin(B.turn || 0), P = B.p || [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [B.x + (i * B.w * cs - j * B.d * sn) / 2, B.z + (i * B.w * sn + j * B.d * cs) / 2]);
+  const area = P.reduce((s, a, i) => { const b = P[(i + 1) % P.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0), g = area > 0 ? 1 : -1; return P.map((a, i) => { const b = P[(i + 1) % P.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [...a, ...b, g * (b[1] - a[1]) / L, -g * (b[0] - a[0]) / L]; });
+}
+// strip: COLS x ROWS greys (NaN: not seen), a row STEP metres lower than the one before. Per thickness (rows): how clearly two lines that far apart run along it, with no third between them (below a top come a gap and a
+// drawer's edge, as straight). least: rows; lines nearer than 3 pixels of the frame are one line and its sharpening
+export function apart(strip, least = 7, w = COLS, h = ROWS) {
+  const G = new Float32Array(w * h).fill(NaN); for (let x = 0; x < w; x++) for (let y = 2; y < h - 2; y++) { const a = strip[(y - 2) * w + x] + strip[(y - 1) * w + x], b = strip[(y + 1) * w + x] + strip[(y + 2) * w + x]; if (a === a && b === b) G[y * w + x] = Math.max(-1, Math.min(1, (b - a) / (8 + 0.12 * (a + b)))); } // against the light there: white on white counts too
+  const lines = []; for (let s = -40; s <= 40; s += 4) { const E = new Float32Array(h); for (let y = 0; y < h; y++) { let q = 0, n = 0; for (let x = 0; x < w; x++) { const Y = y + Math.round(s * (x / (w - 1) - 0.5)); if (Y < 0 || Y >= h) continue; const v = G[Y * w + x]; if (v === v) { q += v; n++; } } E[y] = n > 0.45 * w ? Math.abs(q / n) : 0; } lines.push(E); } // a frame may lean a little
+  const out = new Float32Array(41), clear = Math.max(...lines.map(E => Math.max(...E))); let best = 0;
+  for (const E of lines) { const P = []; for (let y = 8; y < h - 8; y++) if (E[y] > 0.3 * clear && E[y] >= E[y - 1] && E[y] > E[y + 1]) { if (P.length && y - P.at(-1) <= 3) { if (E[y] <= E[P.at(-1)]) continue; P.pop(); } P.push(y); } for (let i = 0; i + 1 < P.length; i++) { const d = P[i + 1] - P[i]; if (P[i] > 96 || d < least || d > 40) continue; const v = Math.sqrt(E[P[i]] * E[P[i + 1]]) * (1 - 0.004 * Math.abs(P[i] - UP / STEP)); if (v > out[d]) out[d] = v; if (v > best) best = v; } }
+  return { out, best };
+}
+// Per thing of shape.house: its top's thickness in metres, or null where the frames don't say.
+export async function slabs(photos, { ax, planes, house }, { log = () => {}, most = 8 } = {}) {
+  const u = house.u, floor = planes.find(p => p.axis === 1 && p.side < 0).at, votes = [];
+  const eye = photos.map(v => ax.map(a => -[0, 1, 2].reduce((s, q) => s + a[q] * (v.R[q] * v.t[0] + v.R[3 + q] * v.t[1] + v.R[6 + q] * v.t[2]), 0))), M = photos.map(v => ax.map(a => [0, 1, 2].map(r => v.R[3 * r] * a[0] + v.R[3 * r + 1] * a[1] + v.R[3 * r + 2] * a[2])));
+  const put = (i, x, y, z) => { const v = photos[i], m = M[i], c = [0, 1, 2].map(r => m[0][r] * x + m[1][r] * y + m[2][r] * z + v.t[r]); return [v.fx * c[0] / c[2] + v.cx, v.fy * c[1] / c[2] + v.cy, c[2]]; }, pics = new Map(), pic = async i => { if (!pics.has(i)) { const p = await photos[i].load(); pics.set(i, { d: p.rgba || p.rgb, n: p.rgba ? 4 : 3, w: p.w, h: p.h }); if (pics.size > 24) pics.delete(pics.keys().next().value); } return pics.get(i); };
+  for (const t of house.things) {
+    if (!slabbed(t)) { votes.push({ t }); continue; } const B = t.blocks[0], see = []; for (const [ax0, az0, bx, bz, nx, nz] of sides(B)) { const L = Math.hypot(bx - ax0, bz - az0); if (L < 0.4 * u) continue; const at = q => [ax0 + (bx - ax0) * q, az0 + (bz - az0) * q];
+      photos.forEach((v, i) => { const [ex, ey, ez] = eye[i], [mx, mz] = at(0.5), off = (ex - mx) * nx + (ez - mz) * nz, far = Math.hypot(ex - mx, ez - mz, ey - floor - B.h * u); if (off < 0.45 * far || far > 3.5 * u) return; let n = 0; for (let q = 0; q < 16; q++) { const [x, z] = at((q + 0.5) / 16), p = put(i, x, floor + (B.h - 0.02) * u, z); if (p[2] < 0.3 * u || p[0] < 0.02 || p[1] < 0.02 || p[0] > 0.98 || p[1] > 0.98) continue; const d = v.depth[Math.floor(p[1] * v.dh) * v.dw + Math.floor(p[0] * v.dw)]; if (Math.abs(d - p[2]) < 0.12 * u + 0.05 * p[2]) n++; } if (n >= 6) see.push({ i, at, s: n * off / far / Math.max(far, 0.8 * u) }); }); }
+    see.sort((a, b) => b.s - a.s); const sum = new Float32Array(41); let n = 0; const used = []; for (const { i, at } of see) { if (n >= most) break; if (used.some(j => Math.abs(i - j) < 2)) continue; /* frames side by side say the same */ const I = await pic(i), S = new Float32Array(COLS * ROWS).fill(NaN); let lens = 0;
+      for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) { const [X, Z] = at((x + 0.5) / COLS), p = put(i, X, floor + (B.h + UP - STEP * y) * u, Z), px = p[0] * I.w - 0.5, py = p[1] * I.h - 0.5; if (!(p[2] > 0) || px < 0 || py < 0 || px >= I.w - 1 || py >= I.h - 1) continue; const a = px - (px | 0), b = py - (py | 0), o = I.n * ((py | 0) * I.w + (px | 0)), g = o => 0.3 * I.d[o] + 0.59 * I.d[o + 1] + 0.11 * I.d[o + 2]; S[y * COLS + x] = (g(o) * (1 - a) + g(o + I.n) * a) * (1 - b) + (g(o + I.n * I.w) * (1 - a) + g(o + I.n * I.w + I.n) * a) * b; }
+      const near = put(i, ...(([x, z]) => [x, floor + B.h * u, z])(at(0.5)))[2], { out, best } = apart(S, Math.max(7, Math.round(3 * near / (photos[i].fy * I.h * STEP * u)))); if (best < 0.12) continue; used.push(i); n++; for (let d = 6; d <= 40; d++) sum[d] += Math.max(out[d], 0.7 * Math.max(out[d - 1], out[d + 1] || 0)) / best; }
+    votes.push({ t, sum, n }); }
+  for (const v of votes) { if (!v.sum) continue; const { sum, n } = v; v.top = 0; for (let k = 8; k < 40; k++) { const q = (sum[k - 1] + 2 * sum[k] + sum[k + 1]) / 4; if (q > v.top) { v.top = q; v.d = k; } } v.ok = n >= 3 && v.top > 0.45 * n; }
+  const kitchen = v => v.sum && /sland|ounter/.test(v.t.name), told = votes.filter(v => kitchen(v) && v.ok).sort((a, b) => a.d - b.d), best = told.find(v => /sland/.test(v.t.name)) || told[told.length - 1 >> 1]; // one kitchen, one kind of worktop: as the island says, which has no drawer's edge just under its top
+  return votes.map(v => { const q = kitchen(v) ? best : v.ok ? v : null, m = q ? q.d * STEP : null; if (v.sum) log(`top of ${v.t.name}: ${m ? (100 * m).toFixed(1) + ' cm' : 'not told'} (its own ${v.d ? (100 * v.d * STEP).toFixed(1) : '-'}, ${v.n} frames)`); return m; });
+}
