@@ -1,5 +1,5 @@
 // The kitchen's wall: cupboards hung over a worktop with the strip between them, a stove under a microwave, and what makes them touch (js/housekitchen.js, js/house.js)
-import { test } from 'node:test'; import assert from 'node:assert/strict'; const JS = process.env.JS || '../public/js', { kitchen } = await import(`${JS}/housekitchen.js`), { withKitchen, snug } = await import(`${JS}/house.js`);
+import { test } from 'node:test'; import assert from 'node:assert/strict'; const JS = process.env.JS || '../public/js', { kitchen } = await import(`${JS}/housekitchen.js`), { behind } = await import(`${JS}/houseplan.js`), { withKitchen, snug } = await import(`${JS}/house.js`);
 const u = 1, g = Math.PI / 2, wall = { n: [0, 1], at: 0, a: -4, b: 0, g }, way = { along: (w, x, z) => -x, spot: (w, t, off) => [-t, off], open: () => true };
 // what frames see of a front: x from a to b, z out, heights y0 to y1
 const front = (kind, a, b, z, y0, y1) => { const pts = []; for (let x = a; x < b; x += 0.04) for (let y = y0; y < y1; y += 0.05) pts.push(x, z, y, 1); return { kind, pts }; };
@@ -43,11 +43,19 @@ test('a stair has its banister on the side that is open, and none without one', 
 });
 test('a counter is as high and as deep as the frames saw it, its back kept at the wall', async () => {
   const { levelled } = await import('../public/js/house.js'), b = { h: 0.92, x: 0, z: 0.315, w: 2, d: 0.63, turn: 0, r: 0 }, kit = [{ kind: 'lower', tall: 0.92, blocks: [b] }];
-  levelled((x, y, z) => (y < 0.85 && z < 0.5 ? [0, 5] : [5, 0]), kit, 1);
+  levelled((x, y, z) => (y < 0.85 && z < 0.62 /* a surface stops looks from 12 cm before it */ ? [0, 5] : [5, 0]), kit, 1);
   assert.ok(Math.abs(b.h - 0.85) < 0.03 && Math.abs(b.d - 0.5) < 0.04, `${b.h} ${b.d}`); assert.ok(Math.abs(b.z - b.d / 2) < 1e-9);
   const same = [{ kind: 'lower', tall: 0.92, blocks: [{ ...b, h: 0.92, d: 0.63 }] }]; levelled(() => [0, 0], same, 1); assert.equal(same[0].blocks[0].h, 0.92); assert.equal(same[0].blocks[0].d, 0.63); // nobody looked: as it was
 });
 test('no seat stands inside an island; one pushed up to it stays', async () => {
   const { clear } = await import('../public/js/house.js'), chair = z => ({ name: 'Bar stool', kind: 'chair', x: 0, z, blocks: [] }), island = { name: 'Kitchen island', kind: 'table', blocks: [{ x: 0, z: 0, w: 2, d: 1, turn: 0, r: 0, h: 0.95 }] };
   assert.deepEqual(clear([island, chair(0.4), chair(0.6)]).map(t => t.z), [undefined, 0.6]);
+});
+
+test('a kitchen wall is put behind its cupboards by where the looks end', () => {
+  // the wall was drawn at the upper cupboards' fronts, 0.33 m before the real one; lower fronts stand 0.63 m before it
+  const P = []; for (let t = 0.004; t < 2; t += 0.004) P.push([0.02, t, 1], [0.35, t, 2]);
+  const deep = (t, y) => ( y < 0.9 ? 0.63 : y > 1.4 ? 0.33 : 0), ends = (o, t, y) => (o + 0.33 > deep(t, y) + 0.12 ? 0 : 1), over = {};
+  const g = behind(P, 0, 0, 2, 1, () => {}, ends, over); assert.ok(Math.abs(g + 0.33) < 0.05, `moved ${g}`); assert.ok(over.a === 0 && Math.abs(over.b - 2) < 0.01, `${over.a} to ${over.b}`);
+  assert.equal(behind(P.filter(p => p[2] < 2), 0, 0, 2, 1, () => {}, () => 1), 0); // nothing below: an ordinary wall stays
 });
