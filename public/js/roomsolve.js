@@ -244,20 +244,46 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
   const chainE = E.slice(0, nChain), R0 = P.R.map(x => Float64Array.from(x)), T0 = P.T.map(x => [...x]);
   const loopOff = e => { const Rp = m3mul(P.R[e.b], m3t(P.R[e.a])), tp = sub(P.T[e.b], m3mulv(Rp, P.T[e.a])), w = so3Log(m3mul(m3t(e.Rab), Rp)); return [Math.hypot(...w) * 180 / Math.PI, Math.hypot(tp[0] - e.tab[0], tp[1] - e.tab[1], tp[2] - e.tab[2])]; };
   let keptLoops = E.slice(nChain).filter(e => HOLD < 1 || !anchor.has(e.a) || !anchor.has(e.b)), g1, dropped = 0;
-  for (let round = 0; round < 5; round++) {
+  let terms, floors = []; const untangle = (chain, said) => { for (let round = 0; round < 5; round++) {
     P.R = R0.map(x => Float64Array.from(x)); P.T = T0.map(x => [...x]);
-    const terms = chainE.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) })).concat(holds);
-    g1 = solveGraph(P, terms, n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.7 + 0.1 * it / k, 'Taking out the drift'));
+    const terms = chain.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) })).concat(holds, floors);
+    g1 = solveGraph(P, terms, n, { so3Log, rodrigues, m3mul, m3t, m3mulv }, (it, k) => onProgress(0.7 + 0.1 * it / k, said));
     if (keptLoops.length < 3) break;
     const off = keptLoops.map(loopOff), med = k => off.map(o => o[k]).sort((x, y) => x - y)[off.length >> 1], mr = med(0), mt = med(1);
     const keep = keptLoops.filter((_, j) => !(off[j][0] > Math.max(5, 3 * mr) || off[j][1] > Math.max(0.3, 3 * mt)));
     if (keep.length === keptLoops.length) break;
     dropped += keptLoops.length - keep.length; keptLoops = keep;
-  }
-  const terms = chainE.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) })).concat(holds);
+  } terms = chain.concat(keptLoops).map(e => ({ nodes: [e.a, e.b], f: (Ra, ta, Rb, tb) => edgeRes(e, Ra, ta, Rb, tb) })).concat(holds); }; untangle(chainE, 'Taking out the drift');
   log(`room solve: pose graph ${g1.start.toFixed(0)} -> ${g1.end.toFixed(1)} (${keptLoops.length} loops${dropped ? `, ${dropped} dropped that the rest disagreed with` : ''})`);
 
-  let floors = [], ways = null, held = [];
+  let ways = null, held = [];
+  // 4a0. and before that each frame stands upright: a wall, a door or a floor in its own depth says which way is up. House 1's frames round the front door were 22 to 25 degrees over, 80 of
+  // the 327 it was trained on, too far for the floor below to be known as one: they hung from a held stretch by a hallway walked close to its walls (2026-12-27)
+  try {
+    const up = gravity(seedMaps, P, { f, width, height, m3t, m3mulv }); if (up) {
+      const M = []; for (let i = 0; i < n; i++) { const v = uprightIn(D[i], m3mulv(P.R[i], up), { f, width, height }); if (v) M.push({ i, v }); }
+      const lean = (m, V = up) => Math.acos(Math.min(1, dot3(m3mulv(m3t(P.R[m.i]), m.v), V))) * 180 / Math.PI, w0 = M.map(m => m3mulv(m3t(P.R[m.i]), m.v));
+      // one frame may take a slope for a wall: it counts where most of its neighbours lean the same way
+      const good = M.filter((m, k) => { let a = 0, b = 0; for (let j = k - 1; j >= 0 && m.i - M[j].i <= 12; j--) { a++; if (dot3(w0[j], w0[k]) > 0.985) b++; } for (let j = k + 1; j < M.length && M[j].i - m.i <= 12; j++) { a++; if (dot3(w0[j], w0[k]) > 0.985) b++; } return a >= 3 && b >= 0.5 * a; });
+      const before = good.filter(m => lean(m) > 8).length, a0 = perp(up), b0 = cross(up, a0);
+      if (good.length >= 30 && before >= 5) { const old = { R: P.R, T: P.T, R0: [...R0], T0: [...T0], anchor: [...anchor], holds: [...holds], chain: chainE.length, keptLoops, terms, g1, dropped }, apart = depthApart(D, P, { f, width, height });
+        floors = good.map(m => ({ nodes: [m.i], f: Ri => { const w = m3mulv(m3t(Ri), m.v); return [20 * dot3(w, a0), 20 * dot3(w, b0)]; } })); 
+        // turned by its own lean each frame stands; between two that say so the turn goes over from one to the other. Only the steps where the lean changes are altered, so a stretch that hangs over as a whole is stood up as a whole
+        const turn = m => { const w = m3mulv(m3t(P.R[m.i]), m.v), x = cross(w, up), L = Math.hypot(...x), t = Math.atan2(L, dot3(w, up)); return x.map(v => (L > 1e-9 ? v / L * t : 0)); }, S = good.map(m => ({ i: m.i, c: turn(m) })), at = i => { let k = S.findIndex(q => q.i >= i); if (k < 0) return S.at(-1).c; if (!k || S[k].i === i) return S[k].c; const f = (i - S[k - 1].i) / (S[k].i - S[k - 1].i); return S[k].c.map((v, j) => f * v + (1 - f) * S[k - 1].c[j]); };
+        // COLMAP's own stretch can be bent too, along blank walls: not held where the frames themselves say so (house 1's frames 343-532, by 20 to 25 degrees)
+        const freed = [...anchor.keys()].filter(i => Math.hypot(...at(i)) > 0.14); for (const i of freed) anchor.delete(i); holds.splice(0, holds.length, ...holds.filter(h => anchor.has(h.nodes[0]))); for (const i of freed) for (const b of [i, i + 1]) if (b < n && b > 0 && !chainE.some(e => e.a === b - 1 && e.b === b)) { const Rab = m3mul(P.R[b], m3t(P.R[b - 1])); chainE.push({ a: b - 1, b, Rab, tab: sub(P.T[b], m3mulv(Rab, P.T[b - 1])), wr: 50, wt: 33 }); }
+        const stood = P.R.map((x, i) => (anchor.has(i) ? x : m3mul(x, m3t(rodrigues(at(i)))))), V = new Map(good.map(m => [m.i, m.v])), was = P.R.map(x => Float64Array.from(x)); let bad = 0;
+        const chain = chainE.map(e => { const A = m3mul(was[e.b], m3t(was[e.a])), B = m3mul(stood[e.b], m3t(stood[e.a])); return { ...e, Rab: m3mul(m3mul(B, m3t(A)), e.Rab) }; });
+        // and two frames that both know which way is up can't be tied so that the two differ
+        keptLoops = E.slice(nChain).filter(e => HOLD < 1 || !anchor.has(e.a) || !anchor.has(e.b)).filter(e => { const p = V.get(e.a), q = V.get(e.b); if (p && q && dot3(m3mulv(e.Rab, p), q) < 0.985) { bad++; return false; } return true; });
+        for (let i = 0; i < n; i++) if (!anchor.has(i)) { const c = m3mulv(m3t(P.R[i]), P.T[i]); R0[i] = stood[i]; T0[i] = m3mulv(stood[i], c); }
+        dropped = 0; untangle(chain, 'Standing the frames upright'); log(`room solve: stood up: ${freed.length} frames no longer held, ${keptLoops.length} loops, ${bad} against which way is up, ${dropped} dropped, cost ${g1.end.toFixed(0)}`);
+        // kept only where the frames' depth then agrees clearly better ten frames on (house 1: 27.6 -> 24.0%, house 2: 19.9 -> 20.4%): house 2 leans in few places, and standing those up bent a stretch that was right (2026-12-27)
+        const now = depthApart(D, P, { f, width, height }), better = now < 0.95 * apart; log(`room solve: ten frames on, depth is off by ${(100 * apart).toFixed(1)}% as it was, ${(100 * now).toFixed(1)}% stood up: ${better ? 'kept' : 'left as it was'}`);
+        if (!better) { P.R = old.R; P.T = old.T; R0.splice(0, n, ...old.R0); T0.splice(0, n, ...old.T0); anchor.clear(); for (const [k, v] of old.anchor) anchor.set(k, v); holds.splice(0, holds.length, ...old.holds); chainE.length = old.chain; ({ keptLoops, terms, g1, dropped } = old); floors = []; } }
+      log(`room solve: upright by ${good.length} of ${n} frames' own walls and floor: ${before} leaned over 8 degrees -> ${good.filter(m => lean(m) > 8).length}`); terms.push(...floors); floors = []; // held so in all that follows
+    }
+  } catch (e) { log(`room solve: frames not stood upright (${e.message})`); }
   // 4a. a floor is level and one height all through: every frame that sees some says how high it is over it and which way is up. Tied by its neighbours and a few loops alone, house 2's walk
   // sank and rose 80 cm and its rooms stood at different heights (2026-12-25). shortcut: a sunken room is taken up to the rest; a floor over 1.2 m off (upstairs) is left alone.
   try {
@@ -532,6 +558,26 @@ export function moveStretch(at, anchor, L, fits, { m3mul, m3t, m3mulv, so3Log, r
 export function seesFloor(all) {
   const at = (q, share) => q.map(m => m.h).sort((x, y) => x - y)[Math.floor(q.length * share)];
   return all.filter((m, k) => Math.abs(m.h - at(all.slice(Math.max(0, k - 10), k + 11), 0.5)) < 0.25 && m.h < at(all.filter(q => Math.abs(q.i - m.i) <= 60), 0.25) + 0.35);
+}
+
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// Which way is up in a frame (the camera's directions), by its own depth: where most surfaces are either level or upright, searched for up to 35 degrees round `up`. null where it can't
+// be told, as before one plain wall, which leaves every lean along it open.
+export function uprightIn(s, up, { f, width, height }) {
+  if (!s) return null; const kx = width / s.w / f, ky = height / s.h / f, r = 3, at = (x, y) => { const z = s.d[y * s.w + x]; return [(x + 0.5 - s.w / 2) * kx * z, (y + 0.5 - s.h / 2) * ky * z, z]; }, N = [];
+  for (let y = r; y < s.h - r; y += 7) for (let x = r; x < s.w - r; x += 7) { const l = at(x - r, y), q = at(x + r, y), t = at(x, y - r), b = at(x, y + r), z = s.d[y * s.w + x]; if (!(z > 0.2) || Math.abs(l[2] + q[2] - 2 * z) > 0.02 * z || Math.abs(t[2] + b[2] - 2 * z) > 0.02 * z) continue; const c = cross(q.map((v, k) => v - l[k]), b.map((v, k) => v - t[k])), L = Math.hypot(...c); if (L) N.push(c.map(v => v / L)); }
+  if (N.length < 60) return null; const a = perp(up), b = cross(up, a), turn = (p, q) => { const v = up.map((x, k) => x + p * a[k] + q * b[k]), L = Math.hypot(...v); return v.map(x => x / L); }, score = v => { let t = 0; for (const c of N) { const e = Math.abs(dot3(c, v)); if (e < 0.3) t += Math.exp(-((e / 0.1) ** 2)); else if (e > 0.96) t += Math.exp(-(((1 - e) / 0.012) ** 2)); } return t / N.length; };
+  let best = [-1, 0, 0]; const seek = (p0, q0, R, d) => { for (let p = p0 - R; p <= p0 + R + 1e-9; p += d) for (let q = q0 - R; q <= q0 + R + 1e-9; q += d) { const v = score(turn(p, q)); if (v > best[0]) best = [v, p, q]; } }; seek(0, 0, 0.7, 0.07); seek(best[1], best[2], 0.06, 0.02);
+  if (best[0] < 0.3) return null; for (let k = 0; k < 8; k++) { const t = k * Math.PI / 4; if (score(turn(best[1] + 0.2 * Math.cos(t), best[2] + 0.2 * Math.sin(t))) > 0.8 * best[0]) return null; } return turn(best[1], best[2]);
+}
+
+// How far each frame's depth is off the depth of the frame ten later, carried there by the cameras: the middle one, as a share of the distance.
+export function depthApart(D, P, { f, width, height }, gap = 10) {
+  const e = []; for (let i = 0; i + gap < P.R.length; i += 2) {
+    const s = D[i], q = D[i + gap], R = P.R[i], t = P.T[i], S = P.R[i + gap], u = P.T[i + gap]; if (!s || !q) continue; const fx = f * s.w / width, fy = f * s.h / height;
+    for (let y = 2; y < s.h; y += 5) for (let x = 2; x < s.w; x += 5) { const z = s.d[y * s.w + x]; if (!(z > 0.2 && z < 8)) continue; const c = [(x + 0.5 - s.w / 2) / fx * z - t[0], (y + 0.5 - s.h / 2) / fy * z - t[1], z - t[2]], X = [0, 1, 2].map(k => R[k] * c[0] + R[3 + k] * c[1] + R[6 + k] * c[2]), Q = [0, 1, 2].map(k => S[3 * k] * X[0] + S[3 * k + 1] * X[1] + S[3 * k + 2] * X[2] + u[k]); if (Q[2] < 0.2) continue;
+      const a = fx * Q[0] / Q[2] + q.w / 2, b = fy * Q[1] / Q[2] + q.h / 2; if (a < 0 || b < 0 || a >= q.w || b >= q.h) continue; const w = q.d[(b | 0) * q.w + (a | 0)]; if (w > 0) e.push(Math.abs(Q[2] - w) / w); } }
+  return e.length ? e.sort((a, b) => a - b)[e.length >> 1] : Infinity;
 }
 
 // The floor in one frame's depth, given about which way is up in it: { n (up, in the camera's directions), d (how high the camera is over it) }, or null. The lowest level surface there is

@@ -68,3 +68,17 @@ test('a stretch COLMAP laid in the wrong place is moved back in one piece, thoug
   const m = moveStretch(at, anchor, L, fits, geom); assert.ok(m.ok >= 34 && m.far > 1, `${m.ok} of 60 agree, moved ${m.far.toFixed(2)} m`);
   for (const [i, P] of m.at) { const c = cam(i), d = Math.hypot(...m3mulv(m3t(P.R), P.t).map((v, k) => v - m3mulv(m3t(c.R), c.t)[k])); assert.ok(d < 0.12, `frame ${i} is ${d.toFixed(2)} m off`); }
 });
+// a room corner filmed by a camera tilted and rolled: floor 1.4 m under it, walls 2 and 2.5 m off
+test('which way is up is told from one frame of a floor and two walls, and not from one plain wall', async () => {
+  const { uprightIn } = await import(process.env.RS || '../public/js/roomsolve.js'), w = 126, h = 168, f = 1000, width = 960, height = 1280, unit = v => { const L = Math.hypot(...v); return v.map(x => x / L); }, dot = (a, b) => a.reduce((s, x, k) => s + x * b[k], 0), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const up = unit([0.3, -1, -0.25]), n1 = unit(cross(up, [1, 0.2, 1])), n2 = cross(n1, up), planes = [[up, -1.4], [n1, dot(n1, [0, 0, 1]) > 0 ? 2 : -2], [n2, dot(n2, [0, 0, 1]) > 0 ? 2.5 : -2.5]];
+  const see = P => { const d = new Float32Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const r = [(x + 0.5 - w / 2) * width / w / f, (y + 0.5 - h / 2) * height / h / f, 1]; let z = Infinity; for (const [n, k] of P) { const t = k / dot(n, r); if (t > 0) z = Math.min(z, t); } d[y * w + x] = Number.isFinite(z) ? z : 0; } return { w, h, d }; };
+  const got = uprightIn(see(planes), [0, -1, 0], { f, width, height }); assert.ok(got); const off = Math.acos(Math.min(1, dot(got, up))) * 180 / Math.PI; assert.ok(off < 3, `${off.toFixed(1)} degrees off`);
+  assert.equal(uprightIn(see([planes[1]]), [0, -1, 0], { f, width, height }), null);
+});
+test('cameras that agree with the depth ten frames on score better than ones that do not', async () => {
+  const { depthApart } = await import('../public/js/roomsolve.js'), w = 40, h = 60, n = 30, I = [1, 0, 0, 0, 1, 0, 0, 0, 1], o = { f: 100, width: 40, height: 60 };
+  // walking 2 cm a frame straight at a wall 4 m off
+  const D = Array.from({ length: n }, (_, i) => ({ w, h, d: new Float32Array(w * h).fill(4 - 0.02 * i) })), P = k => ({ R: Array(n).fill(I), T: Array.from({ length: n }, (_, i) => [0, 0, -0.02 * i * k]) });
+  assert.ok(depthApart(D, P(1), o) < 1e-6); assert.ok(depthApart(D, P(3), o) > 0.05); assert.equal(depthApart([], P(1), o), Infinity);
+});

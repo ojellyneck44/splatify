@@ -177,7 +177,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, ben
     else if (localStorage.getItem('splatlet.layout') !== '0') try { layout = await layoutOf(first, sel, F, lens.f, log); } catch (e) { log(`colmap: its layout not kept (${e.message})`); }
   }
   if (byDepth) { // every frame placed by depth (js/roomsolve.js); 0: COLMAP's mapper, for tests
-    const { roomSolve } = await import('./roomsolve.js?v=25'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
+    const { roomSolve } = await import('./roomsolve.js?v=26'), b = await createImageBitmap(files[0]), m = await SiftMatcher.create();
     try { rc = await roomSolve(files, features, matches, { layout, more: loma && ((f, m) => loma.join(f, m, loma.found)), f: lens.f, width: b.width, height: b.height, matcher: m, dump: localStorage.getItem('splatlet.roomdump') === '1' ? d => dumpRoom(d, files) : null, log, onProgress: (p, w) => onProgress({ stage: 'mapping', done: p, total: 1, words: w }) }); }
     catch (e) { log(`room solve failed (${e.message}); COLMAP's mapper instead`); rc = null; } finally { b.close(); m.destroy(); }
   }
