@@ -198,8 +198,11 @@ return wall > thing + thru; });
     const put = (deep, h) => ({ h, x, z, w: (w > d ? wide : deep) * u, d: (w > d ? deep : wide) * u, turn: 0, r: 0 }), stand = put(0.42, keep(foot, 0.25, 0.7));
     // nor a cupboard made of a part of that same screen: house 1's TV had one standing in it (2026-12-27), and where it was asked for last, its 1.3 m was kept for a stand of 2.1 (2026-12-28)
     out.splice(0, out.length, ...out.filter(t => !(t.name === 'TV cabinet' && t.w < wide * u && inBlock({ ...stand, w: stand.w + 0.3 * u, d: stand.d + 0.3 * u }, t.x, t.z))));
+    // the screen only where its outline is over the stand: as wide as the stand, house 1's had a patch of wall painted on it (2026-12-28)
+    const screen = put(0.08, top), over = []; S.out.forEach(t => { if (t.kind === 'tv') for (let i = 0; i < t.pts.length; i += 4) if (t.pts[i + 2] > stand.h + 0.1 && mine.has(Math.floor((t.pts[i + 1] - lo[1]) / c) * nx + Math.floor((t.pts[i] - lo[0]) / c))) over.push(t.pts[i + (w > d ? 0 : 1)]); });
+    if (over.length > 40) { const mid = w > d ? x : z, a = Math.max(pick(over, 0.02), mid - wide / 2 * u), b = Math.min(pick(over, 0.98), mid + wide / 2 * u); if (b - a > 0.6 * u) { screen[w > d ? 'x' : 'z'] = (a + b) / 2; screen[w > d ? 'w' : 'd'] = b - a; } }
     if (out.some(t => ['cabinet', 'couch', 'fridge'].includes(t.kind) && inBlock({ x: t.x, z: t.z, w: t.w + 0.3 * u, d: t.d + 0.3 * u, turn: t.turn, r: 0 }, x, z))) continue;
-    out.push({ kind: 'tv', name: 'TV', frames, x, z, w: stand.w, d: stand.d, turn: 0, tall: top, area: 0.42 * wide, fit: 1, wall: false, blocks: [stand, put(0.08, top)] });
+    out.push({ kind: 'tv', name: 'TV', frames, x, z, w: stand.w, d: stand.d, turn: 0, tall: top, area: 0.42 * wide, fit: 1, wall: false, blocks: [stand, screen] });
   } }
   // a TV that stands across a corner, or in a cabinet of its own away from the walls: along the way its screen faces
   S.out.filter(t => t.kind === 'tv' && t.frames >= 5).forEach(t => { const P = []; for (let i = 0; i < t.pts.length; i += 4) if (t.pts[i + 2] > 0.3) P.push([t.pts[i], t.pts[i + 1], t.pts[i + 2]]); if (P.length < 40) return; const [X, Z] = [0, 1].map(k => pick(P.map(p => p[k]), 0.5)), N = P.filter(p => Math.hypot(p[0] - X, p[1] - Z) < 1.1 * u); if (out.some(o => /^TV/.test(o.name) && Math.hypot(o.x - X, o.z - Z) < 1.2 * u)) return;
