@@ -58,6 +58,9 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
     return n; })()); // kept with the frame: furniture as pieces of its own is painted one by one
   const same = (vi, qx, qy, N) => { const v = views[vi], i = 3 * (Math.floor(qy * v.dh) * v.dw + Math.floor(qx * v.dw)), n = faces[vi]; if (!n[i] && !n[i + 1] && !n[i + 2]) return 0.4; const c = (n[i] * N[0] + n[i + 1] * N[1] + n[i + 2] * N[2]) / 127; return Math.max(0, Math.min(1, (c - 0.35) / 0.4)); }; // full within 41 degrees, none past 70
   const fits = (v, qx, qy, z) => { if (qx < 0.01 || qy < 0.01 || qx > 0.99 || qy > 0.99) return 0; const d = v.depth[Math.floor(qy * v.dh) * v.dw + Math.floor(qx * v.dw)]; if (!(d > 0)) return 0; const m = (d - z) / (0.025 * u + 0.025 * z); return Math.exp(-m * m); };
+  // the flat floor is painted from each frame standing on its own floor: frames by house 1's front entrance stand 10 to 40 cm too low for it, and it stayed blank (2026-12-28). Nothing level lies under a floor, so only frames that see theirs lower are moved
+  const stood = views.map((v, vi) => { const { R, t: s, depth: d, dw: w, dh: h } = v, n = faces[vi], H = []; for (let y = 2; y < h; y += 3) for (let x = 2; x < w; x += 3) { const i = y * w + x, z = d[i]; if (!(z > 0) || z > 5 * u || n[3 * i] * up[0] + n[3 * i + 1] * up[1] + n[3 * i + 2] * up[2] < 119) continue; const q = [((x + 0.5) / w - v.cx) / v.fx * z - s[0], ((y + 0.5) / h - v.cy) / v.fy * z - s[1], z - s[2]]; H.push([0, 1, 2].reduce((o, k) => o + up[k] * (R[k] * q[0] + R[3 + k] * q[1] + R[6 + k] * q[2]), 0) - floor); }
+    if (H.length < 40) return v; H.sort((a, b) => a - b); const low = H[H.length >> 2]; if (low > -0.1 * u || low < -0.6 * u) return v; const D = up.map(a => a * low); return { ...v, t: [0, 1, 2].map(k => s[k] + R[3 * k] * D[0] + R[3 * k + 1] * D[1] + R[3 * k + 2] * D[2]) }; });
   const sees = new Uint8Array(views.length).fill(list.some(S => S.flat) ? 1 : 0);
   views.forEach((v, vi) => { const { R, t: s, fx, fy, cx, cy } = v; for (const S of list) if (!S.flat) each(S, v, eye[vi], (c, X, cos, z0) => { sees[vi] = 1; for (let i = 0; i < nT; i++) { const e = T[i] * u, a = X[0] + e * S.N[0], b = X[1] + e * S.N[1], g = X[2] + e * S.N[2], z = R[6] * a + R[7] * b + R[8] * g + s[2]; if (z > 0.1 * u) vote[nT * c + i] += cos * fits(v, fx * (R[0] * a + R[1] * b + R[2] * g + s[0]) / z + cx, fy * (R[3] * a + R[4] * b + R[5] * g + s[1]) / z + cy, z); } }); });
   const blur = (a, S, n, r) => { const { cw, ch } = S, at = n * S.at, B = new Float32Array(n * cw * ch); for (let y = 0; y < ch; y++) for (let i = 0; i < n; i++) { let q = 0; for (let x = -r; x < cw; x++) { if (x + r < cw) q += a[at + n * (y * cw + x + r) + i]; if (x - r - 1 >= 0) q -= a[at + n * (y * cw + x - r - 1) + i]; if (x >= 0) B[n * (y * cw + x) + i] = q; } } for (let x = 0; x < cw; x++) for (let i = 0; i < n; i++) { let q = 0; for (let y = -r; y < ch; y++) { if (y + r < ch) q += B[n * ((y + r) * cw + x) + i]; if (y - r - 1 >= 0) q -= B[n * ((y - r - 1) * cw + x) + i]; if (y >= 0) a[at + n * (y * cw + x) + i] = q; } } };
@@ -68,7 +71,7 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
   const who = new Int16Array(KEEP * nc).fill(-1), how = new Float32Array(KEEP * nc), col = new Float32Array(3 * KEEP * nc);
   for (let vi = 0; vi < views.length; vi++) {
     if (!sees[vi]) continue; const v = views[vi], im = await ready(v); v.fine ??= detail(im);
-    for (const S of list) each(S, v, eye[vi], (c, X, cos, z, bx, by) => {
+    for (const S of list) each(S, S.flat ? stood[vi] : v, eye[vi], (c, X, cos, z, bx, by) => {
       const best = fits(v, bx, by, z) * same(vi, bx, by, S.N); if (best < 0.05) return; const near = Math.min(1, v.fy * im.h * cos / (z * k)), edge = Math.min(1, 12 * Math.min(bx, by, 1 - bx, 1 - by)), w = best * near * near * cos * (0.3 + 0.7 * edge);
       let j = KEEP * c, e = j + KEEP, m = j; for (; j < e; j++) if (how[j] < how[m]) m = j; if (w <= how[m]) return;
       const rx = Math.max(1, (0.35 * cell * v.fx * im.w / z) | 0); let r = 0, g = 0, l = 0; for (const [ix, iy] of [[0, 0], [rx, 0], [-rx, 0], [0, rx], [0, -rx]]) { const o = im.n * (Math.min(im.h - 1, Math.max(0, ((by * im.h) | 0) + iy)) * im.w + Math.min(im.w - 1, Math.max(0, ((bx * im.w) | 0) + ix))); r += im.d[o]; g += im.d[o + 1]; l += im.d[o + 2]; }
@@ -77,10 +80,11 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
     onProgress(0.15 + 0.35 * (vi + 1) / views.length);
   }
   // ---- the frames' light evened: each one's gain, from the places it shares with others ----
+  const level = new Uint8Array(nc); for (const S of list) if (S.flat) level.fill(1, S.at, S.at + S.cw * S.ch); // a frame moved onto the floor doesn't set the light by it: its planks may lie a little off
   const G = new Float32Array(3 * views.length).fill(1), mid = new Float32Array(3 * nc).fill(-1);
   for (let it = 0; it < 6; it++) {
     for (let c = 0; c < nc; c++) for (let b = 0; b < 3; b++) { const V = []; for (let j = KEEP * c; j < KEEP * c + KEEP; j++) if (who[j] >= 0) V.push(col[3 * j + b] * G[3 * who[j] + b]); if (V.length) { V.sort((x, y) => x - y); mid[3 * c + b] = V.length & 1 ? V[V.length >> 1] : (V[V.length / 2] + V[V.length / 2 - 1]) / 2; } }
-    if (it === 5) break; const R = Array.from({ length: 3 * views.length }, () => []); for (let j = 0; j < KEEP * nc; j++) { if (who[j] < 0) continue; const c = (j / KEEP) | 0; if (who[KEEP * c + 1] < 0) continue; for (let b = 0; b < 3; b++) if (col[3 * j + b] > 12 && col[3 * j + b] < 245 && mid[3 * c + b] > 8) R[3 * who[j] + b].push(Math.log(mid[3 * c + b] / col[3 * j + b])); }
+    if (it === 5) break; const R = Array.from({ length: 3 * views.length }, () => []); for (let j = 0; j < KEEP * nc; j++) { if (who[j] < 0) continue; const c = (j / KEEP) | 0; if (who[KEEP * c + 1] < 0 || (level[c] && stood[who[j]] !== views[who[j]])) continue; for (let b = 0; b < 3; b++) if (col[3 * j + b] > 12 && col[3 * j + b] < 245 && mid[3 * c + b] > 8) R[3 * who[j] + b].push(Math.log(mid[3 * c + b] / col[3 * j + b])); }
     R.forEach((r, i) => { if (r.length < 30) return; r.sort((a, b) => a - b); G[i] = Math.min(1.8, Math.max(0.55, Math.exp(0.97 * r[r.length >> 1]))); });
   }
   // ---- the best that agree with the rest; a cell keeps to the frames its neighbours use, so a picture on the wall comes from one or two frames ----
@@ -98,8 +102,8 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
   // ---- the picture ----
   const sum = new Float32Array(4 * A * A), by = Array.from({ length: views.length }, () => []); for (const [si, S] of list.entries()) { const on = new Set(); for (let j = KEEP * S.at; j < KEEP * (S.at + S.cw * S.ch); j++) if (how[j] > 0.004) on.add(who[j]); for (const v of on) by[v].push(si); }
   for (let vi = 0; vi < views.length; vi++) {
-    if (!by[vi].length) continue; const v = views[vi], { R, t: s, fx, fy, cx, cy } = v, im = await ready(v), g = [G[3 * vi], G[3 * vi + 1], G[3 * vi + 2]];
-    for (const si of by[vi]) { const S = list[si], W = new Float32Array(S.cw * S.ch);
+    if (!by[vi].length) continue; const v = views[vi], { R, fx, fy, cx, cy } = v, im = await ready(v), g = [G[3 * vi], G[3 * vi + 1], G[3 * vi + 2]];
+    for (const si of by[vi]) { const S = list[si], s = (S.flat ? stood[vi] : v).t, W = new Float32Array(S.cw * S.ch);
       for (let c = 0; c < W.length; c++) { const j = used[S.at + c] ? slot(S.at + c, vi) : -1; if (j >= 0) W[c] = how[j]; }
       // between four cells' middles, everything runs evenly
       for (let y = 0; y < S.ch - 1; y++) for (let x = 0; x < S.cw - 1; x++) {

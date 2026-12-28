@@ -110,6 +110,12 @@ test('a scrap of colour in a part nobody filmed is left out, and what was filmed
   assert.equal(red, 0); assert.ok(beige > 50000, `${beige} beige`);
 });
 
+test('a frame that stands 30 cm too low still paints the floor, and one that sees only something higher does not', async () => {
+  const { paintHouse } = await import('../public/js/housepaint.js'), W = 90, H = 90, view = z => ({ R: [1, 0, 0, 0, 0, 1, 0, -1, 0], t: [0, 0, 0.5], fx: 0.5, fy: 0.5, cx: 0.5, cy: 0.5, depth: new Float32Array(W * H).fill(z), dw: W, dh: H, load: async () => ({ rgb: new Uint8Array(3 * W * H).map((_, i) => [40, 140, 60][i % 3]), w: W, h: H }) }); // looks straight down from 1.5 over the floor
+  const green = async z => { const mesh = { positions: Float32Array.from([-1, -1, -1, -1, -1, 1, 1, -1, 1, 1, -1, -1]), indices: Uint32Array.from([0, 1, 2, 0, 2, 3]), outward: true, room: { ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], ends: [[-1, 1], [-1, 1], [-1, 1]], house: { u: 1, edges: [[-1, 1, 1, 1]], things: [] } } }, d = (await paintHouse(mesh, [view(z), view(z)], { atlasSize: 512 })).atlas.rgba; let n = 0; for (let i = 0; i < d.length; i += 4) if (Math.abs(d[i] - 40) < 12 && Math.abs(d[i + 1] - 140) < 12) n++; return n; };
+  assert.ok(await green(1.5) > 10000); assert.ok(await green(1.8) > 10000); assert.equal(await green(1.0), 0);
+});
+
 test('a table with a corner through a wall is pulled back to it, and one inside stays as it is', async () => {
   const { pulled } = await import('../public/js/house.js'), in_ = (x, z) => x <= 1 || z <= 0.6, B = { x: 0.5, z: 0.5, w: 1.4, d: 0.9, h: 0.75, turn: 0, r: 0 }; // the house's wall is at x = 1 past z = 0.6
   const q = pulled(B, in_, 1); assert.ok(q.x + q.w / 2 <= 1.001, `right side at ${q.x + q.w / 2}`); assert.ok(Math.abs(q.x - q.w / 2 + 0.2) < 1e-6 && q.d === 0.9); assert.deepEqual(pulled({ ...B, x: 0.2 }, in_, 1), { ...B, x: 0.2 });
