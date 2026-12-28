@@ -45,8 +45,10 @@ test('told what the frames show, it makes the table a table, once', () => {
   const c = printCheck(houseMesh(F, { surfaceNets, windsOutward }, { res: 220, wall: 0.06 })); assert.deepEqual([c.pieces, c.openEdges, c.pinchedEdges], [1, 0, 0]);
 });
 test('a screen low on a wall is a TV on a stand', () => {
-  const see = m => { const of = new Uint8Array(m.w * m.h); m.depth.forEach((d, i) => { const c = [(i % m.w + 0.5 - m.cx) / m.fx, (Math.floor(i / m.w) + 0.5 - m.cy) / m.fy, 1], p = [0, 1, 2].map(k => m.C[k] + d * (m.R[k] * c[0] + m.R[3 + k] * c[1] + m.R[6 + k] * c[2])); of[i] = p[0] > BOX[0] - 0.02 && p[0] < BOX[2] + 0.02 && Math.abs(p[2] - BOX[1]) < 0.02 && p[1] > 0.1 && p[1] < 0.8 ? 1 : 0; }); return { w: m.w, h: m.h, of, segs: [{ k: 199, sure: 1 }, { k: 72, sure: 1 }] }; };
+  const see = (m, peak = 0) => { const of = new Uint8Array(m.w * m.h); m.depth.forEach((d, i) => { const c = [(i % m.w + 0.5 - m.cx) / m.fx, (Math.floor(i / m.w) + 0.5 - m.cy) / m.fy, 1], p = [0, 1, 2].map(k => m.C[k] + d * (m.R[k] * c[0] + m.R[3 + k] * c[1] + m.R[6 + k] * c[2])); of[i] = p[0] > BOX[0] - 0.02 && p[0] < BOX[2] + 0.02 && Math.abs(p[2] - (peak ? 0 : BOX[1])) < 0.02 && p[1] > 0.1 && p[1] < (peak && Math.abs(p[0] - 2.8) < 0.45 ? 1.75 : 0.8) ? 1 : 0; }); return { w: m.w, h: m.h, of, segs: [{ k: 199, sure: 1 }, { k: 72, sure: 1 }] }; };
   const T = houseShape(maps.map(m => ({ ...m, depth: m.depth.slice(), see: see(m) })), shape, {}).house.things.filter(t => t.name === 'TV'); assert.equal(T.length, 1); assert.ok(Math.abs(T[0].w - 1.6) < 0.3 && T[0].blocks[1].h > T[0].blocks[0].h, JSON.stringify(T[0]));
+  // on the wall, its middle seen as high as a cupboard: still one TV as wide as its stand, no cabinet made of that part
+  const H = houseShape(maps.map(m => ({ ...m, depth: m.depth.slice(), see: see(m, 1) })), shape, {}).house.things.filter(t => /^TV/.test(t.name)); assert.deepEqual(H.map(t => t.name), ['TV']); assert.ok(Math.abs(H[0].w - 1.6) < 0.3, JSON.stringify(H[0]));
 });
 test('a table as high as a worktop that nobody can look under is a kitchen island', async () => {
   const { filled } = await import('../public/js/houselook.js'), t = { kind: 'table', blocks: [{ x: 0, z: 0, w: 1.1, d: 1.1, h: 0.86, turn: 0, r: 0 }] };
