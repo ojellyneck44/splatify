@@ -106,6 +106,12 @@ export function oneChair(L, seen, u, log = () => {}) {
   return L;
 }
 
+// Two fridges within a step and a half are one, where most frames put it: house 2's second one was the lamp by the curtain, in 2 frames against 5 (2026-12-28).
+export function oneFridge(L, u, log = () => {}) {
+  const F = L.filter(t => t.kind === 'fridge').sort((a, b) => b.frames - a.frames); for (let i = F.length - 1; i > 0; i--) if (F.slice(0, i).some(o => Math.hypot(o.x - F[i].x, o.z - F[i].z) < 1.5 * u)) { log('a second fridge beside the first: left out'); L.splice(L.indexOf(F[i]), 1); }
+  return L;
+}
+
 // The things as built: seats with backs, table tops on a foot, steps, a tree that comes to a point. Sizes in the plan's units, heights in metres. tops: housethings.js heights, cleared where
 // these stand, so that what's left there isn't found again. Returns [{ name, kind, x, z, w, d, turn, tall, area, blocks }].
 export function furnish(maps, shape, plan, tops, { solid = null, log = () => {} } = {}) {
@@ -208,6 +214,7 @@ return wall > thing + thru; });
     for (let i = 0; i < n; i++) { if (across && i && i < n - 1) continue; const e = (i - (n - 1) / 2) * 0.62 * u, x = X + (c.w > c.d ? e : 0), z = Z + (c.w > c.d ? 0 : e), onX = W - Math.abs(x) < D - Math.abs(z), s = Math.sign(onX ? x : z) || 1, S = 0.45 * u, px = onX ? s * (W + 0.05 * u) : keep(x, -W + S / 2, W - S / 2), pz = onX ? keep(z, -D + S / 2, D - S / 2) : s * (D + 0.05 * u), at = (x, z) => ({ x: t.x + x * cs - z * sn, z: t.z + x * sn + z * cs }), seat = at(px, pz); if (!inRoom(seat.x, seat.z) || out.some(o => o.seat && Math.hypot(o.x - seat.x, o.z - seat.z) < 0.5 * u)) continue;
       const back = at(px + (onX ? s * (S / 2 - 0.04 * u) : 0), pz + (onX ? 0 : s * (S / 2 - 0.04 * u))); out.push({ kind: 'chair', name: 'Chair', seat: true, frames: c.frames, ...seat, w: S, d: S, turn: t.turn, tall: 0.9, area: 0.2, fit: c.fit, wall: false, blocks: [{ h: 0.45, ...seat, w: S, d: S, turn: t.turn, r: 0 }, { h: 0.9, ...back, w: onX ? 0.08 * u : S, d: onX ? S : 0.08 * u, turn: t.turn, r: 0 }] }); }
   } }
+  oneFridge(out, u, log);
   oneChair(out, S.out.filter(t => t.kind === 'chair').flatMap(t => t.each).map(({ f, at }) => { const K = [...at.keys()]; return { f, x: lo[0] + (pick(K.map(q => q % nx), 0.5) + 0.5) * c, z: lo[1] + (pick(K.map(q => Math.floor(q / nx)), 0.5) + 0.5) * c }; }), u, log);
   // nothing stands in another thing: what was seen in more frames stays
   for (let i = out.length - 1; i >= 0; i--) { const t = out[i]; if (t.seat || !['chair', 'table', 'case'].includes(t.kind)) continue; const by = ([x, z]) => out.some(o => o !== t && (['couch', 'cabinet', 'fridge', 'bed', 'tree', 'tv'].includes(o.kind) || (t.kind === 'chair' && o.kind === 'table' && o.tall < 0.55 /* a coffee table: no chair tucks under it */)) && inBlock({ ...o, r: 0 }, x, z)); let n = 0, k = 0; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const X = a * t.w / 5, Z = b * t.d / 5; n++; if (by([t.x + X * Math.cos(t.turn) - Z * Math.sin(t.turn), t.z + X * Math.sin(t.turn) + Z * Math.cos(t.turn)])) k++; } if (k > 0.3 * n) out.splice(i, 1); }

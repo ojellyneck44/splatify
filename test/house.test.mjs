@@ -5,10 +5,11 @@ import { surfaceNets, windsOutward } from '../public/js/mesh.js'; import { house
 const H = 2.5, WALLS = [[0, 0, 10, 0], [10, 0, 10, 4], [10, 4, 6, 4], [6, 4, 6, 5], [6, 5, 0, 5], [0, 5, 0, 0], [6, 0, 6, 1.5], [6, 2.7, 6, 4]], BOX = [2, 1.8, 3.6, 2.6, 0.75]; // two rooms and the wall between them, with a doorway; a table
 const cast = (o, d) => { let best = 1e9; const y = d[1] > 0 ? (H - o[1]) / d[1] : -o[1] / d[1]; if (y > 0) best = y; for (const [a, b, c, e] of WALLS) { const dx = c - a, dz = e - b, k = d[0] * dz - d[2] * dx; if (Math.abs(k) < 1e-9) continue; const s = ((a - o[0]) * dz - (b - o[2]) * dx) / k, v = ((a - o[0]) * d[2] - (b - o[2]) * d[0]) / k; if (s > 1e-6 && v >= 0 && v <= 1) best = Math.min(best, s); }
   let n = 0, f = 1e9; [[0, BOX[0], BOX[2]], [1, 0, BOX[4]], [2, BOX[1], BOX[3]]].forEach(([k, l, h]) => { const p = (l - o[k]) / d[k], q = (h - o[k]) / d[k]; n = Math.max(n, Math.min(p, q)); f = Math.min(f, Math.max(p, q)); }); return n < f && n > 1e-6 ? Math.min(best, n) : best; };
-const maps = []; for (const [x, z] of [[1, 1], [3, 1], [5, 1], [5, 4], [3, 4], [1, 4], [1, 2.4], [7, 1], [9, 1], [9, 3], [7, 3], [8, 2]]) for (let k = 0; k < 8; k++) {
+const look = (x, z, k) => {
   const a = k * Math.PI / 4 + 0.1, tilt = -0.25, f = [Math.cos(a) * Math.cos(tilt), Math.sin(tilt), Math.sin(a) * Math.cos(tilt)], r = [-Math.sin(a), 0, Math.cos(a)], dn = [f[1] * r[2] - f[2] * r[1], f[2] * r[0] - f[0] * r[2], f[0] * r[1] - f[1] * r[0]], R = [...r, ...dn, ...f], C = [x, 1.4, z], t = [0, 1, 2].map(i => -(R[3 * i] * C[0] + R[3 * i + 1] * C[1] + R[3 * i + 2] * C[2])), w = 120, h = 90, fx = 75, depth = new Float32Array(w * h), seen = [];
-  for (let v = 0; v < h; v++) for (let u = 0; u < w; u++) { const p = (u + 0.5 - w / 2) / fx, q = (v + 0.5 - h / 2) / fx, d = [0, 1, 2].map(i => r[i] * p + dn[i] * q + f[i]), s = cast(C, d); depth[v * w + u] = s; if (u % 12 === 5 && v % 12 === 5) seen.push(C.map((c, i) => c + s * d[i])); } maps.push({ R, t, fx, fy: fx, cx: w / 2, cy: h / 2, w, h, depth, seen, C });
-}
+  for (let v = 0; v < h; v++) for (let u = 0; u < w; u++) { const p = (u + 0.5 - w / 2) / fx, q = (v + 0.5 - h / 2) / fx, d = [0, 1, 2].map(i => r[i] * p + dn[i] * q + f[i]), s = cast(C, d); depth[v * w + u] = s; if (u % 12 === 5 && v % 12 === 5) seen.push(C.map((c, i) => c + s * d[i])); } return { R, t, fx, fy: fx, cx: w / 2, cy: h / 2, w, h, depth, seen, C };
+};
+const maps = []; for (const [x, z] of [[1, 1], [3, 1], [5, 1], [5, 4], [3, 4], [1, 4], [1, 2.4], [7, 1], [9, 1], [9, 3], [7, 3], [8, 2]]) for (let k = 0; k < 8; k++) maps.push(look(x, z, k));
 const shape = { ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], size: 10, planes: [[0, -1, 0], [0, 1, 10], [1, -1, 0], [1, 1, H], [2, -1, 0], [2, 1, 5]].map(([axis, side, at]) => ({ axis, side, at, n: 100 })) };
 const S = houseShape(maps, shape, {});
 const area = P => Math.abs(P.reduce((s, p, i) => { const q = P[(i + 1) % P.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
@@ -186,4 +187,12 @@ test('where a lighter photo takes over on a plain wall no step is left, and a do
   for (let c = 0; c < nc; c++) { const x = c % cw, w = Math.max(0, Math.min(1, (x - 17) / 4)), put = (j, v, h, g) => { who[KEEP * c + j] = v; how[KEEP * c + j] = h; col.fill(own(x) * g, 3 * (KEEP * c + j), 3 * (KEEP * c + j) + 3); }; if (w < 1) put(0, 0, 1 - w, 1); if (w > 0) put(1, 1, w, 1.2); mid.fill(own(x), 3 * c, 3 * c + 3); }
   const k = seamless([{ cw, ch, at: 0 }], { used: new Uint8Array(nc).fill(1), who, how, col, G: new Float32Array(6).fill(1), mid, nc, KEEP }), at = x => { const c = 5 * cw + x; return k[3 * c] * (how[KEEP * c] * col[3 * KEEP * c] + how[KEEP * c + 1] * col[3 * (KEEP * c + 1)]); };
   for (let x = 1; x < 29; x++) assert.ok(Math.abs(at(x) / at(x - 1) - 1) < 0.015, `a step at ${x}: ${at(x - 1)} ${at(x)}`); assert.ok(at(31) / at(28) < 0.56);
+});
+test('a wall far from everyone who filmed it still ends the room: its floor is not cut off where the looks got too long to count', async () => {
+  const room = [[0, 0, 6.6, 0], [6.6, 0, 6.6, 3], [6.6, 3, 5.7, 3], [5.7, 3, 5.7, 4], [5.7, 4, 0, 4], [0, 4, 0, 0]], kept = WALLS.splice(0, WALLS.length, ...room), far = []; try { for (const [x, z] of [[0.6, 1], [1.2, 1], [1.8, 1], [1.8, 2], [1.8, 3], [1.2, 3], [0.6, 3], [0.6, 2]]) for (let k = 0; k < 8; k++) far.push(look(x, z, k)); } finally { WALLS.splice(0, WALLS.length, ...kept); }
+  const h = houseShape(far, { ...shape, planes: shape.planes.map(p => p.axis === 0 && p.side > 0 ? { ...p, at: 6.6 } : p.axis === 2 && p.side > 0 ? { ...p, at: 4 } : p) }, {})?.house; assert.ok(h); assert.ok(Math.abs(Math.max(...h.edges.flatMap(e => [e[0], e[2]])) - 6.6) < 0.15, `ends at ${Math.max(...h.edges.flatMap(e => [e[0], e[2]])).toFixed(2)}, not 6.6`);
+});
+test('of two fridges a step apart the one more frames show is kept; one across the house stays too', async () => {
+  const { oneFridge } = await import('../public/js/houseseen.js'), f = (x, frames) => ({ kind: 'fridge', x, z: 0, frames });
+  assert.deepEqual(oneFridge([f(0, 2), f(1.1, 5), f(6, 3)], 1).map(t => t.x), [1.1, 6]);
 });
