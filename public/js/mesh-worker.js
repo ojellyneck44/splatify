@@ -10,12 +10,12 @@ import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=9';
 import { ringCams, textureMesh, drawSteps, pickFace } from './texture.js?v=59';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=12';
 import { modelBox } from './isolate.js?v=13';
-import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=87';
+import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=88';
 import { roomSpans } from './room.js?v=15';
-import { paintHouse, readPhotos } from './housepaint.js?v=14';
+import { paintHouse, readPhotos } from './housepaint.js?v=15';
 import { slabs } from './houseedge.js?v=2';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=95';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=96';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -71,7 +71,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
     if (asRoom && print?.bed) { // in pieces for a printer: 'check' cuts them and sends the plan, '3mf' or 'stl' the files
       const cams = fewer(view.cams, view.shape.house ? 90 : 240), mapKey = `${url} scene`, report = (a, b) => p => postMessage({ progress: a + (b - a) * p });
       let maps = view.shape.house ? [] : mapsCache.get(mapKey); if (!maps) mapsCache.set(mapKey, maps = roomViews(s, cams, { ...lean, onProgress: report(0, 0.4) }));
-      if (!made.has(key)) { for (const k of made.keys()) if (k.includes('"bed"')) made.delete(k); made.set(key, await cutRoomUp(maps, view.shape, print, report(0.4, 1))); } // one cutting kept: each is hundreds of MB
+      if (!made.has(key)) { ghost(s.pos, i => s.alpha[i] > 0.3, view.shape.ax[1], view.eye, null, 0.02); for (const k of made.keys()) if (k.includes('"bed"')) made.delete(k); made.set(key, await cutRoomUp(maps, view.shape, print, report(0.4, 1))); } // one cutting kept: each is hundreds of MB
       const M = made.get(key);
       if (format === 'check') postMessage({ pieces: M.pieces.map(({ name, check }) => ({ name, check })), map: M.map, things: M.things ??= thingsOf(M.whole, view.shape, print.mmPer) });
       else { splat.pics ??= {}; splat.pics.paint = splat.paint; postMessage({ blob: await piecesZip(M, { s, cams, up: view.up, ax: view.shape.ax, mmPer: print.mmPer, format, name, ceiling: print.ceiling, bed: print.bed, cache: splat.pics }, report(0, 1)) }); }
@@ -102,7 +102,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
         // the size chosen is the longest side; walls and floor 2.5 mm thick on the print
         const spans = roomSpans(view.shape), high = spans[1], long = Math.max(...spans);
         if (print?.look && splat.photos && view.shape.house && !splat.tops) try { splat.tops = await slabs(splat.photos, view.shape); view.shape.house.things.forEach((t, i) => { t.top = splat.tops[i]; }); } catch { splat.tops = []; } // how thick each table's and worktop's top is, from the video's frames
-        mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3, things: print.things, look: print.look && (splat.photos || true) /* sofas take their shape from them (js/housecarve.js) */ } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + (shapeOnly ? 0.75 : 0.1) * p }) });
+        mesh = roomMesh(maps, view.shape, { res: Math.round(Math.min(360, Math.max(180, long / (0.025 * high / 2.5)))), /* ~2.5 cm cells (floor to ceiling taken as 2.5 m): a whole floor had 8 cm at 180 */ massing: print && !print.floorPlan ? { passes: 3, things: print.things, mm: print.mmPer, bed: print.plate, look: print.look && (splat.photos || true) /* sofas take their shape from them (js/housecarve.js) */ } : false, /* what stands in the room solid on the floor, for a one-colour print (room-mesh.js) */ floorPlan: !!print?.floorPlan, smooth: print?.floorPlan ? 0 : 4, even: print?.floorPlan ? 0 : 2.0, wall: print ? Math.min(0.12, 2.5 / print.sizeMm * long / high) : 0.03, post: g => prepareForPrint(g, [0, 1, 0], { sizeMm: (print?.sizeMm || 150) * high / long, thicken: !!print?.thicken, hollow: false, stand: false }), onProgress: p => postMessage({ progress: 0.22 + (shapeOnly ? 0.75 : 0.1) * p }) });
         const ground = view.shape.planes.find(p => p.axis === 1 && p.side < 0); if (ground) box = { c: [0, 0, 0], up: view.shape.ax[1], floor: ground.at }; // for its real height
       } else mesh = await crew.run(tsdfSteps(s, cams, { box, up: view.box?.up || view.up || [0, -1, 0], floorPlane: view.box?.plane ?? null, grass, cachedMaps: mapsCache.get(mapKey) || null, onMaps: m => { if (!PHONE) mapsCache.set(mapKey, m); }, res: fine ? 400 : 300, /* fine: the model page's High detail (2026-12-22): a third finer grid, about twice the triangles (Splat 24: 219,642 -> 399,162) */ smooth: 12,
         // a sparse splat (a phone's: ~100k splats against 600-900k from a computer) draws noisy depth, and its models came out gouged
@@ -207,7 +207,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       let things = null, zipped = false;
       if (asRoom && format === 'check') things = thingsOf(mesh, view.shape, mmPer);
       if (asRoom && blob) { // furniture as pieces of its own, and a ceiling: files of their own beside the room's
-        const safe = name.replace(/[^\w .-]/g, '').trim() || 'room', more = await extraFiles(mesh, { s, cams: view.cams, up: view.up, ax: view.shape.ax, mmPer, format, safe, ceiling: print.ceiling, cache: Object.assign(splat.pics ??= {}, { paint: splat.paint }) });
+        const safe = name.replace(/[^\w .-]/g, '').trim() || 'room', more = await extraFiles(mesh, { s, cams: view.cams, up: view.up, ax: view.shape.ax, mmPer, format, safe, ceiling: print.ceiling, bed: print.plate, cache: Object.assign(splat.pics ??= {}, { paint: splat.paint }) });
         if (more.length) { blob = await zipSmall([[`${safe}.${format}`, new Uint8Array(await blob.arrayBuffer())], ...more]); zipped = true; }
       }
       postMessage({ blob, check, things, zipped });

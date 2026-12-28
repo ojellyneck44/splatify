@@ -1,11 +1,11 @@
-// The short tour for someone new (2026-12-14): five cards before their first scan, opened again any time from "How it works".
+// The short tour for someone new (2026-12-14): four cards before their first scan, opened again any time from "How it works".
 // The long list of tips stays in the New splat sheet; this is the order things happen in, one thing at a time.
 import { openSheet, closeSheet, anim } from './motion.js?v=9';
 const KEY = 'splatlet.guide';
 export const guideSeen = () => !!localStorage.getItem(KEY);
 
 const CARDS = [
-  ['Film it, and it turns 3D', `<p>You film someone or something for about a minute. splatify turns the video into a splat: a 3D picture you can spin, share and make a model from.</p>
+  ['Film it, and it turns 3D', `<p>You film a person, a thing or a room for about a minute. splatify turns the video into a splat: a 3D picture you can spin, share and make a model from.</p>
     <p class="muted">It’s made on your own phone or computer, so there’s nothing to install. The first one takes some patience; this tour takes a minute.</p>`],
   ['Get ready to film', `<ul class="guide-list">
     <li><b>They stand still, you walk.</b> Feet planted, looking straight ahead the whole time. If they turn to follow you, their face comes out blurred.</li>
@@ -15,10 +15,6 @@ const CARDS = [
   ['Walk three slow laps', `<div class="guide-laps"></div>
     <p>Keep all of them in the picture, head to toe, and walk about half as fast as feels natural.</p>
     <p class="muted">The high lap matters most for people: it’s the only one that sees the top of the head.</p>`],
-  ['Choose where it’s made', `<ul class="guide-list">
-    <li><b>On a computer: best for people.</b> Faces come out sharper. Film on your phone, choose <b>Another device</b>, and open the link on a computer with Chrome or Edge.</li>
-    <li><b>On this phone: easiest.</b> Good for things. Keep splatify open with the screen on until it’s done.</li></ul>
-    <p class="muted">Not sure? Leave the choices as they are.</p>`],
   ['Then let it work', `<ol class="guide-next"><li>It sends pictures from your video: a minute or two.</li><li>It makes the splat: usually 10 to 30 minutes, depending on the device. You can watch.</li><li>Spin it round and check the face, the back and the top.</li><li data-fig hidden>If you love it, order it as a figurine.</li></ol>
     <p class="muted">Came out rough? Film again, slower: walking too fast is what blurs it.</p>`],
 ];
@@ -45,7 +41,7 @@ export function openGuide({ figurines = false, autoStart = true, done = () => {}
   paint(0); openSheet(d);
 }
 
-// Focused filming guide without forcing the 5-card tour or auto-starting a scan.
+// Focused filming guide without forcing the tour or auto-starting a scan.
 export function openFilmingGuide() {
   document.getElementById('guide')?.remove();
   const d = document.createElement('dialog'); d.id = 'guide'; d.className = 'sheet small guide'; d.setAttribute('aria-labelledby', 'guide-title');

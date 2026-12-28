@@ -8,6 +8,7 @@ struct NewSplatSheet: View {
     @AppStorage("toured") private var toured = false
     @State private var name = ""
     @State private var tips = false
+    @State private var made = false
     @State private var item: PhotosPickerItem?
     @State private var film = false
     @State private var fetching = false
@@ -21,6 +22,7 @@ struct NewSplatSheet: View {
             }
             .padding(20)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) { if store.sending == nil { buttons } }
         .sheetLook().interactiveDismissDisabled(store.sending != nil)
         .onAppear { tips = store.shown.count < 3 && !toured }
         .onChange(of: item) { _, i in if let i { take(i) } }
@@ -40,7 +42,7 @@ struct NewSplatSheet: View {
     @ViewBuilder private var pick: some View {
         TextField(store.nextName, text: $name).font(.geist(20, .semibold)).foregroundStyle(Ink.paper).submitLabel(.done).accessibilityLabel("Splat name")
             .padding(.horizontal, 14).frame(minHeight: 50).background(Ink.raised, in: RoundedRectangle(cornerRadius: 9))
-        Picker("What are you filming?", selection: Binding { store.filmsRoom } set: { v in withAnimation(.easeOut(duration: 0.2)) { store.filmsRoom = v } }) { Text("A thing or a person").tag(false); Text("A room").tag(true) }.pickerStyle(.segmented)
+        Picker("What are you filming?", selection: Binding { store.filmsRoom } set: { v in withAnimation(.easeOut(duration: 0.2)) { store.filmsRoom = v; if v, store.rooms.isEmpty { tips = true } } }) { Text("A thing or a person").tag(false); Text("A room").tag(true) }.pickerStyle(.segmented)
         VStack(alignment: .leading, spacing: 14) {
             DropHead(title: "How to film it", open: tips, line: tips) { withAnimation(.spring(duration: 0.38, bounce: 0.08)) { tips.toggle() } }.background(Ink.raised).zIndex(1)
             if tips, store.filmsRoom {
@@ -60,23 +62,33 @@ struct NewSplatSheet: View {
         }
         .padding(.horizontal, 14).padding(.bottom, tips ? 14 : 0).background(Ink.raised, in: RoundedRectangle(cornerRadius: 10)).clipShape(RoundedRectangle(cornerRadius: 10))
 
-        Text("Make it on").legend()
-        OptionRow(title: "This phone", side: min("phone", store.version), note: store.here == nil ? "Checking whether this phone can make splats…" : store.here == false ? Store.cant : "Nothing leaves your phone but the frames. The catch: less detail than a computer. Keep splatify open with the screen on while it works: it gets warm and uses battery.", on: store.place == "here", enabled: store.here != false) { store.place = "here" }
-        OptionRow(title: "Another device", side: min("computer", store.version), note: "You get a link to open on a computer with Chrome or Edge: more detail, and sharper faces on people. This phone can close splatify once it's sent.", on: store.place == "link") { store.place = "link" }
-        OptionRow(title: "Render queue", side: "later", note: store.user == nil ? "For accounts: queue up videos here, then make them all on a computer." : "Send it now and make it later on a computer signed in to your account. Queue up several, then start them all there.", on: store.place == "queue", enabled: store.user != nil) { store.place = "queue" }
-        if store.user == nil { Button("Sign in to use the render queue") { store.sheet = .account }.font(.geist(14, .medium)).foregroundStyle(Ink.lime).frame(minHeight: 44) }
-
         let here = store.place == "here"
-        HStack(alignment: .firstTextBaseline) { Text("Splat model").legend(); Text(here ? "times on this phone" : "times on a recent computer").font(.geist(13)).foregroundStyle(Ink.paper3) }
-        OptionRow(title: "stamp", side: "About \(min(here ? "phone" : "computer", "stamp"))", note: here ? "Quickest, and the safest on older iPhones." : "Quickest.", on: store.version == "stamp") { store.version = "stamp" }
-        OptionRow(title: "chisel", side: "About \(min(here ? "phone" : "computer", "chisel"))", note: "Trained at a larger size: finer detail.", on: store.version == "chisel") { store.version = "chisel" }
-        if !store.filmsRoom { SwitchRow(title: "Isolate the object", note: "Keeps only the thing you walked around: no floor, walls or things nearby. Best for one object on a floor or table.", on: Binding { store.isolate } set: { store.isolate = $0 }) }
-        if here { Callout(Text("Made on this phone:").bold().foregroundStyle(Ink.paper) + Text(store.filmsRoom ? " a small version of the room, without its measured 3D model. For straight walls and furniture you can print, choose Another device." : " less detail than on a computer. For the sharpest face, choose Another device.")) }
+        VStack(alignment: .leading, spacing: 14) {
+            DropHead(title: "How it’s made", side: here ? "On this phone, about \(min("phone", store.version))" : store.place == "link" ? "On another device" : "Render queue", open: made, line: made) { withAnimation(.spring(duration: 0.38, bounce: 0.08)) { made.toggle() } }.background(Ink.raised).zIndex(1)
+            if made { VStack(alignment: .leading, spacing: 12) {
+            Text("Make it on").legend()
+            OptionRow(title: "This phone", side: min("phone", store.version), note: store.here == nil ? "Checking whether this phone can make splats…" : store.here == false ? Store.cant : "Nothing leaves your phone but the frames. The catch: less detail than a computer. Keep splatify open with the screen on while it works: it gets warm and uses battery.", on: store.place == "here", enabled: store.here != false) { store.place = "here" }
+            OptionRow(title: "Another device", side: min("computer", store.version), note: "You get a link to open on a computer with Chrome or Edge: more detail, and sharper faces on people. This phone can close splatify once it's sent.", on: store.place == "link") { store.place = "link" }
+            OptionRow(title: "Render queue", side: "later", note: store.user == nil ? "For accounts: queue up videos here, then make them all on a computer." : "Send it now and make it later on a computer signed in to your account. Queue up several, then start them all there.", on: store.place == "queue", enabled: store.user != nil) { store.place = "queue" }
+            if store.user == nil { Button("Sign in to use the render queue") { store.sheet = .account }.font(.geist(14, .medium)).foregroundStyle(Ink.lime).frame(minHeight: 44) }
 
-        if !store.filmsRoom { Button { film = true } label: { Label("Film with guidance", systemImage: "video") }.buttonStyle(.big(.primary)) }
-        let getting = fetching
-        PhotosPicker(selection: $item, matching: .videos, preferredItemEncoding: .current) { Label(getting ? "Getting the video…" : "Choose a video", systemImage: "photo.on.rectangle") }.buttonStyle(.big()).disabled(fetching)
+            HStack(alignment: .firstTextBaseline) { Text("Detail").legend(); Text(here ? "times on this phone" : "times on a recent computer").font(.geist(13)).foregroundStyle(Ink.paper3) }
+            OptionRow(title: "Quick (stamp)", side: "About \(min(here ? "phone" : "computer", "stamp"))", note: here ? "Quickest, and the safest on older iPhones." : "Quickest.", on: store.version == "stamp") { store.version = "stamp" }
+            OptionRow(title: "Finer (chisel)", side: "About \(min(here ? "phone" : "computer", "chisel"))", note: "Trained at a larger size: finer detail.", on: store.version == "chisel") { store.version = "chisel" }
+            if !store.filmsRoom { SwitchRow(title: "Isolate the object", note: "Keeps only the thing you walked around: no floor, walls or things nearby. Best for one object on a floor or table.", on: Binding { store.isolate } set: { store.isolate = $0 }) }
+            }.drops(0) }
+        }
+        .padding(.horizontal, 14).padding(.bottom, made ? 14 : 0).background(Ink.raised, in: RoundedRectangle(cornerRadius: 10)).clipShape(RoundedRectangle(cornerRadius: 10))
+        if here { VStack(alignment: .leading, spacing: 2) { Text(store.filmsRoom ? "On a phone you get a small version of the room, without the 3D model you can print." : "A computer makes it with more detail, and a sharper face.").font(.geist(14)).foregroundStyle(Ink.paper2); Button("Make it on a computer") { store.place = "link"; store.say("You’ll get a link to open on a computer") }.font(.geist(14, .medium)).foregroundStyle(Ink.lime).frame(minHeight: 44) } }
+
         Text("Use one video, filmed while walking around. Filming in the Camera app? Set Settings › Camera › Record Video to 1080p at 60 fps: indoors, each frame comes out sharper. Your frames are deleted from the server once the splat is made, except a few photos kept with it for its 3D model.").fine()
+    }
+    private var buttons: some View {
+        let getting = fetching
+        return VStack(spacing: 8) {
+            if !store.filmsRoom { Button { film = true } label: { Label("Film with guidance", systemImage: "video") }.buttonStyle(.big(.primary)) }
+            PhotosPicker(selection: $item, matching: .videos, preferredItemEncoding: .current) { Label(getting ? "Getting the video…" : "Choose a video", systemImage: "photo.on.rectangle") }.buttonStyle(.big(store.filmsRoom ? .primary : .plain)).disabled(fetching)
+        }.padding(.horizontal, 20).padding(.vertical, 12).background(Ink.card)
     }
     private func min(_ on: String, _ v: String) -> String { store.minutes[v]?[store.filmsRoom ? on + "Room" : on].map { "\($0) min" } ?? (v == "stamp" ? "10 min" : "16 min") }
 

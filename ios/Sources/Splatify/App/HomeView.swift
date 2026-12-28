@@ -52,7 +52,7 @@ struct HomeView: View {
     private var hero: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Turn a short video into a 3D scene you can spin.").title(34)
-            Text("Walk slowly around someone or something and pick the video. This phone trains the 3D scan itself, a Gaussian splat, right in the app: not in the cloud.").font(.geist(16)).foregroundStyle(Ink.paper2)
+            Text("Walk slowly around a person, a thing or a whole room and pick the video. This phone trains the 3D scan itself, a Gaussian splat, right in the app: not in the cloud.").font(.geist(16)).foregroundStyle(Ink.paper2)
             Button("New here? Take the one-minute tour") { store.sheet = .guide }.buttonStyle(.big(.ghost))
             NavigationLink(value: Page.figurines) { NavRow(icon: "figure.stand", title: "Figurines", detail: "Someone you film, printed in colour and mailed to you. From about $69, shipping included").opens(Page.figurines) }
         }
@@ -143,9 +143,9 @@ struct HomeView: View {
 
     private var how: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Numbered(1, "Film", "Walk three slow laps around one thing: eye level, high, then low. About a minute.")
+            Numbered(1, "Film", "Three slow laps, about a minute. We show you how before you start.")
             Numbered(2, "Make", "Your own phone or computer builds it. No cloud service.")
-            Numbered(3, "Spin", "Drag to turn it, pinch to zoom, share the link.")
+            Numbered(3, "Spin", "Turn it, share the link, or print it in 3D.")
         }
         .padding(.top, 8)
     }

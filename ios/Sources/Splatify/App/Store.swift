@@ -370,7 +370,7 @@ final class Store: ObservableObject {
     var queueLine: String {
         let waiting = queue.filter { $0.status == "queued" }.count
         return !queueRun.isEmpty ? "Making \(min(queueTotal - queueRun.count + 1, queueTotal)) of \(queueTotal). Keep splatify open."
-            : queue.isEmpty ? "Nothing queued. When you send a video, choose Render queue under Make it on, then make them all later on a computer signed in here."
+            : queue.isEmpty ? "Nothing queued. When you send a video, choose Render queue under How it’s made, then make them all later on a computer signed in here."
             : here != true ? "Open splatify in Chrome or Edge on a computer to make these." : waiting > 0 ? "\(waiting) waiting. Each is made after the one before it." : "Nothing waiting."
     }
     var makingQueue: Bool { !queueRun.isEmpty }

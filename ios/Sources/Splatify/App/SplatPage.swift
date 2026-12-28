@@ -132,7 +132,7 @@ private struct ReadySplat: View {
         }
         Button { share([Store.site.appendingPathComponent("s/\(job.id)")]) } label: { Label("Share link", systemImage: "square.and.arrow.up") }.buttonStyle(.big(.primary))
         if job.ext == "ply", !room, !store.isRoom(job) { NavigationLink(value: Page.figurine(job.id)) { NavRow(icon: "figure.stand", title: "Get it as a figurine", detail: "See it first, then have it printed and mailed to you. From about $69, shipping included").opens(Page.figurine(job.id)) } }
-        if job.ext == "ply" { NavigationLink(value: Page.model(job.id)) { NavRow(icon: "cube", title: "3D model and printing", detail: "Print it in colour, or download files for 3D apps, AR and splat viewers").opens(Page.model(job.id)) } }
+        if job.ext == "ply" { NavigationLink(value: Page.model(job.id)) { NavRow(icon: "cube", title: room || store.isRoom(job) ? "Print this room" : "3D model and printing", detail: room || store.isRoom(job) ? "In pieces that fit your printer, with the furniture loose if you like. Files for 3D apps too" : "Print it in colour, or download files for 3D apps, AR and splat viewers").opens(Page.model(job.id)) } }
         if !note.isEmpty { Text(note).fine() }
         if store.user != nil, store.entry(job.id)?.saved != true {
             if let v = job.video, store.uploading[job.id] == nil {
@@ -161,7 +161,7 @@ private struct Shown: View {
     let id: String, name: String
     var body: some View {
         StageBox(stage: stage, label: "3D view of \(name). Drag to turn it, pinch to zoom; the bar below has auto-orbit, Clear view and back to the start.") {
-            if stage.failed { Text("This splat couldn't be shown here. Its file is under 3D model and printing: open it in another app instead.").font(.geist(14)).foregroundStyle(Ink.paper2).multilineTextAlignment(.center).padding(28) }
+            if stage.failed { Text("This splat couldn't be shown here. Its file is on the next page: open it in another app instead.").font(.geist(14)).foregroundStyle(Ink.paper2).multilineTextAlignment(.center).padding(28) }
             else if !stage.shown { // its own picture at once, blurred, instead of an empty box
                 Color.clear.overlay { AsyncImage(url: Store.api("jobs/\(id)/thumb.jpg")) { $0.resizable().scaledToFill() } placeholder: { Ink.card }.blur(radius: 22, opaque: true) }.clipped().accessibilityHidden(true)
                 HStack(spacing: 10) { ProgressView().tint(Ink.paper); Text("Loading the splat…").font(.geist(14)).foregroundStyle(Ink.paper) }.padding(.horizontal, 16).padding(.vertical, 10).background(Ink.bg.opacity(0.72), in: Capsule())

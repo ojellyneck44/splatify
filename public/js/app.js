@@ -9,7 +9,7 @@ import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from '.
 import { openVideo, videoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=18';
 import { cameraSupported, openCamera } from './capture.js?v=10';
 import { canAsk, askNotes, showProgress, endProgress, tellDone } from './done.js?v=1';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=239';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=241';
 
 const $ = id => document.getElementById(id);
 // Focus rings only while tabbing: opening a sheet or a page moves the focus by script, and the ring then showed seemingly at random (the owner, 2026-12-22)
@@ -164,7 +164,7 @@ function paintMac() {
     $('mac-note-text').textContent = PHONE
       ? `Your phone works out where each frame was taken and trains the splat itself, in about ten minutes. Keep splatify open with the screen on while it does. If it gets closed, it carries on next time you open splatify. For more detail, choose Another device when you send it and open the link on a computer.`
       : `Your computer works out where each frame was taken and trains the splat itself. Keep splatify open while it does. If it gets closed, it carries on next time you open splatify.`;
-    $('lede').textContent = `Walk slowly around someone or something and pick the video. This ${DEVICE} trains the 3D scan itself, a Gaussian splat, right in the browser: not in the cloud.`;
+    $('lede').textContent = `Walk slowly around a person, a thing or a whole room and pick the video. This ${DEVICE} trains the 3D scan itself, a Gaussian splat, right in the browser: not in the cloud.`;
     return;
   }
   document.body.dataset.mac = 'on';
@@ -253,7 +253,7 @@ function paintQueue() {
   card.classList.toggle('rq-empty', !queueItems.length);
   const waiting = queueItems.filter(j => j.status === 'queued');
   $('rq-text').textContent = queueRun ? `Making ${Math.min(queueRun.done + 1, queueRun.ids.length)} of ${queueRun.ids.length}. Keep this page open.`
-    : !queueItems.length ? (PHONE ? 'Nothing queued. When you send a video, choose Render queue under Make it on, then make them all later on a computer signed in here.' : 'Nothing queued yet. On your phone, send a video with Render queue chosen under Make it on: it shows up here to make.')
+    : !queueItems.length ? (PHONE ? 'Nothing queued. When you send a video, choose Render queue under How it’s made, then make them all later on a computer signed in here.' : 'Nothing queued yet. On your phone, send a video with Render queue chosen under How it’s made: it shows up here to make.')
     : !here ? 'Open splatify in Chrome or Edge on a computer to make these.' : waiting.length ? `${waiting.length} waiting. Each is made after the one before it.` : 'Nothing waiting.';
   const items = queueItems.map(j => `<li><label><input type="checkbox" value="${j.id}"${j.status !== 'queued' || queueRun || !here ? ' disabled' : ''}${(first || was.has(j.id)) && j.status === 'queued' ? ' checked' : ''}>
     <span class="rq-name">${esc(j.name)}</span><span class="rq-meta">${j.frames} frames · ${new Date(j.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })} · ${queueRun?.ids.includes(j.id) && running?.id === j.id ? 'Being made here' : QSTATE[j.status] || j.status}</span></label></li>`).join('');
@@ -356,7 +356,7 @@ $('rows').addEventListener('toggle', e => {
 }, true);
 // both grow and shrink instead of jumping (motion.js fold)
 $('rows').addEventListener('click', e => { const s = e.target.closest('details[data-day] > summary'); if (s) fold(s.parentElement, e); });
-$('tips-fold')?.querySelector(':scope > summary').addEventListener('click', e => fold(e.currentTarget.parentElement, e));
+for (const id of ['tips-fold', 'how-made']) $(id)?.querySelector(':scope > summary').addEventListener('click', e => fold(e.currentTarget.parentElement, e));
 // Search by name, and Select for deleting several at once (the audit, 2026-12-06: 221 splats and no way through them).
 const query = () => $('find').value.trim().toLowerCase();
 const picked = new Set();
@@ -451,7 +451,9 @@ function paintVersions() {
   $('where-here-eta').textContent = here ? `${Math.round((PHONE ? phoneMinutes(v) : computerMinutes(v)) * roomOn(PHONE))} min` : '';
   $('where-link-eta').textContent = `${Math.round(computerMinutes(v) * roomOn(false))} min`;
   document.querySelector(`input[name=where][value=${where}]`).checked = true;
-  $('phone-catch').hidden = !(onPhone && here && !isRoom()); // the phone's downsides, next to the buttons (the user, 2026-12-06)
+  $('phone-catch').hidden = !(onPhone && here); // the phone's downsides, next to the buttons (the user, 2026-12-06), and the way out of them
+  // folded, as most people never change it: what will happen, in a few words
+  $('how-made-sum').textContent = where === 'queue' ? 'Render queue' : where === 'link' ? 'On another device' : here ? `On this ${DEVICE}, about ${minutes(v)} min` : '';
   // the render queue is for accounts (the user, 2026-12-07: a reason to sign in)
   const qIn = document.querySelector('input[name=where][value=queue]'); qIn.disabled = !accountUser();
   $('where-queue-note').textContent = accountUser() ? 'Send it now and make it later on a computer signed in to your account. Queue up several, then start them all there.'
@@ -473,11 +475,12 @@ const isRoom = () => document.querySelector('input[name=what]:checked')?.value =
 const roomIds = () => { try { return JSON.parse(localStorage.getItem(ROOMS_KEY) || '[]'); } catch { return []; } };
 const paintWhat = () => { sheet.dataset.what = isRoom() ? 'room' : 'thing'; $('isolate-row').hidden = isRoom(); paintVersions(); };
 { const w = localStorage.getItem(WHAT_KEY) === 'room' ? 'room' : 'thing'; document.querySelector(`input[name=what][value=${w}]`).checked = true; }
-document.querySelectorAll('input[name=what]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(WHAT_KEY, r.value); paintWhat(); }));
+document.querySelectorAll('input[name=what]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(WHAT_KEY, r.value); paintWhat(); if (isRoom() && !roomIds().length) $('tips-fold').open = true; })); // a first room: the tour only showed how to film a person
 paintWhat();
 $('isolate').checked = localStorage.getItem('splatlet.isolate') === '1';
 $('isolate').addEventListener('change', e => localStorage.setItem('splatlet.isolate', e.target.checked ? '1' : '0'));
 document.querySelectorAll('input[name=where]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(WHERE_KEY, r.value); paintVersions(); }));
+$('use-computer').addEventListener('click', () => { localStorage.setItem(WHERE_KEY, 'link'); paintVersions(); toast('You’ll get a link to open on a computer'); });
 document.querySelectorAll('input[name=version]').forEach(r => r.addEventListener('change', () => { localStorage.setItem(VERSION_KEY, r.value); paintVersions(); }));
 $('hero-new').addEventListener('click', () => $('new-btn').click()); // the dashboard's own New splat (wide screens hide the dock)
 // Wide screens: once the rail's New splat has scrolled away, the floating one comes back (css: .hero-off)
@@ -490,6 +493,7 @@ function openNew() {
   canTrainHere().then(v => { here = v; paintVersions(); }); // the WebGPU check may still be running if New splat is tapped right away
   $('pick').hidden = false; $('send').hidden = true; $('send-error').hidden = true;
   $('name').placeholder = `Splat ${nextNumber()}`;
+  $('how-made').open = false;
   $('tips-fold').open = mine().length < 3 && !localStorage.getItem('splatlet.guide'); // not again right after the tour; the tips first for a newcomer; folded once there are splats, so the buttons are in reach
   openSheet(sheet);
 }
@@ -773,7 +777,7 @@ function renderSplat(page, j) {
         ${ext(j) === 'ply' ? '' /* with the other files, on the model page (the owner, 2026-12-22) */ : `<a class="btn big" href="/api/jobs/${j.id}/splat.${ext(j)}?r=2" download="${esc(j.name)}.${ext(j)}">${ICON.down}Download</a>`}
       </div>
       ${ext(j) === 'ply' && !j.room && !roomIds().includes(j.id) ? `<a class="nav-row fig-only" href="#/s/${j.id}/figurine"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 10h6l-1 7h-4zM6 21h12"/></svg></span><span class="nav-text"><b>Get it as a figurine</b><span>See it first, then have it printed and mailed to you. From about $69, shipping included</span></span>${ICON.chev}</a>` : ''}
-      ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text"><b>3D model and printing</b><span>Print it in colour, or download files for 3D apps, AR and splat viewers</span></span>${ICON.chev}</a>` : ''}
+      ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text">${j.room || roomIds().includes(j.id) ? '<b>Print this room</b><span>In pieces that fit your printer, with the furniture loose if you like. Files for 3D apps too</span>' : '<b>3D model and printing</b><span>Print it in colour, or download files for 3D apps, AR and splat viewers</span>'}</span>${ICON.chev}</a>` : ''}
       <p class="fine" id="coverage-note" hidden></p>
       ${remakeButton(j)}
       <div class="tools-end">${ownButton(j, 'wide', 'Delete')}</div>`;
@@ -1052,7 +1056,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=179').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=185').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -1092,7 +1096,7 @@ let leaveFig = null;
 function barTitle(t) { $('bar-title').textContent = t; $('bar-title').hidden = !t; }
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=141'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=144'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1101,9 +1105,9 @@ async function showFigPage(path) {
   leaveFig = f.renderFigurine(page, j, { room: !!j.room || roomIds().includes(id) });
 }
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
-const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=7'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
-const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=7'); openFilmingGuide(); };
-const figShop = () => import('./figurine.js?v=141').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=8'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
+const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=8'); openFilmingGuide(); };
+const figShop = () => import('./figurine.js?v=144').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1111,14 +1115,14 @@ async function showPosePage(id) {
   const page = $('pose-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return; // left meanwhile
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderPosePage } = await import('./pose-page.js?v=122');
+  const { renderPosePage } = await import('./pose-page.js?v=125');
   if (location.hash === hash) renderPosePage(page, j, { toast });
 }
 async function showModelPage(id) {
   const page = $('model-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderModelPage } = await import('./print-page.js?v=179');
+  const { renderModelPage } = await import('./print-page.js?v=185');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });
@@ -1130,7 +1134,7 @@ addEventListener('hashchange', () => {
     if (!confirm('A 3D model is still being made. Are you sure you want to leave?')) { history.pushState(null, '', lastHash); return; }
     window.__splatifyGenerating = false;
   }
-  lastHash = location.hash;
+  lastHash = location.hash; if (sheet.open && !sending) closeSheet(sheet); // the phone's back gesture: the sheet stayed over the next page
   route();
 });
 

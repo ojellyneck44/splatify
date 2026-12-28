@@ -18,7 +18,7 @@ const row = (attr, [f, t, d]) => `<button class="mp-file" type="button" ${attr}=
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
-const WORKER = './mesh-worker.js?v=196', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
+const WORKER = './mesh-worker.js?v=199', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
 // the export's version in each price's key (functions/api/print/price.js keeps a price for good): a price made before the export
 // changed is never shown for the model it makes now (Splat 23 kept the $135.19 of the ground disc its old model was, 2026-12-22)
 const MADE_BY = `m${(WORKER.match(/v=([\w-]+)/)?.[1] || '0').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24)}`; // the deploy turns ?v=81 into ?v=<commit>-<stamp> (it crashed the page on the live site when read as digits, 2026-12-22)
@@ -41,7 +41,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
       <h2 id="mp-print-h">Print it</h2>
       <p class="muted">A solid model in full colour, checked and made ready to print.</p>
       <div class="mp-result" id="mp-result" aria-live="polite"><p class="muted">Making the model…</p></div>
-      <fieldset class="mp-sizes"><legend>Height</legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v}<span class="mm"> mm</span></span></label>`).join('')}<label class="method-opt mp-other${custom ? ' on' : ''}"><input type="number" id="mp-size-other" min="30" max="200" step="1" inputmode="numeric" enterkeyhint="done" placeholder="Other" aria-label="Other height in millimetres, 30 to 200" value="${custom ? st.sizeMm : ''}"></label></fieldset>
+      <fieldset class="mp-sizes"><legend>Height<span class="mm-head"> in mm</span></legend>${SIZES.map(v => `<label class="method-opt"><input type="radio" name="mp-size" value="${v}"${v === st.sizeMm ? ' checked' : ''}><span class="m-title">${v}<span class="mm"> mm</span></span></label>`).join('')}<label class="method-opt mp-other${custom ? ' on' : ''}"><input type="number" id="mp-size-other" min="30" max="200" step="1" inputmode="numeric" enterkeyhint="done" placeholder="Other" aria-label="Other height in millimetres, 30 to 200" value="${custom ? st.sizeMm : ''}"></label></fieldset>
       ${whole ? '' : `<details class="drop" id="mp-scale"><summary><span class="day-name">Print to scale</span><span class="day-count" id="mp-scale-on"></span><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary>
       <div class="rm-set rm-in"><p class="muted">Print people in proportion to each other. The scale is kept for your next splats.</p>
         <div class="rm-row"><label class="field"><span>Their real height</span><input type="text" autocomplete="off" enterkeyhint="done" data-s="real" placeholder="${LOCAL.eg}" value="${esc(scale.of[j.id] || '')}" aria-describedby="mp-scale-note"></label><label class="field"><span>Same scale as</span><input type="text" autocomplete="off" enterkeyhint="done" data-s="as" value="${esc(scale.as)}" aria-label="Same scale as someone this tall" aria-describedby="mp-scale-note"></label><label class="field"><span>Printed at, mm</span><input type="number" min="10" max="1000" inputmode="numeric" enterkeyhint="done" data-s="mm" value="${esc(scale.mm)}" aria-describedby="mp-scale-note"></label></div>
@@ -81,10 +81,10 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
   // one request at a time: the worker's reply is matched to the request in front of the queue
   const run = (msg, onProgress) => { const asked = turn, p = queue.then(() => new Promise((res, rej) => {
     if (asked !== turn) return rej(new Error('stopped')); // what it waited behind was stopped, and it with it
-    const unhold = hold(); busy = true; window.__splatifyGenerating = true; current = { look: msg.format === 'check', rej: e => { unhold(); rej(e); } };
+    const unhold = hold(); busy = true; const look = msg.format === 'check' || !!msg.look; window.__splatifyGenerating = !look; /* only a file someone asked for is worth stopping them at the door for */ current = { look, rej: e => { unhold(); rej(e); } };
     worker ??= fresh(); worker.onerror = e => stop(e.message || 'this device ran out of room for it'); // it died: without this the page waited for ever
     worker.onmessage = ({ data }) => { if (data.debug) window.__splatifyDebug = data.debug; if (data.progress != null) { onProgress?.(data.progress, data.ghost); return; } busy = false; window.__splatifyGenerating = false; unhold(); current = null; data.error ? rej(new Error(data.error)) : res(data); };
-    worker.postMessage({ url, viewUrl, name: j.name, ...msg });
+    const { look: _, ...ask } = msg; worker.postMessage({ url, viewUrl, name: j.name, ...ask });
   })); queue = p.catch(() => {}); return p; };
   const save = (blob, file) => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
   const opts = () => `${MADE_BY}-${st.sizeMm}-${st.hollow ? 'h' : ''}${st.thicken ? 't' : ''}${st.stand ? 's' : ''}${st.fine ? 'f' : ''}${st.grass ? 'g' : ''}${st.costume ? 'c' : ''}${st.relief ? 'r' : ''}`;
@@ -180,6 +180,6 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     finally { b.innerHTML = html; ready(true); }
   }));
   if (whole) ready(true);
-  if (whole) import('./room-page.js?v=62').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
+  if (whole) import('./room-page.js?v=66').then(m => m.mountRoom(el.querySelector('section'), j, whole, { run, save, toast })); // a room: its real size, a scale, pieces
   else prepare();
 }

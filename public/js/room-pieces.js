@@ -5,7 +5,7 @@
 // All on the model's voxel grid (js/room-mesh.js `grid`), so every piece is a closed solid of its own.
 import { wellComposed } from './print.js?v=9';
 import { flatten } from './flatten.js?v=2';
-import { makeJoints } from './room-joints.js?v=1';
+import { makeJoints, wallsOf } from './room-joints.js?v=2';
 import { surfaceNets, taubin, windsOutward } from './mesh.js?v=36';
 
 // Specks of haze hanging in the room, off everything, emptied from the grid: only what hangs together with the room is kept.
@@ -45,6 +45,11 @@ export function cutCosts(grid, ends, colour) {
       let by = 0; for (let d = 1; d <= 3; d++) { const e = edge - side * d, i = axis === 0 ? k * NX + e : e * NX + k; by = Math.max(by, tall[i] || 0); }
       const price = 1 + 30 * odd[k] + (by > 0.025 * roomH ? 14 + 40 * by / roomH : 0); for (let e = edge; e >= 0 && e < (axis === 0 ? NX : NZ); e += side) cost[axis === 0 ? k * NX + e : e * NX + k] = price;
     }
+  }
+  // a house: nothing to cut where there's no floor, and a cut crosses walls straight, away from corners, rather than run along one and leave it standing on its own foot
+  if (ends.house) for (const W = wallsOf(ends.house, ends.wall), near = 2.6 * ends.wall, z0 = 0, i = { z: z0 }; i.z < NZ; i.z++) for (let x = 0; x < NX; x++) {
+    const c = i.z * NX + x, X = lo[0] + x * h, Z = lo[2] + i.z * h; let by = Infinity, turn = Infinity; for (const w of W) { const s = (X - w.x) * w.dx + (Z - w.z) * w.dz, d = (X - w.x) * w.nx + (Z - w.z) * w.nz, a = Math.max(0, -d, d - ends.wall), b = Math.max(0, -s, s - w.L); by = Math.min(by, Math.hypot(a, b)); if (a < near) turn = Math.min(turn, Math.hypot(a, Math.min(Math.abs(s), Math.abs(s - w.L)))); }
+    const on = field[c % NX + NX * Math.round((ends[1][0] - 0.5 * ends.wall - lo[1]) / h) + i.z * NXY] > 0; if (!on) cost[c] = 0.05; else if (by <= near) cost[c] = Math.max(by <= 0 ? 5 : 3, by > 0 && stands(c) ? cost[c] : 0) + (turn < near ? 8 : 0);
   }
   return { cost, tall, rgb, lines };
 }
@@ -100,7 +105,7 @@ export function planCuts(grid, costs, bed, lap, { each = 70 } = {}) {
         const [p0, p1] = along ? [a0, a1] : [b0, b1], third = (to - from) / 3, bands = to - from < 12 ? [[from, to]] : [[from, to], ...[0, 1, 2].map(j => [Math.round(from + j * third), Math.round(from + (j + 1) * third)])];
         for (const [from, to] of bands) { const r = cheapestWay(p1 - p0 + 1, from, to, (u, v) => { const j = along ? v * NX + p0 + u : (p0 + u) * NX + v; return mask[j] ? cost[j] : 0.02; }); tries.push({ ...r, p0, along, guess: r.price + each * (k - 1) }); } } }
     if (!tries.length) return { ...floors(mask, box), price: 1e6 };
-    let win = null; for (const t of tries.sort((p, q) => p.guess - q.guess).filter((t, i, all) => !all.slice(0, i).some(q => q.along === t.along && Math.abs(q.way[q.way.length >> 1] - t.way[t.way.length >> 1]) < 4)).slice(0, [10, 6, 3][depth] || 2)) {
+    let win = null; for (const t of tries.sort((p, q) => p.guess - q.guess).filter((t, i, all) => !all.slice(0, i).some(q => q.along === t.along && Math.abs(q.way[q.way.length >> 1] - t.way[t.way.length >> 1]) < 4)).slice(0, [10, 6, 2][depth] || 1)) {
       const way = new Float64Array(t.along ? NX : NZ); for (let u = 0; u < way.length; u++) way[u] = t.way[Math.max(0, Math.min(t.way.length - 1, u - t.p0))];
       const A = new Uint8Array(mask.length), B = new Uint8Array(mask.length); for (let z = b0; z <= b1; z++) for (let x = a0; x <= a1; x++) { const i = z * NX + x; if (mask[i]) ((t.along ? z <= way[x] : x <= way[z]) ? A : B)[i] = 1; }
       const a = split(A, depth + 1), b = split(B, depth + 1), price = t.price + a.price + b.price; if (a.tree && b.tree && (!win || price < win.price)) win = { price, tree: { axis: t.along ? 2 : 0, way, mask, price: t.price, a: a.tree, b: b.tree } };
