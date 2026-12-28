@@ -216,6 +216,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
       const sized = z && Math.abs(Math.log(z / s)) < Math.log(1.35); let good = sized && L.length >= 3 && ok >= 0.5 * L.length;
       if (sized && L.length >= 20 && ok < 0.7 * L.length) { const m = moveStretch(at, anchor, L, fits, geom); good ||= ok >= 30 && ok >= 0.35 * L.length && m?.ok <= 1.2 * ok; /* so many on one spot is no chance, and nowhere else fits better */ if (m && m.ok >= 0.5 * L.length && m.ok > 1.2 * ok) { log(`room solve: layout frames ${p.frames[r[0]]}-${p.frames[r.at(-1)]} moved ${m.far.toFixed(2)} m as one: ${m.ok} of ${L.length} places seen twice agree, ${ok} before`); for (const [i, P] of m.at) anchor.set(i, P); continue; } }
       log(`room solve: layout frames ${p.frames[r[0]]}-${p.frames[r.at(-1)]}: ${z?.toFixed(2)} m a unit against ${s.toFixed(2)}, ${ok} of ${L.length} places seen twice agree${good ? '' : ': left out'}`); if (good) take(r); } }
+    { const gone = letGo(anchor, loops, fits); if (gone.length) log(`room solve: let go where most places seen twice speak against it: frames ${gone.join(', ')}`); }
     if (anchor.size < 0.15 * n) { log(`room solve: COLMAP's layout not used (${anchor.size} of ${n} frames)`); anchor.clear(); }
     else {
       const Rc = R.map(x => Float64Array.from(x)), Tc = T.map(x => [...x]), A = [...anchor.keys()].sort((a, b) => a - b), by = (a, i) => { const Rab = m3mul(Rc[i], m3t(Rc[a])), tab = sub(Tc[i], m3mulv(Rab, Tc[a])), P = anchor.get(a), w = m3mulv(Rab, P.t); return [m3mul(Rab, P.R), [0, 1, 2].map(k => w[k] + tab[k])]; };
@@ -569,6 +570,17 @@ export function uprightIn(s, up, { f, width, height }) {
   if (N.length < 60) return null; const a = perp(up), b = cross(up, a), turn = (p, q) => { const v = up.map((x, k) => x + p * a[k] + q * b[k]), L = Math.hypot(...v); return v.map(x => x / L); }, score = v => { let t = 0; for (const c of N) { const e = Math.abs(dot3(c, v)); if (e < 0.3) t += Math.exp(-((e / 0.1) ** 2)); else if (e > 0.96) t += Math.exp(-(((1 - e) / 0.012) ** 2)); } return t / N.length; };
   let best = [-1, 0, 0]; const seek = (p0, q0, R, d) => { for (let p = p0 - R; p <= p0 + R + 1e-9; p += d) for (let q = q0 - R; q <= q0 + R + 1e-9; q += d) { const v = score(turn(p, q)); if (v > best[0]) best = [v, p, q]; } }; seek(0, 0, 0.7, 0.07); seek(best[1], best[2], 0.06, 0.02);
   if (best[0] < 0.3) return null; for (let k = 0; k < 8; k++) { const t = k * Math.PI / 4; if (score(turn(best[1] + 0.2 * Math.cos(t), best[2] + 0.2 * Math.sin(t))) > 0.8 * best[0]) return null; } return turn(best[1], best[2]);
+}
+
+// Held stretches that their places seen twice speak against, two to one or more, are let go, the worst first (on half of them house 2 lost good ones, 90 of 172). Links between two held frames
+// move nothing, so house 1's frames 434-448 stood 3.5 m down the hallway from others that see the same front door in 100 to 350 matches, and the door came out twice (2026-12-28).
+export function letGo(anchor, loops, fits) {
+  for (const gone = []; ;) {
+    const A = [...anchor.keys()].sort((x, y) => x - y), run = new Map(); let r = -1; A.forEach((i, k) => { if (!k || i - A[k - 1] > 6) r++; run.set(i, r); }); const V = Array.from({ length: r + 1 }, () => [0, 0]);
+    for (const l of loops) { const p = run.get(l.a), q = run.get(l.b); if (p == null || q == null || p === q) continue; const k = fits(l, anchor.get(l.a), anchor.get(l.b)) ? 0 : 1; V[p][k]++; V[q][k]++; }
+    let w = -1; V.forEach(([ok, no], k) => { if (no >= 3 && no >= 2 * ok && (w < 0 || no - ok > V[w][1] - V[w][0])) w = k; }); if (w < 0) return gone;
+    const F = A.filter(i => run.get(i) === w); gone.push(`${F[0]}-${F.at(-1)} (${V[w][1]} of ${V[w][0] + V[w][1]})`); for (const i of F) anchor.delete(i);
+  }
 }
 
 // How far each frame's depth is off the depth of the frame ten later, carried there by the cameras: the middle one, as a share of the distance.

@@ -82,3 +82,8 @@ test('cameras that agree with the depth ten frames on score better than ones tha
   const D = Array.from({ length: n }, (_, i) => ({ w, h, d: new Float32Array(w * h).fill(4 - 0.02 * i) })), P = k => ({ R: Array(n).fill(I), T: Array.from({ length: n }, (_, i) => [0, 0, -0.02 * i * k]) });
   assert.ok(depthApart(D, P(1), o) < 1e-6); assert.ok(depthApart(D, P(3), o) > 0.05); assert.equal(depthApart([], P(1), o), Infinity);
 });
+test('a held stretch most of its links speak against is let go, one they are split on is not', async () => {
+  const { letGo } = await import('../public/js/roomsolve.js'), held = () => new Map([...Array(20).keys(), ...Array(10).keys().map(i => 40 + i), ...Array(10).keys().map(i => 70 + i)].map(i => [i, i]));
+  const L = [...Array(9).keys()].map(i => ({ a: i, b: 40 + i, ok: i < 2 })).concat([...Array(9).keys()].map(i => ({ a: 10 + i, b: 70 + i, ok: i % 2 === 0 }))), A = held();
+  assert.deepEqual(letGo(A, L, l => l.ok), ['40-49 (7 of 9)']); assert.ok(A.has(5) && A.has(75) && !A.has(45) && A.size === 30);
+});
