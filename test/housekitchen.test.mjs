@@ -25,12 +25,18 @@ test('what stands a hand from the wall or the counter touches it', () => {
 });
 
 // what blocks the looks, on a grid of 4 cm (js/housesolid.js)
-const { joined, backed, extras } = await import(`${JS}/housesolid.js`), { railed } = await import(`${JS}/house.js`);
+const { joined, backed, extras } = await import(`${JS}/housesolid.js`), { railed, clear } = await import(`${JS}/house.js`);
 const grid = boxes => { const c = 0.04, nx = 125, nz = 125, lo = [0, 0], top = new Float32Array(nx * nz), low = new Uint8Array(nx * nz); for (const [x0, z0, x1, z1, h] of boxes) for (let i = 0; i < top.length; i++) { const x = (i % nx + 0.5) * c, z = (Math.floor(i / nx) + 0.5) * c; if (x > x0 && x < x1 && z > z0 && z < z1) { top[i] = h; low[i] = 3; } } const at = (x, z) => top[Math.floor(z / c) * nx + Math.floor(x / c)] || 0; return [{ top, low, at }, { room: new Uint8Array(nx * nz).fill(1), nx, nz, c, lo }]; };
 const one = (name, kind, x, z, w, d, h) => ({ name, kind, x, z, w, d, turn: 0, tall: h, area: w * d, blocks: [{ h, x, z, w, d, turn: 0, r: 0 }] });
 test('an island made out in pieces is one, and the bin at its end stays out of it', () => {
   const [S, T] = grid([[2, 1, 3, 3, 0.85], [2.3, 3.08, 2.7, 3.4, 0.55]]), L = joined(S, T, [one('Kitchen island', 'table', 2.3, 1.5, 0.5, 0.8, 0.9), one('Table', 'table', 2.6, 2.6, 0.6, 0.6, 0.7), one('Table', 'table', 1, 4.2, 1.6, 0.8, 0.7)], u);
   const I = L.filter(t => t.name === 'Kitchen island'); assert.equal(I.length, 1); assert.equal(L.length, 2); assert.ok(Math.abs(I[0].w - 1) < 0.15 && I[0].d > 1.7 && I[0].z + I[0].d / 2 < 3.1, `${I[0].w} by ${I[0].d}`);
+});
+test('the bar along an island, as high as a worktop, is part of it and no table', () => {
+  const [S, T] = grid([[1, 1, 2.8, 2.1, 0.95]]), made = h => joined(S, T, [one('Kitchen island', 'table', 1.9, 1.8, 1.8, 0.5, 0.94), one('Table', 'table', 1.9, 1.25, 1.8, 0.6, h)], u);
+  const L = made(0.98); assert.equal(L.length, 1); assert.ok(L[0].d > 0.95, `${L[0].d}`); assert.equal(made(0.74).length, 2);
+  const chair = { kind: 'chair', name: 'Chair', tall: 0.9, x: 1.9, z: 0.9, blocks: [{ h: 0.45, x: 1.9, z: 0.9, w: 0.45, d: 0.45, turn: 0, r: 0 }, { h: 0.9, x: 1.9, z: 0.72, w: 0.45, d: 0.08, turn: 0, r: 0 }] };
+  const M = clear(joined(S, T, [one('Kitchen island', 'table', 1.9, 1.8, 1.8, 0.5, 0.94), one('Table', 'table', 1.9, 1.25, 1.8, 0.6, 0.98), chair], u), u); assert.equal(M.length, 2, 'a chair tucked under it stands at its edge');
 });
 test('a table with a tall back against the wall is a piano, one without is a table', () => {
   const inside = (x, z) => x > 0 && z > 0 && x < 5 && z < 5, [S] = grid([[0, 1, 0.35, 2.4, 1.3], [0.35, 1, 0.7, 2.4, 0.7]]), t = () => one('Table', 'table', 0.35, 1.7, 0.7, 1.4, 0.7);
