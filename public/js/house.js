@@ -1,6 +1,6 @@
 // A house as a clean solid (2026-12-25): the walls and things js/houseplan.js and js/housethings.js found, as exact shapes. A model carved from depth
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
-import { housePlan, lineUp, slots } from './houseplan.js?v=10';
+import { housePlan, lineUp, slots } from './houseplan.js?v=11';
 import { heights, things, inBlock, inPoly } from './housethings.js?v=1';
 import { looker, trimmed, worktops, phantoms, filled, reseat, unseen, overlooked } from './houselook.js?v=11';
 import { flatten } from './flatten.js?v=2';
