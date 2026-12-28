@@ -10,6 +10,9 @@ test('cupboards hang over the worktop with nothing between, a microwave over the
   for (const t of up) assert.ok(t.blocks[0].from >= 1.3 && t.blocks[0].d < 0.45); for (const t of low) assert.ok(!t.blocks[0].from && t.blocks[0].h < 1);
   const s = low.find(t => t.name === 'Stove'); assert.ok(Math.abs(s.x - 2) < 0.15 && Math.abs(s.w - 0.8) < 0.25, `stove at ${s.x}, ${s.w} wide`);
 });
+test('cupboards hang from where their fronts end, not from a height taken for granted', () => {
+  for (const foot of [1.2, 1.4]) { const low = real.map(t => (t.kind === 'cabinet' && t.pts[1] === 0.33 && t.pts[2] < 1.5 ? front('cabinet', t.pts[0], t.pts[0] + 1.2, 0.33, foot + 0.02, 2.1) : t)), U = kitchen(low, [wall], u, way).filter(t => t.name === 'Upper cupboards' && t.blocks[0].from < 1.7); assert.equal(U.length, 2); for (const t of U) assert.ok(Math.abs(t.blocks[0].from - foot) < 0.06, `from ${t.blocks[0].from}, not ${foot}`); }
+});
 test('a cupboard from the floor up, or a bookcase, is no kitchen', () => { assert.equal(kitchen([front('cabinet', 0.4, 2, 0.6, 0.1, 2.1)], [wall], u, way).length, 0); });
 test('a counter found already is not built twice, and a fridge ends it', () => {
   const kit = kitchen(real, [wall], u, way), fridge = { name: 'Fridge', kind: 'fridge', tall: 1.8, x: 3.2, z: 0.4, w: 0.8, d: 0.8, turn: 0, blocks: [{ h: 1.8, x: 3.2, z: 0.4, w: 0.8, d: 0.8, turn: 0, r: 0 }] }, L = withKitchen([fridge, { name: 'Counter', kind: 'counter', tall: 0.9, blocks: [{ h: 0.9, x: 1, z: 0.3, w: 1.2, d: 0.6, turn: 0, r: 0 }] }], kit, u);
