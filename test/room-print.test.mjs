@@ -4,7 +4,7 @@ near(readLength('2.45'), 2.45); near(readLength('2,45'), 2.45); near(readLength(
 for (const t of ['', 'tall', '0', '-2', '2.4.5', '900']) assert.equal(readLength(t), null, `"${t}" isn't a length`);
 // a room 10 x 8 units, 5 high, 2.5 m measured floor to ceiling: 5 x 4 m; at 1:20, 250 x 200 x 125 mm
 const shape = { ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], size: 10, points: [], planes: [[0, -1, -5], [0, 1, 5], [1, -1, 0], [1, 1, 5], [2, -1, -4], [2, 1, 4]].map(([axis, side, at]) => ({ axis, side, at })) };
-const z = sizesOf(shape, { side: 0, metres: 2.5, scale: 20 }); [5, 4, 2.5].forEach((v, i) => near(z.room[i], v)); [250, 200, 125].forEach((v, i) => near(z.print[i], v)); near(z.mmPer, 25); near(sizesOf(shape, { side: 1, metres: 5, scale: 20 }).mmPer, 25); near(sizesOf(shape, { side: 2, metres: 4, scale: 20 }).mmPer, 25);
+const z = sizesOf(shape, { side: 0, metres: 2.5, scale: 20 }); [5, 4, 2.5].forEach((v, i) => near(z.room[i], v)); [255, 205, 125].forEach((v, i) => near(z.print[i], v)); near(z.mmPer, 25); near(z.sizeMm, 250); near(sizesOf(shape, { side: 1, metres: 5, scale: 20 }).mmPer, 25); near(sizesOf(shape, { side: 2, metres: 4, scale: 20 }).mmPer, 25);
 assert.deepEqual(sidesOf(shape).map(s => s[0]), [0, 1, 2]); assert.deepEqual(sidesOf({ ...shape, points: [0, 4.5, 0, 0.01], planes: shape.planes.filter(p => !(p.axis === 1 && p.side > 0)) }).map(s => s[0]), [1, 2], 'no ceiling found: not offered');
 // a box of a room with a sofa against a wall, cut for a printer half its size
 const h = 0.1, W = 7 / 18, ends = [[-5, 5], [0, 5], [-4, 4]], lo = [-5.6, -0.6, -4.6], [NX, NY, NZ] = [112, 60, 92], field = new Float32Array(NX * NY * NZ), sofa = (x, y, zz) => Math.min(x + 3, 0.5 - x, 1.2 - y, zz + 4.2, -2.6 - zz);

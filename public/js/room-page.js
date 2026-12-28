@@ -15,8 +15,10 @@ const HOW = [['in', 'Fixed in place'], ['apart', 'Loose'], ['out', 'Left out']];
 const FIT = [[-1, 'Tighter'], [0, 'Usual'], [1, 'Looser']];
 // { mmPer (print millimetres for one splat unit), room: [long, short, high] in metres, print: the same in mm }
 export function sizesOf(shape, { side, metres, scale }) {
-  const [a, up, b] = roomSpans(shape), u = [Math.max(a, b), Math.min(a, b), up], per = metres / [up, u[0], u[1]][side], room = u.map(v => v * per);
-  return { mmPer: 1000 * per / scale, room, print: room.map(v => 1000 * v / scale) };
+  const [a, up, b] = roomSpans(shape), u = [Math.max(a, b), Math.min(a, b), up], per = metres / [up, u[0], u[1]][side], room = u.map(v => v * per), E = shape.house?.edges;
+  // printed, a wall 2.5 mm thick (mesh-worker.js) stands outside all round, and a house's outline may reach past its box: a printer's plate has to hold that too
+  const far = (k, v) => { if (!E) return v; const q = E.flatMap(e => [e[k], e[k + 2]]); return Math.max(...q) - Math.min(...q); }, out = [far(0, a), far(1, b)].map(v => 1000 * v * per / scale + 5).sort((x, y) => y - x);
+  return { mmPer: 1000 * per / scale, room, sizeMm: 1000 * room[0] / scale, print: [...out, 1000 * room[2] / scale] };
 }
 // The height a phone is held at on the eye-level lap (the top quarter of the filming: half of a room's is done at knee height, which made one 4 m high), about 1.5 m over the floor, says roughly how big the room is until it's measured.
 export function guessHeight(view) {
@@ -96,7 +98,7 @@ export function mountRoom(el, j, view, { run, save, toast }) {
     box.innerHTML = `<div class="mp-list">${[['stl', 'Save the print files again', 'STL, for one colour'], ['3mf', 'Print files in full colour', '3MF, for colour printers and print services']].map(file).join('')}</div>
       ${cut ? `<div class="rm-test"><b>Check the fit first</b><p class="muted">Two small parts with the same joints. They should push together by hand and stay. If not, change the fit, then save the print files again.</p><div class="rm-fit">${FIT.map(([v, t]) => `<label class="method-opt"><input type="radio" name="rm-fit" value="${v}"${v === +st.fit ? ' checked' : ''}><span class="m-title">${t}</span></label>`).join('')}</div><button class="btn" type="button" data-get="fittest">Save the fit test</button></div>` : ''}`;
   };
-  const asked = () => { const n = now(), b = bed(), pieces = !fits(n.print, b); return { mmPer: n.mmPer, sizeMm: Math.max(...n.print), thicken: !!st.thicken, floorPlan: false, lines: !!st.lines, ceiling: !!st.ceiling, things: { all: st.all, at: st.at }, hollow: false, stand: false, ...(b ? { plate: b } : {}), ...(pieces ? { bed: b, material: material(), fit: st.fit } : {}) }; };
+  const asked = () => { const n = now(), b = bed(), pieces = !fits(n.print, b); return { mmPer: n.mmPer, sizeMm: n.sizeMm, thicken: !!st.thicken, floorPlan: false, lines: !!st.lines, ceiling: !!st.ceiling, things: { all: st.all, at: st.at }, hollow: false, stand: false, ...(b ? { plate: b } : {}), ...(pieces ? { bed: b, material: material(), fit: st.fit } : {}) }; };
   // whole and furnished, as it's looked at: whatever the printer
   const asSeen = p => { const { bed, plate, material, ...rest } = p, fix = h => (h === 'apart' ? 'in' : h); return { ...rest, ceiling: false, things: { all: fix(p.things.all), at: p.things.at.map(c => ({ ...c, how: fix(c.how) })) } }; };
   // the model itself, in its colours, as soon as it's made; its files wait in the same queue
@@ -115,7 +117,7 @@ export function mountRoom(el, j, view, { run, save, toast }) {
       if (pieces) {
         const bad = r.pieces.filter(p => p.check.openEdges || p.check.pinchedEdges || p.check.pieces !== 1), over = r.pieces.filter(p => { const s = p.check.size; return s[2] > b[2] + 0.5 || Math.max(s[0], s[1]) > Math.max(b[0], b[1]) + 0.5 || Math.min(s[0], s[1]) > Math.min(b[0], b[1]) + 0.5; }), url = URL.createObjectURL(r.map);
         out.innerHTML = `<img class="rm-map" alt="The room from above, with its ${r.pieces.length} numbered pieces" src="${url}"><ul class="mp-check">${line(!bad.length, bad.length ? `Pieces ${bad.map(p => p.name).join(', ')} need repair in your slicer` : `${r.pieces.length} pieces, each closed and ready to print`)}${over.length ? line(false, `Pieces ${over.map(p => p.name).join(', ')} are a little too large for that printer`) : line(true, 'Every piece fits your printer')}</ul>${steps(true, loose)}`;
-      } else { const c = r.check, ok = c.pieces === 1 && !c.openEdges && !c.pinchedEdges; look?.destroy(); look = null; out.innerHTML = `<div class="stage rm-stage" role="group" aria-label="The model in 3D. Drag to turn it, pinch or scroll to zoom."><div class="loading">Painting it from your video… <span data-q>0%</span></div></div><ul class="mp-check">${line(ok, ok ? 'Ready to print: one closed piece, no holes in its surface' : 'Needs repair in your slicer')}${line(true, `${c.size.map(v => Math.round(v)).join(' × ')} mm, ${(c.volume / 1000).toFixed(0)} cm³`)}</ul>${loose ? steps(false, true) : ''}`; }
+      } else { const c = r.check, ok = c.pieces === 1 && !c.openEdges && !c.pinchedEdges; look?.destroy(); look = null; out.innerHTML = `<div class="stage rm-stage" role="group" aria-label="The model in 3D. Drag to turn it, pinch or scroll to zoom."><div class="loading"><p>Painting it from your video… <span data-q>0%</span></p></div></div><ul class="mp-check">${line(ok, ok ? 'Ready to print: one closed piece, no holes in its surface' : 'Needs repair in your slicer')}${line(true, `${c.size.map(v => Math.round(v)).join(' × ')} mm, ${(c.volume / 1000).toFixed(0)} cm³`)}</ul>${loose ? steps(false, true) : ''}`; }
       offer(true, pieces); if (mine === turn) await get('stl'); if (mine === turn && !pieces) seen(mine, print);
     } catch (e) { if (e.message !== 'stopped' && mine === turn) out.innerHTML = `<p class="error">The model couldn’t be made: ${String(e.message).replace(/[&<>]/g, '')}</p>`; } finally { if (mine === turn) { going = false; paint(); } }
   });

@@ -4,5 +4,5 @@
   const MIX = /(does not|doesn.t) provide an export|binding name .* (is )?not found|dynamically imported module|importing a module script failed/i;
   const again = () => { try { const t = +sessionStorage.getItem('splatlet.again') || 0; if (Date.now() - t < 60e3 || !navigator.onLine) return; sessionStorage.setItem('splatlet.again', Date.now()); } catch { return; } setTimeout(() => { if (document.body.dataset.mac !== 'busy') location.reload(); }, 4000); };
   addEventListener('unhandledrejection', e => { if (MIX.test(e.reason?.message || '')) again(); });
-  addEventListener('error', e => { if (MIX.test(e.message || '') || /\/js\/app\.js/.test(e.target?.src || '')) again(); }, true);
+  addEventListener('error', e => { if (MIX.test(e.message || '') || /\/js\/app\.js/.test(e.filename || '') && document.readyState !== 'complete' /* app.js of one release on the page of another */ || /\/js\/app\.js/.test(e.target?.src || '')) again(); }, true);
 })();

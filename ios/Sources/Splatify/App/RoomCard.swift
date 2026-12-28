@@ -11,7 +11,7 @@ struct RoomPlan: Decodable, Equatable {
     struct Label: Decodable, Equatable { var text = "", x = 0.0, y = 0.0 }
 }
 /// Its size: metres in the real one, millimetres in print, and the splat's own height between floor and ceiling.
-struct RoomSize: Decodable, Equatable { struct Side: Decodable, Equatable, Identifiable { var id = 0, name = "" }; var mmPer = 1.0, room: [Double] = [], print: [Double] = [], high = 1.0, sides: [Side] = [], bad = false; var plan: RoomPlan? }
+struct RoomSize: Decodable, Equatable { struct Side: Decodable, Equatable, Identifiable { var id = 0, name = "" }; var mmPer = 1.0, sizeMm = 100.0, room: [Double] = [], print: [Double] = [], high = 1.0, sides: [Side] = [], bad = false; var plan: RoomPlan? }
 
 /// Printing a room, as js/room-page.js does it: a picture to tap, a size, and its files. To scale, whole or in pieces that lock.
 struct RoomCard: View {
@@ -188,7 +188,7 @@ struct RoomCard: View {
     }
     private var asked: [String: Any] {
         guard let s = size else { return [:] }
-        var p: [String: Any] = ["mmPer": s.mmPer, "sizeMm": s.print.max()!, "thicken": thicken, "floorPlan": false, "lines": lines, "ceiling": ceiling, "things": ["all": all, "at": at], "hollow": false, "stand": false]
+        var p: [String: Any] = ["mmPer": s.mmPer, "sizeMm": s.sizeMm, "thicken": thicken, "floorPlan": false, "lines": lines, "ceiling": ceiling, "things": ["all": all, "at": at], "hollow": false, "stand": false]
         if let bed { p["plate"] = bed }; if cut, let bed { p["bed"] = bed; p["material"] = printers[min(printer, printers.count - 1)].2; p["fit"] = fit }
         return p
     }
