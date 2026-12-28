@@ -23,6 +23,13 @@ You get an email. At `#/orders`: download the model and look at it all round, ta
 is already in its dashboard, named `splatify order ...`), press "I've ordered the print", and "It has shipped" with the tracking link.
 If it won't print well, refund it in Stripe, then press "I've refunded it".
 
+## The beta code (2026-12-27)
+
+`BETA_CODE`, a secret like the others: typed on the order page (site and app), it drops the total to exactly what Otto asks for the
+print, with no margin. Shipping isn't in it: Otto charges that, by the address, when you order the print there. Stripe still keeps
+its card fee. Anyone who knows the code can use it, and you would pay Otto's shipping on their order. To end it:
+`npx wrangler pages secret delete BETA_CODE --project-name splatlet`, then `npm run deploy`.
+
 ## How it's made (2026-12-15)
 
 The buyer picks the same options as the 3D model page: Hollow (on), Thicken thin parts (off), Stand (off), kept in

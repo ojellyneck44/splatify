@@ -65,6 +65,7 @@ struct FigurinePage: View {
     @State private var more = false
     @State private var ahead = true
     @State private var note = ""
+    @State private var code = ""
     @State private var paying: URL?
     @State private var opening = false
 
@@ -190,7 +191,7 @@ struct FigurinePage: View {
         let ready = order?.status == "quoted", shut = order?.status == "closed", failed = order?.status == "failed"
         let extra = [("hollow", "hollow"), ("thicken", "thin parts thickened"), ("stand", "on a stand"), ("grass", "shoes built for grass"), ("costume", "costume head as scanned")].filter { on($0.0) }.map(\.1)
         Text("Your order").title(20)
-        line(job.name, ([sizes.first { $0.0 == mm }!.1, cm(mm)] + extra).joined(separator: ", ")); line("Shipping in the US", "Included"); line("When", lead)
+        line(job.name, ([sizes.first { $0.0 == mm }!.1, cm(mm)] + extra).joined(separator: ", ")); line("Shipping in the US", order?.atCost == true ? "Not included" : "Included"); line("When", lead)
         line("Total", ready ? dollars(order?.price ?? 0) : shut ? guess(mm) : failed ? "Not available" : "Getting the exact price…", big: ready)
         if shut { Callout(Text("Ordering isn’t open yet.").bold() + Text(" Your scan is kept, so you can come back and order this one later.")) }
         else if failed { Callout(Text("The printer can’t take this one.").bold() + Text(" \(order?.reason ?? "")"), kind: .bad) }
@@ -203,6 +204,8 @@ struct FigurinePage: View {
             Tick(title: "I’ve looked at it all round", note: "It’s printed as shown here. No refunds for a change of mind once printing starts.", on: looked) { looked.toggle(); note = "" }
             Tick(title: "I’m allowed to have this made", note: "It’s me, or the person in it said yes. For a child, I’m their parent or guardian, or have that person’s OK.", on: agreed) { agreed.toggle(); note = "" }
         }
+        if ready, order?.atCost == true { Callout(Text("Beta price.").bold() + Text(" You pay only what the print costs to make. Shipping is charged separately.")) }
+        else if ready { HStack(spacing: 10) { TextField("Discount code", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().submitLabel(.done).onSubmit(apply).field(); Button("Apply", action: apply).buttonStyle(.big()).fixedSize().disabled(code.isEmpty || opening) } }
         if !note.isEmpty { Text(note).font(.geist(14)).foregroundStyle(Ink.signal) }
         if !shut, !failed { Button(opening ? "Opening the payment page…" : ready ? "Pay \(dollars(order?.price ?? 0))" : "Getting the price…") { checkout() }.buttonStyle(.big(.primary)).disabled(!ready || opening) }
         Button("Back to sizes") { go(1) }.buttonStyle(.big(.ghost))
@@ -218,6 +221,14 @@ struct FigurinePage: View {
             guard size == mm, want == tag, let o, let d = try? JSONSerialization.data(withJSONObject: o) else { return }
             order = try JSONDecoder().decode(Order.self, from: d)
         } catch { if size == mm, want == tag { order = Order(id: "", status: "failed", mm: size, reason: error.localizedDescription) } }
+    }
+    private func apply() {
+        guard let o = order, !code.isEmpty, !opening else { return }
+        opening = true
+        Task {
+            defer { opening = false }
+            do { let d = try await store.send("orders/\(o.id)/code", "POST", ["code": code]); let n = try JSONDecoder().decode(Order.self, from: d); if order?.id == o.id { order = n; note = "" } } catch { note = error.localizedDescription }
+        }
     }
     private func checkout() {
         guard agreed, looked else { note = "Please tick both boxes above first."; return }

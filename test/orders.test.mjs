@@ -5,12 +5,13 @@ const sq = new DatabaseSync(':memory:'), D1 = { prepare: sql => { const mk = (a 
 const R2 = new Map(), BUCKET = { get: async k => (R2.has(k) ? { json: async () => JSON.parse(R2.get(k)), body: R2.get(k) } : null), put: async (k, v) => void R2.set(k, v), delete: async k => void R2.delete(k) };
 const job = 'j'.repeat(22), room = 'p'.repeat(22), env = { DB: D1, BUCKET, OTTO_API_KEY: 'o', STRIPE_SECRET_KEY: 's', STRIPE_WEBHOOK_SECRET: 'whsec', RESEND_API_KEY: 'r', ORDERS_OPEN: '1', OWNER_EMAIL: 'Owner@example.com' };
 R2.set(`jobs/${job}/job.json`, JSON.stringify({ id: job, name: 'Ada', status: 'ready' })); R2.set(`jobs/${room}/job.json`, JSON.stringify({ id: room, status: 'processing' }));
-const mails = [], gone = []; let modelStatus = 'processing', sessions = 0, lastForm = null;
+const mails = [], gone = [], expired = []; let modelStatus = 'processing', sessions = 0, lastForm = null;
 globalThis.fetch = async (u, init = {}) => { const R = b => new Response(JSON.stringify(b), { status: 200 }); u = String(u);
   if (u.includes('resend')) { mails.push(JSON.parse(init.body)); return R({}); }
   if (u.endsWith('/files')) return R({ id: 'f1', upload: { url: 'https://up.test/', fields: { a: 'b' } } }); if (u === 'https://up.test/') return R({}); if (u.endsWith('/models')) return R({ id: 'm1' });
   if (init.method === 'DELETE') { gone.push(u); return R({}); }
   if (u.includes('/models/m1')) return R({ status: modelStatus, status_reasons: [{ message: 'too thin' }] }); if (u.endsWith('/prices')) return R({ items: [{ unit_price: 3397 }] });
+  if (u.endsWith('/expire')) { expired.push(u); return R({}); }
   if (u.endsWith('/checkout/sessions')) { sessions++; lastForm = init.body; return R({ id: `cs_${sessions}`, url: `https://pay.test/${sessions}` }); } throw new Error(u); };
 const call = async (route, { method = 'GET', body, headers = {}, q = '', e = env } = {}) => { const r = await onRequest({ request: new Request(`https://splatify.test/api/orders${route ? `/${route}` : ''}${q}`, { method, body, headers: { ...(typeof body === 'string' ? { 'content-type': 'application/json' } : {}), ...headers } }), env: e, params: { route: route ? route.split('/') : undefined } }); return { s: r.status, b: await r.json().catch(() => null) }; };
 const glb = new Uint8Array(200); glb.set(new TextEncoder().encode('glTF')); const draft = (x = {}) => call('', { method: 'POST', body: glb, q: `?job=${x.job || job}&mm=${x.mm || 100}&longest=${x.longest || 112}`, headers: x.headers, e: x.e });
@@ -36,6 +37,14 @@ test('from model to parcel', async () => {
   const { createHash } = await import('node:crypto'), as = { cookie: '__Host-splatify_session=tok' }; const now = Date.now(); sq.prepare('INSERT INTO users (id, email, created_at, seen_at) VALUES (?, ?, ?, ?)').run('u1', 'owner@example.com', now, now); sq.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(createHash('sha256').update('tok').digest('hex'), 'u1', now + 1e9);
   const list = (await call('', { headers: as })).b.orders; assert.equal(list.length, 1); assert.deepEqual(list[0].next, ['printing', 'refunded']);
   const to = b => call(`${id}/status`, { method: 'POST', body: JSON.stringify(b), headers: as }); assert.equal((await to({ status: 'shipped' })).s, 409); assert.equal((await to({ status: 'printing' })).s, 200); assert.equal((await to({ status: 'shipped', tracking: 'javascript:alert(1)' })).s, 400); assert.equal((await to({ status: 'shipped', tracking: 'https://track.test/1' })).b.tracking, 'https://track.test/1'); assert.match(mails.at(-1).text, /track\.test/);
+});
+test('the beta code: exactly the printer’s price, the dearer payment page closed first, and no code without the setting', async () => {
+  modelStatus = 'ready'; const id = (await draft()).b.id, use = (code, e = { ...env, BETA_CODE: 'SOMECODE' }) => call(`${id}/code`, { method: 'POST', body: JSON.stringify({ code }), e }), pay = () => call(`${id}/checkout`, { method: 'POST', body: '{"agreed":true}' });
+  assert.equal((await call(id)).b.price, 7900); await pay(); assert.equal(lastForm.get('line_items[0][price_data][unit_amount]'), '7900');
+  assert.equal((await use('WRONG')).s, 400); assert.equal((await use('', { ...env, BETA_CODE: '' })).s, 400); assert.equal((await use('SOMECODE', env)).s, 400); assert.equal((await call(id)).b.price, 7900);
+  const o = (await use(' some code ')).b; assert.equal(o.price, 3397); assert.equal(o.atCost, true); assert.equal(expired.length, 1); assert.match(expired[0], new RegExp(`cs_${sessions}/expire`));
+  await pay(); assert.equal(lastForm.get('line_items[0][price_data][unit_amount]'), '3397'); assert.match(lastForm.get('line_items[0][price_data][product_data][description]'), /not included/);
+  await hook(id); assert.equal((await call(id)).b.status, 'paid'); assert.equal((await use('SOMECODE')).s, 409); assert.ok(R2.has(`orders/${id}/model.glb`)); assert.match(mails.at(-1).text, /shipping isn’t in it/);
 });
 test('a model the printer refuses says why; one never paid for is cleared away after two days', async () => {
   modelStatus = 'failed'; const id = (await draft()).b.id, o = (await call(id)).b; assert.equal(o.status, 'failed'); assert.match(o.reason, /too thin/);

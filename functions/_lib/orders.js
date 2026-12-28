@@ -15,6 +15,10 @@ export const isOpen = env => !!(env.DB && env.BUCKET && env.OTTO_API_KEY && env.
 // card fee and the odd reprint, up to the next $10 less $1. $34 → $79. The owner's to change; js/figurine.js `about` follows it.
 export const customerPrice = otto => Math.max(4900, Math.ceil((otto * 1.6 + 2500) / 1000) * 1000 - 100);
 
+// The beta code (2026-12-27): BETA_CODE, a server setting so it isn't in the public code; without it no code works. The order then costs what Otto asks for
+// the print, to the cent. Otto adds its shipping, by the address, when the print is ordered there.
+export const atCost = o => !!o.price && o.price === o.otto_price, betaCode = (env, code) => !!env.BETA_CODE && String(code || '').replace(/\s/g, '').toUpperCase() === env.BETA_CODE.replace(/\s/g, '').toUpperCase();
+
 let ready = false;
 export async function ordersDb(env) {
   const db = await authDb(env);
@@ -25,7 +29,7 @@ export async function ordersDb(env) {
 export const modelKey = id => `orders/${id}/model.glb`;
 
 // What anyone holding the order's link may see: no email, no payment.
-export const publicOrder = o => ({ id: o.id, job: o.job, name: o.name, mm: o.mm, status: o.status, price: o.price, reason: o.reason || undefined, tracking: o.tracking || undefined, createdAt: o.created_at, updatedAt: o.updated_at });
+export const publicOrder = o => ({ id: o.id, job: o.job, name: o.name, mm: o.mm, status: o.status, price: o.price, atCost: atCost(o) || undefined, reason: o.reason || undefined, tracking: o.tracking || undefined, createdAt: o.created_at, updatedAt: o.updated_at });
 
 // The owner's next steps from each state; nothing else is allowed.
 export const NEXT = { paid: ['printing', 'refunded'], printing: ['shipped', 'refunded'], shipped: [] };
@@ -46,7 +50,7 @@ export const POLICY = 'refunds-2026-12-15', SUBMIT = 'Made to order, just for yo
 export function checkoutForm(o, origin) {
   const f = new URLSearchParams(), cm = o.mm / 10;
   for (const [k, v] of Object.entries({ mode: 'payment', expires_at: Math.floor(Date.now() / 1000) + 22 * 3600, client_reference_id: o.id, 'metadata[order]': o.id, 'payment_intent_data[metadata][order]': o.id, 'payment_intent_data[metadata][policy]': POLICY, 'metadata[policy]': POLICY, 'line_items[0][quantity]': 1, 'line_items[0][price_data][currency]': 'usd', 'line_items[0][price_data][unit_amount]': o.price,
-    'line_items[0][price_data][product_data][name]': `${cm} cm figurine: ${o.name}`, 'line_items[0][price_data][product_data][description]': 'Printed in full colour from your scan. Shipping in the US included.',
+    'line_items[0][price_data][product_data][name]': `${cm} cm figurine: ${o.name}`, 'line_items[0][price_data][product_data][description]': atCost(o) ? 'Beta price: what the print costs to make. Shipping is not included.' : 'Printed in full colour from your scan. Shipping in the US included.',
     'shipping_address_collection[allowed_countries][0]': 'US', 'custom_text[submit][message]': SUBMIT, success_url: `${origin}/#/order/${o.id}`, cancel_url: `${origin}/#/s/${o.job}/figurine` })) f.set(k, String(v));
   return f;
 }

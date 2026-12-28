@@ -2,12 +2,13 @@
 //   GET  /api/orders/config            → { open, owner }
 //   POST /api/orders?job=&mm=&longest= body: the model (.glb) → a draft: { id, status: 'pricing' }
 //   GET  /api/orders/<id>              → the order; while pricing, asks Otto
+//   POST /api/orders/<id>/code { code } → the order, at Otto's own price (BETA_CODE)
 //   POST /api/orders/<id>/checkout { agreed: true } → { url }, Stripe's page
 //   POST /api/orders/stripe            → Stripe's webhook: paid
 //   owner only (OWNER_EMAIL, signed in): GET /api/orders, GET /api/orders/<id>/model, POST /api/orders/<id>/status { status, tracking }
 import { currentUser, sameOrigin, rateOk, isOwner } from '../../_lib/auth.js';
 import { newId } from '../../_lib/jobs.js';
-import { SIZES, MODEL_BYTES, DRAFT_MS, ID, NEXT, isOpen, customerPrice, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm } from '../../_lib/orders.js';
+import { SIZES, MODEL_BYTES, DRAFT_MS, ID, NEXT, isOpen, customerPrice, atCost, betaCode, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm } from '../../_lib/orders.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, error) => json({ error }, status);
 
@@ -35,7 +36,7 @@ export async function onRequest({ request, env, params }) {
       const done = await db.prepare("UPDATE orders SET status = 'paid', payment = ?, email = ?, updated_at = ? WHERE id = ? AND status = 'quoted'").bind(s.payment_intent || null, s.customer_details?.email || null, Date.now(), o.id).run();
       if (done.meta.changes) { const link = `${url.origin}/#/order/${o.id}`;
         await mail(env, s.customer_details?.email, `We've got your figurine order: ${o.name}`, [`Thank you. Your ${o.mm / 10} cm figurine of ${o.name} is ordered.`, 'Next, we check your model by eye before anything is printed. We email you again when it ships.', `Follow it here: ${link}`]);
-        await mail(env, env.OWNER_EMAIL, `New figurine order: ${o.name}, ${o.mm / 10} cm`, [`Paid $${(s.amount_total / 100).toFixed(2)}. Check the model, then order the print.`, `${url.origin}/#/orders`]); }
+        await mail(env, env.OWNER_EMAIL, `New figurine order: ${o.name}, ${o.mm / 10} cm`, [`Paid $${(s.amount_total / 100).toFixed(2)}${atCost(o) ? ', the beta price: shipping isn’t in it' : ''}. Check the model, then order the print.`, `${url.origin}/#/orders`]); }
       return json({ ok: true });
     }
 
@@ -83,13 +84,22 @@ export async function onRequest({ request, env, params }) {
     if (m !== 'POST') return err(405, 'Not allowed.');
     if (!sameOrigin(request)) return err(403, 'forbidden');
     const body = await request.json().catch(() => ({}));
+    if (sub === 'code') {
+      if (!(await rateOk(db, `order-code:${request.headers.get('cf-connecting-ip') || 'unknown'}`, 10, 3600000))) return err(429, 'That’s a lot of tries in an hour. Wait a little, then try again.');
+      if (!betaCode(env, body.code)) return err(400, 'That code isn’t one we know.');
+      if (o.status !== 'quoted') return err(409, o.status === 'pricing' ? 'The price isn’t back yet.' : 'This order has already been paid for.');
+      // a payment page already open still asks the old price: closed first, so it can't be paid as well
+      if (!atCost(o) && o.session && Date.now() - o.session_at < 22 * 3600000 && !(await stripe(env, `/checkout/sessions/${o.session}/expire`, '', `${o.session}-expire`)).ok) return err(409, 'A payment page for this order is still open. Try again in a minute.');
+      if (!atCost(o)) await set(db, id, { price: o.otto_price, session: null, session_url: null, session_at: null });
+      return json(publicOrder(await get(db, id)));
+    }
     if (sub === 'checkout') {
       if (!isOpen(env)) return err(503, 'Ordering isn’t open yet.');
       if (o.status !== 'quoted') return err(409, o.status === 'pricing' ? 'The price isn’t back yet.' : 'This order has already been paid for.');
       if (body.agreed !== true) return err(400, 'Tick the box first.');
       // the same page again while it lasts (it runs out after 22 hours), so one order can't be paid for twice
       if (o.session_url && Date.now() - o.session_at < 22 * 3600000) return json({ url: o.session_url });
-      const r = await stripe(env, '/checkout/sessions', checkoutForm(o, url.origin), `${id}-${Math.floor(Date.now() / 86400000)}`); if (!r.ok || !r.body.url) return err(502, 'The payment page didn’t open. Nothing was charged. Try again in a minute.');
+      const r = await stripe(env, '/checkout/sessions', checkoutForm(o, url.origin), `${id}-${o.price}-${Math.floor(Date.now() / 86400000)}`); if (!r.ok || !r.body.url) return err(502, 'The payment page didn’t open. Nothing was charged. Try again in a minute.');
       await set(db, id, { session: r.body.id, session_url: r.body.url, session_at: Date.now() }); return json({ url: r.body.url });
     }
     if (sub === 'status') {
