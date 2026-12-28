@@ -218,7 +218,8 @@ const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k
 export function makeSplat({ id, token, count, frames = null, version = DEFAULT_VERSION, kind = 'video', isolate = false, room = false, tries = 1, onState = () => {} }) {
   const V = (PHONE ? VERSIONS : COMPUTER)[versionHere(version)] || (PHONE ? VERSIONS : COMPUTER)[DEFAULT_VERSION];
   // rooms on a computer train three times as long: a whole first floor scored 23.19 dB on held-out frames at 20,000 steps, 24.41 at
-  // 40,000, 25.18 at 60,000 and 25.22 at 80,000 (2026-12-21): 60,000 is where more stops paying
+  // 40,000, 25.18 at 60,000 and 25.22 at 80,000 (2026-12-21): 60,000 is where more stops paying.
+  // Houses 1 and 2, whose frames are placed less well, score 2 to 4 of 100 more at 20,000, but by eye house 1's walls, ceilings and sink are cleaner at 60,000 (2026-12-28)
   const ITERS = +localStorage.getItem('splatlet.iters') || (room && !PHONE ? 3 * V.iters : V.iters), DIM = IOS ? Math.min(tries > 1 ? 800 : 960, V.dim) : V.dim; // iOS: chisel's 960 px, 77 frames, is one 160 MB block on the GPU plus a page copy and a staging copy at once; the owner's iPhone lost the tab right there (2026-12-21). Since 2026-12-22 the frames go up in 8 MB pieces (no staging copy of them all) and a first try trains at 960 px: phone models came out soft (2,300 splats 2.5 cm across on the person) and the input is the limit. A retry after a lost tab goes back to 800
   const estimate = phoneMinutes(version) * 60;
   let tSolve = 0, lastIps = 0, from = null; // from: first step and time this session trained, for the phone's real speed
@@ -644,7 +645,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // as dense front-walk angles, and cap head crops at ~25% of steps so they don't starve the background.
       try {
         const metas = session?.trainer?.camMeta;
-        if (metas?.length >= 8) {
+        if (metas?.length >= 8 && !room) { // a house has no middle to be filmed round: held out, house 1 scored 75.1 of 100 with these and 75.5 without, its worst tenth 39.5 and 42.2 (2026-12-28)
           const isCrop = m => /-head\.\w+$/.test(session.frames?.[m.imgIdx]?.name || '');
           const body = metas.map((m, i) => ({ m, i })).filter(x => !isCrop(x.m));
           const crops = metas.map((m, i) => ({ m, i })).filter(x => isCrop(x.m));
