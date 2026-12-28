@@ -59,3 +59,7 @@ test('a kitchen wall is put behind its cupboards by where the looks end', () => 
   const g = behind(P, 0, 0, 2, 1, () => {}, ends, over); assert.ok(Math.abs(g + 0.33) < 0.05, `moved ${g}`); assert.ok(over.a === 0 && Math.abs(over.b - 2) < 0.01, `${over.a} to ${over.b}`);
   assert.equal(behind(P.filter(p => p[2] < 2), 0, 0, 2, 1, () => {}, () => 1), 0); // nothing below: an ordinary wall stays
 });
+test("a fridge the frames look straight over is left out; a real one and the kitchen's fronts stay", async () => {
+  const { overlooked } = await import('../public/js/houselook.js'), at = (x, name = 'Fridge') => ({ name, blocks: [{ x, z: 0, w: 0.8, d: 0.8, turn: 0 }] }), L = [at(0), at(5), at(0, 'Table')]; L.fronts = 'kept';
+  const F = overlooked((x, y) => (x > 3 ? [3, 1] : y > 1 ? [9, 0] : [1, 2]), L, 1); assert.deepEqual(F.map(t => [t.name, t.blocks[0].x]), [['Fridge', 5], ['Table', 0]]); assert.equal(F.fronts, 'kept');
+});

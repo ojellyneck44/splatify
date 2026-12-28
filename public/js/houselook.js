@@ -28,6 +28,9 @@ export function phantoms(look, L, u, log = () => {}) {
   return L.filter(t => { if (t.kind !== 'chair' || t.seat || t.frames > 4 || empty(t) < 0.9) return true; log(`a chair at ${(t.x / u).toFixed(1)}, ${(t.z / u).toFixed(1)}: looked through, left out`); return false; });
 }
 
+// A fridge the frames look straight over isn't one: an island's plain end was taken for a second fridge (house 1, 2026-12-27). At 1.2 and 1.4 m 98 looks in 100 or more went through it; through the real ones 78 at most, as they stand a little off.
+export const overlooked = (look, L, u, log = () => {}) => { const keep = L.filter(t => { if (t.name !== 'Fridge') return true; const b = t.blocks[0], c = Math.cos(b.turn || 0), n = Math.sin(b.turn || 0); let T = 0, A = 0; for (const y of [1.2, 1.4]) for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) { const X = b.w * i / 6, Z = b.d * j / 6, [p, q] = look(b.x + X * c - Z * n, y, b.z + X * n + Z * c); T += p; A += q; } if (T + A < 40 || T < 0.92 * (T + A)) return true; log(`no fridge at ${(b.x / u).toFixed(1)}, ${(b.z / u).toFixed(1)}: ${T.toFixed(0)} looks go over it, ${A.toFixed(0)} stop`); return false; }); L.splice(0, L.length, ...keep); return L; }; // in place: the list carries the kitchen's fronts too
+
 // Chairs, those at a table too, that nearly every frame facing them looks straight through: 84 to 100% for three in house 1, 55% at most for all other furniture there and in house 2 (2026-12-26).
 export function unseen({ maps }, { ax }, floor, yaw, L, u, log = () => {}) {
   const c0 = Math.cos(yaw), s0 = Math.sin(yaw); return L.filter(t => {

@@ -2,7 +2,7 @@
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
 import { housePlan, lineUp } from './houseplan.js?v=8';
 import { heights, things, inBlock, inPoly } from './housethings.js?v=1';
-import { looker, trimmed, worktops, phantoms, filled, reseat, unseen } from './houselook.js?v=10';
+import { looker, trimmed, worktops, phantoms, filled, reseat, unseen, overlooked } from './houselook.js?v=11';
 import { flatten } from './flatten.js?v=2';
 import { carve } from './housecarve.js?v=2';
 import { dropLoose } from './room-pieces.js?v=18';
@@ -44,7 +44,7 @@ function furniture(maps, shape, plan, look, log) {
   // and a table with a corner still through a wall is pulled back to it, on the side that loses less: house 2's dining table is longer than the corner it was drawn in is wide
   const within = L => L.map(t => (t.kind === 'table' && t.blocks.length === 1 ? { ...t, blocks: [pulled(t.blocks[0], (x, z) => rooms.some(c => poly(c.p, x, z) >= -0.02 * u), u)] } : t));
   if (some.length >= 12) try {
-    const L = some.map(m => label(m, m.see)); anchor(L, { log }); const tops = heights(L.map(whole), shape, plan), S = solids((x, y, z) => look(x, y, z), tops), F = furnish(L, shape, plan, tops, { solid: S, log }); plan.join(); const all = unseen(look, shape, plan.floor, plan.yaw, trim([...phantoms(look, F, u, log), ...bare(tidy(things(tops, plan, { log, seen: true }), F, plan), L, shape, plan, log)]), u, log);
+    const L = some.map(m => label(m, m.see)); anchor(L, { log }); const tops = heights(L.map(whole), shape, plan), S = solids((x, y, z) => look(x, y, z), tops), F = overlooked(look, furnish(L, shape, plan, tops, { solid: S, log }), u, log); plan.join(); const all = unseen(look, shape, plan.floor, plan.yaw, trim([...phantoms(look, F, u, log), ...bare(tidy(things(tops, plan, { log, seen: true }), F, plan), L, shape, plan, log)]), u, log);
     const inside = (x, z) => rooms.some(c => poly(c.p, x, z) >= 0) && !E.some(([A, B]) => { const dx = B[0] - A[0], dz = B[1] - A[1], k = Math.max(0, Math.min(1, ((x - A[0]) * dx + (z - A[1]) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - A[0] - k * dx, z - A[1] - k * dz) < 0.03 * u; }), rest = all.filter(t => t.name !== 'Counter'), part = new Set(rest.filter(t => t.name === 'Sideboard' || filled(look, t, u))), on = (x, z) => [...part].some(t => t.kind === 'table' && inBlock(t.blocks[0], x, z)); // these go with the counter they turn out to be part of: house 1's island was half a table
     const W = F.counter ? worktops(look, tops, rest.filter(t => !part.has(t)), (x, z) => F.counter(x, z) || on(x, z), plan, log) : [];
     named(F, all, u, log); plan.spots = spotted(L, shape, plan).filter(s => rooms.some(c => poly(c.p, s.x, s.z) > (s.name === 'Lamp' ? 0.1 : -0.4) * u)).filter((s, i, A) => s.name !== 'Stove' || A.findIndex(o => o.name === 'Stove') === i); /* one stove: the best seen comes first */
