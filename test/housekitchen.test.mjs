@@ -47,11 +47,6 @@ test('a counter is as high and as deep as the frames saw it, its back kept at th
   assert.ok(Math.abs(b.h - 0.85) < 0.03 && Math.abs(b.d - 0.5) < 0.04, `${b.h} ${b.d}`); assert.ok(Math.abs(b.z - b.d / 2) < 1e-9);
   const same = [{ kind: 'lower', tall: 0.92, blocks: [{ ...b, h: 0.92, d: 0.63 }] }]; levelled(() => [0, 0], same, 1); assert.equal(same[0].blocks[0].h, 0.92); assert.equal(same[0].blocks[0].d, 0.63); // nobody looked: as it was
 });
-test('no seat stands inside an island; one pushed up to it stays', async () => {
-  const { clear } = await import('../public/js/house.js'), chair = z => ({ name: 'Bar stool', kind: 'chair', x: 0, z, blocks: [] }), island = { name: 'Kitchen island', kind: 'table', blocks: [{ x: 0, z: 0, w: 2, d: 1, turn: 0, r: 0, h: 0.95 }] };
-  assert.deepEqual(clear([island, chair(0.4), chair(0.6)]).map(t => t.z), [undefined, 0.6]);
-});
-
 test('a kitchen wall is put behind its cupboards by where the looks end', () => {
   // the wall was drawn at the upper cupboards' fronts, 0.33 m before the real one; lower fronts stand 0.63 m before it
   const P = []; for (let t = 0.004; t < 2; t += 0.004) P.push([0.02, t, 1], [0.35, t, 2]);
@@ -62,4 +57,8 @@ test('a kitchen wall is put behind its cupboards by where the looks end', () => 
 test("a fridge the frames look straight over is left out; a real one and the kitchen's fronts stay", async () => {
   const { overlooked } = await import('../public/js/houselook.js'), at = (x, name = 'Fridge') => ({ name, blocks: [{ x, z: 0, w: 0.8, d: 0.8, turn: 0 }] }), L = [at(0), at(5), at(0, 'Table')]; L.fronts = 'kept';
   const F = overlooked((x, y) => (x > 3 ? [3, 1] : y > 1 ? [9, 0] : [1, 2]), L, 1); assert.deepEqual(F.map(t => [t.name, t.blocks[0].x]), [['Fridge', 5], ['Table', 0]]); assert.equal(F.fronts, 'kept');
+});
+test("no seat stands in an island or pressed against it; one a leg's length off stays", async () => {
+  const { clear } = await import('../public/js/house.js'), u = 2, island = { name: 'Kitchen island', kind: 'table', blocks: [{ x: 0, z: 0, w: 1.6 * u, d: 0.9 * u, turn: 0, r: 0 }] }, at = m => ({ kind: 'chair', name: 'Chair', x: (0.8 + m) * u, z: 0, blocks: [] });
+  assert.deepEqual(clear([island, at(-0.3), at(0.12), at(0.27)], u).map(t => t.x), [undefined, 1.07 * u]);
 });

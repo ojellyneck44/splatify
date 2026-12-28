@@ -50,7 +50,7 @@ function furniture(maps, shape, plan, look, log) {
     named(F, all, u, log); plan.spots = spotted(L, shape, plan).filter(s => rooms.some(c => poly(c.p, s.x, s.z) > (s.name === 'Lamp' ? 0.1 : -0.4) * u)).filter((s, i, A) => s.name !== 'Stove' || A.findIndex(o => o.name === 'Stove') === i); /* one stove: the best seen comes first */
     // a worktop with floor all round it is an island
     for (const w of W) if (!w.blocks.some(b => { const [x0, z0, x1, z1] = reach(b); return E.some(([A, B]) => { for (let i = 0; i <= 20; i++) { const x = A[0] + i / 20 * (B[0] - A[0]), z = A[1] + i / 20 * (B[1] - A[1]); if (x > x0 && x < x1 && z > z0 && z < z1 && Math.max(block(b, x, z)) > -0.45 * u) return true; } return false; }); })) w.name = 'Kitchen island';
-    const built = clear(joined(S, tops, withKitchen(within(housed(W.length ? [...rest.filter(t => !part.has(t) || !W.some(w => w.blocks.some(b => inBlock(b, t.x, t.z)))), ...W] : all)), levelled(look, F.kitchen || [], u, log), u), u, log), log);
+    const built = clear(joined(S, tops, withKitchen(within(housed(W.length ? [...rest.filter(t => !part.has(t) || !W.some(w => w.blocks.some(b => inBlock(b, t.x, t.z)))), ...W] : all)), levelled(look, F.kitchen || [], u, log), u), u, log), u, log);
     backed(built, S, inside, u, log); return number(snug([...built, ...bare(within(extras(S, tops, built, plan, log)), L, shape, plan, log)], inside, u));
   } catch (e) { log(`furniture found by its height alone: ${e.message}`); }
   return number(within(housed(trim(things(heights(maps, shape, plan), plan, { log })))));
@@ -73,7 +73,8 @@ export function snug(L, inside, u) {
 
 // The kitchen's wall (js/housekitchen.js) put to the rest: a counter only where none was found already, cut off where a fridge or a cupboard from the floor up stands
 // No seat stands in a solid thing: one with its middle inside an island was a piece of the island (house 1, a grey stool in its end). Pushed under a worktop, a real one's middle is still before it.
-export const clear = (L, log = () => {}) => L.filter(t => { const on = t.kind === 'chair' && L.find(o => /island|^Counter/.test(o.name || '') && o.blocks.some(b => inBlock({ ...b, r: 0 }, t.x, t.z))); if (on) log(`a ${t.name} in the ${on.name} left out`); return !on; });
+// Nor can anyone sit with the seat's middle under a hand from a worktop: a false stool at the end of house 1's island stood 6 to 15 cm off it, the real ones 24 cm or more (2026-12-27).
+export const clear = (L, u = 1, log = () => {}) => L.filter(t => { const on = t.kind === 'chair' && L.find(o => /island|^Counter/.test(o.name || '') && o.blocks.some(b => Math.max(block(b, t.x, t.z)) > -0.18 * u)); if (on) log(`a ${t.name} in the ${on.name} left out`); return !on; });
 
 // How high the worktops are: where the looks begin to go over their front half. At a fixed 92 cm house 3's counter hid the wrong strip of every picture, as its metre is a guess (2026-12-27).
 export function levelled(look, kit, u, log = () => {}) {
