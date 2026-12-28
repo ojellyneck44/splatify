@@ -7,7 +7,7 @@ import { flatten } from './flatten.js?v=2';
 import { carve } from './housecarve.js?v=2';
 import { dropLoose } from './room-pieces.js?v=18';
 import { solids, extras, joined, backed } from './housesolid.js?v=2';
-import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=13';
+import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=14';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 
 // From the filming frames' measured depth: { shape } with `house` in it, its directions along the walls and its planes round the whole of it, or null when there's too little to go by.

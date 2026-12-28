@@ -180,6 +180,8 @@ return wall > thing + thru; });
     const p = q.filter(i => on[i]), mine = new Set(q), Y = []; if (p.length * m * m < 0.2) continue; let frames = 0; S.out.forEach(t => { if (t.kind !== 'tv') return; const n = Y.length; for (let i = 0; i < t.pts.length; i += 4) if (mine.has(Math.floor((t.pts[i + 1] - lo[1]) / c) * nx + Math.floor((t.pts[i] - lo[0]) / c))) Y.push(t.pts[i + 2]); if (Y.length > n) frames += t.frames; });
     const span = f => { const v = p.map(f), a = pick(v, 0.04), b = pick(v, 0.96) + 1; return [(a + b) / 2, (b - a) * m]; }, [X, w] = span(i => i % nx), [Z, d] = span(i => Math.floor(i / nx)), x = lo[0] + X * c, z = lo[1] + Z * c, foot = pick(Y, 0.02), top = pick(Y, 0.98), wide = Math.max(w, d); if (frames < 3 || foot > 0.75 || top - foot < 0.4 || wide < 0.6 || wide > 2.4 || wide < 1.8 * Math.min(w, d)) continue;
     if (out.some(t => ['cabinet', 'couch', 'fridge'].includes(t.kind) && inBlock({ x: t.x, z: t.z, w: t.w + 0.3 * u, d: t.d + 0.3 * u, turn: t.turn, r: 0 }, x, z))) continue; const put = (deep, h) => ({ h, x, z, w: (w > d ? wide : deep) * u, d: (w > d ? deep : wide) * u, turn: 0, r: 0 }), stand = put(0.42, keep(foot, 0.25, 0.7));
+    // nor a cupboard made of a part of that same screen: house 1's TV had one standing in it (2026-12-27)
+    out.splice(0, out.length, ...out.filter(t => !(t.name === 'TV cabinet' && t.w < wide * u && inBlock({ ...stand, w: stand.w + 0.3 * u, d: stand.d + 0.3 * u }, t.x, t.z))));
     out.push({ kind: 'tv', name: 'TV', frames, x, z, w: stand.w, d: stand.d, turn: 0, tall: top, area: 0.42 * wide, fit: 1, wall: false, blocks: [stand, put(0.08, top)] });
   } }
   // a TV that stands across a corner, or in a cabinet of its own away from the walls: along the way its screen faces
