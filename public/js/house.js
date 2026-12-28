@@ -1,13 +1,13 @@
 // A house as a clean solid (2026-12-25): the walls and things js/houseplan.js and js/housethings.js found, as exact shapes. A model carved from depth
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
-import { housePlan, lineUp } from './houseplan.js?v=5';
+import { housePlan, lineUp } from './houseplan.js?v=6';
 import { heights, things, inBlock, inPoly } from './housethings.js?v=1';
 import { looker, trimmed, worktops, phantoms, filled, reseat, unseen } from './houselook.js?v=10';
 import { flatten } from './flatten.js?v=2';
 import { carve } from './housecarve.js?v=2';
 import { dropLoose } from './room-pieces.js?v=18';
-import { solids, extras, joined, backed } from './housesolid.js?v=1';
-import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=11';
+import { solids, extras, joined, backed } from './housesolid.js?v=2';
+import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=12';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 
 // From the filming frames' measured depth: { shape } with `house` in it, its directions along the walls and its planes round the whole of it, or null when there's too little to go by.
@@ -50,7 +50,7 @@ function furniture(maps, shape, plan, look, log) {
     named(F, all, u, log); plan.spots = spotted(L, shape, plan).filter(s => rooms.some(c => poly(c.p, s.x, s.z) > (s.name === 'Lamp' ? 0.1 : -0.4) * u)).filter((s, i, A) => s.name !== 'Stove' || A.findIndex(o => o.name === 'Stove') === i); /* one stove: the best seen comes first */
     // a worktop with floor all round it is an island
     for (const w of W) if (!w.blocks.some(b => { const [x0, z0, x1, z1] = reach(b); return E.some(([A, B]) => { for (let i = 0; i <= 20; i++) { const x = A[0] + i / 20 * (B[0] - A[0]), z = A[1] + i / 20 * (B[1] - A[1]); if (x > x0 && x < x1 && z > z0 && z < z1 && Math.max(block(b, x, z)) > -0.45 * u) return true; } return false; }); })) w.name = 'Kitchen island';
-    const built = joined(S, tops, withKitchen(within(housed(W.length ? [...rest.filter(t => !part.has(t) || !W.some(w => w.blocks.some(b => inBlock(b, t.x, t.z)))), ...W] : all)), F.kitchen || [], u), u, log);
+    const built = joined(S, tops, withKitchen(within(housed(W.length ? [...rest.filter(t => !part.has(t) || !W.some(w => w.blocks.some(b => inBlock(b, t.x, t.z)))), ...W] : all)), levelled(look, F.kitchen || [], u, log), u), u, log);
     backed(built, S, inside, u, log); return number(snug([...built, ...bare(within(extras(S, tops, built, plan, log)), L, shape, plan, log)], inside, u));
   } catch (e) { log(`furniture found by its height alone: ${e.message}`); }
   return number(within(housed(trim(things(heights(maps, shape, plan), plan, { log })))));
@@ -72,6 +72,14 @@ export function snug(L, inside, u) {
 }
 
 // The kitchen's wall (js/housekitchen.js) put to the rest: a counter only where none was found already, cut off where a fridge or a cupboard from the floor up stands
+// How high the worktops are: where the looks begin to go over their front half. At a fixed 92 cm house 3's counter hid the wrong strip of every picture, as its metre is a guess (2026-12-27).
+export function levelled(look, kit, u, log = () => {}) {
+  const low = kit.filter(t => t.kind === 'lower'), by = [], sum = (b, Z, ys) => { let T = 0, A = 0; for (let i = -b.w / 2 + 0.05 * u; i < b.w / 2; i += 0.1 * u) for (const y of ys) { const [t, a] = look(b.x + i * Math.cos(b.turn) - Z * Math.sin(b.turn), y, b.z + i * Math.sin(b.turn) + Z * Math.cos(b.turn)); T += t; A += a; } return [T, A]; };
+  // and how deep: a row's front is where they stop. Its back stays at the wall
+  for (const g of new Set(low.map(t => t.blocks[0].turn))) { const row = low.filter(t => t.blocks[0].turn === g).map(t => t.blocks[0]), D = row[0].d; for (let z = 0.4 * u; z < D; z += 0.03 * u) { let T = 0, A = 0; for (const b of row) { const [t, a] = sum(b, z - D / 2, [0.3, 0.45, 0.6]); T += t; A += a; } if (T + A < 30 || A > 0.5 * (T + A)) continue; log(`the row under them is ${(z / u).toFixed(2)} m deep`); for (const b of row) { b.x += (z - D) / 2 * -Math.sin(b.turn); b.z += (z - D) / 2 * Math.cos(b.turn); b.d = z; } break; } }
+  for (let y = 0.74; y < 1.03; y += 0.02) { let T = 0, A = 0; for (const { blocks: [b] } of low) for (let i = -b.w / 2 + 0.05 * u; i < b.w / 2; i += 0.1 * u) for (const j of [0, 0.15, 0.3]) { const X = i, Z = j * b.d, [t, a] = look(b.x + X * Math.cos(b.turn) - Z * Math.sin(b.turn), y, b.z + X * Math.sin(b.turn) + Z * Math.cos(b.turn)); T += t; A += a; } by.push([y, T + A > 3 ? A / (T + A) : NaN]); }
+  const k = by.findIndex(([, v]) => v < 0.5); if (k < 1 || !(by[0][1] > 0.5)) return kit; const h = Math.round(100 * (by[k][0] - 0.01)) / 100; log(`worktops ${h.toFixed(2)} high`); for (const t of low) t.tall = t.blocks[0].h = h; return kit;
+}
 export function withKitchen(L, kit, u) {
   const own = kit.filter(t => t.kind === 'lower').map(t => t.blocks[0]), size = t => t.blocks.reduce((v, b) => v + (b.p ? 1 : b.w * b.d), 0) / (u * u), share = (t, B) => { let n = 0, k = 0; const b = t.blocks[0]; if (b.p) return 0; for (let i = -0.4; i < 0.5; i += 0.2) for (let j = -0.4; j < 0.5; j += 0.2) { const X = i * b.w, Z = j * b.d, x = b.x + X * Math.cos(b.turn) - Z * Math.sin(b.turn), z = b.z + X * Math.sin(b.turn) + Z * Math.cos(b.turn); n++; if (B.some(o => inBlock(o, x, z))) k++; } return k / n; };
   // what was made of a stretch of it by its height alone goes

@@ -44,8 +44,8 @@ export function places(maps, { ax }, { u, floor, yaw }, each, step = 2) {
 import { fitBend, bendAt, matched } from './housebend.js?v=1';
 import { shapeOf, partsOf, grow, inBlock } from './housethings.js?v=1';
 import { kitchen } from './housekitchen.js?v=1';
-import { spread } from './housesolid.js?v=1';
-const LEAST = { couch: 0.35, table: 0.15, chair: 0.09, cabinet: 0.1, counter: 0.15, fridge: 0.15, oven: 0.06, tv: 0.03, stairs: 0.5, tree: 0.15, bed: 1, toilet: 0.08, case: 0.08 }, SAY = { couch: 'Sofa', table: 'Table', chair: 'Chair', cabinet: 'Cabinet', counter: 'Counter', fridge: 'Fridge', oven: 'Oven', tv: 'TV', stairs: 'Stairs', tree: 'Tree', bed: 'Bed', toilet: 'Toilet', case: 'Suitcase' };
+import { spread } from './housesolid.js?v=2';
+const LEAST = { couch: 0.35, table: 0.15, chair: 0.09, cabinet: 0.1, counter: 0.15, fridge: 0.07 /* only its front is seen */, oven: 0.06, tv: 0.03, stairs: 0.5, tree: 0.15, bed: 1, toilet: 0.08, case: 0.08 }, SAY = { couch: 'Sofa', table: 'Table', chair: 'Chair', cabinet: 'Cabinet', counter: 'Counter', fridge: 'Fridge', oven: 'Oven', tv: 'TV', stairs: 'Stairs', tree: 'Tree', bed: 'Bed', toilet: 'Toilet', case: 'Suitcase' };
 
 
 // Each thing seen, told from the next one of its kind: a frame's own outline of a couch and another frame's are one couch if they cover the same floor, and two if one frame shows both.
@@ -119,7 +119,7 @@ return wall > thing + thru; });
     if (['counter', 'cabinet', 'oven', 'tv'].includes(t.kind)) return; // as outlines: housethings.js, from their heights
     const beside = (q, main) => q.some(i => main.some(j => Math.hypot(i % nx - j % nx, Math.floor(i / nx) - Math.floor(j / nx)) * m < 0.5)); // a scrap of a table's outline, cut off by a chair, is no second table
     let on = new Uint8Array(nx * nz); for (const q of t.at.keys()) if (who[q] === k) on[q] = 1; const apart = t.kind === 'couch'; if (!apart) on = grow(grow(on, 1.5, nx, nz), -1.5, nx, nz); on = grow(grow(on, -1.2, nx, nz), 1.2, nx, nz); // two couches in a row are told apart by the gap between them
-    const all = partsOf(on, nx, nz).sort((a, b) => b.length - a.length).filter(q => q.length * m * m >= LEAST[t.kind]).filter((q, _, A) => t.kind !== 'table' || q.length > 0.2 * A[0].length || !beside(q, A[0])); for (const q of ['fridge', 'stairs', 'tree'].includes(t.kind) ? all.slice(0, 1) : all) one(t, q);
+    const all = partsOf(on, nx, nz).sort((a, b) => b.length - a.length).filter(q => q.length * m * m >= (t.kind === 'fridge' && S.out.some(o => o.kind === 'fridge' && o.at.size > t.at.size) ? 0.15 : LEAST[t.kind])).filter((q, _, A) => t.kind !== 'table' || q.length > 0.2 * A[0].length || !beside(q, A[0])); for (const q of ['fridge', 'stairs', 'tree'].includes(t.kind) ? all.slice(0, 1) : all) one(t, q);
   });
   // a small bed that is a mound is a beanbag, with whatever low thing right beside it was taken for a couch
   for (const t of out.filter(t => t.kind === 'bed' && t.mound && t.area < 2.5)) {

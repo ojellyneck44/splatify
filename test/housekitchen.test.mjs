@@ -41,3 +41,9 @@ test('a stair has its banister on the side that is open, and none without one', 
   const blocks = [0, 1, 2, 3].map(i => ({ h: 0.18 * (i + 1), x: 1 + 0.125 * i, z: 1, w: 1 - 0.25 * i, d: 1, turn: 0, r: 0 })); assert.equal(railed({ blocks }, u, true).length, 4);
   for (const look of [true, false]) { const R = railed({ blocks, rail: 1 }, u, look).slice(4); assert.ok(R.length >= 4 && R.every(b => b.z > 1.4 && b.z < 1.5) && Math.max(...R.map(b => b.h)) > 1.4); }
 });
+test('a counter is as high and as deep as the frames saw it, its back kept at the wall', async () => {
+  const { levelled } = await import('../public/js/house.js'), b = { h: 0.92, x: 0, z: 0.315, w: 2, d: 0.63, turn: 0, r: 0 }, kit = [{ kind: 'lower', tall: 0.92, blocks: [b] }];
+  levelled((x, y, z) => (y < 0.85 && z < 0.5 ? [0, 5] : [5, 0]), kit, 1);
+  assert.ok(Math.abs(b.h - 0.85) < 0.03 && Math.abs(b.d - 0.5) < 0.04, `${b.h} ${b.d}`); assert.ok(Math.abs(b.z - b.d / 2) < 1e-9);
+  const same = [{ kind: 'lower', tall: 0.92, blocks: [{ ...b, h: 0.92, d: 0.63 }] }]; levelled(() => [0, 0], same, 1); assert.equal(same[0].blocks[0].h, 0.92); assert.equal(same[0].blocks[0].d, 0.63); // nobody looked: as it was
+});
