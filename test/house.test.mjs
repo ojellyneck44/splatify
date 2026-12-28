@@ -166,3 +166,24 @@ test('a table with chairs at it is as high as one sits at; one without, or an is
   const { seated } = await import('../public/js/house.js'), box = (x, z, w, d, h) => ({ h, x, z, w, d, turn: 0, r: 0 }), T = name => ({ kind: 'table', name, tall: 1.06, blocks: [box(0, 0, 1.3, 1.5, 1.06)] }), C = [-0.8, 0.8].map(x => ({ kind: 'chair', name: 'Chair', x, z: 0, tall: 0.9, blocks: [box(x, 0, 0.45, 0.45, 0.45)] }));
   assert.equal(seated([T('Table'), ...C], 1)[0].blocks[0].h, 0.76); assert.equal(seated([T('Table'), C[0]], 1)[0].tall, 1.06); assert.equal(seated([T('Kitchen island'), ...C], 1)[0].tall, 1.06);
 });
+test('a chair drawn where each pass put it is one chair; two that frames show side by side stay two', async () => {
+  const { oneChair } = await import('../public/js/houseseen.js'), chair = (x, z, frames) => ({ kind: 'chair', x, z, w: 0.45, d: 0.45, frames, blocks: [{ h: 0.45, x, z, w: 0.45, d: 0.45, turn: 0 }] }), L = () => [chair(0, 0, 3), chair(0.5, 0, 4)], apart = [{ f: 1, x: 0, z: 0 }, { f: 2, x: 0.5, z: 0 }, { f: 3, x: 0.02, z: 0 }];
+  const one = oneChair(L(), apart, 1); assert.equal(one.length, 1); assert.equal(one[0].frames, 7); assert.ok(one[0].x > 0.25 && one[0].x < 0.35);
+  assert.equal(oneChair(L(), [4, 5].flatMap(f => [{ f, x: 0, z: 0 }, { f, x: 0.5, z: 0 }]), 1).length, 2);
+});
+test('a slot too narrow to stand in, walled along both sides, is no room; a passage as narrow that goes on is', async () => {
+  const { slots } = await import('../public/js/houseplan.js'), box = (x0, z0, x1, z1) => ({ room: true, p: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]] }), plan = () => ({ u: 1, mid: [0, 0], cells: [box(0, 0, 4, 2), box(0, 2, 2, 3), box(2, 2, 2.3, 3), box(2.3, 2, 4, 3)], near: [{ i: 0, j: 1, A: [0, 2], B: [2, 2], L: 2 }, { i: 0, j: 2, A: [2, 2], B: [2.3, 2], L: 0.3 }, { i: 0, j: 3, A: [2.3, 2], B: [4, 2], L: 1.7 }, { i: 1, j: 2, A: [2, 2], B: [2, 3], L: 1 }, { i: 2, j: 3, A: [2.3, 2], B: [2.3, 3], L: 1 }], inner: [{ A: [2, 2], B: [2, 3] }, { A: [2.3, 2], B: [2.3, 3] }] });
+  const shut = plan(); slots(shut); assert.deepEqual(shut.cells.map(c => c.room), [true, true, false, true]); assert.equal(shut.inner.length, 0);
+  const kept = plan(); slots(kept, () => true); assert.ok(kept.cells[2].room);
+  const open = plan(); open.inner.pop(); slots(open); assert.ok(open.cells[2].room);
+});
+test('what leans on a wall behind chairs that hide its foot is built; a scrap as high is not', async () => {
+  const { extras } = await import('../public/js/housesolid.js'), nx = 100, nz = 100, c = 0.04, n = nx * nz, room = Uint8Array.from({ length: n }, (_, i) => (i % nx > 4 && i % nx < 95 && i >= 5 * nx && i < 95 * nx ? 1 : 0)), at = to => { const top = new Float32Array(n); for (let z = 30; z < to; z++) for (let x = 84; x < 95; x++) top[z * nx + x] = 0.85; return extras({ top, low: new Uint8Array(n) }, { room, nx, nz, c, lo: [0, 0] }, [], { u: 1 }); };
+  const [t, ...more] = at(65); assert.ok(t && t.leans && t.wall && !more.length); assert.ok(t.d > 1.1 && t.w < 0.6, `${t.w} ${t.d}`); assert.equal(at(38).length, 0);
+});
+test('where a lighter photo takes over on a plain wall no step is left, and a door’s edge stays as sharp', async () => {
+  const { seamless } = await import('../public/js/housepaint.js'), cw = 40, ch = 12, nc = cw * ch, KEEP = 6, who = new Int16Array(KEEP * nc).fill(-1), how = new Float32Array(KEEP * nc), col = new Float32Array(3 * KEEP * nc), mid = new Float32Array(3 * nc), own = x => (x < 30 ? 120 : 60); // a dark door from 30 on
+  for (let c = 0; c < nc; c++) { const x = c % cw, w = Math.max(0, Math.min(1, (x - 17) / 4)), put = (j, v, h, g) => { who[KEEP * c + j] = v; how[KEEP * c + j] = h; col.fill(own(x) * g, 3 * (KEEP * c + j), 3 * (KEEP * c + j) + 3); }; if (w < 1) put(0, 0, 1 - w, 1); if (w > 0) put(1, 1, w, 1.2); mid.fill(own(x), 3 * c, 3 * c + 3); }
+  const k = seamless([{ cw, ch, at: 0 }], { used: new Uint8Array(nc).fill(1), who, how, col, G: new Float32Array(6).fill(1), mid, nc, KEEP }), at = x => { const c = 5 * cw + x; return k[3 * c] * (how[KEEP * c] * col[3 * KEEP * c] + how[KEEP * c + 1] * col[3 * (KEEP * c + 1)]); };
+  for (let x = 1; x < 29; x++) assert.ok(Math.abs(at(x) / at(x - 1) - 1) < 0.015, `a step at ${x}: ${at(x - 1)} ${at(x)}`); assert.ok(at(31) / at(28) < 0.56);
+});

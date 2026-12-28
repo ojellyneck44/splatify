@@ -44,7 +44,7 @@ export function places(maps, { ax }, { u, floor, yaw }, each, step = 2) {
 import { fitBend, bendAt, matched } from './housebend.js?v=1';
 import { shapeOf, partsOf, grow, inBlock } from './housethings.js?v=1';
 import { kitchen } from './housekitchen.js?v=1';
-import { spread } from './housesolid.js?v=2';
+import { spread } from './housesolid.js?v=3';
 const LEAST = { couch: 0.35, table: 0.15, chair: 0.09, cabinet: 0.1, counter: 0.15, fridge: 0.07 /* only its front is seen */, oven: 0.06, tv: 0.03, stairs: 0.5, tree: 0.15, bed: 1, toilet: 0.08, case: 0.08 }, SAY = { couch: 'Sofa', table: 'Table', chair: 'Chair', cabinet: 'Cabinet', counter: 'Counter', fridge: 'Fridge', oven: 'Oven', tv: 'TV', stairs: 'Stairs', tree: 'Tree', bed: 'Bed', toilet: 'Toilet', case: 'Suitcase' };
 
 
@@ -94,6 +94,16 @@ export function couchEnds(things, who, nx, nz, m, log = () => {}) {
     for (const q of partsOf(on, nx, nz)) { if (q.length * m * m < LEAST.chair) continue; const span = f => { const v = q.map(f); return (pick(v, 0.96) - pick(v, 0.04) + 1) * m; }, W = span(i => i % nx), D = span(i => Math.floor(i / nx)); if (Math.min(W, D) > 0.36 || Math.max(W, D) < 0.6) continue;
       const by = new Map(); for (const i of q) { const seen = new Set(); for (let z = -r; z <= r; z++) for (let x = -r; x <= r; x++) { const w = who[i + z * nx + x]; if (w >= 0 && things[w].kind === 'couch') seen.add(w); } for (const w of seen) by.set(w, (by.get(w) || 0) + 1); } const [cc, n] = [...by].sort((a, b) => b[1] - a[1])[0] || []; if (!(n > 0.3 * q.length)) continue;
       for (const i of q) if (who[i] === k || who[i] < 0) { who[i] = cc; things[cc].at.set(i, t.at.get(i) || t.cut); } log(`a ${W.toFixed(2)} by ${D.toFixed(2)} m strip of chair is the end of a couch`); } });
+}
+
+// Chairs away from a table and within a step of each other that at most one frame shows side by side are one chair (house 2's two bar stools: 6 frames), which each pass put in a place of its own: house 2's tub chair stood there three times (2026-12-28).
+// seen: the middle of every outline of a chair, [{ f: its frame, x, z }]
+export function oneChair(L, seen, u, log = () => {}) {
+  const C = L.filter(t => t.kind === 'chair' && !t.seat), at = (t, o) => Math.hypot(t.x - o.x, t.z - o.z) / u, by = (a, b) => new Set(seen.filter(p => at(a, p) < 0.45 && at(a, p) < at(b, p)).map(p => p.f)), both = (a, b) => { const B = by(b, a); return [...by(a, b)].filter(f => B.has(f)).length > 1; };
+  while (C.length) { const G = [C.shift()]; for (let i = C.length - 1; i >= 0; i--) if (G.some(g => at(g, C[i]) < 0.75) && !G.some(g => both(g, C[i]))) { G.push(...C.splice(i, 1)); i = C.length; } if (G.length < 2) continue;
+    const n = G.reduce((s, t) => s + t.frames, 0), t = G.sort((a, b) => b.frames - a.frames)[0], x = G.reduce((s, o) => s + o.x * o.frames, 0) / n, z = G.reduce((s, o) => s + o.z * o.frames, 0) / n, k = Math.max(1, 0.7 * u / Math.max(t.blocks[0].w, t.blocks[0].d)); log(`${G.length} chairs never seen side by side: one`);
+    for (const b of t.blocks) { b.x = x + (b.x - t.x) * k; b.z = z + (b.z - t.z) * k; b.w *= k; b.d *= k; } Object.assign(t, { x, z, w: t.w * k, d: t.d * k, frames: n }); for (const o of G.slice(1)) L.splice(L.indexOf(o), 1); }
+  return L;
 }
 
 // The things as built: seats with backs, table tops on a foot, steps, a tree that comes to a point. Sizes in the plan's units, heights in metres. tops: housethings.js heights, cleared where
@@ -198,6 +208,7 @@ return wall > thing + thru; });
     for (let i = 0; i < n; i++) { if (across && i && i < n - 1) continue; const e = (i - (n - 1) / 2) * 0.62 * u, x = X + (c.w > c.d ? e : 0), z = Z + (c.w > c.d ? 0 : e), onX = W - Math.abs(x) < D - Math.abs(z), s = Math.sign(onX ? x : z) || 1, S = 0.45 * u, px = onX ? s * (W + 0.05 * u) : keep(x, -W + S / 2, W - S / 2), pz = onX ? keep(z, -D + S / 2, D - S / 2) : s * (D + 0.05 * u), at = (x, z) => ({ x: t.x + x * cs - z * sn, z: t.z + x * sn + z * cs }), seat = at(px, pz); if (!inRoom(seat.x, seat.z) || out.some(o => o.seat && Math.hypot(o.x - seat.x, o.z - seat.z) < 0.5 * u)) continue;
       const back = at(px + (onX ? s * (S / 2 - 0.04 * u) : 0), pz + (onX ? 0 : s * (S / 2 - 0.04 * u))); out.push({ kind: 'chair', name: 'Chair', seat: true, frames: c.frames, ...seat, w: S, d: S, turn: t.turn, tall: 0.9, area: 0.2, fit: c.fit, wall: false, blocks: [{ h: 0.45, ...seat, w: S, d: S, turn: t.turn, r: 0 }, { h: 0.9, ...back, w: onX ? 0.08 * u : S, d: onX ? S : 0.08 * u, turn: t.turn, r: 0 }] }); }
   } }
+  oneChair(out, S.out.filter(t => t.kind === 'chair').flatMap(t => t.each).map(({ f, at }) => { const K = [...at.keys()]; return { f, x: lo[0] + (pick(K.map(q => q % nx), 0.5) + 0.5) * c, z: lo[1] + (pick(K.map(q => Math.floor(q / nx)), 0.5) + 0.5) * c }; }), u, log);
   // nothing stands in another thing: what was seen in more frames stays
   for (let i = out.length - 1; i >= 0; i--) { const t = out[i]; if (t.seat || !['chair', 'table', 'case'].includes(t.kind)) continue; const by = ([x, z]) => out.some(o => o !== t && (['couch', 'cabinet', 'fridge', 'bed', 'tree', 'tv'].includes(o.kind) || (t.kind === 'chair' && o.kind === 'table' && o.tall < 0.55 /* a coffee table: no chair tucks under it */)) && inBlock({ ...o, r: 0 }, x, z)); let n = 0, k = 0; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) { const X = a * t.w / 5, Z = b * t.d / 5; n++; if (by([t.x + X * Math.cos(t.turn) - Z * Math.sin(t.turn), t.z + X * Math.sin(t.turn) + Z * Math.cos(t.turn)])) k++; } if (k > 0.3 * n) out.splice(i, 1); }
   // wholly in the room: a couch or fridge that pokes through a wall is moved in by the least that does it

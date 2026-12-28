@@ -197,6 +197,17 @@ export function housePlan(maps, shape, { band = [0.55, 0.96], look = null, known
   return out;
 }
 
+// taken(x, z): something was built there, as house 3's cupboard in its niche.
+// A slot under 45 cm wide with wall along both its long sides is no room: nobody stands in one. House 2 had two of them open to the hallway where a door's wall goes straight on (2026-12-28).
+export function slots(plan, taken = () => false, log = () => {}) {
+  const { cells, near, inner, u, mid } = plan;
+  const is = (p, q) => Math.hypot(p[0] - q[0] - mid[0], p[1] - q[1] - mid[1]) < 0.02 * u, wall = e => inner.some(o => (is(o.A, e.A) && is(o.B, e.B)) || (is(o.A, e.B) && is(o.B, e.A)));
+  for (let g = 0; g < 3; g++) cells.forEach((k, i) => { if (!k.room || k.p.length !== 4) return; const L = k.p.map((p, a) => Math.hypot(k.p[(a + 1) % 4][0] - p[0], k.p[(a + 1) % 4][1] - p[1])), w = Math.min(...L), l = Math.max(...L); if (w > 0.45 * u || w < 0.1 * u || l < 1.2 * w || l < 0.4 * u) return;
+    let open = 0, shut = 0; for (const e of near) if ((e.i === i || e.j === i) && cells[e.i === i ? e.j : e.i].room) { if (wall(e)) shut += e.L; else open += e.L; } if (!shut || open > 1.05 * w) return;
+    if (taken((k.p[0][0] + k.p[2][0]) / 2, (k.p[0][1] + k.p[2][1]) / 2)) return; k.room = false; log(`a slot ${(w / u).toFixed(2)} by ${(l / u).toFixed(2)} m between two walls is no room: ${(k.p[0][0] / u).toFixed(1)}, ${(k.p[0][1] / u).toFixed(1)}`); });
+  const still = near.filter(e => cells[e.i].room && cells[e.j].room); plan.inner = inner.filter(o => still.some(e => (is(o.A, e.A) && is(o.B, e.B)) || (is(o.A, e.B) && is(o.B, e.A)))); // the rest are outer walls now
+}
+
 // Walls: where the frames' depth faces one eighth of a turn (ds) rather than those beside it, in a stretch of 45 cm or more, strongest first. Rarer than straight ones, so these were lost among them.
 function faint(real, dirs, N, R, c, u, ds) {
   const out = [], need = 1.2, val = (d, X, Z) => { const [px, pz] = dirs[d], s = Math.floor((X * px + Z * pz + R) / c), t = Math.floor((-X * pz + Z * px + R) / c); return s < 0 || t < 0 || s >= N || t >= N ? 0 : real[d][s * N + t]; };

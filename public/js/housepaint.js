@@ -99,6 +99,8 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
   const slot = (c, v) => { for (let j = KEEP * c; j < KEEP * c + KEEP; j++) if (who[j] === v) return j; return -1; };
   for (let it = 0; it < 4; it++) { const next = how.slice(); for (const S of list) for (let y = 0; y < S.ch; y++) for (let x = 0; x < S.cw; x++) { const c = S.at + y * S.cw + x; for (let j = KEEP * c; j < KEEP * c + KEEP; j++) { if (who[j] < 0) continue; let s = how[j], n = 1; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= S.cw || Y >= S.ch || !used[S.at + Y * S.cw + X]) continue; const q = slot(S.at + Y * S.cw + X, who[j]); s += q < 0 ? 0 : how[q]; n++; } next[j] = 0.5 * how[j] + 0.5 * s / n; } } how.set(next); }
   const none = []; let seen = 0, all = 0; for (let c = 0; c < nc; c++) { if (!used[c]) continue; all++; let m = 0; for (let j = KEEP * c; j < KEEP * c + KEEP; j++) m = Math.max(m, how[j]); if (m < 1e-3) { none.push(c); mid[3 * c] = -1; for (let j = KEEP * c; j < KEEP * c + KEEP; j++) how[j] = 0; continue; } seen++; let s = 0; for (let j = KEEP * c; j < KEEP * c + KEEP; j++) { how[j] = (how[j] / m) ** 6; s += how[j]; } for (let j = KEEP * c; j < KEEP * c + KEEP; j++) how[j] /= s; }
+  // ---- no step where one frame takes over from the next: how much lighter each cell is than its neighbour is asked of the frames that see both, and the whole sheet solved from that ----
+  const evens = seamless(list, { used, who, how, col, G, mid, nc, KEEP });
   // ---- the picture ----
   const sum = new Float32Array(4 * A * A), by = Array.from({ length: views.length }, () => []); for (const [si, S] of list.entries()) { const on = new Set(); for (let j = KEEP * S.at; j < KEEP * (S.at + S.cw * S.ch); j++) if (how[j] > 0.004) on.add(who[j]); for (const v of on) by[v].push(si); }
   for (let vi = 0; vi < views.length; vi++) {
@@ -131,11 +133,33 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
   for (let i = 0; i < A * A; i++) { for (let b = 0; b < 3; b++) rgba[4 * i + b] = base[b]; rgba[4 * i + 3] = 255; }
   for (const S of list) for (let ty = 0; ty < S.ch * C; ty++) for (let tx = 0; tx < S.cw * C; tx++) {
     const gx = Math.min(S.cw - 1.001, Math.max(0, (tx + 0.5) / C - 0.5)), gy = Math.min(S.ch - 1.001, Math.max(0, (ty + 0.5) / C - 0.5)), x = gx | 0, y = gy | 0, a = gx - x, b = gy - y, c = 3 * (S.at + y * S.cw + x), d = c + 3 * S.cw, o = 4 * ((S.y + ty) * A + S.x + tx), w = Math.min(1, 2.5 * sum[o + 3]), n = sum[o + 3] || 1;
-    for (let m = 0; m < 3; m++) rgba[o + m] = w * sum[o + m] / n + (1 - w) * ((mid[c + m] * (1 - a) + mid[c + 3 + m] * a) * (1 - b) + (mid[d + m] * (1 - a) + mid[d + 3 + m] * a) * b);
+    for (let m = 0; m < 3; m++) rgba[o + m] = w * sum[o + m] / n * ((evens[c + m] * (1 - a) + evens[c + 3 + m] * a) * (1 - b) + (evens[d + m] * (1 - a) + evens[d + 3 + m] * a) * b) + (1 - w) * ((mid[c + m] * (1 - a) + mid[c + 3 + m] * a) * (1 - b) + (mid[d + m] * (1 - a) + mid[d + 3 + m] * a) * b);
   }
   for (let f = 0; f < nt; f++) if (plain?.of(f) || plain?.hide?.(f)) for (let j = 0; j < 3; j++) { uv[6 * f + 2 * j] = (A - 2) / A; uv[6 * f + 2 * j + 1] = (A - 2) / A; } // the last corner is never packed: plain
   const colors = new Float32Array(p.length); for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) { const o = 4 * (Math.min(A - 1, (uv[6 * f + 2 * j + 1] * A) | 0) * A + Math.min(A - 1, (uv[6 * f + 2 * j] * A) | 0)); for (let b = 0; b < 3; b++) colors[3 * t[3 * f + j] + b] = rgba[o + b] / 255; }
   onProgress(1); return { uv, atlas: { w: A, h: A, rgba }, colors, outward: mesh.outward, views: [], stats: { views: views.length, patches: list.length, seen: +(seen / Math.max(1, all)).toFixed(3), texelMm: +(1000 / (k * u)).toFixed(1) } };
+}
+
+// What to multiply each cell's blended colour by (3 a cell) so that no step is left where the frames change; mid, the cells' colours, is put right too. House 1's hallway wall had a white patch with a ragged edge, one frame beside a darker one (2026-12-28).
+// hold: how much a cell keeps to its own colour; 0.001 lets a difference in light fade over about a metre
+export function seamless(list, { used, who, how, col, G, mid, nc, KEEP: K }, hold = 0.001) {
+  const out = new Float32Array(3 * nc).fill(1), lg = (j, b) => Math.log(Math.max(6, col[3 * j + b] * G[3 * who[j] + b]));
+  for (const S of list) {
+    const { cw, ch, at } = S, n = cw * ch, on = new Uint8Array(n), own = new Float32Array(3 * n), E = [];
+    for (let c = 0; c < n; c++) { if (!used[at + c]) continue; let s = 0; for (let j = K * (at + c); j < K * (at + c) + K; j++) if (who[j] >= 0 && how[j] > 0) { s += how[j]; for (let b = 0; b < 3; b++) own[3 * c + b] += how[j] * lg(j, b); } if (s > 0) { on[c] = 1; for (let b = 0; b < 3; b++) own[3 * c + b] /= s; } }
+    for (const [d, w] of [[1, cw - 1], [cw, cw]]) for (let c = 0; c + d < n; c++) { if (d === 1 && c % cw >= w) continue; const e = c + d; if (!on[c] || !on[e]) continue; let s = 0; const g = [0, 0, 0]; for (let i = K * (at + c); i < K * (at + c) + K; i++) if (who[i] >= 0) for (let j = K * (at + e); j < K * (at + e) + K; j++) if (who[j] === who[i]) { const q = Math.min(how[i], how[j]); s += q; for (let b = 0; b < 3; b++) g[b] += q * (lg(j, b) - lg(i, b)); } const w1 = s > 1e-5, edge = w1 ? Math.max(...g.map(Math.abs)) / s / 0.12 : 0; /* a step across something real is a few cm off from one frame to the next */ E.push([c, e, w1 ? 1 / (1 + edge * edge) : 0.2, ...g.map((v, b) => (w1 ? v / s : 0) - own[3 * e + b] + own[3 * c + b])]); } // the step it should have, less the one it has
+    if (!E.length) continue; const m = E.length, I = Int32Array.from(E, e => e[0]), J = Int32Array.from(E, e => e[1]), Wt = Float32Array.from(E, e => e[2]);
+    for (let b = 0; b < 3; b++) { // conjugate gradients: hold * x + sum of w * (x differences - step) = 0
+      const x = new Float64Array(n), r = new Float64Array(n), q = new Float64Array(n); for (let k = 0; k < m; k++) { const v = Wt[k] * E[k][3 + b]; r[J[k]] += v; r[I[k]] -= v; } const p = r.slice(); let rr = r.reduce((s, v) => s + v * v, 0); const end = 1e-6 * rr;
+      for (let it = 0; it < 300 && rr > end; it++) { for (let c = 0; c < n; c++) q[c] = hold * p[c]; for (let k = 0; k < m; k++) { const v = Wt[k] * (p[J[k]] - p[I[k]]); q[J[k]] += v; q[I[k]] -= v; } let pq = 0; for (let c = 0; c < n; c++) pq += p[c] * q[c]; const a = rr / pq; let s = 0; for (let c = 0; c < n; c++) { x[c] += a * p[c]; r[c] -= a * q[c]; s += r[c] * r[c]; } const f = s / rr; rr = s; for (let c = 0; c < n; c++) p[c] = r[c] + f * p[c]; }
+      for (let c = 0; c < n; c++) out[3 * (at + c) + b] = x[c];
+    }
+    // its light may change by a quarter, its colour hardly: where frames lie a few cm apart on a chair it came out yellow
+    for (let c = 3 * at; c < 3 * (at + n); c += 3) { const l = (out[c] + out[c + 1] + out[c + 2]) / 3; for (let b = 0; b < 3; b++) { const v = on[c / 3 - at] ? Math.exp(Math.max(-0.25, Math.min(0.25, l)) + Math.max(-0.06, Math.min(0.06, out[c + b] - l))) : 1; out[c + b] = v; if (mid[c + b] >= 0) mid[c + b] = Math.min(255, mid[c + b] * v); } }
+    // an empty cell beside a full one carries its neighbours' on, as the picture runs evenly between cells
+    for (let c = 0; c < n; c++) if (!on[c]) { let k = 0; const a = [0, 0, 0]; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) { const X = c % cw + dx, Y = ((c / cw) | 0) + dy, e = Y * cw + X; if (X >= 0 && Y >= 0 && X < cw && Y < ch && on[e]) { k++; for (let b = 0; b < 3; b++) a[b] += out[3 * (at + e) + b]; } } if (k) for (let b = 0; b < 3; b++) out[3 * (at + c) + b] = a[b] / k; }
+  }
+  return out;
 }
 
 // ---- the frames, kept beside the splat as one file (view.photos): a header, each frame as a small JPEG, its depth at half size in 255 steps of 1.6% ----
