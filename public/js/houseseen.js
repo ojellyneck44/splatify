@@ -43,7 +43,7 @@ export function places(maps, { ax }, { u, floor, yaw }, each, step = 2) {
 
 import { fitBend, bendAt, matched } from './housebend.js?v=1';
 import { shapeOf, partsOf, grow, inBlock } from './housethings.js?v=1';
-import { kitchen } from './housekitchen.js?v=2';
+import { kitchen } from './housekitchen.js?v=4';
 import { spread } from './housesolid.js?v=4';
 const LEAST = { couch: 0.35, table: 0.15, chair: 0.09, cabinet: 0.1, counter: 0.15, fridge: 0.07 /* only its front is seen */, oven: 0.06, tv: 0.03, stairs: 0.5, tree: 0.15, bed: 1, toilet: 0.08, case: 0.08 }, SAY = { couch: 'Sofa', table: 'Table', chair: 'Chair', cabinet: 'Cabinet', counter: 'Counter', fridge: 'Fridge', oven: 'Oven', tv: 'TV', stairs: 'Stairs', tree: 'Tree', bed: 'Bed', toilet: 'Toilet', case: 'Suitcase' };
 

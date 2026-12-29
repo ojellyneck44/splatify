@@ -122,30 +122,44 @@ async function sceneDepths(files, cams, points, onProgress = () => {}) {
   return out;
 }
 // The house's plan and furniture from the frames' depth (js/house.js), kept in view.json for its 3D model; and that depth, which trains the splat, put on its walls and floor.
-async function houseOf(c, info, log, see, files) {
+async function houseOf(c, info, log, see, files, again = false) {
   const has = c.cams.filter(k => c.depths.has(k.name)), seen = new Map(has.map(k => [k.name, []])); for (const p of c.points) for (const n of p.v || []) seen.get(n)?.push(p.X);
   const maps = has.map(k => { const { d, w, h, k: scale } = c.depths.get(k.name), W = k.width ?? k.w, H = k.height ?? k.h, fx = k.fx * w / W, fy = (k.fy ?? k.fx) * h / H; return { R: [...k.R], t: [...k.t], w, h, fx, fy, cx: (k.cx ?? W / 2) * w / W, cy: (k.cy ?? H / 2) * h / H, depth: Float32Array.from(d, v => v * scale), seen: seen.get(k.name), see: see?.get(k.name) }; });
   if (!maps.every(m => m.fx > 0 && m.cx > 0)) throw new Error('a camera without its size');
   if (localStorage.getItem('splatlet.roomdump') === '1') { const head = new TextEncoder().encode(JSON.stringify({ shape: info.shape, maps: maps.map(({ depth, see, ...m }) => ({ ...m, see: see && { ...see, of: [...see.of] } })) })), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint32Array.of(head.length), head, new Uint8Array((4 - head.length % 4) % 4), ...maps.map(m => m.depth)])); a.download = 'house.bin'; a.click(); } // for trying js/house.js in Node
-  const w = new Worker(new URL('./house-worker.js?v=49', import.meta.url), { type: 'module' });
+  const w = new Worker(new URL('./house-worker.js?v=52', import.meta.url), { type: 'module' });
   try {
-    const o = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ maps, shape: info.shape }, maps.map(m => m.depth.buffer)); }); for (const l of o.log) if (!/^round/.test(l)) log(`house: ${l}`);
+    const o = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ maps, shape: info.shape, files: again || localStorage.getItem('splatlet.fit') === '0' ? null : has.map(k => files.find(f => f.name === k.name)) }, maps.map(m => m.depth.buffer)); }); for (const l of o.log) if (!/^round/.test(l)) log(`house: ${l}`);
+    if (o.moved) { // js/housefit.js: a pass stood somewhere else. Its frames and points go there, and the plan is drawn again
+      const { carry } = await import('./housefit.js?v=2'), was = has.map(k => ({ R: [...k.R], t: [...k.t] })), at = new Map(has.map((k, i) => [k.name, i])), num = n => +/\d+/.exec(n), near = n => at.get(n) ?? has.reduce((b, k, i) => (Math.abs(num(k.name) - num(n)) < Math.abs(num(has[b].name) - num(n)) ? i : b), 0) /* a depth point's frame needn't be one that trains */, off = o.moved.map((q, i) => q.t.some((v, j) => Math.abs(v - was[i].t[j]) > 1e-9)); for (const p of [...c.points, ...(c.seeds || [])]) { const ids = p.v ? p.v.map(n => at.get(n)).filter(i => i != null) : p.of ? [near(p.of)] : []; if (ids.some(i => off[i])) p.X = carry(p.X, ids, was, o.moved); }
+      has.forEach((k, i) => { if (off[i]) { k.R = o.moved[i].R; k.t = o.moved[i].t; } }); w.terminate(); return await houseOf(c, info, log, see, files, true); }
     if (o.shape) { info.shape = o.shape; info.air = o.air; has.forEach((k, i) => { const x = c.depths.get(k.name); x.d = o.depths[i].map(v => v / x.k); }); if (o.bad?.length && localStorage.getItem('splatlet.misplaced') !== '0') { info.bad = o.bad.map(i => has[i].name); /* js/misplaced.js */
-      const { leftover } = await import('./misplaced.js?v=3'), M = maps.map((m, i) => ({ ...m, depth: o.depths[i] })), left = leftover(M.filter((_, i) => !o.bad.includes(i)), M.filter((_, i) => o.bad.includes(i)), o.shape), was = c.points.length + (c.seeds?.length || 0); c.points = c.points.filter(p => !left(p.X)); c.seeds &&= c.seeds.filter(p => !left(p.X)); log(`house: ${was - c.points.length - (c.seeds?.length || 0)} of ${was} starting points behind its walls only those frames show: dropped`); }
-    if (localStorage.getItem('splatlet.misplaced') !== '0') { const { adrift } = await import('./misplaced.js?v=3'), L = adrift(maps.map(m => m.seen.length)); if (L.length) { info.adrift = L.map(i => has[i].name); log(`house: ${L.length} of ${maps.length} frames placed on under 40 points: they teach nothing`); } }
-    await keepPhotos().catch(e => log(`house: its frames not kept: ${e.message}`)); }
+      const { leftover } = await import('./misplaced.js?v=5'), M = maps.map((m, i) => ({ ...m, depth: o.depths[i] })), left = leftover(M.filter((_, i) => !o.bad.includes(i)), M.filter((_, i) => o.bad.includes(i)), o.shape), was = c.points.length + (c.seeds?.length || 0); c.points = c.points.filter(p => !left(p.X)); c.seeds &&= c.seeds.filter(p => !left(p.X)); log(`house: ${was - c.points.length - (c.seeds?.length || 0)} of ${was} starting points behind its walls only those frames show: dropped`); }
+    if (localStorage.getItem('splatlet.misplaced') !== '0') { const { adrift } = await import('./misplaced.js?v=5'), L = adrift(maps.map(m => m.seen.length)); if (L.length) { info.adrift = L.map(i => has[i].name); log(`house: ${L.length} of ${maps.length} frames placed on under 40 points: they teach nothing`); } }
+    const L = await keepPhotos().catch(e => log(`house: its frames not kept: ${e.message}`)); if (L) await modelViews(L).catch(e => log(`house: ${e.message}`)); }
     // up to 240 of the frames, small, for its 3D model's colours (js/housepaint.js)
     async function keepPhotos() {
-      const { packPhotos, PHOTOS } = await import('./housepaint.js?v=15'), use = maps.map((_, i) => i).filter(i => !info.bad?.includes(has[i].name)), n = Math.min(PHOTOS, use.length), L = [];
+      const { packPhotos, PHOTOS } = await import('./housepaint.js?v=17'), use = maps.map((_, i) => i).filter(i => !info.bad?.includes(has[i].name)), n = Math.min(PHOTOS, use.length), L = [];
       for (let k = 0; k < n; k++) { const i = use[Math.round(k * (use.length - 1) / Math.max(1, n - 1))], m = maps[i], f = files.find(f => f.name === has[i].name); if (!f) continue; const b = await createImageBitmap(f), s = Math.min(1, 1280 / Math.max(b.width, b.height)), g = new OffscreenCanvas(Math.round(b.width * s), Math.round(b.height * s)); const q = g.getContext('2d'); q.imageSmoothingQuality = 'high'; q.drawImage(b, 0, 0, g.width, g.height); b.close();
-        L.push({ R: m.R, t: m.t, fx: m.fx / m.w, fy: m.fy / m.h, cx: m.cx / m.w, cy: m.cy / m.h, depth: o.depths[i], dw: m.w, dh: m.h, jpeg: new Uint8Array(await (await g.convertToBlob({ type: 'image/jpeg', quality: 0.75 })).arrayBuffer()) }); }
-      info.photos = packPhotos(L, info.shape.house.u); log(`house: ${L.length} frames kept for its 3D model, ${(info.photos.length / 1e6).toFixed(1)} MB`);
+        L.push({ i, R: m.R, t: m.t, fx: m.fx / m.w, fy: m.fy / m.h, cx: m.cx / m.w, cy: m.cy / m.h, depth: o.depths[i], dw: m.w, dh: m.h, jpeg: new Uint8Array(await (await g.convertToBlob({ type: 'image/jpeg', quality: 0.75 })).arrayBuffer()) }); }
+      info.photos = packPhotos(L, info.shape.house.u); log(`house: ${L.length} frames kept for its 3D model, ${(info.photos.length / 1e6).toFixed(1)} MB`); return L;
+    }
+    // its stairs put right with those photos, and views drawn from its model for the splat to learn from (js/scaffold-worker.js)
+    async function modelViews(L) {
+      const out = new Set([...(o.bad || []), ...(info.adrift || []).map(n => has.findIndex(k => k.name === n))]), on = maps.map((_, i) => i).filter(i => !out.has(i)), w = new Worker(new URL('./scaffold-worker.js?v=3', import.meta.url), { type: 'module' });
+      try {
+        const r = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ photos: info.photos, maps: on.map(i => ({ ...maps[i], see: undefined, depth: o.depths[i] })), shape: info.shape, air: info.air, n: localStorage.getItem('splatlet.model') === '0' ? 0 : MODEL_VIEWS }); }); for (const l of r.log) log(`house: ${l}`);
+        info.shape = r.shape; info.air = r.air; const D = new Map(r.moved.map((d, j) => [on[j], d]).filter(e => e[1])); if (D.size) { const { shifted } = await import('./houseknee.js?v=2'), { packPhotos } = await import('./housepaint.js?v=17'), names = new Map([...D].map(([i, d]) => [has[i].name, d])); for (const [i, d] of D) has[i].t = shifted(has[i], d); for (const q of L) if (D.has(q.i)) q.t = shifted(q, D.get(q.i)); info.photos = packPhotos(L, info.shape.house.u);
+          for (const p of [...c.points, ...(c.seeds || [])]) { const v = p.v || (p.of ? [p.of] : []), d = v.length && v.every(n => names.has(n)) && names.get(v[0]); if (d) p.X = p.X.map((v, j) => v + d[j]); } }
+        c.model = r.views.map((v, i) => ({ name: `m${String(i).padStart(3, '0')}-model.jpg`, jpeg: v.jpeg, cam: { R: v.R, t: v.t, fx: v.f, fy: v.f, cx: v.w / 2, cy: v.h / 2, w: v.w, h: v.h, width: v.w, height: v.h }, depth: { d: v.depth, w: v.dw, h: v.dh, k: 1 } }));
+      } finally { w.terminate(); }
     }
   } finally { w.terminate(); }
 }
-// Depth maps for keeping: 16 bits each, to a tenth of a millimetre or so. Map(name -> { d, w, h, k }) and back.
-export const packDepths = m => [...m].map(([name, { d, w, h, k }]) => { let hi = 0; for (const v of d) if (v > hi && v < Infinity) hi = v; const s = hi / 65535 || 1; return { name, w, h, k, s, d: Uint16Array.from(d, v => Math.min(65535, Math.max(0, Math.round(v / s)) || 0)) }; });
-export const unpackDepths = L => new Map(L.map(({ name, w, h, k, s, d }) => [name, { w, h, k, d: Float32Array.from(d, v => v * s) }]));
+const MODEL_VIEWS = 120, modelFiles = L => (L || []).map(m => new File([m.jpeg], m.name, { type: 'image/jpeg' })), isModel = n => /-model\.jpg$/.test(n || '');
+// Depth maps for keeping: 16 bits each, -1 (teaches nothing) as the last of them, to a tenth of a millimetre or so. Map(name -> { d, w, h, k }) and back.
+export const packDepths = m => [...m].map(([name, { d, w, h, k }]) => { let hi = 0; for (const v of d) if (v > hi && v < Infinity) hi = v; const s = hi / 65534 || 1; return { name, w, h, k, s, d: Uint16Array.from(d, v => (v < 0 ? 65535 : Math.min(65534, Math.max(0, Math.round(v / s)) || 0))) }; });
+export const unpackDepths = L => new Map(L.map(({ name, w, h, k, s, d }) => [name, { w, h, k, d: Float32Array.from(d, v => (v === 65535 ? -1 : v * s)) }]));
 const DEPTHW = () => { const v = globalThis.localStorage?.getItem('splatlet.depthw'); return v != null && Number.isFinite(Number(v)) ? Number(v) : 0.2; };
 const ROBUST = () => { const v = Number(globalThis.localStorage?.getItem('splatlet.robust')); return Number.isFinite(v) && globalThis.localStorage?.getItem('splatlet.robust') != null ? v : 3; };
 // Frames a phone places the cameras from, by try (a computer too, after a crash: 2nd and 3rd): all 212 of Splat 5's (three laps) ran an iPhone out of memory three
@@ -205,7 +219,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 // `names`: what the solve called them. Fetched back they're numbered afresh, which gave cameras and close-ups the wrong frames (2026-12-22).
 async function prepared(files, { lens, windows = [], names }) {
   files = files.map((f, i) => new File([f], names[i], { type: f.type, lastModified: f.lastModified }));
-  const { straighten } = await import('./colmap.js?v=99'), { cutWindows } = await import('./head.js?v=13');
+  const { straighten } = await import('./colmap.js?v=100'), { cutWindows } = await import('./head.js?v=13');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -322,6 +336,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // 3D model came out a disc of ground priced at $135 (Splat 23, 2026-12-22)
       const subjectPoints = () => colmapInfo?.real || recon.points.map(p => p.X);
       if (colmapInfo) files = await prepared(files, colmapInfo);
+      if (colmapInfo && room) files.push(...modelFiles(await runs.get(`${id}/model`))); // a house: the views of its model it trained on
       // Leaving the app (a text, a call) takes the GPU from the tab on iOS. Nothing is lost that can't be rebuilt: the
       // frames and the solved cameras live on the CPU. So training pauses while the app is in the background, and
       // when the GPU has gone it's rebuilt from the solved cameras and the last checkpoint (reload() and plant() below;
@@ -447,7 +462,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=99');
+          const { appCameras } = await import('./colmap.js?v=100');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -502,6 +517,10 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
             const see = room && !PHONE && localStorage.getItem('splatlet.house') !== '0' ? import('./seen.js?v=1').then(m => m.seeFrames(files.filter(f => c.cams.some(k => k.name === f.name)), { log: s => keepLog(`house: ${s}`) })).catch(e => { keepLog(`house: ${e.message}`); }) : null; // on the processor, while the GPU measures depth
             if (room && !PHONE && DEPTHW() > 0) try { c.depths = await sceneDepths(files, c.cams, c.points, (i, n) => set({ stage: 'cameras', progress: 0.25, detail: `Measuring depth ${i} of ${n}` })); keepLog(`room: depth measured for ${c.depths.size} frames, ${c.depths.scales}`); } catch (e) { keepLog(`room depth: ${e.message}`); }
             if (room && c.depths?.size && colmapInfo?.shape && localStorage.getItem('splatlet.house') !== '0') { set({ detail: 'Finding the walls and furniture' }); try { await houseOf(c, colmapInfo, keepLog, await see, files); } catch (e) { keepLog(`house: ${e.message}`); } check(); await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {}); }
+            // a house: views of its 3D model train beside the video's frames, and take the room of those in the wrong place, which teach nothing
+            if (c.model?.length) { const out = new Set([...(colmapInfo.bad || []), ...(colmapInfo.adrift || [])]), names = colmapInfo.names; files = files.filter(f => !out.has(f.name)); c.cams = c.cams.filter(k => !out.has(k.name)); pick = pick.filter((_, i) => !out.has(names[i])); colmapInfo.names = names.filter(n => !out.has(n));
+              files.push(...modelFiles(c.model)); for (const m of c.model) { c.cams.push({ name: m.name, ...m.cam }); c.depths.set(m.name, m.depth); } for (const n of out) c.depths.delete(n); keepLog(`house: trains on ${files.length - c.model.length} frames and ${c.model.length} views of its model`);
+              await runs.put(`${id}/model`, c.model.map(({ name, jpeg }) => ({ name, jpeg }))); await sizeFor(c.cams); await runs.put(id, { tag, pick, colmap: colmapInfo, cams: c.cams, points: c.points, head: headForTrain }).catch(() => {}); try { session.dispose(); } catch {} session = newSession(); await session.load(files); check(); await sameTint(); }
             if (c.depths?.size && DEPTHW() > 0) { depths = c.depths; withDepth(); await runs.put(`${id}/depth`, packDepths(depths)); }
             recon = session.useKnownCameras(c.cams, { points: c.seeds?.length ? c.points.concat(c.seeds) : c.points }); // rooms: seeds from depth too (js/roomsolve.js)
           } else { keepLog(`COLMAP placed ${c.placed} of ${c.of}: placing them with Splat.js instead`); }
@@ -554,7 +573,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // the crop after training removes what's left outside the object's box.
       let isoBox, cutDone = false, air = null, lastAir = null, rimHead = null, roundHead = null, veil = null;
       // the cameras of whole frames (head crops are cameras too, with their principal point moved off the frame's middle)
-      const frameCams = () => recon.cams.filter(c => !/-head\.jpg$/.test(session?.frames?.[c.imgIdx]?.name || ''));
+      const frameCams = () => recon.cams.filter(c => { const n = session?.frames?.[c.imgIdx]?.name || ''; return !/-head\.jpg$/.test(n) && !isModel(n); });
       const isHead = c => /-head\.\w+$/.test(session?.frames?.[c.imgIdx]?.name || '');
       const plant = async () => {
         const solved = subjectPoints();
@@ -879,7 +898,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         if (trimmed) raw = o.blob; if (o.kept < o.of) { raw = o.blob; keepLog(`air: ${o.of - o.kept} splats ${room ? 'in empty air' : 'over the subject'} dropped`); }
       } catch (e) { keepLog(`air: ${e.message}`); }
       if (room && localStorage.getItem('splatlet.palette') !== '0') try { // no splat in a colour the video never shows (js/palette.js); phones have let go of the frames by now
-        const { palette, onlyFilmed } = await import('./palette.js?v=1'), P = palette(session.frames); if (P) { const { filterPly } = await import('./isolate.js?v=13'); let c = 0; const o = await filterPly(raw, (d, n, st, x, names) => { c = onlyFilmed(d, n, st, names, P); return new Uint8Array(n).fill(1); }); raw = o.blob; keepLog(`colours: ${c} of ${o.of} splats in one the video never shows brought to the nearest it does`); }
+        const { palette, onlyFilmed } = await import('./palette.js?v=1'), P = palette(session.frames.filter(f => !isModel(f.name))); if (P) { const { filterPly } = await import('./isolate.js?v=13'); let c = 0; const o = await filterPly(raw, (d, n, st, x, names) => { c = onlyFilmed(d, n, st, names, P); return new Uint8Array(n).fill(1); }); raw = o.blob; keepLog(`colours: ${c} of ${o.of} splats in one the video never shows brought to the nearest it does`); }
       } catch (e) { keepLog(`colours: ${e.message}`); }
       const ply = await compressPlyBlob(raw);
       // Training can run away to numbers that aren't numbers, and the packing leaves those splats out: an empty scan was once saved as finished

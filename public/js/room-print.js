@@ -1,11 +1,11 @@
 // A room's model cut into pieces that fit a printer (js/room-pieces.js), each with its colours, and the plan to put them together by.
 // For the mesh worker (js/mesh-worker.js). Sizes in millimetres of the print; mmPer: millimetres for one of the splat's units.
-import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=88';
+import { roomMesh, roomOutside, roomColour } from './room-mesh.js?v=90';
 import { dropLoose, engrave, cutCosts, planCuts, roomPieces, piecesMap } from './room-pieces.js?v=19';
 import { roomSpans } from './room.js?v=15';
 import { FITS } from './room-joints.js?v=2';
-import { plates } from './house-furniture.js?v=2';
-import { houseLid } from './house.js?v=48';
+import { plates } from './house-furniture.js?v=3';
+import { houseLid } from './house.js?v=50';
 import { surfaceNets, windsOutward, placeMesh, toStl, to3mfTextured, zipSmall, squeezed } from './mesh.js?v=36';
 import { toGlb, toUsdz } from './model-files.js?v=12';
 import { prepareForPrint, printCheck } from './print.js?v=9';

@@ -106,6 +106,13 @@ test('a counter hidden in part is still as deep at one end as at the other, and 
   assert.equal(r.line.length, 4); assert.ok(both / any > 0.9, `${both / any}`);
 });
 
+test('a sofa back takes the colour of a pillow 32 cm in front of it, a cupboard does not', async () => {
+  const { paintHouse } = await import('../public/js/housepaint.js'), W = 120, H = 120, rgb = new Uint8Array(3 * W * H).map((_, i) => [20, 40, 160][i % 3]);
+  const view = x0 => ({ R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [x0, 0, 0], fx: 1, fy: 1, cx: 0.5, cy: 0.5, depth: new Float32Array(W * H).fill(1.68), dw: W, dh: H, load: async () => ({ rgb, w: W, h: H }) });
+  const blue = async thing => { const mesh = { positions: Float32Array.from([-0.5, 0.5, 2, 0.5, 0.5, 2, 0.5, -0.5, 2, -0.5, -0.5, 2]), indices: Uint32Array.from([0, 1, 2, 0, 2, 3]), outward: true, room: { ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], ends: [[-2, 2], [-0.5, 2], [0, 3]], house: { u: 1, edges: [[-2, 3, 2, 3]], things: [{ ...thing, x: 0, z: 2.3, w: 1.2, d: 0.6, tall: 1, blocks: [] }] } } }, d = (await paintHouse(mesh, [view(0), view(0.05), view(-0.05)], { atlasSize: 512 })).atlas.rgba; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 130 && d[i] < 50) n++; return n; };
+  const sofa = await blue({ name: 'Sofa', kind: 'couch' }), cupboard = await blue({ name: 'Tall cupboard', kind: 'box' }); assert.ok(sofa > 20000, `${sofa} blue`); assert.ok(cupboard < 0.05 * sofa, `${cupboard} blue`);
+});
+
 test('a scrap of colour in a part nobody filmed is left out, and what was filmed keeps its own', async () => {
   const { paintHouse } = await import('../public/js/housepaint.js'), W = 200, H = 100, mesh = { positions: Float32Array.from([-2, 1, 2, 2, 1, 2, 2, -1, 2, -2, -1, 2]), indices: Uint32Array.from([0, 1, 2, 0, 2, 3]), outward: true, room: { ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], ends: [[-2, 2], [-1, 1], [0, 2]], house: { u: 1, edges: [[-2, 2, 2, 2]], things: [] } } };
   const view = x0 => { const depth = new Float32Array(W * H), rgb = new Uint8Array(3 * W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x, red = x > 170 && x < 178 && y > 46 && y < 54; if (x < 110 || red) depth[i] = 2; rgb.set(red ? [250, 0, 0] : [200, 180, 150], 3 * i); } return { R: [1, 0, 0, 0, 1, 0, 0, 0, 1], t: [x0, 0, 0], fx: 0.5, fy: 1, cx: 0.5 - x0 / 4, cy: 0.5, depth, dw: W, dh: H, load: async () => ({ rgb, w: W, h: H }) }; };

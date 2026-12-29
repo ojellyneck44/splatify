@@ -23,7 +23,8 @@ struct RootView: View {
     @Namespace private var growth
     /// A splat's page says its name
     private func title(_ p: Page) -> String {
-        if case .splat(let id) = p, let n = store.splats.first(where: { $0.id == id })?.name ?? store.jobs[id]?.name, !n.isEmpty { return n }
+        let of: String? = switch p { case .splat(let id), .model(let id), .pose(let id): id; default: nil }
+        if let of, let n = store.splats.first(where: { $0.id == of })?.name ?? store.jobs[of]?.name, !n.isEmpty { if case .splat = p { return n }; return "\(n) · \(p.title)" } // the scan's name: "3D model" told nobody which
         return p.title
     }
     var body: some View {

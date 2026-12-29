@@ -1,16 +1,16 @@
 // A house as a clean solid (2026-12-25): the walls and things js/houseplan.js and js/housethings.js found, as exact shapes. A model carved from depth
 // was lumpy and square on the outside whatever the house's shape; here a wall is a plane and a corner is a corner.
-import { tops, withSlabs } from './housetops.js?v=2';
+import { tops, withSlabs } from './housetops.js?v=3';
 import { housePlan, lineUp, slots } from './houseplan.js?v=11';
 import { heights, things, inBlock, inPoly } from './housethings.js?v=1';
-import { looker, trimmed, worktops, phantoms, filled, reseat, unseen, overlooked } from './houselook.js?v=12';
-import { furnitureParts } from './house-furniture.js?v=2';
+import { looker, trimmed, worktops, phantoms, filled, reseat, unseen, overlooked } from './houselook.js?v=13';
+import { furnitureParts } from './house-furniture.js?v=3';
 import { flatten } from './flatten.js?v=2';
 import { carve } from './housecarve.js?v=2';
 import { dropLoose } from './room-pieces.js?v=19';
 import { solids, extras, joined, backed } from './housesolid.js?v=4';
-import { stairwell } from './housestairs.js?v=2';
-import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=20';
+import { stairwell } from './housestairs.js?v=3';
+import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=22';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 
 // From the filming frames' measured depth: { shape } with `house` in it, its directions along the walls and its planes round the whole of it, or null when there's too little to go by.
@@ -141,26 +141,28 @@ const SOFT = [[/^(Sofa|Corner sofa|Armchair|Bed)/, 0.1, 0.08], [/^Beanbag/, 1, 0
 export const softened = (t, u) => { const s = SOFT.find(([k]) => k.test(t.name || '')); return s ? t.blocks.map(b => (b.p || b.cone ? b : { ...b, r: Math.max(b.r, Math.min(s[1] * u, 0.49 * Math.min(b.w, b.d))), e: Math.min(s[2] * u, 0.49 * Math.min(b.w, b.d)) })) : t.blocks; };
 
 // A table, and a chair at one, on four legs: as solid blocks they hid the floor and whatever stood behind them. Only where it's looked at: a print needs them solid.
-export const legged = (t, u) => { if (!(t.seat || (/able$/.test(t.name || '') && t.blocks.length === 1 && !t.blocks[0].p && !t.blocks[0].cone && !t.round))) return t.blocks; const [top, back] = t.blocks, L = 0.05, cs = Math.cos(top.turn), sn = Math.sin(top.turn), at = (i, j) => { const c = L * u + 0.3 * (top.r || 0) /* under a round top too, or it floats */, x = i * (top.w / 2 - c), z = j * (top.d / 2 - c); return { h: top.h - 0.01, x: top.x + x * cs - z * sn, z: top.z + x * sn + z * cs, w: L * u, d: L * u, turn: top.turn, r: 0, e: 0 }; };
+export const legged = (t, u) => { if (!(t.seat || (/able$/.test(t.name || '') && t.blocks.length === 1 && !t.blocks[0].p && !t.blocks[0].cone && !t.round && !t.solid))) return t.blocks; const [top, back] = t.blocks, L = 0.05, cs = Math.cos(top.turn), sn = Math.sin(top.turn), at = (i, j) => { const c = L * u + 0.3 * (top.r || 0) /* under a round top too, or it floats */, x = i * (top.w / 2 - c), z = j * (top.d / 2 - c); return { h: top.h - 0.01, x: top.x + x * cs - z * sn, z: top.z + x * sn + z * cs, w: L * u, d: L * u, turn: top.turn, r: 0, e: 0 }; };
   return [...(t.slab ? [] /* js/housetops.js has it */ : [{ ...top, inset: 0, slab: 0, from: top.h - (t.seat ? 0.09 : 0.06) }]), ...(back ? [{ ...back, from: top.h - 0.09 }] : []), ...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => at(i, j))]; };
 // A stair with a railing on its open side (t.rail: which, -1 or 1 across it): posts and a rail to look at, a thin wall as high for a print, which posts would break off
 export const railed = (t, u, look) => { if (!t.rail || t.blocks.length < 2) return t.blocks; const S = t.blocks, k = Math.abs(S.at(-1).w - S[0].w) > Math.abs(S.at(-1).d - S[0].d) ? 'w' : 'd', o = k === 'w' ? 'd' : 'w', cs = Math.cos(S[0].turn), sn = Math.sin(S[0].turn), along = b => (k === 'w' ? b.x * cs + b.z * sn : -b.x * sn + b.z * cs), mid = k === 'w' ? -S[0].x * sn + S[0].z * cs : S[0].x * cs + S[0].z * sn, up = Math.sign(along(S.at(-1)) - along(S[0])) || 1, side = mid + t.rail * (S[0][o] / 2 - 0.05 * u);
   const put = (a, long, wide, from, h) => ({ h, from, x: k === 'w' ? a * cs - side * sn : side * cs - a * sn, z: k === 'w' ? a * sn + side * cs : side * sn + a * cs, w: k === 'w' ? long : wide, d: k === 'w' ? wide : long, turn: S[0].turn, r: 0 }), out = [...S];
   S.forEach((b, i) => { const a = along(b) - up * b[k] / 2, run = i + 1 < S.length ? up * (along(S[i + 1]) - up * S[i + 1][k] / 2 - a) : b[k], rise = 0.18; if (!look) { out.push(put(a + up * run / 2, run + 0.03 * u, 0.12 * u, 0, b.h + 0.85)); return; }
     out.push(put(a + up * run / 2, 0.04 * u, 0.04 * u, b.h - 0.02, b.h + 0.84)); for (let j = 0; j < 4; j++) { const y = b.h + (j / 4 - 0.4) * rise + 0.82; out.push(put(a + up * run * (j + 0.5) / 4, run / 4 + 0.01 * u, 0.06 * u, y, y + 0.09)); } }); return out; };
+// How much lower a chair's round back is at (x, z) than in its middle, in metres
+const arched = (b, x, z, u) => { const X = Math.abs((x - b.x) * Math.cos(b.turn) + (z - b.z) * Math.sin(b.turn)), Z = Math.abs((z - b.z) * Math.cos(b.turn) - (x - b.x) * Math.sin(b.turn)), [e, L] = b.w > b.d ? [X, b.w] : [Z, b.d], r = Math.min(b.arch, 0.49 * L / u), o = Math.min(r, Math.max(0, e / u - (L / 2 / u - r))); return r - Math.sqrt(r * r - o * o); };
 // The solid as a function: at(x, y, z) > 0 inside, in the house's own directions. T: the walls' and floor's thickness. blocks: what stands in it.
 export function houseSolid(house, { floor, top, T, blocks, h }) {
   const wall = [], tile = 24 * h, tiles = new Map(), all = [];
   // each stretch goes on past its ends as far as the outsides of the two walls that meet there do: T at a square corner, less at a slanted one
   const past = (x, z, dx, dz) => { let e = 0; for (const [ax, az, bx, bz] of house.edges) { const a = Math.hypot(ax - x, az - z) < 0.02 * T, b = Math.hypot(bx - x, bz - z) < 0.02 * T; if (a === b) continue; const L = Math.hypot(bx - ax, bz - az), c = (a ? 1 : -1) * ((bx - ax) * dx + (bz - az) * dz) / L; /* 1: straight on */ if (c < 0.999 && c > -0.999 /* itself */) e = Math.max(e, Math.min(T, T * Math.sqrt((1 - c) / Math.max(1e-6, 1 + c)))); } return e; };
   for (const [ax, az, bx, bz] of house.edges) { const L = Math.hypot(bx - ax, bz - az); if (!L) continue; const dx = (bx - ax) / L, dz = (bz - az) / L, p = past(ax, az, -dx, -dz), q = past(bx, bz, dx, dz); wall.push({ x: (ax + bx + (q - p) * dx) / 2, z: (az + bz + (q - p) * dz) / 2, w: L + p + q, d: 2 * T, turn: Math.atan2(dz, dx), r: 0 }); }
-  const inner = house.inner.map(([ax, az, bx, bz]) => ({ x: (ax + bx) / 2, z: (az + bz) / 2, w: Math.hypot(bx - ax, bz - az) + T, d: T, turn: Math.atan2(bz - az, bx - ax), r: 0 }));
+  const inner = house.inner.map(([ax, az, bx, bz, ha, hb]) => { const L = Math.hypot(bx - ax, bz - az); return { x: (ax + bx) / 2, z: (az + bz) / 2, w: L + (ha ? 0 : T), d: T, turn: Math.atan2(bz - az, bx - ax), r: 0, ...(ha && { up: (x, z) => Math.min(top, floor + (ha + (hb - ha) * ((x - ax) * (bx - ax) + (z - az) * (bz - az)) / (L * L)) * house.u) }) /* a top on a slant, beside stairs (houseknee.js): its height in metres at both ends */ }; });
   const put = (kind, s, box) => all.push({ kind, s, box: box || reach(s) }); for (const s of wall) put(0, s); for (const s of house.cells) put(1, { p: s }); for (const s of inner) put(2, s); for (const s of blocks) put(3, s); if (house.holes) for (const s of house.holes) put(4, s);
   const near = (x, z) => { const i = Math.floor(x / tile), j = Math.floor(z / tile), k = i * 65536 + j; let v = tiles.get(k); if (!v) tiles.set(k, v = all.filter(({ box: b }) => b[0] < (i + 1) * tile + 4 * h && b[2] > i * tile - 4 * h && b[1] < (j + 1) * tile + 4 * h && b[3] > j * tile - 4 * h)); return v; }, far = -4 * h;
   const offWall = (x, z) => Math.sqrt(Math.min(...[...house.edges, ...house.inner].map(([ax, az, bx, bz]) => { const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return (x - ax - t * dx) ** 2 + (z - az - t * dz) ** 2; })));
   // everything but the height, for one spot of the floor: { foot, w (how far in the outer wall), stand: [how far in, up to, ...] }
   const spot = (x, z) => {
-    let band = far, room = false, foot = far; const stand = []; for (const { kind, s } of near(x, z)) { const v = block(s, x, z); if (kind === 0) band = Math.max(band, v); else if (kind === 1) room = room || v > 0; else if (kind === 4) foot = Math.max(foot, v); else if (v > far) { const up = kind === 2 ? top : floor + s.h * house.u; /* a tree comes to a point; a table's top stands out over its foot, on a slant that prints */ if (s.cone) stand.push(v, up - (s.h * house.u) * (1 - Math.max(0, v) / s.r), 0, 0, 0, -Infinity); else stand.push(v, up, kind === 3 && s.inset ? s.inset * house.u : 0, kind === 3 && s.inset ? up - s.slab * house.u : 0, s.e || 0, s.from ? floor + (s.from - (s.hang ? Math.max(0, 1.15 * (s.hang - offWall(x, z) / house.u)) : 0)) * house.u : -Infinity); } }
+    let band = far, room = false, foot = far; const stand = []; for (const { kind, s } of near(x, z)) { const v = block(s, x, z); if (kind === 0) band = Math.max(band, v); else if (kind === 1) room = room || v > 0; else if (kind === 4) foot = Math.max(foot, v); else if (v > far) { const up = kind === 2 ? (s.up ? s.up(x, z) : top) : floor + (s.h - (s.arch ? arched(s, x, z, house.u) : 0)) * house.u; /* a tree comes to a point; a table's top stands out over its foot, on a slant that prints */ if (s.cone) stand.push(v, up - (s.h * house.u) * (1 - Math.max(0, v) / s.r), 0, 0, 0, -Infinity); else stand.push(v, up, kind === 3 && s.inset ? s.inset * house.u : 0, kind === 3 && s.inset ? up - s.slab * house.u : 0, s.e || 0, s.from ? floor + (s.from - (s.hang ? Math.max(0, 1.15 * (s.hang - offWall(x, z) / house.u)) : 0)) * house.u : -Infinity); } }
     // the rooms' cells meet along lines inside a room: how far in is measured to the walls, not to those
     let d = 4 * h; for (const [ax, az, bx, bz] of house.edges) { const dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))), q = (x - ax - t * dx) ** 2 + (z - az - t * dz) ** 2; if (q < d * d) d = Math.sqrt(q); }
     if (!room && d > 1e-3 * h) room = house.cells.some(P => poly(P, x, z) > -1e-3 * h); const r = room ? d : -d; foot = Math.max(foot, r, band); return { foot, w: Math.min(band, -r), stand };

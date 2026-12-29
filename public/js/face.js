@@ -6,7 +6,7 @@
 // standing person (js/rig.js says so), or a head the face model can't follow closely, comes back unchanged.
 
 import { placeMesh } from './mesh.js?v=36';
-import { rig } from './rig.js?v=3';
+import { rig } from './rig.js?v=4';
 import { MARKS } from './face-marks.js?v=1';
 
 export function makeFace(json, buf) {

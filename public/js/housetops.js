@@ -1,6 +1,6 @@
 // Table tops and worktops as thick as they really are (js/houseedge.js), for a house's model that's looked at: slabs of their own, exact, since the model's grid has 2.5 cm cells and a worktop is 2 to 4 cm. A worktop stands out over
 // its cupboards where someone can stand in front of them. Prints keep the solid blocks.
-import { sides, slabbed } from './houseedge.js?v=2';
+import { sides, slabbed } from './houseedge.js?v=3';
 const LIP = 0.025, inside = (P, x, z) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > z) !== (P[j][1] > z) && x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) c = !c; return c; };
 const outline = B => sides(B).map(s => [s[0], s[1]]);
 
@@ -12,7 +12,7 @@ export function brought(B, by) {
 export function tops(things, house) {
   const u = house.u, slabs = [], blocks = things.flatMap(t => t.blocks.map(b => ({ t, p: outline(b), h: b.h, from: b.from || 0 }))), free = (t, x, z, h) => house.cells.some(P => inside(P, x, z)) && !blocks.some(b => b.t !== t && b.h > h - 0.3 && b.from < h && !/^Chair|^Stool/.test(b.t.name || '') && inside(b.p, x, z)) && !blocks.some(b => b.t === t && b.h > h - 0.01 && inside(b.p, x, z));
   return { slabs, things: things.map(t => {
-    if (!slabbed(t) || /^Piano/.test(t.name) || t.round || t.blocks.some(b => b.cone || b.r > 0.12 * u)) return t; const legs = /able$/.test(t.name) && t.blocks.length === 1 && !t.blocks[0].p, thick = Math.max(0.015, Math.min(0.08, t.top || (legs ? 0.06 : 0.03)));
+    if (!slabbed(t) || /^Piano/.test(t.name) || t.round || t.blocks.some(b => b.cone || b.r > 0.12 * u)) return t; const legs = /able$/.test(t.name) && !t.solid && t.blocks.length === 1 && !t.blocks[0].p, thick = Math.max(0.015, Math.min(0.08, t.top || (legs ? 0.06 : 0.03)));
     if (legs) { const B = t.blocks[0]; slabs.push({ p: outline(B), from: B.h - thick, h: B.h }); return { ...t, slab: thick }; } // house.js legged leaves the top out
     return { ...t, blocks: t.blocks.map(B => { if (B.from || B.h < 0.6) return B; slabs.push({ p: outline(B), from: B.h - thick, h: B.h });
       const by = sides(B).map(([ax, az, bx, bz, nx, nz]) => ([0.25, 0.5, 0.75].filter(q => free(t, ax + (bx - ax) * q + nx * 0.06 * u, az + (bz - az) * q + nz * 0.06 * u, B.h)).length > 1 ? LIP * u : 0.002 * u)); return { ...B, p: brought(B, by), h: B.h - thick / 2 }; }) }; }) };

@@ -14,11 +14,22 @@ export function climb(m, ax, u, step = 11) {
   return on.length < 0.5 * P.length || l[1] - l[0] < 1.2 || y[1] - y[0] < 0.7 || w[1] - w[0] < 0.7 || w[1] - w[0] > 1.6 ? null : { way, l, w };
 }
 
+// The plan with a flight taken out that it took for floor: a dead end between two walls that a climb fills (house 1, once its entrance stood in the right place, 2026-12-29). c: a climb. The plan itself where it's no such thing
+export function walledOff(H, { way: [a, b], l, w }) {
+  const u = H.u, along = (x, z) => (a * x + b * z) / u, across = (x, z) => (a ? z : x) / u, E = [...H.edges.map(e => ({ e })), ...H.inner.map(e => ({ e, inner: true }))].map(o => ({ ...o, s: [along(o.e[0], o.e[1]), along(o.e[2], o.e[3])].sort((x, y) => x - y), t: [across(o.e[0], o.e[1]), across(o.e[2], o.e[3])].sort((x, y) => x - y) }));
+  const side = t => { const L = E.filter(o => !o.inner && o.t[1] - o.t[0] < 0.02 && Math.abs(o.t[0] - t) < 0.35 && o.s[1] > l[0] && o.s[0] < l[1] + 0.3).sort((x, y) => Math.abs(x.t[0] - t) - Math.abs(y.t[0] - t)), at = L[0]?.t[0]; if (at === undefined) return null; const M = L.filter(o => Math.abs(o.t[0] - at) < 0.05); return { t: at, from: Math.min(...M.map(o => o.s[0])), to: Math.max(...M.map(o => o.s[1])) }; };
+  const p = side(w[0]), q = side(w[1]); if (!p || !q || q.t - p.t < 0.7 || q.t - p.t > 1.6) return H; const from = Math.max(p.from, q.from), to = Math.min(p.to, q.to); if (to - from < 1.2 || Math.min(to, l[1]) - Math.max(from, l[0]) < 0.8) return H;
+  const back = E.filter(o => o.s[1] - o.s[0] < 0.02 && Math.abs(o.s[0] - to) < 0.1 && o.t[1] > p.t + 0.05 && o.t[0] < q.t - 0.05); if (back.reduce((n, o) => n + Math.min(o.t[1], q.t) - Math.max(o.t[0], p.t), 0) < 0.8 * (q.t - p.t)) return H; // open at the far end: a corridor
+  const inside = (s, t) => s > from - 0.02 && s < to + 0.02 && t > p.t - 0.02 && t < q.t + 0.02, cells = H.cells.filter(c => { const m = c.reduce((v, x) => [v[0] + x[0] / c.length, v[1] + x[1] / c.length], [0, 0]); return !inside(along(...m), across(...m)); }), pt = (s, t) => (a ? [a * s * u, t * u] : [t * u, b * s * u]);
+  const gone = o => inside(o.s[0], o.t[0]) && inside(o.s[1], o.t[1]) && !back.includes(o); return { ...H, cells, edges: [...E.filter(o => !o.inner && !gone(o)).map(o => o.e), ...back.filter(o => o.inner).map(o => o.e), [...pt(from, p.t), ...pt(from, q.t)]], inner: E.filter(o => o.inner && !gone(o) && !back.includes(o)).map(o => o.e) };
+}
+
 // shape: houseShape's, given back with the stairwell in its house: the wall open across the flight, floor and walls round it, and the steps
 export function stairwell(maps, shape, { log = () => {} } = {}) {
-  const H = shape.house, u = H.u; if (H.things.some(t => t.kind === 'stairs')) return shape;
+  let H = shape.house; const u = H.u; if (H.things.some(t => t.kind === 'stairs')) return shape;
   const named = maps.map(m => !!m.see?.segs?.some(s => NAMED.has(s.k))), near = maps.map((_, i) => named.slice(Math.max(0, i - 3), i + 4).some(Boolean)), room = (x, z) => H.cells.some(P => within(P, x * u, z * u));
-  const C = maps.map((m, i) => near[i] && climb(m, shape.ax, u)).filter(Boolean).filter(({ way: [a, b], l, w }) => { let out = 0; for (let i = 0; i < 10; i++) for (let j = 0; j < 5; j++) { const s = l[0] + (i + 0.5) / 10 * (l[1] - l[0]), t = w[0] + (j + 0.5) / 5 * (w[1] - w[0]); if (!room(a ? a * s : t, a ? t : b * s)) out++; } return out >= 30; });
+  const all = maps.map((m, i) => near[i] && climb(m, shape.ax, u)).filter(Boolean); for (const c of all) if (all.filter(o => o.way === c.way && Math.abs(o.w[0] - c.w[0]) < 0.4).length > 1) { const N = walledOff(H, c); if (N !== H) { log('the plan took a flight of stairs for floor: walled off'); H = N; } }
+  const C = all.filter(({ way: [a, b], l, w }) => { let out = 0; for (let i = 0; i < 10; i++) for (let j = 0; j < 5; j++) { const s = l[0] + (i + 0.5) / 10 * (l[1] - l[0]), t = w[0] + (j + 0.5) / 5 * (w[1] - w[0]); if (!room(a ? a * s : t, a ? t : b * s)) out++; } return out >= 30; });
   for (const c of C) {
     const same = C.filter(o => o.way === c.way && Math.min(o.l[1], c.l[1]) - Math.max(o.l[0], c.l[0]) > 0.8 && Math.min(o.w[1], c.w[1]) - Math.max(o.w[0], c.w[0]) > 0.5); if (same.length < 2) continue;
     const [a, b] = c.way, mid = v => v.sort((x, y) => x - y)[v.length >> 1], along = (x, z) => a * x + b * z, across = (x, z) => (a ? z : x), W = [mid(same.map(o => o.w[0])), mid(same.map(o => o.w[1]))], end = Math.max(...same.map(o => o.l[1])) + 0.15, foot = Math.min(...same.map(o => o.l[0]));

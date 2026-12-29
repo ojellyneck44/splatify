@@ -331,6 +331,7 @@ export class GSTrainer {
         let a = 255;
         if (dm) {
           const z = dm.d[Math.min(dm.h - 1, Math.floor((Math.floor(p / meta.w) + 0.5) * dm.h / meta.h)) * dm.w + Math.min(dm.w - 1, Math.floor(((p % meta.w) + 0.5) * dm.w / meta.w))] * dm.k;
+          if (z < 0) { targetData[meta.offset + p] = 0; nInvalid++; continue; } // splatify: a view drawn from a house's model (js/scaffold.js), where that only stands in for the real thing
           if (z > 0) a = 1 + Math.max(0, Math.min(253, Math.round((Math.log(z) - dl) / ds)));
         }
         if (alpha) {

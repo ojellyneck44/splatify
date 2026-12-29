@@ -385,7 +385,7 @@ export async function roomSolve(files, features, matches, { f, width, height, ma
       const o = y * s.w + x; if (Math.max(Math.abs(s.d[o - 1] - s.d[o]), Math.abs(s.d[o + 1] - s.d[o]), Math.abs(s.d[o - s.w] - s.d[o]), Math.abs(s.d[o + s.w] - s.d[o])) > 0.05 * s.d[o]) continue;
       const u = ((x + 0.5) * width / s.w - cx) / f, v = ((y + 0.5) * height / s.h - cy) / f, X = m3mulv(Rt, [u * z - P.T[i][0], v * z - P.T[i][1], z - P.T[i][2]]);
       const key = `${Math.round(X[0] / cube)},${Math.round(X[1] / cube)},${Math.round(X[2] / cube)}`; if (taken.has(key)) continue; taken.add(key);
-      seeds.push({ X, rgb: [s.c[3 * (y * s.w + x)] / 255, s.c[3 * (y * s.w + x) + 1] / 255, s.c[3 * (y * s.w + x) + 2] / 255] });
+      seeds.push({ X, of: files[i].name, rgb: [s.c[3 * (y * s.w + x)] / 255, s.c[3 * (y * s.w + x) + 1] / 255, s.c[3 * (y * s.w + x) + 2] / 255] });
     }
   }
   let plan = null; try { plan = floorPlan(seedMaps, P, { f, width, height, m3t, m3mulv }); if (plan) log(`room solve: floor plan ${plan.nx} x ${plan.nz} cells of ${plan.cell * 100} cm, room ${(plan.ceil - plan.floor).toFixed(2)} m high`); } catch (e) { log(`room solve: no floor plan (${e.message})`); }

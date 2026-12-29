@@ -19,7 +19,7 @@ if (process.env.PRINT) { await send('Page.navigate', { url: `${process.env.HOST 
 const tPage = Date.now(); await send('Page.navigate', { url: `${process.env.HOST || 'http://localhost:8797'}/#/s/${JOB}/model` });
 // TICK=grass (or any data-opt): ticks that option once the page is open, as a visitor would
 if (process.env.TICK) { for (let k = 0; k < 60 && !(await js(`!!document.querySelector('[data-opt=${process.env.TICK}]')`)); k++) await sleep(500); await js(`(i => { i.checked = true; i.dispatchEvent(new Event('change')); })(document.querySelector('[data-opt=${process.env.TICK}]'))`); await sleep(500); }
-for (let k = 0; k < 600 && !(await js(`!!document.querySelector('.mp-check')`)); k++) await sleep(500);
+for (let k = 0; k < 600 && !(await js(`!!document.querySelector('.mp-check, [data-model="glb"]:not(:disabled)')`)); k++) await sleep(500);
 console.log('model made in', ((Date.now() - tPage) / 1000).toFixed(0), 's;', await js(`[...document.querySelectorAll('.mp-check li')].map(l => l.textContent).find(t => /triangles/.test(t)) || ''`));
 for (const f of FORMATS) {
   const before = readdirSync(DL).length, t0 = Date.now();

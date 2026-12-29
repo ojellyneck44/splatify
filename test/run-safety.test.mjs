@@ -25,6 +25,7 @@ test('splats with broken numbers are counted, so an empty result can’t pass fo
   const o = compressPly({ n, props, data }); assert.equal(o.n, 1); assert.equal(o.of, 10);
 });
 
+test('a place with nothing to teach the depth stays so through the browser\'s store', async () => { const { packDepths, unpackDepths } = await import('../public/js/phone.js'); assert.equal(unpackDepths(packDepths(new Map([['a.jpg', { d: Float32Array.of(-1, 2), w: 2, h: 1, k: 1 }]]))).get('a.jpg').d[0], -1); });
 test('a room\'s depth maps come back from the browser\'s store as they were, to a fraction of a millimetre', async () => {
   const { packDepths, unpackDepths } = await import('../public/js/phone.js'), d = Float32Array.of(0, 0.5, 3.25, 9.87, NaN), back = unpackDepths(packDepths(new Map([['0007.jpg', { d, w: 5, h: 1, k: 1.3 }], ['0008.jpg', { d: new Float32Array(5), w: 5, h: 1, k: 1 }]]))), a = back.get('0007.jpg');
   assert.equal(a.w, 5); assert.equal(a.k, 1.3); for (const i of [0, 1, 2, 3]) assert.ok(Math.abs(a.d[i] - d[i]) < 2e-4); assert.equal(a.d[4], 0); assert.deepEqual([...back.get('0008.jpg').d], [0, 0, 0, 0, 0]);

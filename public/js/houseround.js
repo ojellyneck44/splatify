@@ -1,0 +1,29 @@
+// Chairs whose backs are round at the top (2026-12-29: the dining chairs of all three houses are, and were built square). A chair's outline in a frame fills the two top corners of the box round it, or it doesn't.
+// Chairs of one name in a house are taken to be alike, and only a dozen looks or more count: fewer say nothing, and the back stays square.
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], CHAIR = 62;
+export function corners(maps, S) {
+  const u = S.house.u, seats = S.house.things.filter(t => t.seat && t.blocks.length > 1), out = new Map();
+  if (seats.length) for (const m of maps) { const s = m.see; if (!s) continue; const { w, h, of } = s, Z = (x, y) => m.depth[Math.min(m.h - 1, Math.floor((y + 0.5) / h * m.h)) * m.w + Math.min(m.w - 1, Math.floor((x + 0.5) / w * m.w))];
+    s.segs.forEach((g, id) => { if (g.k !== CHAIR) return; let a = w, c = -1, t = h, k = 0; for (let q = 0; q < w * h; q++) if (of[q] === id) { const x = q % w; a = Math.min(a, x); c = Math.max(c, x); t = Math.min(t, (q / w) | 0); k++; } if (k < 60 || a < 1 || c > w - 2 || t < 1) return; // cut off by the picture's edge
+      const W = c - a + 1, r = Math.max(2, Math.round(0.15 * W)), top = []; for (let y = t; y < Math.min(h, t + Math.max(3, 0.3 * W)); y++) for (let x = a; x <= c; x++) if (of[y * w + x] === id && Z(x, y) > 0) top.push([Z(x, y), x, y]); if (top.length < 10) return; top.sort((p, q) => p[0] - q[0]); const z = top[top.length >> 1][0], x = top.reduce((v, p) => v + p[1], 0) / top.length, y = top.reduce((v, p) => v + p[2], 0) / top.length;
+      const C = [((x + 0.5) / w * m.w - m.cx) / m.fx * z - m.t[0], ((y + 0.5) / h * m.h - m.cy) / m.fy * z - m.t[1], z - m.t[2]], P = [0, 1, 2].map(q => m.R[q] * C[0] + m.R[3 + q] * C[1] + m.R[6 + q] * C[2]), px = dot(P, S.ax[0]), pz = dot(P, S.ax[2]), near = seats.map(q => [Math.hypot(q.x - px, q.z - pz), q]).sort((p, q) => p[0] - q[0])[0]; if (near[0] > 0.55 * u) return;
+      for (const right of [false, true]) { let f = 0, hid = 0; for (let j = t; j < t + r; j++) for (let i = 0; i < r; i++) { const q = right ? c - i : a + i; if (of[j * w + q] === id) f++; else if (!(Z(q, j) > z + 0.15 * u)) hid++; } if (hid > 0.3 * r * r) continue; /* something stands before it */ const n = near[1].name; if (!out.has(n)) out.set(n, []); out.get(n).push(f / (r * r)); } }); }
+  return out;
+}
+// the panel at a stove's back, 7 cm deep, against the wall: away from the side it is worked from (a kitchen's block has its depth along its second way, the room on the plus side)
+const panel = (B, up, u) => { const o = -(B.d / 2 - 0.035 * u); return { ...B, x: B.x - o * Math.sin(B.turn), z: B.z + o * Math.cos(B.turn), d: 0.07 * u, h: B.h + up, r: 0 }; };
+export function rounded(maps, S, log = () => {}) {
+  const how = new Map([...corners(maps, S)].map(([n, f]) => { f.sort((a, b) => a - b); const mid = f[f.length >> 1]; log(`${n}: top corners of their backs filled ${mid.toFixed(2)}, ${f.length} looks`); return [n, f.length >= 12 && mid < 0.4]; }));
+  const chest = t => { const B = t.blocks[0]; if (!/able$/.test(t.name || '') || t.blocks.length !== 1 || B.p || t.round) return false; const { thru, on } = under(maps, S, t), n = thru + on; if (n) log(`${t.name}: ${(100 * thru / n).toFixed(0)}% of ${n} looks go on beneath it`); return n >= 300 && thru < 0.3 * n; }; // house 2's chest 20%, tables 42% and up
+  return { ...S, house: { ...S.house, things: S.house.things.map(t => (t.name === 'Stove' && t.back && t.blocks.length === 1 && !t.blocks[0].p ? { ...t, blocks: [t.blocks[0], panel(t.blocks[0], t.back, S.house.u)] } : chest(t) ? { ...t, solid: true } : t.seat && t.blocks.length > 1 && how.get(t.name) ? { ...t, blocks: t.blocks.map((b, i) => (i === 1 ? { ...b, arch: 0.16 } : b)) } : t)) } };
+}
+// Under a table's top, how many looks end at its near side (`on`, a chest) and how many go on beneath it (`thru`, legs). By its near side, as a wall close behind stops looks too: house 3's end table (2026-12-29)
+export function under(maps, S, t) {
+  const u = S.house.u, B = t.blocks[0], cs = Math.cos(B.turn), sn = Math.sin(B.turn), floor = S.planes.find(e => e.axis === 1 && e.side < 0).at, own = P => { const a = dot(P, S.ax[0]) - B.x, b = dot(P, S.ax[2]) - B.z; return [a * cs + b * sn, (dot(P, S.ax[1]) - floor) / u, -a * sn + b * cs]; }; let thru = 0, on = 0;
+  for (const m of maps) { const back = C => [0, 1, 2].map(k => m.R[k] * C[0] + m.R[3 + k] * C[1] + m.R[6 + k] * C[2]), E = own(back(m.t.map(v => -v))); if (Math.abs(E[0]) < B.w / 2 && Math.abs(E[2]) < B.d / 2) continue;
+    for (let i = -0.4; i < 0.45; i += 0.1) for (let j = -0.4; j < 0.45; j += 0.1) for (const f of [0.3, 0.5, 0.7]) { const x = B.x + i * B.w * cs - j * B.d * sn, z = B.z + i * B.w * sn + j * B.d * cs, h = floor + f * B.h * u, X = [0, 1, 2].map(k => x * S.ax[0][k] + h * S.ax[1][k] + z * S.ax[2][k]), q = dot([m.R[6], m.R[7], m.R[8]], X) + m.t[2]; if (q < 0.4 * u || q > 4 * u) continue;
+      const px = Math.floor((dot([m.R[0], m.R[1], m.R[2]], X) + m.t[0]) / q * m.fx + m.cx), py = Math.floor((dot([m.R[3], m.R[4], m.R[5]], X) + m.t[1]) / q * m.fy + m.cy); if (px < 0 || py < 0 || px >= m.w || py >= m.h) continue; const d = m.depth[py * m.w + px]; if (!(d > 0)) continue;
+      const P = own(back([((px + 0.5) - m.cx) / m.fx * d - m.t[0], ((py + 0.5) - m.cy) / m.fy * d - m.t[1], d - m.t[2]])), D = [0, 1, 2].map(k => P[k] - E[k]); let a = 0, b = Infinity; for (const [k, r] of [[0, B.w / 2], [2, B.d / 2]]) { const p = (-r - E[k]) / D[k], q = (r - E[k]) / D[k]; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); }
+      const long = Math.hypot(D[0], D[2]) / u, y = E[1] + a * D[1]; if (!(b > a) || (b - a) * long < 0.35 || y < 0.12 || y > B.h - 0.08) continue; /* in by its side, not over its top, and far enough across to tell */ const past = (1 - a) * long; if (past < -0.15) continue; if (past > 0.2) thru++; else on++; } }
+  return { thru, on };
+}

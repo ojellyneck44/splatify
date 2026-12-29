@@ -15,11 +15,11 @@ function through(a, b, step) {
   return n < 0.35 * all || n < 20 ? null : k / n;
 }
 // maps: [{ R, t, fx, fy, cx, cy, w, h, depth }] in filming order, metre: one in the scene's own units. Returns the places in maps of the misplaced ones.
-export function misplaced(maps, metre, { most = 0.35, reach = 3 } = {}) {
-  const C = maps.map(({ R, t }) => [0, 1, 2].map(k => -(R[k] * t[0] + R[3 + k] * t[1] + R[6 + k] * t[2]))), F = maps.map(m => m.R.slice(6, 9)), out = [];
-  // one round only: judged again without the ones left out, whole stretches of the walk went too
-  maps.forEach((a, i) => { const by = []; maps.forEach((b, j) => { if (Math.abs(i - j) < 3 /* placed from each other */ || dot(F[i], F[j]) < 0.3 || Math.hypot(...C[i].map((v, k) => v - C[j][k])) > reach * metre) return; const s = through(a, b, Math.max(4, Math.round(a.w / 21))); if (s != null) by.push(s); }); if (by.length > 3 && mid(by) > most) out.push(i); });
-  return out;
+export function misplaced(maps, metre, { most = 0.35, reach = 3 } = {}) { return clash(maps, metre, { reach }).flatMap((c, i) => (c > most ? [i] : [])); } // one round only: judged again without the ones left out, whole stretches of the walk went too
+// How much of what each frame shows the others look straight through, 0 to 1 (null: too few see it). only: just these frames
+export function clash(maps, metre, { reach = 3, only = null } = {}) {
+  const C = maps.map(({ R, t }) => [0, 1, 2].map(k => -(R[k] * t[0] + R[3 + k] * t[1] + R[6 + k] * t[2]))), F = maps.map(m => m.R.slice(6, 9));
+  return maps.map((a, i) => { if (only && !only.has(i)) return null; const by = []; maps.forEach((b, j) => { if (Math.abs(i - j) < 3 /* placed from each other */ || dot(F[i], F[j]) < 0.3 || Math.hypot(...C[i].map((v, k) => v - C[j][k])) > reach * metre) return; const s = through(a, b, Math.max(4, Math.round(a.w / 21))); if (s != null) by.push(s); }); return by.length > 3 ? mid(by) : null; });
 }
 
 const outline = H => ({
