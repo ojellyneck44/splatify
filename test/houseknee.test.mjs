@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { stripe, opened, inRooms } from '../public/js/houseknee.js'; import { closedRooms, noStubs } from '../public/js/houseclosed.js'; import { asideOf, standing, thinly, stairLooks } from '../public/js/scaffold.js';
+import { stripe, opened, inRooms, kneed } from '../public/js/houseknee.js'; import { closedRooms, noStubs } from '../public/js/houseclosed.js'; import { asideOf, standing, thinly, stairLooks } from '../public/js/scaffold.js';
 
 const W = 160, H = 116, wall = f => ({ W, H, G: Float32Array.from({ length: W * H }, (_, i) => f(i % W, Math.floor(i / W))) });
 test('the slanted cap of a stair wall is found, a blind\'s slats are not', () => {
@@ -33,4 +33,9 @@ test('model views go where the rooms were filmed least, not where nobody filmed'
 test('stairs are looked at from before their foot, up the flight', () => {
   const blocks = [0, 1, 2, 3].map(i => ({ x: 0, z: 2 + 0.15 * i, w: 1, d: 1.2 - 0.3 * i, h: 0.18 * (i + 1) })), L = stairLooks({ u: 1, things: [{ kind: 'stairs', name: 'Stairs', blocks }, { name: 'Sofa', blocks }] }, 30, Math.random);
   assert.equal(L.length, 30); for (const { x, z, yaw } of L) { assert.ok(z < 2 - 0.6 * 0.7, `${z}`); assert.ok(Math.sin(yaw) > 0.5, 'up the flight'); assert.ok(Math.abs(x) < 1.5); }
+});
+
+test('a slant in the photos never makes stairs where none were found', async () => {
+  const S = { house: { u: 1, things: [{ kind: 'sofa' }], edges: [[0, 0, 0, 3]] } }, seen = { load: () => { throw new Error('looked'); } };
+  assert.equal((await kneed(S, [seen], { maps: [] })).shape, S);
 });

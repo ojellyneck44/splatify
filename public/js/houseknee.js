@@ -28,6 +28,7 @@ export function stripe({ G, W, H }) {
 // view.json's shape, given back with such a wall and the stairs behind it, and how far the photos of those stairs move with them: { shape, moved: [[x, y, z] or null, a frame each] }. photos: housepaint.js readPhotos; maps: the frames themselves, { R, t, w, h, fx, fy, cx, cy, depth }, or else the photos
 const PAST = 1.5; // metres past a wall's ends the slant is looked for: house 1's reaches 1.3 m on from where the plan had its wall end
 export async function kneed(S, photos, { maps = photos.map(v => ({ ...v, w: v.dw, h: v.dh, fx: v.fx * v.dw, fy: v.fy * v.dh, cx: v.cx * v.dw, cy: v.cy * v.dh })), log = () => {} } = {}) {
+  if (!S.house.things.some(t => t.kind === 'stairs')) return { shape: S, moved: [] }; // it only puts stairs the depth found where they belong: a kitchen's cupboards make a slant too (house 2, 3 frames of 4, as many as house 1's real one)
   const u = S.house.u, found = [], ims = new Map(), im = async v => { if (!ims.has(v)) ims.set(v, await v.load()); return ims.get(v); };
   for (const e of S.house.edges) { const a = Math.abs(e[0] - e[2]) < 0.01 * u ? 0 : Math.abs(e[1] - e[3]) < 0.01 * u ? 2 : -1, L = Math.hypot(e[2] - e[0], e[3] - e[1]); if (a < 0 || L < 1.4 * u) continue; const b = 2 - a, at = e[a === 0 ? 0 : 1], p = [e[b === 0 ? 0 : 1], e[b === 0 ? 2 : 3]].sort((x, y) => x - y), m = (p[0] + p[1]) / 2, on = d => (a === 0 ? inRooms(S.house, at + d, m) : inRooms(S.house, m, at + d)), side = on(0.1 * u) ? 1 : on(-0.1 * u) ? -1 : 0; if (!side) continue;
     const wall = { a, at, s0: p[0] - PAST * u, W: Math.round((L / u + 2 * PAST) * PX) }, hits = []; for (const v of photos) { const O = S.ax.map(q => -[0, 1, 2].reduce((s, k) => s + q[k] * (v.R[k] * v.t[0] + v.R[3 + k] * v.t[1] + v.R[6 + k] * v.t[2]), 0)); if ((O[a] - at) * side < 0.5 * u || dot(S.ax[a], [v.R[6], v.R[7], v.R[8]]) * side > -0.35) continue; const G = flat(v, await im(v), S, wall, side), s = G && stripe(G); if (s) hits.push(s); }
@@ -49,11 +50,11 @@ export function opened(H, [x0, z0, x1, z1]) {
   return { ...H, cells: [...H.cells, [[x0, z0], [x1, z0], [x1, z1], [x0, z1]]], edges: [...H.edges.flatMap(s => keep(s, inR)), ...sides.flatMap(([a, b, c, d, nx, nz]) => keep([a, b, c, d], (x, z) => inRooms(H, x + 2 * e * nx, z + 2 * e * nz)))].map(s => s.map(r)) };
 }
 
-// The stairs behind such a wall: the flight found earlier (housestairs.js) taken back and put there, or one a metre wide
+// The stairs behind such a wall: the flight found earlier (housestairs.js) taken back and put there
 function behind(S, { a, b, at, side, up, k, low, y0, wall }, log) {
   let H = S.house; const u = H.u, was = H.things.find(t => t.kind === 'stairs'), T = 0.12 * u;
-  let wide = 1, foot = low + up * 0.35 * u, back = low + up * 3.2 * u;
-  if (was) { const B = was.blocks, xs = B.flatMap(q => [q.x - q.w / 2, q.x + q.w / 2]), zs = B.flatMap(q => [q.z - q.d / 2, q.z + q.d / 2]), box = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)], across = a === 0 ? [box[0], box[2]] : [box[1], box[3]], along = a === 0 ? [box[1], box[3]] : [box[0], box[2]];
+  let wide, foot, back;
+  { const B = was.blocks, xs = B.flatMap(q => [q.x - q.w / 2, q.x + q.w / 2]), zs = B.flatMap(q => [q.z - q.d / 2, q.z + q.d / 2]), box = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)], across = a === 0 ? [box[0], box[2]] : [box[1], box[3]], along = a === 0 ? [box[1], box[3]] : [box[0], box[2]];
     if (Math.min(...across.map(v => Math.abs(v - at))) > 1.6 * u || along[1] < Math.min(...wall) - u || along[0] > Math.max(...wall) + u) { log('its stairs are elsewhere: left as they were'); return S; }
     wide = Math.min(1.1, Math.max(0.85, (across[1] - across[0]) / u)); foot = up > 0 ? along[0] : along[1]; back = up > 0 ? along[1] : along[0]; if ((foot - low) * up > 0.6 * u) foot = low + up * 0.6 * u; // no flight starts further along beside such a wall
     // the old flight's own room goes, and the wall it had opened comes back
@@ -65,7 +66,7 @@ function behind(S, { a, b, at, side, up, k, low, y0, wall }, log) {
   const bits = e => [0, 2].every(q => e[q] > Math.min(...(a === 0 ? [at, far] : [low, stop])) - 0.1 * u && e[q] < Math.max(...(a === 0 ? [at, far] : [low, stop])) + 0.1 * u) && [1, 3].every(q => e[q] > Math.min(...(a === 0 ? [low, stop] : [at, far])) - 0.1 * u && e[q] < Math.max(...(a === 0 ? [low, stop] : [at, far])) + 0.1 * u); // pieces of wall the plan had where the flight is
   H.inner = [...H.inner.filter(e => !bits(e)), [...pt(mid, low), ...pt(mid, stop), Math.round(100 * y0) / 100, Math.round(100 * (y0 + k * Math.abs(stop - low) / u)) / 100]];
   const L = Math.abs(back - foot) / u, n = Math.min(14, Math.max(5, Math.floor(L / RUN))), c = (at - side * T + far) / 2, blocks = Array.from({ length: n }, (_, i) => { const s0 = foot + up * i * L / n * u, len = Math.abs(back - s0), [x, z] = pt(c, s0 + up * len / 2); return { h: Math.round(RISE * (i + 1) * 100) / 100, x, z, w: r(a === 0 ? wide * u : len), d: r(a === 0 ? len : wide * u), turn: 0, r: 0 }; }), [x, z] = pt(c, (foot + back) / 2);
-  const { frames = 0, id = Math.max(0, ...S.house.things.map(t => t.id)) + 1 } = was || {}; H.things = [...H.things, { ...(was || {}), kind: 'stairs', name: 'Stairs', frames, x, z, w: a === 0 ? wide : L, d: a === 0 ? L : wide, turn: 0, tall: blocks.at(-1).h, area: Math.round(L * wide * 1e4) / 1e4, blocks, wall: false, id }]; return { ...S, house: H };
+  H.things = [...H.things, { ...was, x, z, w: a === 0 ? wide : L, d: a === 0 ? L : wide, turn: 0, tall: blocks.at(-1).h, area: Math.round(L * wide * 1e4) / 1e4, blocks, wall: false }]; return { ...S, house: H };
 }
 // A camera moved by D: its t, from world to camera
 export const shifted = ({ R, t }, D) => t.map((v, r) => v - (R[3 * r] * D[0] + R[3 * r + 1] * D[1] + R[3 * r + 2] * D[2]));
