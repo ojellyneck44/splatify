@@ -210,3 +210,8 @@ test('the closed space between two rooms stays closed, though the wall behind bo
   const two = [[0, 0, 4, 0], [4, 0, 4, 1], [4, 1, 4.6, 1], [4.6, 1, 4.6, 0], [4.6, 0, 8, 0], [8, 0, 8, 5], [8, 5, 4.6, 5], [4.6, 5, 4.6, 2], [4.6, 2, 4, 2], [4, 2, 4, 5], [4, 5, 0, 5], [0, 5, 0, 0]], kept = WALLS.splice(0, WALLS.length, ...two), M = []; try { for (const [x, z] of [[1, 1], [3, 1.5], [3, 3], [1, 3], [2, 2], [5.4, 1.5], [7, 1], [7, 3], [5.4, 3], [6, 2]]) for (let k = 0; k < 8; k++) M.push(look(x, z, k)); } finally { WALLS.splice(0, WALLS.length, ...kept); }
   const h = houseShape(M, { ...shape, planes: shape.planes.map(p => p.axis === 0 && p.side > 0 ? { ...p, at: 8 } : p) }, {})?.house; assert.ok(h); const A = h.cells.reduce((s, c) => s + area(c), 0); assert.ok(Math.abs(A - 37.6) < 0.8, `floor ${A.toFixed(1)} m², not 37.6`);
 });
+test('a fridge beside a counter stands against the wall too, though a cupboard hangs over the gap', async () => {
+  const { snug } = await import('../public/js/house.js'), B = (x, z, w, d, more) => ({ x, z, w, d, turn: 0, r: 0, h: 1, ...more }), f = { kind: 'fridge', name: 'Fridge', x: 0, z: 0.45, blocks: [B(0, 0.45, 0.8, 0.8, { h: 1.6 })] };
+  snug([f, { name: 'Counter', blocks: [B(1.5, 0.6, 2, 0.6)] }, { kind: 'hung', name: 'Upper cupboards', blocks: [B(0.7, 0.8, 1.2, 0.35, { from: 1.4, h: 2 })] }], (x, z) => z < 1, 1);
+  assert.ok(Math.abs(f.x - 0.1) < 0.03 && Math.abs(f.z - 0.6) < 0.03, `${f.x} ${f.z}`);
+});
