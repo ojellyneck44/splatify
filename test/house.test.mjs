@@ -140,6 +140,7 @@ test('a chair and a table stand on four legs in the model that is looked at: ope
   const at = blocks => houseSolid(house, { floor: 0, top: 2.5, T: 0.1, h: 0.025, blocks }), open = at(legged(chair, 1)), full = at(chair.blocks);
   assert.ok(full(0, 0.2, 0) > 0 && open(0, 0.2, 0) < 0 && open(0, 0.42, 0) > 0 && open(0, 0.7, 0.2) > 0 && open(0.175, 0.2, 0.175) > 0 && open(0, -0.05, 0) > 0);
   assert.equal(legged({ name: 'Sofa', blocks: chair.blocks }, 1), chair.blocks);
+  { const one = [chair.blocks[0]]; assert.ok(legged({ kind: 'table', name: 'Low table', blocks: one }, 1).length > 1); assert.equal(legged({ kind: 'box', name: 'Low table', blocks: one }, 1), one); } // what the frames can't see through has no legs
 });
 test('a file to look at takes less material than a print, whose furniture is solid', () => {
   const G = { ...S, house: { ...S.house, things: S.house.things.map((t, i) => (i ? t : { ...t, name: 'Table', blocks: [{ h: 0.75, x: t.x, z: t.z, w: 1.4 * S.house.u, d: 1.4 * S.house.u, turn: 0, r: 0.7 * S.house.u /* round */ }] })) } };

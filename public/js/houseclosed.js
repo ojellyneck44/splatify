@@ -47,5 +47,6 @@ export function closets(H, maps, { ax, floor, log = () => {} } = {}) {
       run = sum = 0; } } }
   if (!best) return H;
   const { way, line, start, to, back, n } = best, p = (a, b) => (way ? [a * u, b * u] : [b * u, a * u]); log(`a closet standing out into the room: ${Math.abs(to - start).toFixed(1)} by ${Math.abs(line - back).toFixed(1)} m, ${n} frames end on it`);
-  return { ...H, inner: [...H.inner, [...p(start, line), ...p(to, line)], [...p(to, line), ...p(to, back)], [...p(to, back), ...p(start, back)]] };
+  const T = 0.06, f = line + Math.sign(back - line) * T, e = to + Math.sign(start - to) * T; // the looks end on its faces: its walls, 12 cm thick, lie behind those
+  return { ...H, inner: [...H.inner, [...p(start, f), ...p(e, f)], [...p(e, f), ...p(e, back)], [...p(e, back), ...p(start, back)]] };
 }
