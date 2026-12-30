@@ -1,5 +1,5 @@
 // js/heal.js off the page's own thread. In: { open: url } | { rays: [[eye, way, near]], wide (brush radius at a distance of 1), erase } | { undo } | { save }
-import { openSplat } from './heal.js?v=3';
+import { openSplat } from './heal.js?v=4';
 let H = null;
 self.onmessage = async ({ data: m }) => {
   try {

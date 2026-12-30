@@ -4,7 +4,7 @@
 // (their view-dependent colour with them) and toned to meet its edge. No AI and no server: nothing is made up, it's all from the scan itself.
 // The idea of a surface fitted round the hole and whole splats copied is Splat Repair's Fast Fill (github.com/NicolasDrum/splat-repair,
 // Apache-2.0); this is written anew for a browser. Works on splatify's packed .ply and leaves every splat not painted over bit for bit.
-import { covariances, blur1, middle, readSplats, renderView } from './mesh.js?v=40';
+import { covariances, blur1, middle, readSplats, renderView } from './mesh.js?v=41';
 import { compressPly } from './ply-compress.js?v=4';
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };

@@ -5,7 +5,7 @@ import { readPhotos } from './housepaint.js?v=17';
 import { kneed, shifted } from './houseknee.js?v=2';
 import { closedRooms, closets, noStubs } from './houseclosed.js?v=3';
 import { houseAir, floorField, shownBehind } from './houseair.js?v=3';
-import { scaffold } from './scaffold.js?v=7';
+import { scaffold } from './scaffold.js?v=8';
 const picture = async jpeg => { const b = await createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' })), c = new OffscreenCanvas(b.width, b.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(b, 0, 0); b.close(); return { rgba: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height }; };
 const half = async jpeg => { const b = await createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' })), w = Math.round(b.width * 480 / Math.max(b.width, b.height)), h = Math.round(b.height * 480 / Math.max(b.width, b.height)), c = new OffscreenCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, w, h); b.close(); return { rgba: g.getImageData(0, 0, w, h).data, w, h }; };
 onmessage = async ({ data: { photos, maps, shape, air, n } }) => {

@@ -6,6 +6,7 @@
 // mesh is cleaner than the splat it comes from; fuzz (hair) comes out solid and smoother. Each vertex takes the colour
 // of the splats around it.
 // Works on the files splatify stores: a standard float 3DGS .ply and the compressed .ply (js/ply-compress.js).
+import { wellComposed } from './print.js?v=9';
 import { takeSeat } from './seat.js?v=5';
 import { addSoles, soleShade, onUpper, onFront } from './shoe.js?v=3';
 const SH_C0 = 0.28209479177387814;
@@ -581,7 +582,12 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
   tk('close');
   if (soles) addSoles({ field, NX, NY, NZ, lo, h }, soles, norm(box.up), !!post);
   const postReport = post ? post({ field, NX, NY, NZ, lo, h }) : null;
-  if (soles && post) addSoles({ field, NX, NY, NZ, lo, h }, soles, norm(box.up), false, true);
+  if (soles && post) {
+    addSoles({ field, NX, NY, NZ, lo, h }, soles, norm(box.up), false, true);
+    // their lugs met along single edges, which prints refuse: the figurine page wouldn't take the order (2026-12-29)
+    const S = new Uint8Array(field.length); for (let i = 0; i < S.length; i++) S[i] = field[i] > 0 ? 1 : 0;
+    if (wellComposed(S, NX, NY, NZ)) for (let i = 0; i < S.length; i++) if (S[i] && !(field[i] > 0)) field[i] = 0.2 * h;
+  }
   tk('post');
   const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]); tk('nets');
   const piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) });

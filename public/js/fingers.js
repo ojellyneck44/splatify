@@ -2,7 +2,7 @@
 // that lies on something as one flat mitt, but the photos show dark between the fingers. There the surface goes in, and each finger is rounded.
 // Only where such gaps are seen: a bare arm, a fist or a hand in a pocket stays as it is.
 // shortcut: told by colour, so a hand on something skin-coloured keeps its mitt.
-import { finer, normalsOf, depths } from './hair.js?v=19';
+import { finer, normalsOf, depths } from './hair.js?v=20';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), mid = A => A.sort((a, b) => a - b)[A.length >> 1];
 
 // mesh: with its face found (mesh.face, mesh.faceW). bodies: the body photos' cameras, each with rgba, its picture at the camera's own w x h.

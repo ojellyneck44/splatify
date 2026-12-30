@@ -127,7 +127,7 @@ async function seated(files, cams, points) {
   const head = headSphere(cams, points, true); if (!head || typeof OffscreenCanvas === 'undefined') return null;
   const all = headWindows(cams, head), n = Math.min(16, all.length), byName = new Map(files.map(f => [f.name, f])), jobs = [];
   for (let i = 0; i < n; i++) { const w = all[Math.floor((i + 0.5) * all.length / n)], W = 320, H = Math.round(W * w.h / w.w); jobs.push({ w: W, h: H, rgba: (await cropOf(byName.get(cams[w.i].name), w, W, H)).getContext('2d').getImageData(0, 0, W, H).data }); }
-  const { hands } = await import('./hands.js?v=19'), crew = hands(1); // in a worker, gone again after: its memory with it
+  const { hands } = await import('./hands.js?v=20'), crew = hands(1); // in a worker, gone again after: its memory with it
   try { const L = await crew.all({ fn: 'marks', jobs }); return L.filter((f, i) => faceIn(f, jobs[i].w, jobs[i].h)).length >= 3 ? head : null; } finally { crew.end(); }
 }
 // a face of the size a head there would have, in the middle of the window
