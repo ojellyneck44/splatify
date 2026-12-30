@@ -5,10 +5,10 @@
 //   POST /api/orders/<id>/code { code } → the order, at Otto's own price (BETA_CODE)
 //   POST /api/orders/<id>/checkout { agreed: true } → { url }, Stripe's page
 //   POST /api/orders/stripe            → Stripe's webhook: paid
-//   owner only (OWNER_EMAIL, signed in): GET /api/orders, GET /api/orders/<id>/model
+//   owner only (OWNER_EMAIL, signed in): GET /api/orders, GET /api/orders/<id>/model, POST /api/orders/<id>/print (orders and pays for the print)
 import { currentUser, sameOrigin, rateOk, isOwner } from '../../_lib/auth.js';
 import { newId } from '../../_lib/jobs.js';
-import { LIVE, otto, mail, syncOrder } from '../../_lib/order-sync.js';
+import { LIVE, otto, mail, syncOrder, printOrder } from '../../_lib/order-sync.js';
 import { sizeOk, MODEL_BYTES, DRAFT_MS, ID, isOpen, customerPrice, costPrice, SHIP_TO, cheapest, atCost, betaCode, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm, checkoutEnds } from '../../_lib/orders.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, error) => json({ error }, status);
@@ -64,8 +64,8 @@ export async function onRequest({ request, env, params }) {
       return json({ id: oid, status: 'pricing' });
     }
 
-    const user = !id || sub === 'model' ? await currentUser(env, request) : null;
-    if (!id || sub === 'model') if (!isOwner(env, user)) return err(404, 'Not found.');
+    const user = !id || sub === 'model' || sub === 'print' ? await currentUser(env, request) : null;
+    if (!id || sub === 'model' || sub === 'print') if (!isOwner(env, user)) return err(404, 'Not found.');
     const db = await ordersDb(env);
     if (!id && m === 'GET') { const r = await db.prepare("SELECT * FROM orders WHERE status IN ('paid', 'confirmed', 'printing', 'shipped', 'delivered', 'refunded') ORDER BY created_at DESC LIMIT 200").all(); const now = await Promise.all(r.results.map(o => syncOrder(env, db, o, { origin: url.origin }).catch(() => o))); return json({ orders: now.map(o => ({ ...publicOrder(o), longest: o.longest, ottoPrice: o.otto_price, ottoModel: o.otto_model, payment: o.payment, email: o.email, hold: o.hold || undefined })) }); }
     if (!ID.test(id || '')) return err(404, 'Not found.');
@@ -93,6 +93,10 @@ export async function onRequest({ request, env, params }) {
     if (m !== 'POST') return err(405, 'Not allowed.');
     if (!sameOrigin(request)) return err(403, 'forbidden');
     const body = await request.json().catch(() => ({}));
+    if (sub === 'print') {
+      if (!(await rateOk(db, `print:${id}`, 1, 15000))) return err(429, 'It’s being ordered. Give it a few seconds.'); // a double tap
+      const r = await printOrder(env, db, o, { origin: url.origin }); return r.error ? err(409, r.error) : json(publicOrder(r.order));
+    }
     if (sub === 'code') {
       if (!(await rateOk(db, `order-code:${request.headers.get('cf-connecting-ip') || 'unknown'}`, 10, 3600000))) return err(429, 'That’s a lot of tries in an hour. Wait a little, then try again.');
       if (!betaCode(env, body.code)) return err(400, 'That code isn’t one we know.');

@@ -359,6 +359,10 @@ struct OwnerOrders: View {
             }
             if let p = o.payment, let u = URL(string: "https://dashboard.stripe.com/payments/\(p)") { Link("Address and payment in Stripe", destination: u).buttonStyle(.small(.ghost)) }
             if o.status != "refunded" { StatusBar(order: o) }
+            if o.status == "paid" {
+                Text("Look at the model first. This orders the print to the buyer’s address and pays for it with the card you saved at the printer, up to \(dollars(o.price ?? 0)).").fine()
+                Button(busy ? "Ordering the print…" : "Approve and print") { act { _ = try await store.send("orders/\(o.id)/print", "POST", [String: String]()); store.say("Ordered"); await load() } }.buttonStyle(.big(.primary)).disabled(busy)
+            }
             if let h = o.hold { Callout(Text("The printer has paused it: \(h)"), kind: .warn) }
         }
     }

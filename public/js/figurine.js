@@ -160,10 +160,14 @@ export function renderOrder(el, id) {
 }
 
 // The owner's list: each order, where it has got to, and its model.
-export async function renderOrders(el) {
+export async function renderOrders(el, { toast } = {}) {
   let list; try { list = (await api('')).orders; } catch { el.innerHTML = '<div class="pass"><h1 class="mp-title">Orders</h1><p class="muted">Sign in with the owner’s account to see these.</p></div>'; return; }
   const WORD = { paid: 'Paid, not at the printer yet', confirmed: 'Confirmed by the printer', printing: 'Being printed', shipped: 'Shipped', delivered: 'Delivered', refunded: 'Refunded' };
   el.innerHTML = `<div class="pass"><h1 class="mp-title">Orders</h1><p class="muted">${list.filter(o => o.status === 'paid').length} waiting to go to the printer. Each one updates itself.</p></div>${list.map(o => `<section class="mp-card" data-id="${o.id}"><div class="pass-head"><img class="thumb" src="/api/jobs/${o.job}/pic.jpg" alt=""><div><h2>${esc(o.name)}, ${o.mm / 10} cm</h2><p class="muted">${WORD[o.status]} · ${new Date(o.createdAt).toLocaleDateString()} · ${usd(o.price)}</p></div></div>
     <div class="mp-row"><a class="btn" href="/api/orders/${o.id}/model" aria-label="Download the model">Download</a><a class="btn" href="#/s/${o.job}">See the Splat</a></div>${o.payment ? `<a class="btn ghost" target="_blank" rel="noopener" href="https://dashboard.stripe.com/payments/${encodeURIComponent(o.payment)}">Address and payment in Stripe</a>` : ''}
-    ${o.status === 'refunded' ? '' : statusBar(o)}${o.hold ? `<p class="callout warn">The printer has paused it: ${esc(o.hold)}</p>` : ''}${track(o)}</section>`).join('') || '<p class="muted">No orders yet.</p>'}`;
+    ${o.status === 'refunded' ? '' : statusBar(o)}${o.status === 'paid' ? `<p class="fine">Look at the model first. This orders the print to the buyer’s address and pays for it with the card you saved at the printer, up to ${usd(o.price)}.</p><button class="btn big primary" type="button" data-print>Approve and print</button><p class="error" role="alert"></p>` : ''}${o.hold ? `<p class="callout warn">The printer has paused it: ${esc(o.hold)}</p>` : ''}${track(o)}</section>`).join('') || '<p class="muted">No orders yet.</p>'}`;
+  el.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', async () => {
+    const box = b.closest('[data-id]'), say = box.querySelector('.error'); b.disabled = true; b.textContent = 'Ordering the print…'; say.textContent = '';
+    try { const o = await api(`/${box.dataset.id}/print`, { method: 'POST' }); toast?.(o.status === 'paid' ? 'Ordered. The payment is going through' : 'Ordered'); renderOrders(el, { toast }); } catch (e) { say.textContent = e.message; b.disabled = false; b.textContent = 'Approve and print'; }
+  }));
 }

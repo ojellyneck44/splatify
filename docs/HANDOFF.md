@@ -21,11 +21,8 @@ search it for a topic before changing that part.
 2. **A rounded sole for "Shoes in grass"**, made from each person's own shoe, in place of the straight fill (`soil` in mesh.js). Promised to the
    owner. `shoe.js` is the hand-placed sole for the owner's own scan, a starting point only. Test on Gabe outdoors, the owner's backyard scan and
    Hank, and the sneaker must not change.
-3. **Sending an order to the printer from splatify** (needs the owner's answer first: one tap after looking at the model, or fully
-   automatic?). Today the owner orders each paid figurine by hand in Otto. Otto's API can do all of it: `POST /quotes` with the buyer's
-   address (Stripe's checkout session has it), `POST /orders`, then `POST /orders/{id}/payments` with a saved card. The owner has to save a
-   card there and allow spending on the API key; it spends their money, so never switch it on without a clear yes. The terms promise that
-   someone looks at every model before it's printed.
+3. **Approve and print** (done 2026-12-30, never used for real): the owner's one tap on #/orders orders and pays for a print at Otto (`printOrder`,
+   order-sync.js). The owner chose one tap over fully automatic. It works once Otto has a saved card and spending allowed on the API key. The first real use: watch it.
 4. **House 1's stairs**: `house-models-2` (commit d2bba7f, worktree `../splatlet-work/wt2`) makes stairs filmed in passing one solid flight. It
    needs main merged in, one whole scan of House 1 (about 105 min), and Houses 2 and 3 no worse, before release.
 5. **Rooms, smaller things:** House 1: a thin white strip between the two corner doors, a dark streak by the light switch, the dining table tears when
@@ -38,7 +35,7 @@ search it for a topic before changing that part.
 - **Buyers deal only with splatify.** Never show a visitor the printing company's name or price, or send anyone there.
 - **Orders follow themselves** (dc57133): Placed, Confirmed, Production, Shipped, Delivered. Otto's own order is found by the model's id, so the
   model already in Otto's dashboard (`splatify order ...`) must be the one ordered. Tracking opens in Any Day Now, the owner's own tracking site
-  (../anydaynow-app); its API also says when it's delivered. A full refund in Stripe shows by itself. No buttons to press. Seen live: Splat 37
+  (../anydaynow-app); its API also says when it's delivered. A full refund in Stripe shows by itself. One button, Approve and print. Seen live: Splat 37
   went to Confirmed on its own. Shipped, Delivered and the email have only been tested with made-up answers.
 - **Payment** is confirmed by Stripe's webhook or, if that's late, by asking Stripe when the order's page is open (0600229).
 - **Promo code** (`BETA_CODE`, a secret): the print, the cheapest shipping to Boston, and Stripe's fee (2.9% + 30 cents), no margin. Any size 50 to 200 mm.
@@ -83,7 +80,7 @@ hash allowed: see that row in section 4.
 - Judge by eye against the video, from all sides, above and below; then by numbers.
 
 ### Waiting on the owner
-- One tap or fully automatic for sending orders to the printer (item 3 above).
+- In Otto: a saved card, and orders, payments and spending allowed on splatify's API key, for Approve and print (item 3 above).
 - The first printed figurine: nothing has been test-printed yet, so shell, joints and clearances are common practice, not measured.
 - App Store: a developer account, screenshots, the privacy answers. A Cloudflare billing alert and a rate-limit rule.
 - Frames of scans that were sent but never made stay on the server for good: delete them or not?

@@ -19,8 +19,10 @@ Each secret is set with `npx wrangler pages secret put NAME --project-name splat
 
 ## Each order
 
-You get an email. At `#/orders` (only the owner's account can open it): look at the model, then order it in Otto to the address in Stripe. The
-model is already in its dashboard, named `splatify order ...`; order **that** one, as its orders are found by the model. From there the
+You get an email. At `#/orders` (only the owner's account can open it): look at the model, then **Approve and print**: it's
+ordered at Otto to the buyer's address, by the cheapest shipping, and paid with the first card saved there (`printOrder`, order-sync.js). It needs, in
+Otto: a saved card, and an API key with orders, quotes and payments allowed and spending switched on. It refuses to spend more than the buyer paid, and never
+orders a model twice. By hand in Otto works too: order the model already there, named `splatify order ...`. From there the
 order updates itself (`functions/_lib/order-sync.js`): Placed, Confirmed, Production and Shipped from Otto, with the tracking on Any Day Now;
 Delivered from Any Day Now or Otto, whichever says so first; Refunded when the whole payment is refunded in Stripe. It's looked up when the order's page
 is opened, and for all orders every half an hour while anyone is on the site. The buyer gets an email when it ships.
