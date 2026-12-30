@@ -80,7 +80,7 @@ export async function onRequest({ request, env, params }) {
           if (it) { const cost = it.unit_price + (it.repair?.fee || 0); await db.prepare("UPDATE orders SET status = 'quoted', otto_price = ?, price = ?, updated_at = ? WHERE id = ? AND status = 'pricing'").bind(cost, customerPrice(cost), Date.now(), id).run(); } // once: a second answer, late, put the full price back over a beta code's
         } else if (r.ok && r.body.status !== 'processing') await set(db, id, { status: 'failed', reason: (r.body.status_reasons || []).map(x => x.message || x.code).join('; ').slice(0, 300) || 'the printer refused it' });
         o = await get(db, id);
-      } else if (o.status === 'quoted' && o.session) { // Stripe is asked, not only waited for: its word never came for the first live order (2026-12-30)
+      } else if (o.status === 'quoted' && o.session) { // Stripe is asked, not only waited for: the first live order stood unconfirmed for minutes after it was paid (2026-12-30)
         const r = await fetch(`${env.STRIPE_API || 'https://api.stripe.com/v1'}/checkout/sessions/${o.session}`, { headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}` } }).catch(() => null), s = await r?.json().catch(() => null);
         if (r && !r.ok) console.log('stripe session', r.status, s?.error?.code);
         if (r?.ok && s?.payment_status === 'paid' && s.client_reference_id === id) { await paidFor(env, db, o, s, url.origin); o = await get(db, id); }
