@@ -55,7 +55,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     if ((out || soon) && !asked) { asked = true; make(); }
   };
   const make = () => {
-    backer = new Worker(new URL('./floor-back-worker.js?v=22', import.meta.url), { type: 'module' });
+    backer = new Worker(new URL('./floor-back-worker.js?v=23', import.meta.url), { type: 'module' });
     backer.onmessage = ({ data }) => {
       backer.terminate(); if (!data || dead) return; backUrl = URL.createObjectURL(data);
       const a = new pc.Asset('floor', 'gsplat', { url: backUrl, filename: 'floor.ply' });
@@ -91,7 +91,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   });
   let brush = null;
   // o: { save(blob, spots), restore(), onEnd() }
-  const touchUp = async o => { if (brush || !app.root.findByName('splat')) return; brush = true; const { mountHeal } = await import('./heal-brush.js?v=8'); if (dead) return; brush = mountHeal({ pc, cam, controls, stage, url: sogUrl, healed: view.healed, swap, ...o, onEnd: () => { brush = null; o.onEnd?.(); } }); };
+  const touchUp = async o => { if (brush || !app.root.findByName('splat')) return; brush = true; const { mountHeal } = await import('./heal-brush.js?v=9'); if (dead) return; brush = mountHeal({ pc, cam, controls, stage, url: sogUrl, healed: view.healed, swap, ...o, onEnd: () => { brush = null; o.onEnd?.(); } }); };
 
   return { app, touchUp, destroy: () => { dead = true; brush?.destroy?.(); backer?.terminate(); video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
 }

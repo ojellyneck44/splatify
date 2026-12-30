@@ -854,7 +854,7 @@ async function longSide(file) { const b = await createImageBitmap(file); const l
 export const heldFrom = (placed, n, max) => { let best = 0, top = -1; for (let a = 0; a <= Math.max(0, n - max); a++) { const c = placed.filter(i => i >= a && i < a + max).length; if (c > top) { top = c; best = a; } } return best; };
 
 export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, eyeFirst = false, onePass = false, keep = [], crops = true, follow = 0, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
-  const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=24');
+  const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=25');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
   // eyeFirst (a phone, 2026-12-21): half the frames from the walk's first third, the eye-level lap the guide asks for first (the face), a

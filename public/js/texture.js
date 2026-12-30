@@ -3,7 +3,7 @@
 // camera so the seams are few, and each camera's patches are cut out and packed into one image (an atlas). Detail is
 // what the splat holds (a face, the print on a shirt), not what fits in one colour per vertex.
 // Also: cameras for splats that kept none (a ring where the video was filmed), and the subject's box for them.
-import { renderView, covariances, onlyThese, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=43';
+import { renderView, covariances, onlyThese, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=44';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -518,12 +518,12 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const p = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))); for (let c = 0; c < 3; c++) m[c] += q.rgb[p + c] / 49; } return m; };
   // hand (fingers.js): a hand and the cloth round it from the photo its fingers were read from, the next only where that one can't see: two photos a few
   // mm apart left a ragged dark rim all round it (the owner's figurine, 2026-12-29)
-  const handy = new Uint8Array(nt); if (mesh.hand) (() => { /* a function: its lists go when it's done */ const at = new Map(pics.map((q, k) => [q.face || q.part === 'head' ? null : q.name, k]));
+  let handTone = null; const handy = new Uint8Array(nt); if (mesh.hand) (() => { /* a function: its lists go when it's done */ const at = new Map(pics.map((q, k) => [q.face || q.part === 'head' ? null : q.name, k]));
     const flesh = f => (mesh.flesh[T[3 * f]] + mesh.flesh[T[3 * f + 1]] + mesh.flesh[T[3 * f + 2]]) / 3, near = []; for (let f = 0; f < nt; f++) { const l = mesh.hand(G[3 * f], G[3 * f + 1], G[3 * f + 2]); if (!l) continue; handy[f] = 1; for (let j = 0; j < V; j++) score[f * V + j] = 0;
       near.push([f, l.map(n => at.get(n)).map((k, r) => { if (k == null || !(sees[f * V + k] > 0)) return null; const v = sub(pics[k].C, G.subarray(3 * f, 3 * f + 3)), c = dot(v, N.subarray(3 * f, 3 * f + 3)) / Math.hypot(...v); return { k, r, c, s: (0.02 + Math.min(1, Math.max(0, (c - 0.35) / 0.3))) * 0.7 ** r }; }).filter(Boolean)]); } // skimmed, it's teeth
     // where the first doesn't see the cloth squarely, not another that has the hand a little off and shows skin there: how far its colour lies from the cloth's to the skin's
-    const usual = ok => { const c = near.filter(([f, q]) => ok(flesh(f)) && q[0]?.c > 0.6).map(([f, q]) => patch(f, q[0].k)); return c.length > 30 ? [0, 1, 2].map(a => middle(Float32Array.from(c, v => v[a]), c.length)) : null; }, cloth = usual(v => v < 0.05), skin = usual(v => v > 0.95), way = cloth && skin && sub(skin, cloth);
-    for (const [f, q] of near) { let l = q; if (way && flesh(f) < 0.2 && q.length > 1 && !(q[0].r === 0 && q[0].c > 0.5)) { const off = q.map(({ k }) => dot(sub(patch(f, k), cloth), way) / dot(way, way)), least = Math.min(...off); l = q.filter((_, i) => off[i] < Math.max(0.12, least + 0.03)); } for (const { k, s } of l) score[f * V + k] = s; } })();
+    const usual = ok => { const c = near.filter(([f, q]) => ok(flesh(f)) && q[0]?.c > 0.6).map(([f, q]) => patch(f, q[0].k)); return c.length > 30 ? [0, 1, 2].map(a => middle(Float32Array.from(c, v => v[a]), c.length)) : null; }, cloth = usual(v => v < 0.05), skin = usual(v => v > 0.95), way = cloth && skin && sub(skin, cloth); if (way) handTone = { cloth, skin, way };
+    for (const [f, q] of near) { let l = q; if (way && flesh(f) < 0.2 && q.length && !(q[0].r === 0 && q[0].c > 0.5)) { const off = q.map(({ k }) => dot(sub(patch(f, k), cloth), way) / dot(way, way)), least = Math.min(...off); l = least > 0.12 ? [] : q.filter((_, i) => off[i] < Math.max(0.12, least + 0.03)); } for (const { k, s } of l) score[f * V + k] = s; } })();
   for (let f = 0; f < nt; f++) for (let k = 0; k < V; k++) { const sc = score[f * V + k]; if (sc > best[f]) { best[f] = sc; label[f] = k; } }
   const nb = new Int32Array(3 * nt).fill(-1), E = edgesByPoint(T, nv);
   for (let v = 0; v < nv; v++) for (let i = E.start[v]; i < E.start[v + 1]; i++) { const e = E.item[i], b = E.high(e); if (nb[e] < 0) for (let q = i + 1; q < E.start[v + 1]; q++) { const g = E.item[q]; if (nb[g] < 0 && E.high(g) === b) { nb[g] = (e / 3) | 0; nb[e] = (g / 3) | 0; break; } } }
@@ -645,6 +645,9 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   const list = [...charts.values()], PAD = 3;
   for (const ch of list) { ch.u0 = Math.floor(ch.u0) - PAD; ch.v0 = Math.floor(ch.v0) - PAD; ch.u1 = Math.ceil(ch.u1) + PAD; ch.v1 = Math.ceil(ch.v1) + PAD; }
   const unseen = []; for (let f = 0; f < nt; f++) if (label[f] < 0 && !plain?.of(f)) unseen.push(f);
+  // by a hand, what no photo sees goes by what the fingers step made of it, not by what lies nearest: behind a thumb the cloth came out as a lump of skin (the owner, 2026-12-30)
+  if (handTone) for (const f of unseen) if (handy[f]) { const { cloth, skin, way } = handTone, v = (mesh.flesh[T[3 * f]] + mesh.flesh[T[3 * f + 1]] + mesh.flesh[T[3 * f + 2]]) / 3, is = med[3 * f] < 0 ? -1 : dot(sub(med.subarray(3 * f, 3 * f + 3), cloth), way) / dot(way, way);
+    if (v > 0.5 ? is < 0.5 : is < 0 || is > 0.12) for (let c = 0; c < 3; c++) med[3 * f + c] = v > 0.5 ? 0.8 * skin[c] : cloth[c]; }
 
   // pack: shelves, tallest first, everything scaled down together until it fits (with room for the unseen cells)
   const A = atlasSize, CELL = 4, cellRows = Math.ceil((unseen.length + 1) / Math.floor(A / CELL)) * CELL;

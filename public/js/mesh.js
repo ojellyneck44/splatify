@@ -6,7 +6,7 @@
 // mesh is cleaner than the splat it comes from; fuzz (hair) comes out solid and smoother. Each vertex takes the colour
 // of the splats around it.
 // Works on the files splatify stores: a standard float 3DGS .ply and the compressed .ply (js/ply-compress.js).
-import { wellComposed } from './print.js?v=9';
+import { wellComposed } from './print.js?v=10';
 import { takeSeat } from './seat.js?v=7';
 import { addSoles, soleShade, onUpper, onFront } from './shoe.js?v=3';
 const SH_C0 = 0.28209479177387814;

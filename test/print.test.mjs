@@ -38,6 +38,14 @@ test('hollowed with a drain hole to the outside; a stand added under it', () => 
   assert.ok(g.field[g.at(7, 20, 3)] > 0 && g.field[g.at(1, 20, 3)] <= 0, 'the stand reaches past the block, not to the edge');
 });
 
+test('a head bent forward drains into the body, not out through its front', () => {
+  const NX = 60, NY = 40, NZ = 80, field = new Float32Array(NX * NY * NZ).fill(-1), at = (x, y, z) => x + y * NX + z * NX * NY, box = (x0, x1, z0, z1, y0 = 8, y1 = 32) => { for (let z = z0; z < z1; z++) for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) field[at(x, y, z)] = 1; };
+  box(10, 34, 5, 40); box(16, 34, 40, 46, 16, 24); box(22, 46, 46, 70); // body, a solid neck, a head whose middle is over the body's front
+  const r = prepareForPrint({ field, NX, NY, NZ, lo: [0, 0, 0], h: 1 }, [0, 0, 1], { sizeMm: 65, shellMm: 2, holeMm: 4, thicken: false, stand: false });
+  assert.deepEqual([r.hollow.pockets, r.hollow.holes], [2, ['down']], 'one hole outside, under the body');
+  for (let z = 6; z < 40; z++) for (let y = 9; y < 31; y++) assert.ok(field[at(33, y, z)] > 0, `the front is whole at ${y}, ${z}`);
+});
+
 test('a limb stays solid: only parts whose hollow could be 8 mm across are hollowed', () => {
   const g = scene();
   // an arm 9 cells across (1 mm a cell) on the block: with a 2 mm shell its hollow would be 5 mm, under the 8 mm core

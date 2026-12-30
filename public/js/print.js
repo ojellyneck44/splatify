@@ -120,28 +120,39 @@ function prepare(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm 
       let hl = Infinity; for (const i of pk) hl = Math.min(hl, height(i));
       const floorCells = pk.filter(i => height(i) < hl + 1.5 * h), mid = [0, 0, 0], xyz = i => [i % NX, ((i / NX) | 0) % NY, (i / NXY) | 0];
       for (const i of floorCells) xyz(i).forEach((v, k) => mid[k] += v / floorCells.length);
-      let low = floorCells[0], bd = Infinity; for (const i of floorCells) { const q = xyz(i), d = (q[0] - mid[0]) ** 2 + (q[1] - mid[1]) ** 2 + (q[2] - mid[2]) ** 2; if (d < bd) { bd = d; low = i; } }
-      for (const i of pk) set(i, false);
+      const off = i => { const q = xyz(i); return (q[0] - mid[0]) ** 2 + (q[1] - mid[1]) ** 2 + (q[2] - mid[2]) ** 2; };
+      for (const i of pk) { set(i, false); isCav[i] = 3; }
       // the drain hole: a cylinder from there out of the figure, straight down first; it must reach the outside (a sealed
       // pocket is a separate inner surface, and the model builder keeps one piece), so the empty space is flooded in from
       // the grid's edge to check, and the next way tried if it didn't. None drains: the pocket is filled back in.
-      const p0 = [lo[0] + (low % NX) * h, lo[1] + (((low / NX) | 0) % NY) * h, lo[2] + ((low / NXY) | 0) * h];
-      let way = null, cut = 0;
+      // The hole ends where it comes out or meets a hollow drained already, and mustn't break out of a side on the way: from the head
+      // of someone sitting bent forward it went down through the front of the neck (the owner, 2026-12-30). A second pocket that can't stays solid
+      const place = i => xyz(i).map((v, k) => lo[k] + v * h), cellOf = p => { const [x, y, z] = p.map((v, k) => Math.round((v - lo[k]) / h)); return x < 0 || y < 0 || z < 0 || x >= NX || y >= NY || z >= NZ ? -1 : x + y * NX + z * NXY; };
+      const ends = from => { const p = place(from), go = (t, a = 0, r = 0) => cellOf(p.map((v, k) => v - t * h * U[k] + r * h * (Math.cos(a) * e1[k] + Math.sin(a) * e2[k]))); let t = 0, i = go(0);
+        while (i >= 0 && !S[i]) i = go(t += 0.5); while (i >= 0 && S[i]) i = go(t += 0.5);
+        const wall = holeR + cells(1), inner = i >= 0 && isCav[i] === 4, stop = inner ? t : t - 2.5 * holeR; for (let u = 0; u < stop; u++) for (let a = 0; a < 16; a++) { const j = go(u, a * Math.PI / 8, wall); if (j < 0 || (!S[j] && isCav[j] < 3)) return { t, inner, ok: false }; }
+        return { t, inner, ok: true }; };
+      floorCells.sort((a, b) => off(a) - off(b)); let low = floorCells[0], end = ends(low);
+      for (let k = 1; k < 24 && !(end.ok && (end.inner || !done.length)); k++) { const i = floorCells[Math.floor(k * floorCells.length / 24)], e = ends(i); if (e.ok && (!end.ok || e.inner)) { low = i; end = e; } } // into the body rather than out under a chin
+      if (!end.ok && done.length) { for (const i of pk) { set(i, true); isCav[i] = 2; } continue; }
+      const p0 = place(low);
+      let way = null;
       for (const [name, dir] of [['down', U.map(v => -v)]]) {
         const undo = [];
         for (let i = 0; i < n; i++) {
           if (!S[i]) continue;
           const q = [lo[0] + (i % NX) * h - p0[0], lo[1] + (((i / NX) | 0) % NY) * h - p0[1], lo[2] + ((i / NXY) | 0) * h - p0[2]], t = q[0] * dir[0] + q[1] * dir[1] + q[2] * dir[2];
-          if (t < -h) continue;
+          if (t < -h || t > (end.t + 2 * holeR) * h) continue;
           if (Math.hypot(q[0] - t * dir[0], q[1] - t * dir[1], q[2] - t * dir[2]) <= holeR * h) { undo.push(i); set(i, false); }
         }
-        if (drains(S, NX, NY, NZ, low)) { way = name; cut = undo.length; break; }
+        if (drains(S, NX, NY, NZ, low)) { way = name; break; }
         for (const i of undo) set(i, true);
       }
-      if (!way) { for (const i of pk) set(i, true); continue; }
-      done.push({ cells: pk.length, hole: way, holeCells: cut });
+      if (!way) { for (const i of pk) { set(i, true); isCav[i] = 2; } continue; }
+      for (const i of pk) isCav[i] = 4;
+      done.push({ cells: pk.length, hole: end.inner ? null : way });
     }
-    report.hollow = done.length ? { cells: done.reduce((a, d) => a + d.cells, 0), pockets: done.length, holes: done.map(d => d.hole), shellMm, holeMm } : { skipped: 'too thin to hollow' };
+    report.hollow = done.length ? { cells: done.reduce((a, d) => a + d.cells, 0), pockets: done.length, holes: done.map(d => d.hole).filter(Boolean), shellMm, holeMm } : { skipped: 'too thin to hollow' };
   }
   // well-composed: wherever two solid cells meet only along an edge or at a corner (in a 2 x 2 face, or across a
   // 2 x 2 x 2 block, with the cells between them empty), a cell between them is filled, so the surface can't pinch there

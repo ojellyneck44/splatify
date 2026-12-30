@@ -4,18 +4,18 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=43';
-import { headOf } from './thumb.js?v=38';
-import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=9';
-import { ringCams, textureMesh, drawSteps, pickFace, inSpots } from './texture.js?v=69';
-import { toGlb, toObjZip, toUsdz } from './model-files.js?v=20';
+import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=44';
+import { headOf } from './thumb.js?v=39';
+import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=10';
+import { ringCams, textureMesh, drawSteps, pickFace, inSpots } from './texture.js?v=70';
+import { toGlb, toObjZip, toUsdz } from './model-files.js?v=21';
 import { modelBox } from './isolate.js?v=13';
-import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=97';
+import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=98';
 import { roomSpans } from './room.js?v=15';
 import { paintHouse, readPhotos } from './housepaint.js?v=17';
 import { slabs } from './houseedge.js?v=3';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=109';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=110';
 import { rig } from './rig.js?v=4';
 import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=9';
 import { retarget, localTurns } from './retarget.js?v=3';
@@ -24,10 +24,10 @@ import { makeModel, fitBody } from './bodyfit.js?v=1';
 import { unfoldArms } from './unfold.js?v=1';
 import { carve } from './relief.js?v=1';
 import { faceLandmarks } from './landmarks.js?v=1';
-import { fingersOnto } from './fingers.js?v=9';
-import { finer, hairOnto, hairBase, lockJobs } from './hair.js?v=22';
-import { hands } from './hands.js?v=25';
-import { makeFace, refineFace } from './face.js?v=33';
+import { fingersOnto } from './fingers.js?v=10';
+import { finer, hairOnto, hairBase, lockJobs } from './hair.js?v=23';
+import { hands } from './hands.js?v=26';
+import { makeFace, refineFace } from './face.js?v=34';
 
 // A phone's browser is closed by its system when a page holds too much: a 8192 px texture and 2048 px photos took 2.6 GB on a computer's scan.
 // Print files carry 4096 px at most anyway

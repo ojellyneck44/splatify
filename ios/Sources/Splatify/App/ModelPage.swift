@@ -156,7 +156,7 @@ struct ModelPage: View {
         l.append((true, "\(c.size.map { String(Int($0.rounded())) }.joined(separator: " × ")) mm, \(String(format: "%.1f", c.volume / 1000)) cm³ of resin"))
         if let h = c.prep?.hollow, (h.cells ?? 0) > 0 {
             var at: [String] = []; for w in h.holes ?? [] { let t = w == "down" ? "underneath" : "at the \(w)"; if !at.contains(t) { at.append(t) } }
-            let hole = (h.holeMm ?? 0).formatted(); l.append((true, "Hollow, with \((h.pockets ?? 1) > 1 ? "\(h.pockets!) \(hole) mm drain holes" : "a \(hole) mm drain hole") (\(at.joined(separator: ", ")))"))
+            let hole = (h.holeMm ?? 0).formatted(); l.append((true, "Hollow, with \((h.holes ?? []).count > 1 ? "\(h.holes!.count) \(hole) mm drain holes" : "a \(hole) mm drain hole") (\(at.joined(separator: ", ")))"))
         } else if on("hollow") { l.append((true, "Too slender to hollow: solid throughout")) }
         if on("thicken") { l.append((true, (c.prep?.grownCells ?? 0) > 0 ? "Thin parts thickened to 1.5 mm" : "No part thinner than 1.5 mm")) }
         else { let thin = (c.prep?.thinCells ?? 0) > 0; l.append((!thin, thin ? "Some parts are thinner than 1.5 mm and may break: Thicken thin parts fixes that" : "No part thinner than 1.5 mm")) }
