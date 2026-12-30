@@ -114,6 +114,7 @@ final class Store: ObservableObject {
 
     func refresh() async {
         await sendDeletes()
+        await pull() // a splat started on another device since: the account's list was only read when the app opened
         for s in splats where s.status != "ready" && s.status != "failed" && running?.id != s.id { _ = try? await job(s.id) }
         await refreshQueue()
         await runPending()
@@ -145,8 +146,10 @@ final class Store: ObservableObject {
         gone = Array(Set(gone).union(r.gone ?? [])).suffix(1000); rooms = Array(Set(rooms).union(r.rooms ?? [])).suffix(200)
         var by: [String: Splat] = [:]; let off = goneAt, done = ["ready", "failed"]
         for s in r.splats + splats where (s.v ?? 0) > (off[s.id] ?? -1) { var n = s; n.v = s.v ?? by[s.id]?.v; if let old = by[s.id], done.contains(old.status), !done.contains(s.status) { n.status = old.status }; by[s.id] = n }
-        splats = by.values.sorted { $0.createdAt > $1.createdAt }
-        await push()
+        let all = by.values.sorted { $0.createdAt > $1.createdAt }
+        if splats != all { splats = all }
+        let told = { (l: [Splat]) in Set(l.map { "\($0.id)|\($0.name)|\($0.status)|\($0.saved == true)|\($0.v ?? 0)" }) } // what the account keeps of each (cleanData, functions/_lib/auth.js)
+        if !told(all).isSubset(of: told(r.splats)) || !Set(gone).isSubset(of: r.gone ?? []) || !Set(rooms).isSubset(of: r.rooms ?? []) { await push() }
         // splats made here before signing in: their keys let the account delete them from any device
         for (id, key) in deleteKeys where !(defaults.stringArray(forKey: "keepers") ?? []).contains(id) {
             if (try? await raw("jobs/\(id)/keeper", "PUT", headers: ["x-delete-key": key])) != nil { defaults.set((defaults.stringArray(forKey: "keepers") ?? []) + [id], forKey: "keepers") }

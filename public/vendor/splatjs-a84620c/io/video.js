@@ -530,7 +530,7 @@ async function runDecoder(MB, track, startPacket, onFrame) {
       if (err) throw err;
       if (stop) break;
       dec.decode(p.toEncodedVideoChunk());
-      while (dec.decodeQueueSize > 16 && !err && !stop) await new Promise((r) => setTimeout(r, 0));
+      while (dec.decodeQueueSize > 16 && !err && !stop) await new Promise((r) => { dec.addEventListener?.('dequeue', r, { once: true }); setTimeout(r, 4); }); // splatify: the timer alone slows to seconds in a tab nobody is looking at
     }
     if (!stop && !err) await dec.flush();
     queue.push(...order(null, true));
