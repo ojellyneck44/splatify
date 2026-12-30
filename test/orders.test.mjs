@@ -1,6 +1,6 @@
 // Figurine orders from model to parcel (functions/api/orders), on a real SQLite standing in for D1, with Otto and Stripe answered here.
 import { test } from 'node:test'; import assert from 'node:assert/strict'; import { DatabaseSync } from 'node:sqlite'; import { createHmac } from 'node:crypto';
-import { onRequest } from '../functions/api/orders/[[route]].js'; import { customerPrice, stripeSigned, isOpen } from '../functions/_lib/orders.js'; import { coverage } from '../public/js/coverage.js';
+import { onRequest } from '../functions/api/orders/[[route]].js'; import { customerPrice, costPrice, stripeSigned, isOpen } from '../functions/_lib/orders.js'; import { coverage } from '../public/js/coverage.js';
 const sq = new DatabaseSync(':memory:'), D1 = { prepare: sql => { const mk = (a = []) => ({ bind: (...b) => mk(b), first: async () => sq.prepare(sql).get(...a) ?? null, all: async () => ({ results: sq.prepare(sql).all(...a) }), run: async () => ({ meta: { changes: sq.prepare(sql).run(...a).changes } }) }); return mk(); }, batch: async l => { for (const s of l) await s.run(); } };
 const R2 = new Map(), BUCKET = { get: async k => (R2.has(k) ? { json: async () => JSON.parse(R2.get(k)), body: R2.get(k) } : null), put: async (k, v) => void R2.set(k, v), delete: async k => void R2.delete(k) };
 const job = 'j'.repeat(22), room = 'p'.repeat(22), env = { DB: D1, BUCKET, OTTO_API_KEY: 'o', STRIPE_SECRET_KEY: 's', STRIPE_WEBHOOK_SECRET: 'whsec', RESEND_API_KEY: 'r', ORDERS_OPEN: '1', OWNER_EMAIL: 'Owner@example.com' };
@@ -20,6 +20,7 @@ const glb = new Uint8Array(200); glb.set(new TextEncoder().encode('glTF')); cons
 const hook = async (o, { secret = 'whsec', t = Math.floor(Date.now() / 1000), status = 'paid' } = {}) => { const body = JSON.stringify({ type: 'checkout.session.completed', data: { object: { client_reference_id: o, payment_status: status, payment_intent: 'pi_1', amount_total: 7900, customer_details: { email: 'ada@example.com' } } } }); return call('stripe', { method: 'POST', body, headers: { 'stripe-signature': `t=${t},v1=${createHmac('sha256', secret).update(`${t}.${body}`).digest('hex')}` } }); };
 
 test('the price: $34 from the printer is $79, and never under $49', () => { assert.equal(customerPrice(3397), 7900); assert.equal(customerPrice(500), 4900); assert.ok(customerPrice(9000) > 9000 * 1.3); });
+test('the beta price leaves what the print and shipping cost once Stripe has taken its fee', () => { for (let c = 1500; c < 20000; c += 7) { const p = costPrice({ otto_price: c, ship: 644 }), left = p - Math.round(p * 0.029 + 30) - c - 644; assert.ok(left >= 0 && left <= 1, `${c}: ${left}`); } });
 test('closed unless everything is set', async () => { for (const k of ['OTTO_API_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'RESEND_API_KEY', 'ORDERS_OPEN']) { assert.equal(isOpen({ ...env, [k]: '' }), false); } assert.equal((await draft({ e: { ...env, ORDERS_OPEN: '' } })).s, 503); assert.deepEqual((await call('config')).b, { open: true, owner: false }); });
 test('only a finished scan, a size on offer, what the printer can make, and from here', async () => {
   assert.equal((await draft({ job: room })).s, 404); for (const mm of [49, 74.5, 201]) assert.equal((await draft({ mm, longest: 200 })).s, 400); assert.equal((await draft({ longest: 230 })).s, 400); assert.equal((await draft({ longest: 40 })).s, 400); assert.equal((await draft({ headers: { origin: 'https://evil.test' } })).s, 403);
@@ -49,13 +50,13 @@ test('the beta code: exactly the printer’s price and its cheapest shipping, th
   modelStatus = 'ready'; const id = (await draft()).b.id, use = (code, e = { ...env, BETA_CODE: 'SOMECODE' }) => call(`${id}/code`, { method: 'POST', body: JSON.stringify({ code }), e }), pay = () => call(`${id}/checkout`, { method: 'POST', body: '{"agreed":true}' });
   assert.equal((await call(id)).b.price, 7900); await pay(); assert.equal(lastForm.get('line_items[0][price_data][unit_amount]'), '7900');
   assert.equal((await use('WRONG')).s, 400); assert.equal((await use('', { ...env, BETA_CODE: '' })).s, 400); assert.equal((await use('SOMECODE', env)).s, 400); assert.equal((await call(id)).b.price, 7900);
-  const o = (await use(' some code ')).b; assert.equal(o.price, 3397 + 644); assert.equal(o.atCost, true); assert.equal(expired.length, 1); assert.match(expired[0], new RegExp(`cs_${sessions}/expire`));
-  await pay(); assert.equal(lastForm.get('line_items[0][price_data][unit_amount]'), '4041'); assert.match(lastForm.get('line_items[0][price_data][product_data][description]'), /Shipping in the US included/);
+  const o = (await use(' some code ')).b; assert.equal(o.price, 4193); assert.equal(o.atCost, true); assert.equal(expired.length, 1); assert.match(expired[0], new RegExp(`cs_${sessions}/expire`));
+  await pay(); assert.equal(lastForm.get('line_items[0][price_data][unit_amount]'), '4193'); assert.match(lastForm.get('line_items[0][price_data][product_data][description]'), /Shipping in the US included/);
   await hook(id); assert.equal((await call(id)).b.status, 'paid'); assert.equal((await use('SOMECODE')).s, 409); assert.ok(R2.has(`orders/${id}/model.glb`)); assert.match(mails.at(-1).text, /\$33\.97 for the print and \$6\.44 for shipping/);
 });
 test('no shipping price: the full price still stands, and the code waits for one rather than leave it out', async () => {
   modelStatus = 'ready'; shipDown = true; const id = (await draft()).b.id, use = () => call(`${id}/code`, { method: 'POST', body: '{"code":"SOMECODE"}', e: { ...env, BETA_CODE: 'SOMECODE' } }), o = (await call(id)).b; assert.equal(o.price, 7900); assert.equal(o.atCost, undefined);
-  assert.equal((await use()).s, 502); assert.equal((await call(id)).b.price, 7900); shipDown = false; assert.equal((await use()).b.price, 4041); const n = quotes; assert.equal((await use()).b.price, 4041); assert.equal(quotes, n);
+  assert.equal((await use()).s, 502); assert.equal((await call(id)).b.price, 7900); shipDown = false; assert.equal((await use()).b.price, 4193); const n = quotes; assert.equal((await use()).b.price, 4193); assert.equal(quotes, n);
 });
 test('a model the printer refuses says why; one never paid for is cleared away after two days', async () => {
   modelStatus = 'failed'; const id = (await draft()).b.id, o = (await call(id)).b; assert.equal(o.status, 'failed'); assert.match(o.reason, /too thin/);

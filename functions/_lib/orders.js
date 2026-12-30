@@ -21,7 +21,8 @@ export const customerPrice = otto => Math.max(4900, Math.ceil((otto * 1.6 + 2500
 // price, so shipping is Otto's cheapest to the far side of the country from its Nevada shop: the State House in Boston.
 export const SHIP_TO = { name: 'splatify quote', line1: '24 Beacon St', city: 'Boston', state: 'MA', postal_code: '02133', country: 'US' };
 export const cheapest = q => { const c = (q?.shipping_options || []).map(x => x.totals?.shipping).filter(v => Number.isInteger(v) && v > 0); return c.length ? Math.min(...c) : null; };
-export const costPrice = o => o.otto_price + o.ship, atCost = o => !!o.price && !!o.ship && o.price === costPrice(o), betaCode = (env, code) => !!env.BETA_CODE && String(code || '').replace(/\s/g, '').toUpperCase() === env.BETA_CODE.replace(/\s/g, '').toUpperCase();
+// and Stripe's fee on a US card, 2.9% and 30 cents of the whole, so what's left is what Otto asks
+export const costPrice = o => Math.ceil((o.otto_price + o.ship + 30) / (1 - 0.029)), atCost = o => !!o.price && !!o.ship && o.price === costPrice(o), betaCode = (env, code) => !!env.BETA_CODE && String(code || '').replace(/\s/g, '').toUpperCase() === env.BETA_CODE.replace(/\s/g, '').toUpperCase();
 
 let ready = false;
 export async function ordersDb(env) {
@@ -57,7 +58,7 @@ export const checkoutEnds = (now = Date.now()) => (Math.floor(now / 3600000) + 2
 export function checkoutForm(o, origin, ends = checkoutEnds()) {
   const f = new URLSearchParams(), cm = o.mm / 10;
   for (const [k, v] of Object.entries({ mode: 'payment', expires_at: ends, client_reference_id: o.id, 'metadata[order]': o.id, 'payment_intent_data[metadata][order]': o.id, 'payment_intent_data[metadata][policy]': POLICY, 'metadata[policy]': POLICY, 'line_items[0][quantity]': 1, 'line_items[0][price_data][currency]': 'usd', 'line_items[0][price_data][unit_amount]': o.price,
-    'line_items[0][price_data][product_data][name]': `${cm} cm figurine: ${o.name}`, 'line_items[0][price_data][product_data][description]': atCost(o) ? 'Beta price: what the print and its shipping cost. Shipping in the US included.' : 'Printed in full colour from your scan. Shipping in the US included.',
+    'line_items[0][price_data][product_data][name]': `${cm} cm figurine: ${o.name}`, 'line_items[0][price_data][product_data][description]': atCost(o) ? 'Beta price: what the print, its shipping and the card fee cost. Shipping in the US included.' : 'Printed in full colour from your scan. Shipping in the US included.',
     'shipping_address_collection[allowed_countries][0]': 'US', 'custom_text[submit][message]': SUBMIT, success_url: `${origin}/#/order/${o.id}`, cancel_url: `${origin}/#/s/${o.job}/figurine` })) f.set(k, String(v));
   return f;
 }

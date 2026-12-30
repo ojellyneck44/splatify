@@ -32,7 +32,7 @@ async function shipping(env, o) {
 async function paidFor(env, db, o, s, origin) {
   const done = await db.prepare("UPDATE orders SET status = 'paid', payment = ?, email = ?, updated_at = ? WHERE id = ? AND status = 'quoted'").bind(s.payment_intent || null, s.customer_details?.email || null, Date.now(), o.id).run(); if (!done.meta.changes) return;
   await mail(env, s.customer_details?.email, `We've got your figurine order: ${o.name}`, [`Thank you. Your ${o.mm / 10} cm figurine of ${o.name} is ordered.`, 'Next, we check your model by eye before anything is printed. We email you again when it ships.', `Follow it here: ${origin}/#/order/${o.id}`]);
-  await mail(env, env.OWNER_EMAIL, `New figurine order: ${o.name}, ${o.mm / 10} cm`, [`Paid $${(s.amount_total / 100).toFixed(2)}${atCost(o) ? `, the beta price: $${(o.otto_price / 100).toFixed(2)} for the print and $${(o.ship / 100).toFixed(2)} for shipping` : ''}. Check the model, then order the print.`, `${origin}/#/orders`]);
+  await mail(env, env.OWNER_EMAIL, `New figurine order: ${o.name}, ${o.mm / 10} cm`, [`Paid $${(s.amount_total / 100).toFixed(2)}${atCost(o) ? `, the beta price: $${(o.otto_price / 100).toFixed(2)} for the print and $${(o.ship / 100).toFixed(2)} for shipping, the rest is Stripe’s fee` : ''}. Check the model, then order the print.`, `${origin}/#/orders`]);
 }
 
 export async function onRequest({ request, env, params }) {

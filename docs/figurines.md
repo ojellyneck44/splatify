@@ -20,14 +20,14 @@ Each secret is set with `npx wrangler pages secret put NAME --project-name splat
 ## Each order
 
 You get an email. At `#/orders`: download the model and look at it all round, take the address from Stripe, order the print in Otto (the model
-is already in its dashboard, named `splatify order ...`), press "I've ordered the print", and "It has shipped" with the tracking link.
-If it won't print well, refund it in Stripe, then press "I've refunded it".
+is already in its dashboard, named `splatify order ...`), press "Mark as being printed", and later "Mark as shipped" with the tracking link. Paying
+orders nothing there by itself. If it won't print well, refund it in Stripe, then "Cancel this order", "Mark as refunded".
 
 ## The beta code (2026-12-27)
 
 `BETA_CODE`, a secret like the others: typed on the order page (site and app), it drops the total to exactly what Otto asks for the
-print and to ship it, with no margin. The address comes after the price, on Stripe's page, so shipping is Otto's cheapest to Boston, the
-far side of the country from its shop. Stripe still keeps its card fee, which you cover. To end it:
+print and to ship it, plus Stripe's fee (2.9% and 30 cents), with no margin. The address comes after the price, on Stripe's page, so shipping is Otto's cheapest to Boston, the
+far side of the country from its shop. To end it:
 `npx wrangler pages secret delete BETA_CODE --project-name splatlet`, then `npm run deploy`.
 
 ## How it's made (2026-12-15)

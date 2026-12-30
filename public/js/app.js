@@ -1106,7 +1106,7 @@ const named = (id, what) => { const n = mine().find(j => j.id === id)?.name; ret
 function barTitle(t) { $('bar-title').textContent = t; $('bar-title').hidden = !t; }
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=166'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=167'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1117,7 +1117,7 @@ async function showFigPage(path) {
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
 const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=8'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
 const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=8'); openFilmingGuide(); };
-const figShop = () => import('./figurine.js?v=166').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const figShop = () => import('./figurine.js?v=167').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }

@@ -218,7 +218,7 @@ struct FigurinePage: View {
             Tick(title: "I’ve looked at it all round", note: "It’s printed as shown here. No refunds for a change of mind once printing starts.", on: looked) { looked.toggle(); note = "" }
             Tick(title: "I’m allowed to have this made", note: "It’s me, or the person in it said yes. For a child, I’m their parent or guardian, or have that person’s OK.", on: agreed) { agreed.toggle(); note = "" }
         }
-        if ready, order?.atCost == true { Callout(Text("Beta price.").bold() + Text(" You pay only what the print and its shipping cost.")) }
+        if ready, order?.atCost == true { Callout(Text("Beta price.").bold() + Text(" You pay only what the print, its shipping and the card fee cost.")) }
         else if ready { HStack(spacing: 10) { TextField("Discount code", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().submitLabel(.done).onSubmit(apply).field(); Button("Apply", action: apply).buttonStyle(.big()).fixedSize().disabled(code.isEmpty || opening) } }
         if !note.isEmpty { Text(note).font(.geist(14)).foregroundStyle(Ink.signal) }
         if !shut, !failed { Button(opening ? "Opening the payment page…" : ready ? "Pay \(dollars(order?.price ?? 0))" : "Getting the price…") { checkout() }.buttonStyle(.big(.primary)).disabled(!ready || opening) }
@@ -316,7 +316,7 @@ struct OwnerOrders: View {
     @State private var paused: Bool?
     @State private var tracking: [String: String] = [:]
     @State private var busy = false
-    private let words = ["paid": "Check the model, then order the print", "printing": "Being printed", "shipped": "Shipped", "refunded": "Refunded"], acts = ["printing": "I’ve ordered the print", "shipped": "It has shipped", "refunded": "I’ve refunded it in Stripe"]
+    private let words = ["paid": "Paid. The print isn’t ordered yet", "printing": "Being printed", "shipped": "Shipped", "refunded": "Refunded"]
     private struct P: Codable { var paused: Bool }
     var body: some View {
         ScrollView {
@@ -324,11 +324,11 @@ struct OwnerOrders: View {
                 Text("Orders").title()
                 if problem { Text("Sign in with the owner’s account to see these.").muted() }
                 if let list {
-                    Text("\(list.filter { $0.status == "paid" }.count) waiting for you. Addresses are in Stripe, with each payment.").muted()
+                    Text("\(list.filter { $0.status == "paid" }.count) to order from the printer.").muted()
                     if list.isEmpty { Text("No orders yet.").muted() }
                     ForEach(list) { card($0) }
                 }
-                if let paused { CardBox { Text("If costs run away").title(20); Tick(title: "Pause new scans", note: "Stops new scans, saved videos and print prices for everyone. Splats already made still open.", on: paused, enabled: !busy) { pause(!paused) } } }
+                if let paused { CardBox { Text("Emergency stop").title(20); Tick(title: "Pause new scans for everyone", note: "Leave this off. Storing scans and videos costs you a little each time, so if someone ever floods the site, turn it on to stop new ones. Splats already made still open, and orders still work.", on: paused, enabled: !busy) { pause(!paused) } } }
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32)
         }
@@ -343,12 +343,30 @@ struct OwnerOrders: View {
         CardBox {
             HStack(spacing: 12) { Thumb(url: Store.api("jobs/\(o.job)/pic.jpg")); VStack(alignment: .leading) { Text("\(o.name), \((Double(o.mm ?? 0) / 10).formatted()) cm").title(18); Text("\(words[o.status] ?? o.status) · \(when(o.createdAt ?? 0)) · \(dollars(o.price ?? 0))").font(.geist(14)).foregroundStyle(Ink.paper2) } }
             HStack {
-                Button("Download model") { model(o) }.buttonStyle(.small(.primary)).disabled(busy)
+                Button("Download model") { model(o) }.buttonStyle(.small()).disabled(busy)
                 NavigationLink(value: Page.splat(o.job)) { Text("See the Splat") }.buttonStyle(.small())
             }
             if let p = o.payment, let u = URL(string: "https://dashboard.stripe.com/payments/\(p)") { Link("Address and payment in Stripe", destination: u).buttonStyle(.small(.ghost)) }
-            if o.next?.contains("shipped") == true { TextField("Tracking link (optional)", text: Binding { tracking[o.id] ?? "" } set: { tracking[o.id] = $0 }).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().field() }
-            ForEach(o.next ?? [], id: \.self) { n in Button(acts[n] ?? n) { move(o, n) }.buttonStyle(.small(n == "refunded" ? .ghost : .primary)).disabled(busy) }
+            // paying orders nothing from the printer: each step is the owner's, and its button tells the buyer
+            if o.status == "paid" {
+                Numbered(1, "Look at the model all round", "Download it, or see the Splat.")
+                Numbered(2, "Order the print on the printer’s site", "The model is already there, named “splatify order \(o.id)”. Send it to the address in Stripe.")
+                Numbered(3, "Come back and tap the button", "So the buyer’s page says it’s being printed.")
+                Button("Mark as being printed") { move(o, "printing") }.buttonStyle(.small(.primary)).disabled(busy)
+            }
+            if o.status == "printing" {
+                Text("When the printer has sent it, add the tracking link if there is one and tap the button. The buyer gets an email.").fine()
+                TextField("Tracking link (optional)", text: Binding { tracking[o.id] ?? "" } set: { tracking[o.id] = $0 }).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().field()
+                Button("Mark as shipped") { move(o, "shipped") }.buttonStyle(.small(.primary)).disabled(busy)
+            }
+            if o.next?.contains("refunded") == true {
+                DisclosureGroup("Cancel this order") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Refund the payment in Stripe first. This button moves no money: it only makes the buyer’s page say the order was refunded.").fine()
+                        Button("Mark as refunded") { move(o, "refunded") }.buttonStyle(.small()).disabled(busy)
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+                }.font(.geist(15)).tint(Ink.paper2)
+            }
         }
     }
     private func act(_ f: @escaping @MainActor () async throws -> Void) { busy = true; Task { defer { busy = false }; do { try await f() } catch { store.say(error.localizedDescription) } } }
