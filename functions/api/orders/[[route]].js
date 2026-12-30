@@ -5,22 +5,17 @@
 //   POST /api/orders/<id>/code { code } → the order, at Otto's own price (BETA_CODE)
 //   POST /api/orders/<id>/checkout { agreed: true } → { url }, Stripe's page
 //   POST /api/orders/stripe            → Stripe's webhook: paid
-//   owner only (OWNER_EMAIL, signed in): GET /api/orders, GET /api/orders/<id>/model, POST /api/orders/<id>/status { status, tracking }
+//   owner only (OWNER_EMAIL, signed in): GET /api/orders, GET /api/orders/<id>/model
 import { currentUser, sameOrigin, rateOk, isOwner } from '../../_lib/auth.js';
 import { newId } from '../../_lib/jobs.js';
-import { sizeOk, MODEL_BYTES, DRAFT_MS, ID, NEXT, isOpen, customerPrice, costPrice, SHIP_TO, cheapest, atCost, betaCode, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm, checkoutEnds } from '../../_lib/orders.js';
+import { LIVE, otto, mail, syncOrder } from '../../_lib/order-sync.js';
+import { sizeOk, MODEL_BYTES, DRAFT_MS, ID, isOpen, customerPrice, costPrice, SHIP_TO, cheapest, atCost, betaCode, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm, checkoutEnds } from '../../_lib/orders.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, error) => json({ error }, status);
 
-const otto = (env, path, init = {}) => fetch(`${env.OTTO_API || 'https://api.ottomfg.com/api/v1'}${path}`, { ...init, headers: { authorization: `Bearer ${env.OTTO_API_KEY}`, 'content-type': 'application/json' } }).then(async r => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) }));
 const stripe = (env, path, form, key) => fetch(`${env.STRIPE_API || 'https://api.stripe.com/v1'}${path}`, { method: 'POST', body: form, headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, 'content-type': 'application/x-www-form-urlencoded', 'idempotency-key': key } }).then(async r => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => ({})) }));
 const get = (db, id) => db.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first();
 const set = (db, id, v) => { const k = Object.keys(v); return db.prepare(`UPDATE orders SET ${k.map(x => `${x} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...k.map(x => v[x]), Date.now(), id).run(); };
-
-async function mail(env, to, subject, lines) { // told by email as well as on the order's page; a failed email never fails the order
-  if (!env.RESEND_API_KEY || !to) return;
-  await fetch(env.RESEND_API || 'https://api.resend.com/emails', { method: 'POST', headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.EMAIL_FROM || 'splatify <hello@splatify.net>', to: [to], subject, text: lines.join('\n\n') }) }).catch(() => {});
-}
 
 // What Otto asks to ship it, in cents, or null. Asking orders and charges nothing
 async function shipping(env, o) {
@@ -32,7 +27,7 @@ async function shipping(env, o) {
 async function paidFor(env, db, o, s, origin) {
   const done = await db.prepare("UPDATE orders SET status = 'paid', payment = ?, email = ?, updated_at = ? WHERE id = ? AND status = 'quoted'").bind(s.payment_intent || null, s.customer_details?.email || null, Date.now(), o.id).run(); if (!done.meta.changes) return;
   await mail(env, s.customer_details?.email, `We've got your figurine order: ${o.name}`, [`Thank you. Your ${o.mm / 10} cm figurine of ${o.name} is ordered.`, 'Next, we check your model by eye before anything is printed. We email you again when it ships.', `Follow it here: ${origin}/#/order/${o.id}`]);
-  await mail(env, env.OWNER_EMAIL, `New figurine order: ${o.name}, ${o.mm / 10} cm`, [`Paid $${(s.amount_total / 100).toFixed(2)}${atCost(o) ? `, the beta price: $${(o.otto_price / 100).toFixed(2)} for the print and $${(o.ship / 100).toFixed(2)} for shipping, the rest is Stripe’s fee` : ''}. Check the model, then order the print.`, `${origin}/#/orders`]);
+  await mail(env, env.OWNER_EMAIL, `New figurine order: ${o.name}, ${o.mm / 10} cm`, [`Paid $${(s.amount_total / 100).toFixed(2)}${atCost(o) ? `, the beta price: $${(o.otto_price / 100).toFixed(2)} for the print and $${(o.ship / 100).toFixed(2)} for shipping, the rest is Stripe’s fee` : ''}. Check the model, then send it to the printer.`, `${origin}/#/orders`]);
 }
 
 export async function onRequest({ request, env, params }) {
@@ -69,10 +64,10 @@ export async function onRequest({ request, env, params }) {
       return json({ id: oid, status: 'pricing' });
     }
 
-    const user = !id || sub === 'model' || sub === 'status' ? await currentUser(env, request) : null;
-    if (!id || sub === 'model' || sub === 'status') if (!isOwner(env, user)) return err(404, 'Not found.');
+    const user = !id || sub === 'model' ? await currentUser(env, request) : null;
+    if (!id || sub === 'model') if (!isOwner(env, user)) return err(404, 'Not found.');
     const db = await ordersDb(env);
-    if (!id && m === 'GET') { const r = await db.prepare("SELECT * FROM orders WHERE status IN ('paid', 'printing', 'shipped', 'refunded') ORDER BY created_at DESC LIMIT 200").all(); return json({ orders: r.results.map(o => ({ ...publicOrder(o), longest: o.longest, ottoPrice: o.otto_price, ottoModel: o.otto_model, payment: o.payment, email: o.email, next: NEXT[o.status] || [] })) }); }
+    if (!id && m === 'GET') { const r = await db.prepare("SELECT * FROM orders WHERE status IN ('paid', 'confirmed', 'printing', 'shipped', 'delivered', 'refunded') ORDER BY created_at DESC LIMIT 200").all(); const now = await Promise.all(r.results.map(o => syncOrder(env, db, o, { origin: url.origin }).catch(() => o))); return json({ orders: now.map(o => ({ ...publicOrder(o), longest: o.longest, ottoPrice: o.otto_price, ottoModel: o.otto_model, payment: o.payment, email: o.email, hold: o.hold || undefined })) }); }
     if (!ID.test(id || '')) return err(404, 'Not found.');
     let o = await get(db, id); if (!o) return err(404, 'We can’t find that order. If it was never paid for, it has been cleared away.');
 
@@ -91,6 +86,7 @@ export async function onRequest({ request, env, params }) {
         if (r && !r.ok) console.log('stripe session', r.status, s?.error?.code);
         if (r?.ok && s?.payment_status === 'paid' && s.client_reference_id === id) { await paidFor(env, db, o, s, url.origin); o = await get(db, id); }
       }
+      if (LIVE.includes(o.status) && await rateOk(db, `order-sync:${id}`, 1, 120000)) o = await syncOrder(env, db, o, { origin: url.origin });
       return json(publicOrder(o));
     }
 
@@ -115,13 +111,6 @@ export async function onRequest({ request, env, params }) {
       if (o.session_url && Date.now() - o.session_at < 22 * 3600000) return json({ url: o.session_url });
       const ends = checkoutEnds(), r = await stripe(env, '/checkout/sessions', checkoutForm(o, url.origin, ends), `${id}-${o.price}-${ends}`); if (!r.ok || !r.body.url) return err(502, 'The payment page didn’t open. Nothing was charged. Try again in a minute.');
       await set(db, id, { session: r.body.id, session_url: r.body.url, session_at: (ends - 22 * 3600) * 1000 }); return json({ url: r.body.url });
-    }
-    if (sub === 'status') {
-      if (!(NEXT[o.status] || []).includes(body.status)) return err(409, `An order that’s ${o.status} can’t become ${body.status}.`);
-      const tracking = body.status === 'shipped' ? String(body.tracking || '').trim().slice(0, 300) : o.tracking; if (tracking && !/^https:\/\/\S+$/.test(tracking)) return err(400, 'The tracking link must start with https://');
-      await set(db, id, { status: body.status, tracking: tracking || null });
-      if (body.status === 'shipped') await mail(env, o.email, `Your figurine is on its way: ${o.name}`, [`Your ${o.mm / 10} cm figurine of ${o.name} has shipped.`, ...(tracking ? [`Track it: ${tracking}`] : []), `Your order: ${url.origin}/#/order/${id}`]);
-      return json(publicOrder(await get(db, id)));
     }
     return err(404, 'Not found.');
   } catch (e) { console.log('orders', e?.stack || JSON.stringify(e)); return err(500, 'Something went wrong on our side. Nothing was charged.'); }

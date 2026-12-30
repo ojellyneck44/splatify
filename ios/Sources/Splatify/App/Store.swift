@@ -32,7 +32,7 @@ struct User: Codable, Sendable { var email: String?; var name: String? }
 struct Order: Codable, Identifiable, Hashable, Sendable {
     let id: String
     var job = "", name = "", status = ""
-    var mm: Int?, price: Int?, atCost: Bool?, reason: String?, tracking: String?, payment: String?, createdAt: Double?, next: [String]?
+    var mm: Int?, price: Int?, atCost: Bool?, reason: String?, tracking: String?, payment: String?, createdAt: Double?, hold: String?
 }
 
 enum Page: Hashable { case splat(String), model(String), pose(String), figurine(String), figurines, order(String), orders }

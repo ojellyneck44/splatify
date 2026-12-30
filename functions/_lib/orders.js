@@ -1,7 +1,7 @@
 // Figurines by mail (2026-12-14): an order is one 3D model, approved on screen by the person ordering, printed in colour by Otto
 // (https://ottomfg.com/docs) and mailed to them. The customer pays splatify on Stripe's own page, which also takes the
 // address, so neither card nor address ever reaches this server. Someone checks every model by eye before it's printed.
-//   pricing → quoted → paid → printing → shipped, or failed (Otto can't print it), refunded
+//   pricing → quoted → paid → confirmed → printing → shipped → delivered (order-sync.js), or failed (Otto can't print it), refunded
 // The price is worked out here from Otto's price for the very file that will be printed, never taken from the browser.
 import { authDb } from './auth.js';
 
@@ -28,16 +28,13 @@ let ready = false;
 export async function ordersDb(env) {
   const db = await authDb(env);
   if (!ready) { await db.prepare(`CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, job TEXT NOT NULL, name TEXT NOT NULL, mm INTEGER NOT NULL, longest INTEGER NOT NULL,
-    status TEXT NOT NULL, price INTEGER, otto_price INTEGER, otto_model TEXT, reason TEXT, session TEXT, session_url TEXT, session_at INTEGER, payment TEXT, email TEXT, tracking TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ship INTEGER)`).run(); await db.prepare('ALTER TABLE orders ADD COLUMN ship INTEGER').run().catch(() => {}); /* there already */ ready = true; }
+    status TEXT NOT NULL, price INTEGER, otto_price INTEGER, otto_model TEXT, reason TEXT, session TEXT, session_url TEXT, session_at INTEGER, payment TEXT, email TEXT, tracking TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ship INTEGER, hold TEXT)`).run(); for (const c of ['ship INTEGER', 'hold TEXT']) await db.prepare(`ALTER TABLE orders ADD COLUMN ${c}`).run().catch(() => {}); /* there already */ ready = true; }
   return db;
 }
 export const modelKey = id => `orders/${id}/model.glb`;
 
 // What anyone holding the order's link may see: no email, no payment.
 export const publicOrder = o => ({ id: o.id, job: o.job, name: o.name, mm: o.mm, status: o.status, price: o.price, atCost: atCost(o) || undefined, reason: o.reason || undefined, tracking: o.tracking || undefined, createdAt: o.created_at, updatedAt: o.updated_at });
-
-// The owner's next steps from each state; nothing else is allowed.
-export const NEXT = { paid: ['printing', 'refunded'], printing: ['shipped', 'refunded'], shipped: [] };
 
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 // Stripe's signature (https://docs.stripe.com/webhooks#verify-manually): "t=…,v1=…", HMAC-SHA256 of "t.body", at most 5 minutes old.

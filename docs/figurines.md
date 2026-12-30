@@ -19,9 +19,12 @@ Each secret is set with `npx wrangler pages secret put NAME --project-name splat
 
 ## Each order
 
-You get an email. At `#/orders`: download the model and look at it all round, take the address from Stripe, order the print in Otto (the model
-is already in its dashboard, named `splatify order ...`), press "Mark as being printed", and later "Mark as shipped" with the tracking link. Paying
-orders nothing there by itself. If it won't print well, refund it in Stripe, then "Cancel this order", "Mark as refunded".
+You get an email. At `#/orders` (only the owner's account can open it): look at the model, then order it in Otto to the address in Stripe. The
+model is already in its dashboard, named `splatify order ...`; order **that** one, as its orders are found by the model. From there the
+order updates itself (`functions/_lib/order-sync.js`): Placed, Confirmed, Production and Shipped from Otto, with the tracking on Any Day Now;
+Delivered from Any Day Now or Otto, whichever says so first; Refunded when the whole payment is refunded in Stripe. It's looked up when the order's page
+is opened, and for all orders every half an hour while anyone is on the site. The buyer gets an email when it ships.
+To stop all new scans (a flood of them): `npx wrangler r2 object put splatlet/paused --pipe --remote < /dev/null`, and `delete` to undo.
 
 ## The beta code (2026-12-27)
 

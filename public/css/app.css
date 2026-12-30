@@ -824,3 +824,9 @@ body[data-view="embed"] .em { max-width: none; margin: 0; padding: 0; width: 100
 .mp-seg label:has(input:focus-visible) { outline: var(--s0) solid var(--accent); outline-offset: 1px; }
 
 .mp-phone { margin: 0; padding: var(--s2h) var(--s3); border-radius: var(--r-row); background: var(--ink-2); border: var(--hair) solid var(--line); color: var(--paper-2); }
+
+/* Where an order is: five steps, those reached lit (js/figurine.js statusBar) */
+.track-bar { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--s1); font-size: var(--t-xs); color: var(--paper-3); }
+.track-bar li { padding-top: var(--s2); border-top: 4px solid var(--ink-3); }
+.track-bar .on { border-color: var(--accent); color: var(--paper-2); }
+.track-bar [aria-current] { color: var(--paper); font-weight: 650; }

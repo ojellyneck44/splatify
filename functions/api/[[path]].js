@@ -6,6 +6,7 @@
 //   queue/<time>-<id>   (an empty marker per waiting job; oldest first)
 //   mac.json            (the worker's last heartbeat)
 //   samples/<id>.json, samples/<id>.<ext>  (whole test videos sent from a phone in sample mode, for the developer)
+import { syncOrders } from '../_lib/order-sync.js';
 import { newId, frameKey, queueKey, validateCreate, publicJob, cleanProgress, isJpeg, versionOf, macState, canClaim, mayDelete, macMayTake, LIMITS, PAUSED, ABANDONED_MS, PHONE_TRIES, SPLAT_BYTES, PHONE_STALE_MS } from '../_lib/jobs.js';
 import { repackOldRotations, OLD_COMMENT } from '../../public/js/ply-rot.js';
 import { authDb, currentUser, isOwner, rateOk, sameOrigin } from '../_lib/auth.js';
@@ -71,6 +72,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (p[0] === 'samples') return await samples(request, env, p.slice(1));
 
     if (p[0] === 'status' && m === 'GET') {
+      if (waitUntil) waitUntil(syncOrders(env, new URL(request.url).origin).catch(() => {}));
       if (!status || Date.now() - status.at > 10_000) status = { at: Date.now(), body: { mac: await getMac(B), queue: (await listAll(B, 'queue/')).length, live: await liveCount(B) } };
       return json(status.body);
     }

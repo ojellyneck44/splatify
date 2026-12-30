@@ -14,7 +14,7 @@ struct FiguresPage: View {
     @AppStorage("toured") private var toured = false
     @State private var shop: Store.Shop?
     @State private var trio: Stage?
-    private let words = ["paid": "Ordered", "printing": "Being printed", "shipped": "Shipped", "refunded": "Refunded"]
+    private let words = ["paid": "Ordered", "confirmed": "Confirmed", "printing": "Being printed", "shipped": "Shipped", "delivered": "Delivered", "refunded": "Refunded"]
     var body: some View {
         let orders = store.orders.filter { words[$0.status] != nil }, scans = store.shown.filter { $0.status == "ready" }
         ScrollView {
@@ -268,6 +268,22 @@ private struct FigureStage: View {
     }
 }
 
+/// An order's five steps, as the printer reports them (functions/_lib/order-sync.js), and its tracking.
+private struct StatusBar: View {
+    let order: Order
+    private static let steps = ["Placed", "Confirmed", "Production", "Shipped", "Delivered"], at = ["paid": 0, "confirmed": 1, "printing": 2, "shipped": 3, "delivered": 4]
+    var body: some View {
+        let n = Self.at[order.status] ?? 0
+        HStack(alignment: .top, spacing: 4) {
+            ForEach(Array(Self.steps.enumerated()), id: \.offset) { i, t in
+                VStack(alignment: .leading, spacing: 8) { Capsule().fill(i <= n ? Ink.lime : Ink.paper3.opacity(0.35)).frame(height: 4); Text(t).font(.geist(12, i == n ? .semibold : .regular)).foregroundStyle(i == n ? Ink.paper : i < n ? Ink.paper2 : Ink.paper3).lineLimit(1).minimumScaleFactor(0.7) }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel("Where it is").accessibilityValue(Self.steps[n])
+        if let t = order.tracking, let u = URL(string: t) { Link(t.hasPrefix("https://anydaynow.net/") ? "Track with Any Day Now" : "Track the parcel", destination: u).buttonStyle(.big(.primary)) }
+    }
+}
+
 /// Following an order.
 struct OrderPage: View {
     let id: String
@@ -275,7 +291,6 @@ struct OrderPage: View {
     @State private var order: Order?
     @State private var problem: String?
     @State private var tries = 0
-    private let path = ["Ordered and paid", "We check your model by eye", "Being printed", "Shipped"], at = ["paid": 1, "printing": 2, "shipped": 4]
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -287,7 +302,7 @@ struct OrderPage: View {
             while !Task.isCancelled {
                 do {
                     let o: Order = try await store.get("orders/\(id)"); order = o; store.keepOrder(o)
-                    if ["shipped", "refunded"].contains(o.status) { return }
+                    if ["delivered", "refunded"].contains(o.status) { return }
                     let coming = unpaid(o) && tries < 20; tries += 1; try? await Task.sleep(for: .seconds(coming ? 3 : 60))
                 } catch let e as APIError where e.status == 404 { problem = e.message; return } catch { if order == nil { problem = error.localizedDescription }; try? await Task.sleep(for: .seconds(10)) }
             }
@@ -296,39 +311,36 @@ struct OrderPage: View {
     private func unpaid(_ o: Order) -> Bool { ["pricing", "quoted", "failed"].contains(o.status) }
     @ViewBuilder private func page(_ o: Order) -> some View {
         let coming = unpaid(o) && tries < 20
-        Text(o.status == "refunded" ? "This order was refunded" : o.status == "shipped" ? "\(o.name) is on the way" : unpaid(o) ? (coming ? "Confirming your payment…" : "This order isn’t paid for yet") : "Thank you. It’s ordered.").title()
+        Text(o.status == "refunded" ? "This order was refunded" : o.status == "delivered" ? "\(o.name) has arrived" : o.status == "shipped" ? "\(o.name) is on the way" : unpaid(o) ? (coming ? "Confirming your payment…" : "This order isn’t paid for yet") : "Thank you. It’s ordered.").title()
         Text("\(o.name), \((Double(o.mm ?? 0) / 10).formatted()) cm figurine\(o.price.map { ", \(dollars($0))" } ?? "")").muted()
         if unpaid(o) {
             if coming { Text("This takes a few seconds.").fine() } else { Text("If you did pay, your receipt is in your email and this page will catch up. Otherwise, nothing was charged.").fine(); if !o.job.isEmpty { NavigationLink(value: Page.figurine(o.job)) { Text("Back to the figurine") }.buttonStyle(.big(.primary)) } }
         } else if o.status == "refunded" { Text("The money goes back to the card you paid with, usually within 5 to 10 days.").muted() }
         else {
-            ForEach(Array(path.enumerated()), id: \.offset) { i, t in let n = at[o.status] ?? 0; HStack(spacing: 12) { Image(systemName: i < n ? "checkmark.circle.fill" : i == n ? "circle.dotted" : "circle").foregroundStyle(i < n ? Ink.lime : i == n ? Ink.lamp : Ink.paper3); Text(t).font(.geist(15, i == n ? .semibold : .regular)).foregroundStyle(i <= n ? Ink.paper : Ink.paper3) }.frame(minHeight: 36).accessibilityElement(children: .combine).accessibilityValue(i < n ? "Done" : i == n ? "Now" : "To come") }
-            if let t = o.tracking, let u = URL(string: t) { Link("Track the parcel", destination: u).buttonStyle(.big(.primary)) } else { Text("\(lead) We email you when it ships. This page is yours to keep: find it under Figurines on this phone.").fine() }
+            StatusBar(order: o)
+            if o.status == "paid" { Text("We check your model by eye before it’s printed.").fine() }
+            if o.tracking == nil, o.status != "delivered" { Text("\(lead) We email you when it ships. This page is yours to keep: find it under Figurines on this phone.").fine() }
         }
     }
 }
 
-/// The owner's list: check the model, order the print, and say where each one has got to.
+/// The owner's list: each order, where it has got to, and its model.
 struct OwnerOrders: View {
     @EnvironmentObject var store: Store
     @State private var list: [Order]?
     @State private var problem = false
-    @State private var paused: Bool?
-    @State private var tracking: [String: String] = [:]
     @State private var busy = false
-    private let words = ["paid": "Paid. The print isn’t ordered yet", "printing": "Being printed", "shipped": "Shipped", "refunded": "Refunded"]
-    private struct P: Codable { var paused: Bool }
+    private let words = ["paid": "Paid, not at the printer yet", "confirmed": "Confirmed by the printer", "printing": "Being printed", "shipped": "Shipped", "delivered": "Delivered", "refunded": "Refunded"]
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Orders").title()
                 if problem { Text("Sign in with the owner’s account to see these.").muted() }
                 if let list {
-                    Text("\(list.filter { $0.status == "paid" }.count) to order from the printer.").muted()
+                    Text("\(list.filter { $0.status == "paid" }.count) waiting to go to the printer. Each one updates itself.").muted()
                     if list.isEmpty { Text("No orders yet.").muted() }
                     ForEach(list) { card($0) }
                 }
-                if let paused { CardBox { Text("Emergency stop").title(20); Tick(title: "Pause new scans for everyone", note: "Leave this off. Storing scans and videos costs you a little each time, so if someone ever floods the site, turn it on to stop new ones. Splats already made still open, and orders still work.", on: paused, enabled: !busy) { pause(!paused) } } }
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 32)
         }
@@ -337,7 +349,6 @@ struct OwnerOrders: View {
     private func load() async {
         struct R: Codable { var orders: [Order] }
         do { let r: R = try await store.get("orders"); list = r.orders } catch { problem = true; return }
-        paused = (try? await store.get("pause") as P)?.paused
     }
     private func card(_ o: Order) -> some View {
         CardBox {
@@ -347,32 +358,13 @@ struct OwnerOrders: View {
                 NavigationLink(value: Page.splat(o.job)) { Text("See the Splat") }.buttonStyle(.small())
             }
             if let p = o.payment, let u = URL(string: "https://dashboard.stripe.com/payments/\(p)") { Link("Address and payment in Stripe", destination: u).buttonStyle(.small(.ghost)) }
-            // paying orders nothing from the printer: each step is the owner's, and its button tells the buyer
-            if o.status == "paid" {
-                Numbered(1, "Look at the model all round", "Download it, or see the Splat.")
-                Numbered(2, "Order the print on the printer’s site", "The model is already there, named “splatify order \(o.id)”. Send it to the address in Stripe.")
-                Numbered(3, "Come back and tap the button", "So the buyer’s page says it’s being printed.")
-                Button("Mark as being printed") { move(o, "printing") }.buttonStyle(.small(.primary)).disabled(busy)
-            }
-            if o.status == "printing" {
-                Text("When the printer has sent it, add the tracking link if there is one and tap the button. The buyer gets an email.").fine()
-                TextField("Tracking link (optional)", text: Binding { tracking[o.id] ?? "" } set: { tracking[o.id] = $0 }).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().field()
-                Button("Mark as shipped") { move(o, "shipped") }.buttonStyle(.small(.primary)).disabled(busy)
-            }
-            if o.next?.contains("refunded") == true {
-                DisclosureGroup("Cancel this order") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Refund the payment in Stripe first. This button moves no money: it only makes the buyer’s page say the order was refunded.").fine()
-                        Button("Mark as refunded") { move(o, "refunded") }.buttonStyle(.small()).disabled(busy)
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
-                }.font(.geist(15)).tint(Ink.paper2)
-            }
+            if o.status != "refunded" { StatusBar(order: o) }
+            if let h = o.hold { Callout(Text("The printer has paused it: \(h)"), kind: .warn) }
         }
     }
     private func act(_ f: @escaping @MainActor () async throws -> Void) { busy = true; Task { defer { busy = false }; do { try await f() } catch { store.say(error.localizedDescription) } } }
     private func model(_ o: Order) { act { let to = FileManager.default.temporaryDirectory.appendingPathComponent("\(o.name.replacingOccurrences(of: "/", with: "-")).glb"); try await store.raw("orders/\(o.id)/model").write(to: to); share([to]) } }
-    private func move(_ o: Order, _ to: String) { act { try await store.send("orders/\(o.id)/status", "POST", ["status": to, "tracking": tracking[o.id] ?? ""]); store.say("Saved"); await load() } }
-    private func pause(_ on: Bool) { act { let d = try await store.send("pause", "PUT", ["on": on]); paused = try JSONDecoder().decode(P.self, from: d).paused; store.say(paused == true ? "New scans are paused" : "New scans are open") } }
+
 }
 
 /// The three figurines turning over their picture, as on the site; the picture alone until they're loaded.

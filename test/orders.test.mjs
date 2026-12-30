@@ -1,16 +1,17 @@
 // Figurine orders from model to parcel (functions/api/orders), on a real SQLite standing in for D1, with Otto and Stripe answered here.
 import { test } from 'node:test'; import assert from 'node:assert/strict'; import { DatabaseSync } from 'node:sqlite'; import { createHmac } from 'node:crypto';
-import { onRequest } from '../functions/api/orders/[[route]].js'; import { customerPrice, costPrice, stripeSigned, isOpen } from '../functions/_lib/orders.js'; import { coverage } from '../public/js/coverage.js';
+import { onRequest } from '../functions/api/orders/[[route]].js'; import { customerPrice, costPrice, stripeSigned, isOpen } from '../functions/_lib/orders.js'; import { follow, syncOrder, syncOrders } from '../functions/_lib/order-sync.js'; import { coverage } from '../public/js/coverage.js';
 const sq = new DatabaseSync(':memory:'), D1 = { prepare: sql => { const mk = (a = []) => ({ bind: (...b) => mk(b), first: async () => sq.prepare(sql).get(...a) ?? null, all: async () => ({ results: sq.prepare(sql).all(...a) }), run: async () => ({ meta: { changes: sq.prepare(sql).run(...a).changes } }) }); return mk(); }, batch: async l => { for (const s of l) await s.run(); } };
 const R2 = new Map(), BUCKET = { get: async k => (R2.has(k) ? { json: async () => JSON.parse(R2.get(k)), body: R2.get(k) } : null), put: async (k, v) => void R2.set(k, v), delete: async k => void R2.delete(k) };
 const job = 'j'.repeat(22), room = 'p'.repeat(22), env = { DB: D1, BUCKET, OTTO_API_KEY: 'o', STRIPE_SECRET_KEY: 's', STRIPE_WEBHOOK_SECRET: 'whsec', RESEND_API_KEY: 'r', ORDERS_OPEN: '1', OWNER_EMAIL: 'Owner@example.com' };
 R2.set(`jobs/${job}/job.json`, JSON.stringify({ id: job, name: 'Ada', status: 'ready' })); R2.set(`jobs/${room}/job.json`, JSON.stringify({ id: room, status: 'processing' }));
-const asked = {}, mails = [], gone = [], expired = []; let quotes = 0, shipDown = false, modelStatus = 'processing', sessions = 0, lastForm = null;
+const asked = {}, mails = [], gone = [], expired = []; const tracked = []; let printer = [], gaveBack = false, parcel = 'accepted', quotes = 0, shipDown = false, modelStatus = 'processing', sessions = 0, lastForm = null;
 globalThis.fetch = async (u, init = {}) => { const R = b => new Response(JSON.stringify(b), { status: 200 }); u = String(u);
   if (u.includes('resend')) { mails.push(JSON.parse(init.body)); return R({}); }
   if (u.endsWith('/files')) return R({ id: 'f1', upload: { url: 'https://up.test/', fields: { a: 'b' } } }); if (u === 'https://up.test/') return R({}); if (u.endsWith('/models')) return R({ id: 'm1' });
   if (init.method === 'DELETE') { gone.push(u); return R({}); }
   if (u.includes('/models/m1')) return R({ status: modelStatus, status_reasons: [{ message: 'too thin' }] }); if (u.endsWith('/prices')) return R({ items: [{ unit_price: 3397 }] });
+  if (u.includes('/orders?model_id=')) return R({ data: printer }); if (u.includes('/payment_intents/')) return R({ latest_charge: { refunded: gaveBack } }); if (u.includes('/api/track?')) { tracked.push(u); return R({ stage: parcel }); }
   if (u.endsWith('/quotes')) { quotes++; return R({ shipping_options: shipDown ? [] : [{ totals: { shipping: 1210 } }, { totals: { shipping: 644 } }] }); }
   if (u.endsWith('/expire')) { expired.push(u); return R({}); }
   if (u.includes('/checkout/sessions/cs_')) return R(asked[u.split('/').pop()] || { payment_status: 'unpaid' });
@@ -36,10 +37,16 @@ test('from model to parcel', async () => {
   await hook(id); await hook(id); assert.deepEqual(mails.map(m => m.to[0]), ['ada@example.com', 'Owner@example.com']); const paid = (await call(id)).b; assert.equal(paid.status, 'paid'); assert.ok(!JSON.stringify(paid).includes('ada@example.com') && !JSON.stringify(paid).includes('pi_1'));
   assert.equal((await call(`${id}/checkout`, { method: 'POST', body: '{"agreed":true}' })).s, 409);
   // nobody but the owner lists orders, has the model, or moves one on
-  assert.equal((await call('')).s, 404); assert.equal((await call(`${id}/model`)).s, 404); assert.equal((await call(`${id}/status`, { method: 'POST', body: '{"status":"printing"}' })).s, 404);
+  assert.equal((await call('')).s, 404); assert.equal((await call(`${id}/model`)).s, 404);
   const { createHash } = await import('node:crypto'), as = { cookie: '__Host-splatify_session=tok' }; const now = Date.now(); sq.prepare('INSERT INTO users (id, email, created_at, seen_at) VALUES (?, ?, ?, ?)').run('u1', 'owner@example.com', now, now); sq.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(createHash('sha256').update('tok').digest('hex'), 'u1', now + 1e9);
-  const list = (await call('', { headers: as })).b.orders; assert.equal(list.length, 1); assert.deepEqual(list[0].next, ['printing', 'refunded']);
-  const to = b => call(`${id}/status`, { method: 'POST', body: JSON.stringify(b), headers: as }); assert.equal((await to({ status: 'shipped' })).s, 409); assert.equal((await to({ status: 'printing' })).s, 200); assert.equal((await to({ status: 'shipped', tracking: 'javascript:alert(1)' })).s, 400); assert.equal((await to({ status: 'shipped', tracking: 'https://track.test/1' })).b.tracking, 'https://track.test/1'); assert.match(mails.at(-1).text, /track\.test/);
+  const list = (await call('', { headers: as })).b.orders; assert.equal(list.length, 1);
+  // from there it follows the printer's own order for the model: one email when it ships, tracked on Any Day Now until it's there
+  const row = () => sq.prepare('SELECT * FROM orders WHERE id = ?').get(id), go = (all = true) => syncOrder(env, D1, row(), { origin: 'https://s.test', all }), n = mails.length;
+  await go(); assert.equal(row().status, 'paid'); printer = [{ status: 'awaiting_payment' }]; await go(); assert.equal(row().status, 'paid'); printer = [{ status: 'confirmed' }]; await go(); assert.equal(row().status, 'confirmed');
+  printer = [{ status: 'on_hold', hold: { message: 'too thin' } }]; await go(); assert.equal(row().status, 'confirmed'); assert.equal((await call('', { headers: as })).b.orders[0].hold, 'too thin'); assert.ok(!JSON.stringify((await call(id)).b).includes('too thin'));
+  printer = [{ status: 'in_production', hold: null }]; await go(); assert.equal(row().status, 'printing'); assert.equal(row().hold, null); assert.equal(mails.length, n);
+  printer = [{ status: 'shipped', shipment: { tracking_number: '9400 1000', tracking_url: 'https://usps.test' } }]; await go(); await go(); assert.equal(row().status, 'shipped'); assert.equal((await call(id)).b.tracking, 'https://anydaynow.net/?ref=splatify#94001000'); assert.equal(mails.length, n + 1); assert.equal(mails.at(-1).to[0], 'ada@example.com'); assert.match(mails.at(-1).text, /anydaynow/); assert.match(tracked[0], /number=94001000/);
+  parcel = 'delivered'; await go(); assert.equal(row().status, 'delivered'); printer = []; await go(); assert.equal(row().status, 'delivered'); assert.equal(mails.length, n + 1);
 });
 test('paid, but Stripe never said so: the order page asks, and it counts once', async () => {
   modelStatus = 'ready'; const id = (await draft()).b.id; await call(id); await call(`${id}/checkout`, { method: 'POST', body: '{"agreed":true}' }); const cs = `cs_${sessions}`, n = mails.length, s = { payment_status: 'paid', client_reference_id: 'another', payment_intent: 'pi_2', amount_total: 7900, customer_details: { email: 'ada@example.com' } };
@@ -53,6 +60,10 @@ test('the beta code: exactly the printer’s price and its cheapest shipping, th
   const o = (await use(' some code ')).b; assert.equal(o.price, 4193); assert.equal(o.atCost, true); assert.equal(expired.length, 1); assert.match(expired[0], new RegExp(`cs_${sessions}/expire`));
   await pay(); assert.equal(lastForm.get('line_items[0][price_data][unit_amount]'), '4193'); assert.match(lastForm.get('line_items[0][price_data][product_data][description]'), /Shipping in the US included/);
   await hook(id); assert.equal((await call(id)).b.status, 'paid'); assert.equal((await use('SOMECODE')).s, 409); assert.ok(R2.has(`orders/${id}/model.glb`)); assert.match(mails.at(-1).text, /\$33\.97 for the print and \$6\.44 for shipping/);
+});
+test('cancelled at the printer waits for another order; given back in Stripe is refunded; a script for a tracking link is dropped', async () => {
+  assert.deepEqual(follow({ status: 'printing' }, [{ status: 'cancelled' }]), { status: 'paid', tracking: null, hold: null }); assert.equal(follow({ status: 'printing' }, [{ status: 'shipped', shipment: { tracking_number: null, tracking_url: 'javascript:alert(1)' } }]).tracking, null);
+  modelStatus = 'ready'; const id = (await draft()).b.id; await call(id); await hook(id); gaveBack = true; await syncOrders(env, 'https://s.test'); gaveBack = false; assert.equal((await call(id)).b.status, 'refunded');
 });
 test('no shipping price: the full price still stands, and the code waits for one rather than leave it out', async () => {
   modelStatus = 'ready'; shipDown = true; const id = (await draft()).b.id, use = () => call(`${id}/code`, { method: 'POST', body: '{"code":"SOMECODE"}', e: { ...env, BETA_CODE: 'SOMECODE' } }), o = (await call(id)).b; assert.equal(o.price, 7900); assert.equal(o.atCost, undefined);
