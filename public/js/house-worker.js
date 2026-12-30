@@ -1,5 +1,5 @@
 // The walls and furniture of a scanned house (js/house.js), off the page's own thread: it takes some 10 s. In: { maps, shape, files: the frames, to line its passes up by }; out: { shape, depths, air, log }, or { moved: [{ R, t }], log }: a pass stood in the wrong place, and the plan is to be drawn again with the frames there.
-import { houseShape, ontoPlanes } from './house.js?v=56';
+import { houseShape, ontoPlanes } from './house.js?v=57';
 import { bend } from './housebend.js?v=1';
 import { misplaced, outside } from './misplaced.js?v=5';
 import { aligned } from './housefit.js?v=2';

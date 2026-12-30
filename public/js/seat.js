@@ -5,6 +5,12 @@
 const BACK = 0.055, HOLLOW = 0.045, RUN = 0.13; // how far the back and the middle are taken up, and over how far the back is, as shares of the height
 const NONE = 0, LEG = 1, SEAT = 2, BODY = 3;
 
+// near and round, apart from the rest: the painter keeps them to the end, and with them would stay the whole grid (100 MB)
+const placesOf = ({ e, w, u, from, g, A, B, AB, C, over, flat, close, about, base, upTo }) => {
+  const put = (X, Y, Z) => [X * e[0] + Y * e[1] + Z * e[2], X * w[0] + Y * w[1] + Z * w[2], X * u[0] + Y * u[1] + Z * u[2]];
+  const look = (M, high) => (X, Y, Z) => { const p = put(X, Y, Z), a = Math.round((p[0] - from[0]) / g), b = Math.round((p[1] - from[1]) / g), c = Math.round((p[2] - from[2]) / g); return a >= 0 && b >= 0 && c >= 0 && a < A && b < B && c < high && !!M[a + b * A + c * AB]; };
+  return { near: (n => (X, Y, Z) => { if (n(X, Y, Z)) return true; if (flat < 0) return false; const p = put(X, Y, Z), a = Math.round((p[0] - from[0]) / g), b = Math.round((p[1] - from[1]) / g); return Math.abs((p[2] - from[2]) / g - flat) < 3 && a >= 0 && b >= 0 && a < A && b < B && !!over[a + b * A]; })(look(close, C)), round: (r => (X, Y, Z) => r(X, Y, Z) && put(X, Y, Z)[2] > base)(look(about, upTo)) };
+};
 // grid: { field (> 0 is solid), NX, NY, NZ, lo, h }, changed in place. Returns null when nobody sits on anything here, else { near(X, Y, Z), round(X, Y, Z) }: whether
 // a place touched the seat, or was so close that the pictures show the seat there; and whether the seat hid it from many of them (js/texture.js).
 // filled: the shoes were filled down through the grass (mesh.js), so no blade hangs under them
@@ -91,7 +97,6 @@ export function takeSeat(grid, up, filled = false) {
   const within = n => { let M = Uint8Array.from(gone); for (const [step, size] of [[1, A], [A, B], [AB, C]]) { const N = M.slice(); for (let i = 0; i < M.length; i++) if (M[i]) { const at = Math.floor(i / step) % size; for (let k = Math.max(-n, -at); k <= n && at + k < size; k++) N[i + k * step] = 1; } M = N; } return M; };
   const close = within(Math.max(2, Math.round(0.015 * C))), about = within(Math.round(0.09 * C)); // some 2 cm on a person, as a photo's edges bleed that far; and 12 cm
   let took = 0; for (let i = 0; i < gone.length; i++) took += gone[i];
-  const look = (M, high) => (X, Y, Z) => { const p = put(X, Y, Z), a = Math.round((p[0] - from[0]) / g), b = Math.round((p[1] - from[1]) / g), c = Math.round((p[2] - from[2]) / g); return a >= 0 && b >= 0 && c >= 0 && a < A && b < B && c < high && !!M[a + b * A + c * AB]; };
   // round: where the seat stood between the legs and the cameras (not the feet: their soles and laces may be pale)
-  return { high: H, took: took * (g / H) ** 3, under: under / C, near: (n => (X, Y, Z) => { if (n(X, Y, Z)) return true; if (flat < 0) return false; const p = put(X, Y, Z), a = Math.round((p[0] - from[0]) / g), b = Math.round((p[1] - from[1]) / g); return Math.abs((p[2] - from[2]) / g - flat) < 3 && a >= 0 && b >= 0 && a < A && b < B && !!over[a + b * A]; })(look(close, C)), round: (r => (X, Y, Z) => r(X, Y, Z) && put(X, Y, Z)[2] > mn[2] + 0.1 * H)(look(about, Math.min(C, Math.round(under + 0.06 * C)))) };
+  return { high: H, took: took * (g / H) ** 3, under: under / C, ...placesOf({ e, w, u, from, g, A, B, AB, C, over, flat, close, about, base: mn[2] + 0.1 * H, upTo: Math.min(C, Math.round(under + 0.06 * C)) }) };
 }

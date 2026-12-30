@@ -89,6 +89,8 @@ async function boostForSift(file) {
 
 // a frame with only its `cap` largest keypoints, in their order
 function largest(x, cap) { const K6 = x.keypoints, n = K6.length / 6; if (!cap || n <= cap) return x; const sc = k => Math.abs(K6[6 * k + 2] * K6[6 * k + 5] - K6[6 * k + 3] * K6[6 * k + 4]); const keep = [...Array(n).keys()].sort((a, b) => sc(b) - sc(a)).slice(0, cap).sort((a, b) => a - b); const kp = new Float32Array(6 * cap), de = new Uint8Array(128 * cap), co = new Uint8Array(3 * cap); keep.forEach((k, j) => { kp.set(K6.subarray(6 * k, 6 * k + 6), 6 * j); de.set(x.descriptors.subarray(128 * k, 128 * k + 128), 128 * j); co.set(x.colors.subarray(3 * k, 3 * k + 3), 3 * j); }); return { ...x, keypoints: kp, descriptors: de, colors: co, count: cap }; }
+// Of the pairs, each frame's `k` with the most in common (a pair stays if either of its frames wants it)
+export function farBest(pairs, k) { const had = new Map(), out = new Set(); for (const x of [...pairs].sort((p, q) => q.ia.length - p.ia.length)) { const a = had.get(x.a) || 0, b = had.get(x.b) || 0; if (a < k || b < k) { out.add(x); had.set(x.a, a + 1); had.set(x.b, b + 1); } } return out; }
 export function againPairs(n, known, every = 3, gap = 12) { // every n-th frame with every other at least `gap` later, but for the pairs already matched
   const had = new Set(known.map(x => x.a * n + x.b)), out = []; for (let a = 0; a < n; a += every) for (let b = a + every * Math.ceil(gap / every); b < n; b += every) if (!had.has(a * n + b)) out.push([a, b]); return out;
 }
@@ -111,7 +113,11 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, ben
   // sift.window (iPhones, 8): fewer neighbours to match, so fewer pairs for the mapper: on the owner's iPhone 60 frames (960 pairs) mapped
   // three times out of three and 70 frames (1190) lost the tab every time (2026-12-21); 70 at 8 is 700
   let byDepth = room && lens && depth && localStorage.getItem('splatlet.roomsolve') !== '0'; // depth: false on phones (js/phone.js)
-  const n = files.length, pairs = byDepth ? sequentialPairs(n, { window: 6, jumps: [16, 32, 64, 128], loop: true }) : kind === 'video' && !(room && n <= 260) ? sequentialPairs(n, { window: room ? 20 : (sift.window || 15), jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n);
+  const n = files.length, pairs = byDepth ? sequentialPairs(n, { window: 6, jumps: [16, 32, 64, 128], loop: true }) : kind === 'video' && !(room && n <= 260) ? sequentialPairs(n, { window: room ? 20 : (sift.window || 15), jumps: [16, 32, 64, 128], loop: true }) : exhaustivePairs(n), near = sift.across && sift.scout ? new Set(pairs.map(p => p.join())) : null;
+  // sift.across (iPhones): the laps of a walk were tied together at a few fixed steps only, and a sitting person's 70 frames fell into pieces: 57
+  // placed, the back of them missing. So every pair gets the rough look, and each frame's `across` most alike ones from further off are matched in full
+  // as well: 70 placed (2026-12-30).
+  if (near && kind === 'video') pairs.push(...exhaustivePairs(n).filter(([a, b]) => !near.has(`${a},${b}`)));
   const at = [performance.now()], K = keep || keeper(), fresh = files.filter(f => !K.features.has(f));
   // sift.maxKeypoints (phones, 2026-12-21): a frame keeps only its largest keypoints (they survive a change of view best). Matching
   // compares every keypoint with every other and COLMAP's memory grows with them all: on the owner's iPhone (Safari 27.2) matching
@@ -137,7 +143,7 @@ async function solveOnce(files, { kind = 'video', room = false, lens = null, ben
       // with 1500 a frame, a few of 70 shared under 100 with the others and came out up to 7 degrees off (a hoodie's back smeared, Splat 30).
       if (sift.scout) {
         const { pruneAll } = await import('./prune.js?v=2'), small = features.map(f => trim(f, sift.scout)), first = await m.match(small.map(f => f.descriptors), unmatched, { onProgress: (done, total) => onProgress({ stage: 'matching', done: 0.2 * done, total }) });
-        const alike = new Set((await pruneAll(small, first)).map(x => `${x.a}-${x.b}`)), all = unmatched.length;
+        const found = await pruneAll(small, first), far = near && farBest(found.filter(x => !near.has(`${x.a},${x.b}`)), sift.across), alike = new Set(found.filter(x => !far || near.has(`${x.a},${x.b}`) || far.has(x)).map(x => `${x.a}-${x.b}`)), all = unmatched.length;
         unmatched = unmatched.filter(([a, b]) => Math.abs(a - b) <= 3 || alike.has(`${a}-${b}`)); log(`colmap: ${unmatched.length} of ${all} pairs matched in full`);
       }
       (await m.match(features.map(f => f.descriptors), unmatched, { onProgress: (done, total) => onProgress({ stage: 'matching', done: sift.scout ? total * 0.2 + 0.8 * done : done, total }) })).forEach(x => K.matches.set(key([x.a, x.b]), { ia: x.ia, ib: x.ib })); } finally { m.destroy(); }
@@ -848,7 +854,7 @@ async function longSide(file) { const b = await createImageBitmap(file); const l
 export const heldFrom = (placed, n, max) => { let best = 0, top = -1; for (let a = 0; a <= Math.max(0, n - max); a++) { const c = placed.filter(i => i >= a && i < a + max).length; if (c > top) { top = c; best = a; } } return best; };
 
 export async function appCameras(files, { kind = 'video', room = false, probe = 60, max = 80, eyeFirst = false, onePass = false, keep = [], crops = true, follow = 0, depth = true, sift, share = true, lens: lensGiven = null, log = () => {}, onProgress = () => {} } = {}) {
-  const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=23');
+  const { walkSpan, walkAround } = await import('./walk.js?v=6'), { headCrops } = await import('./head.js?v=24');
   const evenly = (n, k) => (n <= k ? [...Array(n).keys()] : Array.from({ length: k }, (_, i) => Math.round(i * (n - 1) / (k - 1))));
   const must = new Set(files.map((f, i) => (keep.includes(f.name) ? i : -1)).filter(i => i >= 0));
   // eyeFirst (a phone, 2026-12-21): half the frames from the walk's first third, the eye-level lap the guide asks for first (the face), a

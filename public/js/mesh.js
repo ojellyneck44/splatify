@@ -7,7 +7,7 @@
 // of the splats around it.
 // Works on the files splatify stores: a standard float 3DGS .ply and the compressed .ply (js/ply-compress.js).
 import { wellComposed } from './print.js?v=9';
-import { takeSeat } from './seat.js?v=6';
+import { takeSeat } from './seat.js?v=7';
 import { addSoles, soleShade, onUpper, onFront } from './shoe.js?v=3';
 const SH_C0 = 0.28209479177387814;
 const sig = v => 1 / (1 + Math.exp(-v));
@@ -210,6 +210,12 @@ export function surfaceNets(field, NX, NY, NZ, lo, h, iso, colorOf, place = null
 // cams: [{ R, t, f, fy?, cx, cy, w, h }] (OpenCV world-to-camera, f and cx/cy in pixels of a w x h image).
 
 // Each splat's 3D covariance (6 numbers: xx xy xz yy yz zz), and the splats to draw.
+// Only the splats that are drawn, for the helpers (js/hands.js): each gets a copy, and a computer's scan has 900,000, mostly garden
+export function onlyThese(s, ids) {
+  const o = { n: ids.length };
+  for (const [k, v] of Object.entries(s)) if (ArrayBuffer.isView(v)) { const w = v.length / s.n, t = o[k] = new v.constructor(w * ids.length); for (let j = 0; j < ids.length; j++) for (let c = 0; c < w; c++) t[w * j + c] = v[w * ids[j] + c]; }
+  return { s: o, ids: Uint32Array.from(ids, (_, j) => j) };
+}
 export function covariances(s, ids) {
   const cov = new Float32Array(6 * ids.length);
   ids.forEach((i, k) => {
@@ -235,11 +241,13 @@ export function blur1(src, w, h, s) {
   return out;
 }
 
+let seen11 = new Float64Array(0);
 // One view: { w, h, depth (0 where the view never turns half opaque), rgb } at width W, front-to-back alpha blending.
 // opaque: the light left (transmittance) where depth is read; 0.5 is the median depth.
 export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5, maxRad = W >> 1 } = {}) { // maxRad: drawn at most this far out. It was 32 px: a phone's splats are bigger than that (the back of the owner's head was a dozen of them, Splat 28), cut to squares with gaps between, which painted square patches. The shape keeps 32 (tsdfMesh): drawn whole, one stray big splat hid a sleeve from many views and tore it open (the same hoodie filmed again)
   const k = W / cam.w, w = W, h = Math.max(1, Math.round(cam.h * k)), fx = cam.f * k, fy = (cam.fy ?? cam.f) * k, cx = cam.cx * k, cy = cam.cy * k, R = cam.R, t = cam.t;
-  const vis = [];
+  // what is in view, 11 numbers each: as objects they took hundreds of MB a picture, in every helper (an iPhone ran out, 2026-12-30)
+  if (seen11.length < 11 * ids.length) seen11 = new Float64Array(11 * ids.length); const V = seen11; let nv = 0;
   for (let n = 0; n < ids.length; n++) {
     const i = ids[n], X = s.pos[3 * i], Y = s.pos[3 * i + 1], Z = s.pos[3 * i + 2];
     const x = R[0] * X + R[1] * Y + R[2] * Z + t[0], y = R[3] * X + R[4] * Y + R[5] * Z + t[1], z = R[6] * X + R[7] * Y + R[8] * Z + t[2];
@@ -258,11 +266,12 @@ export function renderView(s, ids, cov, cam, W = 256, { opaque = 0.5, maxRad = W
     // (E[z | x, y] for a Gaussian). The centre's depth everywhere made a tilted splat a step, and a model's surface came
     // out dented all over (Gabe's jeans, 2026-12-03).
     const dd = sxx * syy - sxy * sxy, kx = dd > 0 ? (sxz * syy - syz * sxy) / dd : 0, ky = dd > 0 ? (syz * sxx - sxz * sxy) / dd : 0;
-    vis.push({ i, z, u, v, ia: c / det, ib: -bb / det, ic: a / det, rad, gx: kx * z / fx, gy: ky * z / fy, zr: Math.sqrt(Math.max(0, szz)) });
+    const e = 11 * nv++; V[e] = i; V[e + 1] = z; V[e + 2] = u; V[e + 3] = v; V[e + 4] = c / det; V[e + 5] = -bb / det; V[e + 6] = a / det; V[e + 7] = rad; V[e + 8] = kx * z / fx; V[e + 9] = ky * z / fy; V[e + 10] = Math.sqrt(Math.max(0, szz));
   }
-  vis.sort((p, q) => p.z - q.z);
+  const order = Uint32Array.from({ length: nv }, (_, k) => 11 * k).sort((p, q) => V[p + 1] - V[q + 1] || p - q), g = { i: 0, z: 0, u: 0, v: 0, ia: 0, ib: 0, ic: 0, rad: 0, gx: 0, gy: 0, zr: 0 };
   const T = new Float32Array(w * h).fill(1), depth = new Float32Array(w * h), rgb = new Float32Array(3 * w * h);
-  for (const g of vis) {
+  for (const e of order) {
+    g.i = V[e]; g.z = V[e + 1]; g.u = V[e + 2]; g.v = V[e + 3]; g.ia = V[e + 4]; g.ib = V[e + 5]; g.ic = V[e + 6]; g.rad = V[e + 7]; g.gx = V[e + 8]; g.gy = V[e + 9]; g.zr = V[e + 10];
     const o = s.alpha[g.i], r = s.rgb[3 * g.i], gg = s.rgb[3 * g.i + 1], bl = s.rgb[3 * g.i + 2], far = 2 * Math.log(255 * o); if (!(far > 0)) continue; // past `far` it is fainter than 1/255
     for (let py = Math.max(0, Math.floor(g.v - g.rad)); py <= Math.min(h - 1, Math.ceil(g.v + g.rad)); py++) {
       const dy = py + 0.5 - g.v;
@@ -523,7 +532,7 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
     const all = box ? cams.map(c => windowed(c, corners, imgW)).filter(Boolean) : cams.map(fullView);
     const pick = all.length <= views ? all : Array.from({ length: views }, (_, k) => all[Math.round(k * (all.length - 1) / (views - 1))]);
     if (pick.length < 4) throw new Error('Too few cameras see the subject to make a mesh');
-    maps = yield { fn: 'depthView', shared: { s, ids: sceneIds, cov, opaque, clean }, jobs: pick, each: k => onProgress(0.5 * k / pick.length) };
+    maps = yield { fn: 'depthView', shared: { ...onlyThese(s, sceneIds), cov, opaque, clean }, jobs: pick, each: k => onProgress(0.5 * k / pick.length) };
     onMaps?.(maps);
   } else { onProgress(0.5); }
   const ext0 = Math.max(...hi.map((v, a) => v - lo[a])), h = 1.2 * ext0 / res, tau = 3 * h, pad = 0.1 * ext0 + 3 * h;

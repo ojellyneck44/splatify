@@ -3,7 +3,7 @@
 // camera so the seams are few, and each camera's patches are cut out and packed into one image (an atlas). Detail is
 // what the splat holds (a face, the print on a shirt), not what fits in one colour per vertex.
 // Also: cameras for splats that kept none (a ring where the video was filmed), and the subject's box for them.
-import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=42';
+import { renderView, covariances, onlyThese, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=43';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -269,7 +269,7 @@ export function* drawSteps(s, mesh, cams, { up = null, size = 1024, maxViews = 3
   // takes the photos (before photoDetail the head kept plain drawings, as raw photos made faces a quilt of light and
   // dark, 2026-12-04; then the hair came out a jigsaw of drawings round the photo face, 2026-12-05)
   const both = views.map(v => ({ ...v, photo: !!(v.name && photos?.get(v.name)) }));
-  return yield { fn: 'paintView', shared: { s, ids, cov, photoOwn, healed }, jobs: both.map(v => { const { w, h, rgba, rgb } = (v.face ? facePics[v.fn].img : v.photo && photos.get(v.name)) || {}; return { v, ph: w ? { w, h, rgba, rgb } : null }; }), each: k => onProgress(k / both.length) };
+  return yield { fn: 'paintView', shared: { ...onlyThese(s, ids), cov, photoOwn, healed }, jobs: both.map(v => { const { w, h, rgba, rgb } = (v.face ? facePics[v.fn].img : v.photo && photos.get(v.name)) || {}; return { v, ph: w ? { w, h, rgba, rgb } : null }; }), each: k => onProgress(k / both.length) };
 }
 // Spots touched up by hand ([x, y, z, r], js/heal.js): is a place in one? The photos still show what was painted out there
 export function inSpots(spots) {
@@ -277,6 +277,7 @@ export function inSpots(spots) {
   const lo = [0, 1, 2].map(a => Math.min(...spots.map(q => q[a] - q[3]))), hi = [0, 1, 2].map(a => Math.max(...spots.map(q => q[a] + q[3])));
   return (x, y, z) => x > lo[0] && y > lo[1] && z > lo[2] && x < hi[0] && y < hi[1] && z < hi[2] && spots.some(q => (x - q[0]) ** 2 + (y - q[1]) ** 2 + (z - q[2]) ** 2 < q[3] * q[3]);
 }
+const HALF = typeof Float16Array === 'function' && /iPhone|iPad|iPod|Android/.test(globalThis.navigator?.userAgent || '');
 export function paintView({ s, ids, cov, photoOwn, healed }, { v, ph }) {
   const r = renderView(s, ids, cov, v, v.w);
   if (v.face) r.splatRgb = r.rgb.slice(); // the splat's own drawing from the photo's camera: does the photo agree with it?
@@ -296,6 +297,8 @@ export function paintView({ s, ids, cov, photoOwn, healed }, { v, ph }) {
   if (drawn && v.face) { r.rawRgb = r.rgb.slice(); r.rgb = shiftPhoto(drawn, r.rgb, r.w, r.h); } // the face: the photo whole, moved as one piece (no warping); rawRgb for the agreement check below
   else if (drawn) { const d = photoDetail(drawn, r.rgb, r.w, r.h, { own: photoOwn }); r.rgb = d.rgb; r.matched = d.matched; }
   if (drawn && healed?.length) { const inside = inSpots(healed), { R, t } = r; for (let y = 0, i = 0; y < r.h; y++) for (let x = 0; x < r.w; x++, i++) { const z = r.depth[i]; if (!(z > 0 && z < Infinity)) continue; const a = (x + 0.5 - r.cx) / r.fx * z - t[0], b = (y + 0.5 - r.cy) / r.fy * z - t[1], c = z - t[2]; if (inside(R[0] * a + R[3] * b + R[6] * c, R[1] * a + R[4] * b + R[7] * c, R[2] * a + R[5] * b + R[8] * c)) for (let k = 3 * i; k < 3 * i + 3; k++) r.rgb[k] = drawn[k]; } }
+  if (HALF) r.rgb = new Float16Array(r.rgb); // 140 MB less for 41 pictures, and still finer than the photos' own 8 bits
+  delete r.T; // the light left: nobody asks, and 41 pictures of it were 75 MB
   return { ...v, ...r };
 }
 
@@ -385,7 +388,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // picture and it was painted one flat patch (the owner's hoodie scan, 2026-12-23). A triangle no picture sees takes those that nearly do,
   // and the face photo counts wherever it nearly does: beside it the body photos' paler skin and second eyebrow showed
   for (let f = 0, V = pics.length; f < nt; f++) { let any = false; for (let k = 0; k < V && !any; k++) any = score[f * V + k] > 0; for (let k = 0; k < V; k++) if (score[f * V + k] < 0) score[f * V + k] = any && !pics[k].face ? 0 : -score[f * V + k]; }
-  const sees = score.slice(); // which pictures see each triangle at all, before the face's rules: the seams blend between them (feathered seams, below)
+  const seenAt = () => { const o = new Uint8Array(score.length); for (let i = 0; i < o.length; i++) if (score[i] > 0) o[i] = 1; return o; }, sees = seenAt(); // which pictures see each triangle at all, before the face's rules: the seams blend between them (feathered seams, below)
   // the face from its photo alone wherever the photo sees it, and nothing else from the photo; the photo's colours scaled
   // to the splat's around it (each channel's mean over the face), so no seam shows where the face meets the head
   const overlay = pics.some(q => q.part === 'head') || sparseFace; let overlayK = null;
@@ -433,7 +436,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       overlayK = ok[0];
       for (let f = 0; f < nt; f++) for (const kf of kfs) score[f * Vp + kf] = 0;
     } else {
-      const before = score.slice(), pick = new Int32Array(nt).fill(-2); // pick: the face photo or -1 per triangle near the face, -2 elsewhere
+      const before = seenAt(), pick = new Int32Array(nt).fill(-2); // pick: the face photo or -1 per triangle near the face, -2 elsewhere
       for (let f = 0; f < nt; f++) {
         const a = T[3 * f], b = T[3 * f + 1], c = T[3 * f + 2];
         // the face and the rest of the head (forehead, fringe, ears) from the one face photo wherever it sees them at all
@@ -515,12 +518,12 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const p = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))); for (let c = 0; c < 3; c++) m[c] += q.rgb[p + c] / 49; } return m; };
   // hand (fingers.js): a hand and the cloth round it from the photo its fingers were read from, the next only where that one can't see: two photos a few
   // mm apart left a ragged dark rim all round it (the owner's figurine, 2026-12-29)
-  const handy = new Uint8Array(nt); if (mesh.hand) { const at = new Map(pics.map((q, k) => [q.face || q.part === 'head' ? null : q.name, k]));
+  const handy = new Uint8Array(nt); if (mesh.hand) (() => { /* a function: its lists go when it's done */ const at = new Map(pics.map((q, k) => [q.face || q.part === 'head' ? null : q.name, k]));
     const flesh = f => (mesh.flesh[T[3 * f]] + mesh.flesh[T[3 * f + 1]] + mesh.flesh[T[3 * f + 2]]) / 3, near = []; for (let f = 0; f < nt; f++) { const l = mesh.hand(G[3 * f], G[3 * f + 1], G[3 * f + 2]); if (!l) continue; handy[f] = 1; for (let j = 0; j < V; j++) score[f * V + j] = 0;
       near.push([f, l.map(n => at.get(n)).map((k, r) => { if (k == null || !(sees[f * V + k] > 0)) return null; const v = sub(pics[k].C, G.subarray(3 * f, 3 * f + 3)), c = dot(v, N.subarray(3 * f, 3 * f + 3)) / Math.hypot(...v); return { k, r, c, s: (0.02 + Math.min(1, Math.max(0, (c - 0.35) / 0.3))) * 0.7 ** r }; }).filter(Boolean)]); } // skimmed, it's teeth
     // where the first doesn't see the cloth squarely, not another that has the hand a little off and shows skin there: how far its colour lies from the cloth's to the skin's
     const usual = ok => { const c = near.filter(([f, q]) => ok(flesh(f)) && q[0]?.c > 0.6).map(([f, q]) => patch(f, q[0].k)); return c.length > 30 ? [0, 1, 2].map(a => middle(Float32Array.from(c, v => v[a]), c.length)) : null; }, cloth = usual(v => v < 0.05), skin = usual(v => v > 0.95), way = cloth && skin && sub(skin, cloth);
-    for (const [f, q] of near) { let l = q; if (way && flesh(f) < 0.2 && q.length > 1 && !(q[0].r === 0 && q[0].c > 0.5)) { const off = q.map(({ k }) => dot(sub(patch(f, k), cloth), way) / dot(way, way)), least = Math.min(...off); l = q.filter((_, i) => off[i] < Math.max(0.12, least + 0.03)); } for (const { k, s } of l) score[f * V + k] = s; } }
+    for (const [f, q] of near) { let l = q; if (way && flesh(f) < 0.2 && q.length > 1 && !(q[0].r === 0 && q[0].c > 0.5)) { const off = q.map(({ k }) => dot(sub(patch(f, k), cloth), way) / dot(way, way)), least = Math.min(...off); l = q.filter((_, i) => off[i] < Math.max(0.12, least + 0.03)); } for (const { k, s } of l) score[f * V + k] = s; } })();
   for (let f = 0; f < nt; f++) for (let k = 0; k < V; k++) { const sc = score[f * V + k]; if (sc > best[f]) { best[f] = sc; label[f] = k; } }
   const nb = new Int32Array(3 * nt).fill(-1), E = edgesByPoint(T, nv);
   for (let v = 0; v < nv; v++) for (let i = E.start[v]; i < E.start[v + 1]; i++) { const e = E.item[i], b = E.high(e); if (nb[e] < 0) for (let q = i + 1; q < E.start[v + 1]; q++) { const g = E.item[q]; if (nb[g] < 0 && E.high(g) === b) { nb[g] = (e / 3) | 0; nb[e] = (g / 3) | 0; break; } } }
@@ -529,14 +532,14 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // not a quilt of them: the seams ran through a face when each triangle took its own best, 2026-12-03)
   // photos line up less well with each other than the splat's own drawings (each frame's exposure, the mesh a little off
   // the real surface), so they're pulled into larger patches (a face from one or two frames, not a quilt of them)
-  const SMOOTH = smooth;
+  const SMOOTH = smooth, cand = [0, 0, 0, 0];
   for (let it = 0; it < 12; it++) {
     let changed = 0;
     for (let f = 0; f < nt; f++) {
       if (label[f] < 0) continue;
-      const cand = new Set([label[f]]); for (let j = 0; j < 3; j++) { const g = nb[3 * f + j]; if (g >= 0 && label[g] >= 0) cand.add(label[g]); }
+      let nc = 1; cand[0] = label[f]; for (let j = 0; j < 3; j++) { const g = nb[3 * f + j]; if (!(g >= 0 && label[g] >= 0)) continue; let fresh = true; for (let i = 0; i < nc; i++) if (cand[i] === label[g]) fresh = false; if (fresh) cand[nc++] = label[g]; } // no Set: millions of them piled up
       let bl = label[f], bc = Infinity;
-      for (const l of cand) {
+      for (let i = 0; i < nc; i++) { const l = cand[i];
         const sc = score[f * V + l]; if (!(sc > 0)) continue;
         let c = 1 - sc / best[f]; for (let j = 0; j < 3; j++) { const g = nb[3 * f + j]; if (g >= 0 && label[g] >= 0 && label[g] !== l) c += SMOOTH; }
         if (c < bc) { bc = c; bl = l; }
@@ -696,7 +699,10 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     // each vertex's labels (the pictures of the triangles round it), then, per label, the distance out from its patch
     const one = new Int32Array(nv).fill(-1), more = new Map(), on = (v, l) => one[v] === l || !!more.get(v)?.has(l); // its first, and all of them where there are several: the seams
     for (let f = 0; f < nt; f++) if (label[f] >= 0) for (let j = 0; j < 3; j++) { const v = T[3 * f + j], l = label[f]; if (one[v] < 0) one[v] = l; else if (one[v] !== l) { let m = more.get(v); if (!m) more.set(v, m = new Set([one[v]])); m.add(l); } }
-    const near = new Map(); // vertex -> Map(label -> weight), only vertices within R of a patch not their own
+    // vertex -> its [label, weight]s, only vertices within R of a patch not their own; as lists in plain arrays: a Map for each point took hundreds of MB
+    const first = new Int32Array(nv).fill(-1), last = new Int32Array(nv).fill(-1); let ls3 = new Int32Array(1 << 18), wt3 = new Float64Array(1 << 17), items = 0; // ls3: label, next
+    const near = { has: v => first[v] >= 0, at: (v, l) => { for (let i = first[v]; i >= 0; i = ls3[2 * i + 1]) if (ls3[2 * i] === l) return wt3[i]; return 0; }, labels: (v, on) => { for (let i = first[v]; i >= 0; i = ls3[2 * i + 1]) on(ls3[2 * i]); },
+      put: (v, l, w) => { const e = last[v]; if (e >= 0 && ls3[2 * e] === l) { if (w > wt3[e]) wt3[e] = w; return; } if (items === wt3.length) { const a = new Int32Array(4 * items), b = new Float64Array(2 * items); a.set(ls3); b.set(wt3); ls3 = a; wt3 = b; } ls3[2 * items] = l; ls3[2 * items + 1] = -1; wt3[items] = Math.max(0, w); if (e < 0) first[v] = items; else ls3[2 * e + 1] = items; last[v] = items++; } };
     const seamLabels = new Set(); for (const m of more.values()) for (const l of m) seamLabels.add(l);
     const dist = new Float64Array(nv).fill(Infinity), reached = []; let hd = new Float64Array(4096), hv = new Int32Array(4096), hn = 0; // a binary heap of distances and their points
     const push = (d, v) => { if (hn === hd.length) { const a = new Float64Array(2 * hn), b = new Int32Array(2 * hn); a.set(hd); b.set(hv); hd = a; hv = b; } let i = hn++; while (i > 0) { const p = (i - 1) >> 1; if (hd[p] <= d) break; hd[i] = hd[p]; hv[i] = hv[p]; i = p; } hd[i] = d; hv[i] = v; };
@@ -705,7 +711,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       for (const [v, m] of more) if (m.has(l)) { dist[v] = 0; reached.push(v); push(0, v); }
       while (hn) {
         const d = hd[0], v = hv[0]; drop(); if (d > dist[v]) continue;
-        if (!on(v, l) || more.has(v)) { let m = near.get(v); if (!m) near.set(v, m = new Map()); m.set(l, Math.max(m.get(l) || 0, 1 - d / R)); }
+        if (!on(v, l) || more.has(v)) near.put(v, l, 1 - d / R);
         for (let i = adjAt[v]; i < adjAt[v + 1]; i += 2) { const u = adj[i], nd = d + adj[i + 1]; if (nd < R && nd < dist[u]) { if (dist[u] === Infinity) reached.push(u); dist[u] = nd; push(nd, u); } }
       }
       for (const v of reached) dist[v] = Infinity; reached.length = 0;
@@ -742,12 +748,12 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
     for (let f = 0; f < nt; f++) {
       const own = label[f]; if (own < 0 || pics[own].face) continue; // the face photo's own patch is never blended: one solid face
       const vs = [T[3 * f], T[3 * f + 1], T[3 * f + 2]]; if (!near.has(vs[0]) && !near.has(vs[1]) && !near.has(vs[2])) continue;
-      const others = new Set(); for (const v of vs) { const m = near.get(v); if (m) for (const l of m.keys()) if (l !== own && sees[f * V + l] > 0 && !(pics[l].face && face?.match < 0.8)) others.add(l); }
+      const others = new Set(); for (const v of vs) near.labels(v, l => { if (l !== own && sees[f * V + l] > 0 && !(pics[l].face && face?.match < 0.8)) others.add(l); });
       if (!others.size) continue;
       // next to the face photo's patch the blend is one-sided: all face at its edge, the triangle's own picture by `feather`
       // away (the face's side is never blended, so an even 50/50 at the edge would leave a step)
       const fl = [...others].find(l => pics[l].face), ls = [own, ...others];
-      const wv = ls.map(l => vs.map(v => (l === own ? (fl != null ? 1 - (near.get(v)?.get(fl) || 0) : 1) : near.get(v)?.get(l) || 0)));
+      const wv = ls.map(l => vs.map(v => (l === own ? (fl != null ? 1 - near.at(v, fl) : 1) : near.at(v, l))));
       const ax = vs.map((v, j) => uv[6 * f + 2 * j] * A), ay = vs.map((v, j) => uv[6 * f + 2 * j + 1] * A);
       const ar = (ax[1] - ax[0]) * (ay[2] - ay[0]) - (ax[2] - ax[0]) * (ay[1] - ay[0]); if (!ar) continue;
       const x0 = Math.max(0, Math.floor(Math.min(...ax))), x1 = Math.min(A - 1, Math.ceil(Math.max(...ax))), y0 = Math.max(0, Math.floor(Math.min(...ay))), y1 = Math.min(A - 1, Math.ceil(Math.max(...ay)));
@@ -792,8 +798,8 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       // hood along Gabe's jaw, curls twice on their forehead and a dark mark at the owner's collar (2026-12-26)
       wv[v] = mesh.feat ? own * mesh.feat[v] : Math.max(t * t * (3 - 2 * t), own);
     }
-    const lay = []; // each texel the photo goes on: atlas offset, weight, its colour (applied below, matched where it fades)
-    for (let f = 0; f < nt; f++) {
+    // each texel the photo goes on: atlas offset, weight, its triangle, its colour; asked twice (the tone, then laid on), as a list of them took 600 MB
+    const px3 = [0, 0, 0], laid = on => { for (let f = 0; f < nt; f++) {
       if (!(sees[f * V + overlayK] > 0) || !inHeadBall(f) || label[f] < 0) continue;
       const vs = [T[3 * f], T[3 * f + 1], T[3 * f + 2]]; if (!(wv[vs[0]] + wv[vs[1]] + wv[vs[2]] > 0)) continue;
       // seen squarely the photo can't be showing the background: no check there (along every edge in the face, an eyelid or
@@ -826,24 +832,23 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
         let dd = 0; for (let c = 0; c < 3; c++) { let pa = 0, pb = 0; for (let j = -4; j <= 4; j += 4) for (let i = -4; i <= 4; i += 4) { const k = 3 * (Math.min(q.h - 1, Math.max(0, y0 + j)) * q.w + Math.min(q.w - 1, Math.max(0, x0 + i))) + c; pa += q.rgb[k]; pb += q.splatRgb[k]; } dd += ((pa - pb) / 9) ** 2; }
         const keep = squarely ? 1 : Math.min(1, Math.max(0, (0.3 - Math.sqrt(dd)) / 0.12)); if (!(keep > 0)) continue;
         const o = 4 * (y * A + x), ww = w * keep;
-        lay.push(o, ww); for (let c = 0; c < 3; c++) { const j0 = i0 + c, j1 = j0 + 3 * q.w; lay.push((q.rgb[j0] * (1 - fx) + q.rgb[j0 + 3] * fx) * (1 - fy) + (q.rgb[j1] * (1 - fx) + q.rgb[j1 + 3] * fx) * fy); } lay.push(f);
+        for (let c = 0; c < 3; c++) { const j0 = i0 + c, j1 = j0 + 3 * q.w; px3[c] = (q.rgb[j0] * (1 - fx) + q.rgb[j0 + 3] * fx) * (1 - fy) + (q.rgb[j1] * (1 - fx) + q.rgb[j1 + 3] * fx) * fy; } on(o, ww, f, px3);
       }
-    }
+    } };
     // the photo's tone matched to the skin it's laid over, place by place (2026-12-21): per triangle, what the other views painted
     // there against the photo, that ratio spread smoothly over the head (each triangle the mean of its neighbours', 150 rounds:
     // several centimetres, so only the tone moves, not the eyes or the mouth), and the photo's colour scaled by it. One gain for the
     // whole photo (it was matched to the splat's drawing from its own camera) left Gabe's face (a phone scan, outdoors) lighter than
     // his cheeks and ears, with a line down each cheek where the fitted face meets the head. Per channel, 0.7-1.45.
-    const S = 6, rb = new Float32Array(3 * nt), rp = new Float32Array(3 * nt), has = new Uint8Array(nt);
-    for (let k = 0; k < lay.length; k += S) { const o = lay[k], f = lay[k + 5]; has[f] = 1; for (let c = 0; c < 3; c++) { rb[3 * f + c] += rgba[o + c] / 255; rp[3 * f + c] += lay[k + 2 + c]; } }
+    const rb = new Float32Array(3 * nt), rp = new Float32Array(3 * nt), has = new Uint8Array(nt);
+    laid((o, ww, f, p) => { has[f] = 1; for (let c = 0; c < 3; c++) { rb[3 * f + c] += rgba[o + c] / 255; rp[3 * f + c] += p[c]; } });
     let ratio = new Float32Array(3 * nt), known = new Uint8Array(nt);
     for (let f = 0; f < nt; f++) if (has[f] && rp[3 * f] + rp[3 * f + 1] + rp[3 * f + 2] > 0.05) { known[f] = 1; for (let c = 0; c < 3; c++) ratio[3 * f + c] = Math.min(1.45, Math.max(0.7, rp[3 * f + c] > 1e-4 ? rb[3 * f + c] / rp[3 * f + c] : 1)); }
     const near = []; for (let f = 0; f < nt; f++) if (has[f]) near.push(f);
     for (let it = 0; it < 150; it++) { const next = ratio.slice(); for (const f of near) { let n = known[f] ? 1 : 0; const acc = known[f] ? [ratio[3 * f], ratio[3 * f + 1], ratio[3 * f + 2]] : [0, 0, 0]; for (let j = 0; j < 3; j++) { const g = nb[3 * f + j]; if (g >= 0 && known[g]) { n++; for (let c = 0; c < 3; c++) acc[c] += ratio[3 * g + c]; } } if (n) { for (let c = 0; c < 3; c++) next[3 * f + c] = acc[c] / n; known[f] = 1; } } ratio = next; }
-    for (let k = 0; k < lay.length; k += S) {
-      const o = lay[k], ww = lay[k + 1], f = lay[k + 5];
-      for (let c = 0; c < 3; c++) rgba[o + c] = rgba[o + c] * (1 - ww) + 255 * Math.min(1, lay[k + 2 + c] * (known[f] ? ratio[3 * f + c] : 1)) * ww;
-    }
+    laid((o, ww, f, p) => {
+      for (let c = 0; c < 3; c++) rgba[o + c] = rgba[o + c] * (1 - ww) + 255 * Math.min(1, p[c] * (known[f] ? ratio[3 * f + c] : 1)) * ww;
+    });
   }
   // triangles no picture sees (under a shoe, inside an armpit, between the legs): a small cell each, of the colour of the
   // nearest seen triangles across the mesh (spread outwards a ring at a time); the mesh's own vertex colours came out

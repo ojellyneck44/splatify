@@ -1,7 +1,7 @@
 // Views nobody filmed, drawn from a house's own 3D model (2026-12-29), for its splat to learn beside the video. Seen from where it was filmed a splat was right and a step aside it fell apart: stairs filmed for five seconds
 // hung behind fog, a TV was seen through, a table top stood at two heights, as nothing says what a place looks like from anywhere else. The model (house.js) is solid, and painted from the same frames (housepaint.js).
 // What the model only stands in for (chairs, sofas, beds) and what it doesn't have (the ceiling) teaches nothing: depth -1, which the trainer leaves out.
-import { paintHouse } from './housepaint.js?v=17'; import { roomMesh, roomOutside } from './room-mesh.js?v=96'; import { roomSpans } from './room.js?v=15'; import { floorAt } from './houseair.js?v=3';
+import { paintHouse } from './housepaint.js?v=17'; import { roomMesh, roomOutside } from './room-mesh.js?v=97'; import { roomSpans } from './room.js?v=15'; import { floorAt } from './houseair.js?v=3';
 const SOFT = /chair|stool|sofa|couch|bed|bean|plant|tree|lamp|suitcase|toilet/i, dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
 const random = seed => () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 
