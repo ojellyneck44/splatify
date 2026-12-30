@@ -17,23 +17,62 @@ export const DEMO = 'GglgM2BC2d3Hz8gcYX1Pgw', demo = `<iframe src="/embed/${DEMO
 const WHO = 'Stevie McLane', MADE = '2026-12-14', day = d => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 const PAGES = [
-  { path: 'figurines', image: 'og-figurines.jpg', title: 'Custom 3D Figurines of Real People, From a Video | splatify', crumb: 'Figurines', more: ['figurine-from-a-photo', 'figurine-gift', '3d-print-yourself'], desc: 'Film someone for a minute with your phone and turn them into a full-colour 3D printed figurine. A true 3D scan made on your own device, seen before you pay.',
+  { path: 'figurines', view: 'fig-doc', image: 'og-figurines.jpg', title: 'Custom 3D Figurines of Real People, From a Video | splatify', crumb: 'Figurines', more: ['figurine-from-a-photo', 'figurine-gift', '3d-print-yourself'], desc: 'Film someone for a minute with your phone and turn them into a full-colour 3D printed figurine. A true 3D scan made on your own device, seen before you pay.',
     h1: 'A figurine of someone you love, from a minute of video', html: `
-    <p class="lede">Walk round them with your phone. splatify turns the video into a true 3D scan, and the scan into a full-colour figurine you can look at from every side before you pay.</p>
-    <figure><div class="fg-hero-wrap" id="fg-hero-wrap"><img class="fg-hero" src="/media/figurines.jpg?v=4" width="1600" height="974" alt="Three full-colour 15 cm figurines of real people without stands: a man in glasses and a blue hoodie, one in a camouflage hoodie with his hands in his pockets, and one in a grey hoodie with his arms out" fetchpriority="high"></div><figcaption>Figurine models of three real people at 15 cm, each made from a phone video. These are the models that get printed, not photos of finished prints.</figcaption></figure><script type="module">import { mountHeroTrio } from '/js/hero-trio.js?v=5'; const w = document.getElementById('fg-hero-wrap'); if (w) mountHeroTrio(w);</script>
-    ${shop}
-    <p><a class="btn big primary" href="/#/figurine">See how it works on your scan</a></p>
-    <h2>How you get from a video to a figurine</h2>
-    <ol><li><b>Film.</b> They stand still; you walk three slow laps round them. About a minute. <a href="/how-to-film">How to film it well</a>.</li>
-    <li><b>Wait.</b> Your own phone or computer makes the scan, often in 15 to 30 minutes. There’s no scanning booth to visit and no app to install.</li>
-    <li><b>Look.</b> Turn the figurine round on screen. What you see is the model that gets printed. Not right? Film again, free.</li>
-    <li><b>Order.</b> Pick 7.5, 10 or 15 cm. A person checks every model by eye before it’s printed in full colour and mailed to you, in the United States for now.</li></ol>
-    <h2>A scan, not a likeness made up from a photo</h2>
-    <p>One photo shows one side, so a service that works from a photo has to invent the rest. A video filmed all the way round has the back of the jacket, the way they stand and the laces on their shoes, because the camera saw them. That’s also the catch: what wasn’t filmed can’t be printed well, so the three laps matter.</p>
-    <figure><img src="/media/figurine-sides.jpg?v=2" width="1400" height="980" alt="The same figurine from the front, the side and the back, with a shark’s face on the back of its hood and straps hanging from its jeans" loading="lazy"><figcaption>One figurine from three sides. The shark on the hood and the straps on the jeans are there because the camera went round the back.</figcaption></figure>
-    <h2>Good ones to make</h2>
-    <p>A child at the age they are now. A couple in their wedding clothes. A graduate, a player in their kit, a grandparent. Things that sit still work well too: shoes, sculptures, a favourite toy.</p>
-    <h2>Questions</h2>`, faq: [
+    <div class="fg-intro">
+      <div class="fg-intro-copy">
+        <p class="lede">Walk round them with your phone. splatify turns the video into a true 3D scan, and the scan into a full-colour figurine you can look at from every side before you pay.</p>
+        ${shop}
+        <div class="fg-cta-row">
+          <a class="btn big primary" href="/#/figurine">See how it works on your scan</a>
+          <a class="btn ghost" href="/how-to-film">How to film it well</a>
+        </div>
+      </div>
+      <div class="fg-sizes" aria-label="Available sizes">
+        <span class="fg-size">7.5 cm</span>
+        <span class="fg-size">10 cm</span>
+        <span class="fg-size">15 cm</span>
+        <span class="fg-size-note">Full-colour print · Ships in the US</span>
+      </div>
+    </div>
+    <figure class="fg-hero-card"><div class="fg-hero-wrap" id="fg-hero-wrap"><img class="fg-hero" src="/media/figurines.jpg?v=4" width="1600" height="974" alt="Three full-colour 15 cm figurines of real people without stands: a man in glasses and a blue hoodie, one in a camouflage hoodie with his hands in his pockets, and one in a grey hoodie with his arms out" fetchpriority="high"></div><figcaption>Figurine models of three real people at 15 cm, each made from a phone video. These are the models that get printed, not photos of finished prints.</figcaption></figure><script type="module">import { mountHeroTrio } from '/js/hero-trio.js?v=5'; const w = document.getElementById('fg-hero-wrap'); if (w) mountHeroTrio(w);</script>
+    <section class="fg-sec" aria-labelledby="fg-steps-h">
+      <h2 id="fg-steps-h">How you get from a video to a figurine</h2>
+      <ol class="fg-steps-grid">
+        <li><span class="fg-step-n">01</span><b>Film</b><p>They stand still; you walk three slow laps round them. About a minute. <a href="/how-to-film">How to film it well</a>.</p></li>
+        <li><span class="fg-step-n">02</span><b>Wait</b><p>Your own phone or computer makes the scan, often in 15 to 30 minutes. No scanning booth, no app to install.</p></li>
+        <li><span class="fg-step-n">03</span><b>Look</b><p>Turn the figurine round on screen. What you see is the model that gets printed. Not right? Film again, free.</p></li>
+        <li><span class="fg-step-n">04</span><b>Order</b><p>Pick 7.5, 10 or 15 cm. A person checks every model by eye before it’s printed in full colour and mailed to you.</p></li>
+      </ol>
+    </section>
+    <section class="fg-split" aria-labelledby="fg-scan-h">
+      <div class="fg-split-copy">
+        <h2 id="fg-scan-h">A scan, not a likeness made up from a photo</h2>
+        <p>One photo shows one side, so a service that works from a photo has to invent the rest. A video filmed all the way round has the back of the jacket, the way they stand and the laces on their shoes, because the camera saw them.</p>
+        <p>That’s also the catch: what wasn’t filmed can’t be printed well, so the three slow laps matter.</p>
+        <ul class="fg-chips" aria-label="What makes a scan different">
+          <li>Real back &amp; sides</li>
+          <li>Exact pose &amp; clothing</li>
+          <li>Previewed before you pay</li>
+        </ul>
+      </div>
+      <figure class="fg-media-card"><img src="/media/figurine-sides.jpg?v=2" width="1400" height="980" alt="The same figurine from the front, the side and the back, with a shark’s face on the back of its hood and straps hanging from its jeans" loading="lazy"><figcaption>One figurine from three sides. The shark on the hood and the straps on the jeans are there because the camera went round the back.</figcaption></figure>
+    </section>
+    <section class="fg-ideas" aria-labelledby="fg-ideas-h">
+      <h2 id="fg-ideas-h">Good ones to make</h2>
+      <ul class="fg-chips fg-chips-lg">
+        <li>A child at the age they are now</li>
+        <li>A couple in their wedding clothes</li>
+        <li>A graduate</li>
+        <li>A player in their kit</li>
+        <li>A grandparent</li>
+        <li>Shoes &amp; sneakers</li>
+        <li>Sculptures</li>
+        <li>A favourite toy</li>
+      </ul>
+    </section>
+    <section class="fg-faq-sec" aria-labelledby="fg-faq-h">
+      <h2 id="fg-faq-h">Questions</h2>`, faq: [
       ['Can I make a figurine of someone else?', 'Yes, with their permission. For a child, you need to be their parent or guardian, or have that person’s OK.'],
       ['How good is the face?', 'It’s the hardest part, and the size matters: the bigger the figurine, the more of the face survives. Make the scan on a computer for the sharpest face, and look closely on screen before ordering.'],
       ['Can I print it myself?', 'Yes. Every scan can be downloaded as a 3MF, STL or GLB file, ready for a colour printer or any printing service.'],
@@ -211,7 +250,7 @@ export const homeLd = ld([ORG, PERSON, { '@type': 'WebSite', '@id': `${SITE}/#si
   { '@type': 'WebApplication', name: 'splatify', url: `${SITE}/`, applicationCategory: 'MultimediaApplication', operatingSystem: 'Any, in a browser with WebGPU', browserRequirements: 'Chrome or Edge on a computer, or Safari on a recent iPhone', description: 'Turns a phone video into a 3D Gaussian splat and a printable 3D model. The training runs locally on the visitor’s own iPhone or computer, in the browser, not in the cloud.',
     featureList: ['On-device Gaussian splat training with WebGPU', '3D models for printing (3MF, STL, GLB, USDZ, OBJ)', 'Scans of people, objects and rooms'], offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, publisher: { '@id': `${SITE}/#org` } }]);
 
-const head = (title, extra) => `<!doctype html>
+const head = (title, extra, view = 'doc') => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -223,11 +262,11 @@ ${extra}<meta name="theme-color" content="#0b0a09"><!-- ds-allow-hardcode: meta 
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=57">
+<link rel="stylesheet" href="/css/app.css?v=66">
 <script type="module" src="/js/visit.js?v=1"></script>
 </head>
-<body data-view="doc">
-<header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>`;
+<body data-view="${view}">
+<header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn ${view === 'fig-doc' ? '' : 'primary'}" href="/">Make a scan</a></header>`;
 const footLink = x => `<a href="/${x}">${PAGES.find(p => p.path === x).crumb}</a>`, SMALL = ['privacy', 'terms', 'contact']; // one row: the reading pages fold out of Help
 export const foot = `<footer class="foot"><nav aria-label="More about splatify"><details class="foot-help"><summary>Help<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary><div class="foot-list">${FOOT.filter(x => !SMALL.includes(x)).map(footLink).join('')}</div></details><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Contact</a></nav></footer>`;
 
@@ -254,11 +293,11 @@ ${p.legal && DRAFT ? '<meta name="robots" content="noindex">\n' : ''}<link rel="
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 ${ld(graph)}
-`)}
+`, p.view || 'doc')}
 <main class="doc"><nav class="crumbs" aria-label="Where you are"><ol>${trail.map(([n, l], i) => `<li>${i === trail.length - 1 ? `<span aria-current="page">${n}</span>` : `<a href="${l}">${n}</a>`}</li>`).join('')}</ol></nav>
 <article>
     <h1>${p.h1}</h1>${p.html}
-${qa(p.faq)}
+${p.view === 'fig-doc' ? `${p.faq.map(([q, a]) => `<details class="fig-faq"><summary><h3>${q}</h3><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary><p>${a}</p></details>`).join('\n')}</section>` : qa(p.faq)}
 ${p.type ? '' : `<p class="fine byline">By <a href="/about">${WHO}</a>. Last changed <time datetime="${changed}">${day(changed)}</time>.</p>`}
 </article>${p.more ? `\n<section class="more" aria-labelledby="more"><h2 id="more">Read next</h2><ul class="cards">${p.more.map(x => card(PAGES.find(q => q.path === x))).join('')}</ul></section>` : ''}</main>
 ${foot}

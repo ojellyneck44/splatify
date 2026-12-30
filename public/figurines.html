@@ -25,33 +25,72 @@
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=57">
+<link rel="stylesheet" href="/css/app.css?v=66">
 <script type="module" src="/js/visit.js?v=1"></script>
 </head>
-<body data-view="doc">
-<header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn primary" href="/">Make a scan</a></header>
+<body data-view="fig-doc">
+<header class="bar glass"><a class="brand" href="/" aria-label="splatify home"><img src="/icon.svg" alt="" width="28" height="28"><span>splatify</span></a><a class="btn " href="/">Make a scan</a></header>
 <main class="doc"><nav class="crumbs" aria-label="Where you are"><ol><li><a href="/">splatify</a></li><li><span aria-current="page">Figurines</span></li></ol></nav>
 <article>
     <h1>A figurine of someone you love, from a minute of video</h1>
-    <p class="lede">Walk round them with your phone. splatify turns the video into a true 3D scan, and the scan into a full-colour figurine you can look at from every side before you pay.</p>
-    <figure><div class="fg-hero-wrap" id="fg-hero-wrap"><img class="fg-hero" src="/media/figurines.jpg?v=4" width="1600" height="974" alt="Three full-colour 15 cm figurines of real people without stands: a man in glasses and a blue hoodie, one in a camouflage hoodie with his hands in his pockets, and one in a grey hoodie with his arms out" fetchpriority="high"></div><figcaption>Figurine models of three real people at 15 cm, each made from a phone video. These are the models that get printed, not photos of finished prints.</figcaption></figure><script type="module">import { mountHeroTrio } from '/js/hero-trio.js?v=5'; const w = document.getElementById('fg-hero-wrap'); if (w) mountHeroTrio(w);</script>
-    
-    <p><a class="btn big primary" href="/#/figurine">See how it works on your scan</a></p>
-    <h2>How you get from a video to a figurine</h2>
-    <ol><li><b>Film.</b> They stand still; you walk three slow laps round them. About a minute. <a href="/how-to-film">How to film it well</a>.</li>
-    <li><b>Wait.</b> Your own phone or computer makes the scan, often in 15 to 30 minutes. There’s no scanning booth to visit and no app to install.</li>
-    <li><b>Look.</b> Turn the figurine round on screen. What you see is the model that gets printed. Not right? Film again, free.</li>
-    <li><b>Order.</b> Pick 7.5, 10 or 15 cm. A person checks every model by eye before it’s printed in full colour and mailed to you, in the United States for now.</li></ol>
-    <h2>A scan, not a likeness made up from a photo</h2>
-    <p>One photo shows one side, so a service that works from a photo has to invent the rest. A video filmed all the way round has the back of the jacket, the way they stand and the laces on their shoes, because the camera saw them. That’s also the catch: what wasn’t filmed can’t be printed well, so the three laps matter.</p>
-    <figure><img src="/media/figurine-sides.jpg?v=2" width="1400" height="980" alt="The same figurine from the front, the side and the back, with a shark’s face on the back of its hood and straps hanging from its jeans" loading="lazy"><figcaption>One figurine from three sides. The shark on the hood and the straps on the jeans are there because the camera went round the back.</figcaption></figure>
-    <h2>Good ones to make</h2>
-    <p>A child at the age they are now. A couple in their wedding clothes. A graduate, a player in their kit, a grandparent. Things that sit still work well too: shoes, sculptures, a favourite toy.</p>
-    <h2>Questions</h2>
-<h3>Can I make a figurine of someone else?</h3><p>Yes, with their permission. For a child, you need to be their parent or guardian, or have that person’s OK.</p>
-<h3>How good is the face?</h3><p>It’s the hardest part, and the size matters: the bigger the figurine, the more of the face survives. Make the scan on a computer for the sharpest face, and look closely on screen before ordering.</p>
-<h3>Can I print it myself?</h3><p>Yes. Every scan can be downloaded as a 3MF, STL or GLB file, ready for a colour printer or any printing service.</p>
-<h3>Do pets work?</h3><p>Only if they hold still for the whole minute. A sleeping dog, maybe. An awake one, rarely.</p>
+    <div class="fg-intro">
+      <div class="fg-intro-copy">
+        <p class="lede">Walk round them with your phone. splatify turns the video into a true 3D scan, and the scan into a full-colour figurine you can look at from every side before you pay.</p>
+        
+        <div class="fg-cta-row">
+          <a class="btn big primary" href="/#/figurine">See how it works on your scan</a>
+          <a class="btn ghost" href="/how-to-film">How to film it well</a>
+        </div>
+      </div>
+      <div class="fg-sizes" aria-label="Available sizes">
+        <span class="fg-size">7.5 cm</span>
+        <span class="fg-size">10 cm</span>
+        <span class="fg-size">15 cm</span>
+        <span class="fg-size-note">Full-colour print · Ships in the US</span>
+      </div>
+    </div>
+    <figure class="fg-hero-card"><div class="fg-hero-wrap" id="fg-hero-wrap"><img class="fg-hero" src="/media/figurines.jpg?v=4" width="1600" height="974" alt="Three full-colour 15 cm figurines of real people without stands: a man in glasses and a blue hoodie, one in a camouflage hoodie with his hands in his pockets, and one in a grey hoodie with his arms out" fetchpriority="high"></div><figcaption>Figurine models of three real people at 15 cm, each made from a phone video. These are the models that get printed, not photos of finished prints.</figcaption></figure><script type="module">import { mountHeroTrio } from '/js/hero-trio.js?v=5'; const w = document.getElementById('fg-hero-wrap'); if (w) mountHeroTrio(w);</script>
+    <section class="fg-sec" aria-labelledby="fg-steps-h">
+      <h2 id="fg-steps-h">How you get from a video to a figurine</h2>
+      <ol class="fg-steps-grid">
+        <li><span class="fg-step-n">01</span><b>Film</b><p>They stand still; you walk three slow laps round them. About a minute. <a href="/how-to-film">How to film it well</a>.</p></li>
+        <li><span class="fg-step-n">02</span><b>Wait</b><p>Your own phone or computer makes the scan, often in 15 to 30 minutes. No scanning booth, no app to install.</p></li>
+        <li><span class="fg-step-n">03</span><b>Look</b><p>Turn the figurine round on screen. What you see is the model that gets printed. Not right? Film again, free.</p></li>
+        <li><span class="fg-step-n">04</span><b>Order</b><p>Pick 7.5, 10 or 15 cm. A person checks every model by eye before it’s printed in full colour and mailed to you.</p></li>
+      </ol>
+    </section>
+    <section class="fg-split" aria-labelledby="fg-scan-h">
+      <div class="fg-split-copy">
+        <h2 id="fg-scan-h">A scan, not a likeness made up from a photo</h2>
+        <p>One photo shows one side, so a service that works from a photo has to invent the rest. A video filmed all the way round has the back of the jacket, the way they stand and the laces on their shoes, because the camera saw them.</p>
+        <p>That’s also the catch: what wasn’t filmed can’t be printed well, so the three slow laps matter.</p>
+        <ul class="fg-chips" aria-label="What makes a scan different">
+          <li>Real back &amp; sides</li>
+          <li>Exact pose &amp; clothing</li>
+          <li>Previewed before you pay</li>
+        </ul>
+      </div>
+      <figure class="fg-media-card"><img src="/media/figurine-sides.jpg?v=2" width="1400" height="980" alt="The same figurine from the front, the side and the back, with a shark’s face on the back of its hood and straps hanging from its jeans" loading="lazy"><figcaption>One figurine from three sides. The shark on the hood and the straps on the jeans are there because the camera went round the back.</figcaption></figure>
+    </section>
+    <section class="fg-ideas" aria-labelledby="fg-ideas-h">
+      <h2 id="fg-ideas-h">Good ones to make</h2>
+      <ul class="fg-chips fg-chips-lg">
+        <li>A child at the age they are now</li>
+        <li>A couple in their wedding clothes</li>
+        <li>A graduate</li>
+        <li>A player in their kit</li>
+        <li>A grandparent</li>
+        <li>Shoes &amp; sneakers</li>
+        <li>Sculptures</li>
+        <li>A favourite toy</li>
+      </ul>
+    </section>
+    <section class="fg-faq-sec" aria-labelledby="fg-faq-h">
+      <h2 id="fg-faq-h">Questions</h2>
+<details class="fig-faq"><summary><h3>Can I make a figurine of someone else?</h3><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary><p>Yes, with their permission. For a child, you need to be their parent or guardian, or have that person’s OK.</p></details>
+<details class="fig-faq"><summary><h3>How good is the face?</h3><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary><p>It’s the hardest part, and the size matters: the bigger the figurine, the more of the face survives. Make the scan on a computer for the sharpest face, and look closely on screen before ordering.</p></details>
+<details class="fig-faq"><summary><h3>Can I print it myself?</h3><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary><p>Yes. Every scan can be downloaded as a 3MF, STL or GLB file, ready for a colour printer or any printing service.</p></details>
+<details class="fig-faq"><summary><h3>Do pets work?</h3><svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></summary><p>Only if they hold still for the whole minute. A sleeping dog, maybe. An awake one, rarely.</p></details></section>
 <p class="fine byline">By <a href="/about">Stevie McLane</a>. Last changed <time datetime="2026-12-14">14 December 2026</time>.</p>
 </article>
 <section class="more" aria-labelledby="more"><h2 id="more">Read next</h2><ul class="cards"><li><a href="/figurine-from-a-photo"><b>A figurine from one photo, or from a scan?</b></a><p>Figurines made from one photo have a guessed back and sides. Ones from a scan are copied from all round. How to tell which a shop makes, and which to choose.</p></li><li><a href="/figurine-gift"><b>Giving a figurine of someone as a gift</b></a><p>Planning a 3D figurine of a child, couple, graduate or grandparent as a gift: who to film, when to film them, what to wear, and how to keep it a surprise.</p></li><li><a href="/3d-print-yourself"><b>How to 3D print yourself</b></a><p>How to 3D print a person: film them, make the scan, pick a size, and choose between colour and one-colour printing. What survives at 5, 10 and 15 cm tall.</p></li></ul></section></main>
