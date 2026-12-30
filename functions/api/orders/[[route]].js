@@ -8,7 +8,7 @@
 //   owner only (OWNER_EMAIL, signed in): GET /api/orders, GET /api/orders/<id>/model, POST /api/orders/<id>/status { status, tracking }
 import { currentUser, sameOrigin, rateOk, isOwner } from '../../_lib/auth.js';
 import { newId } from '../../_lib/jobs.js';
-import { sizeOk, MODEL_BYTES, DRAFT_MS, ID, NEXT, isOpen, customerPrice, atCost, betaCode, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm, checkoutEnds } from '../../_lib/orders.js';
+import { sizeOk, MODEL_BYTES, DRAFT_MS, ID, NEXT, isOpen, customerPrice, costPrice, SHIP_TO, cheapest, atCost, betaCode, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm, checkoutEnds } from '../../_lib/orders.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, error) => json({ error }, status);
 
@@ -22,11 +22,17 @@ async function mail(env, to, subject, lines) { // told by email as well as on th
   await fetch(env.RESEND_API || 'https://api.resend.com/emails', { method: 'POST', headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.EMAIL_FROM || 'splatify <hello@splatify.net>', to: [to], subject, text: lines.join('\n\n') }) }).catch(() => {});
 }
 
+// What Otto asks to ship it, in cents, or null. Asking orders and charges nothing
+async function shipping(env, o) {
+  const r = await otto(env, '/quotes', { method: 'POST', body: JSON.stringify({ items: [{ model_id: o.otto_model, longest_dimension_mm: o.longest, quantity: 1 }], shipping_address: SHIP_TO, allow_unverified_address: true }) }).catch(e => ({ body: String(e) })), c = r.ok ? cheapest(r.body) : null;
+  if (!c) console.log('shipping quote', r.status, JSON.stringify(r.body).slice(0, 300)); return c;
+}
+
 // Stripe says this order's payment page was paid. Once only, however often it's said
 async function paidFor(env, db, o, s, origin) {
   const done = await db.prepare("UPDATE orders SET status = 'paid', payment = ?, email = ?, updated_at = ? WHERE id = ? AND status = 'quoted'").bind(s.payment_intent || null, s.customer_details?.email || null, Date.now(), o.id).run(); if (!done.meta.changes) return;
   await mail(env, s.customer_details?.email, `We've got your figurine order: ${o.name}`, [`Thank you. Your ${o.mm / 10} cm figurine of ${o.name} is ordered.`, 'Next, we check your model by eye before anything is printed. We email you again when it ships.', `Follow it here: ${origin}/#/order/${o.id}`]);
-  await mail(env, env.OWNER_EMAIL, `New figurine order: ${o.name}, ${o.mm / 10} cm`, [`Paid $${(s.amount_total / 100).toFixed(2)}${atCost(o) ? ', the beta price: shipping isn’t in it' : ''}. Check the model, then order the print.`, `${origin}/#/orders`]);
+  await mail(env, env.OWNER_EMAIL, `New figurine order: ${o.name}, ${o.mm / 10} cm`, [`Paid $${(s.amount_total / 100).toFixed(2)}${atCost(o) ? `, the beta price: $${(o.otto_price / 100).toFixed(2)} for the print and $${(o.ship / 100).toFixed(2)} for shipping` : ''}. Check the model, then order the print.`, `${origin}/#/orders`]);
 }
 
 export async function onRequest({ request, env, params }) {
@@ -77,7 +83,7 @@ export async function onRequest({ request, env, params }) {
         const r = await otto(env, `/models/${o.otto_model}`);
         if (r.ok && r.body.status === 'ready') {
           const p = await otto(env, '/prices', { method: 'POST', body: JSON.stringify({ items: [{ model_id: o.otto_model, longest_dimension_mm: o.longest, quantity: 1 }] }) }), it = p.ok && p.body.items?.[0];
-          if (it) { const cost = it.unit_price + (it.repair?.fee || 0); await db.prepare("UPDATE orders SET status = 'quoted', otto_price = ?, price = ?, updated_at = ? WHERE id = ? AND status = 'pricing'").bind(cost, customerPrice(cost), Date.now(), id).run(); } // once: a second answer, late, put the full price back over a beta code's
+          if (it) { const cost = it.unit_price + (it.repair?.fee || 0), ship = await shipping(env, o); await db.prepare("UPDATE orders SET status = 'quoted', otto_price = ?, ship = ?, price = ?, updated_at = ? WHERE id = ? AND status = 'pricing'").bind(cost, ship, customerPrice(cost), Date.now(), id).run(); } // once: a second answer, late, put the full price back over a beta code's
         } else if (r.ok && r.body.status !== 'processing') await set(db, id, { status: 'failed', reason: (r.body.status_reasons || []).map(x => x.message || x.code).join('; ').slice(0, 300) || 'the printer refused it' });
         o = await get(db, id);
       } else if (o.status === 'quoted' && o.session) { // Stripe is asked, not only waited for: the first live order stood unconfirmed for minutes after it was paid (2026-12-30)
@@ -95,9 +101,10 @@ export async function onRequest({ request, env, params }) {
       if (!(await rateOk(db, `order-code:${request.headers.get('cf-connecting-ip') || 'unknown'}`, 10, 3600000))) return err(429, 'That’s a lot of tries in an hour. Wait a little, then try again.');
       if (!betaCode(env, body.code)) return err(400, 'That code isn’t one we know.');
       if (o.status !== 'quoted') return err(409, o.status === 'pricing' ? 'The price isn’t back yet.' : 'This order has already been paid for.');
+      if (!o.ship) { const ship = await shipping(env, o); if (!ship) return err(502, 'The shipping price didn’t come back. Try again in a minute.'); await set(db, id, { ship }); o = await get(db, id); }
       // a payment page already open still asks the old price: closed first, so it can't be paid as well
       if (!atCost(o) && o.session && Date.now() - o.session_at < 22 * 3600000 && !(await stripe(env, `/checkout/sessions/${o.session}/expire`, '', `${o.session}-expire`)).ok) return err(409, 'A payment page for this order is still open. Try again in a minute.');
-      if (!atCost(o)) await set(db, id, { price: o.otto_price, session: null, session_url: null, session_at: null });
+      if (!atCost(o)) await set(db, id, { price: costPrice(o), session: null, session_url: null, session_at: null });
       return json(publicOrder(await get(db, id)));
     }
     if (sub === 'checkout') {

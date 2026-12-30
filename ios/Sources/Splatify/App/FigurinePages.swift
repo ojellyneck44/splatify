@@ -205,7 +205,7 @@ struct FigurinePage: View {
         let ready = order?.status == "quoted", shut = order?.status == "closed", failed = order?.status == "failed"
         let extra = [("hollow", "hollow"), ("thicken", "thin parts thickened"), ("stand", "on a stand"), ("seat", "seat taken off"), ("grass", "shoes built for grass"), ("costume", "costume head as scanned")].filter { on($0.0) }.map(\.1)
         Text("Your order").title(20)
-        line(job.name, ([own ? "Your own size" : sizes.first { $0.0 == mm }?.1 ?? "", cm(mm)] + extra).joined(separator: ", ")); line("Shipping in the US", order?.atCost == true ? "Not included" : "Included"); line("When", lead)
+        line(job.name, ([own ? "Your own size" : sizes.first { $0.0 == mm }?.1 ?? "", cm(mm)] + extra).joined(separator: ", ")); line("Shipping in the US", "Included"); line("When", lead)
         line("Total", ready ? dollars(order?.price ?? 0) : shut ? guess(mm) : failed ? "Not available" : "Getting the exact price…", big: ready)
         if shut { Callout(Text("Ordering isn’t open yet.").bold() + Text(" Your scan is kept, so you can come back and order this one later.")) }
         else if failed { Callout(Text("The printer can’t take this one.").bold() + Text(" \(order?.reason ?? "")"), kind: .bad) }
@@ -218,7 +218,7 @@ struct FigurinePage: View {
             Tick(title: "I’ve looked at it all round", note: "It’s printed as shown here. No refunds for a change of mind once printing starts.", on: looked) { looked.toggle(); note = "" }
             Tick(title: "I’m allowed to have this made", note: "It’s me, or the person in it said yes. For a child, I’m their parent or guardian, or have that person’s OK.", on: agreed) { agreed.toggle(); note = "" }
         }
-        if ready, order?.atCost == true { Callout(Text("Beta price.").bold() + Text(" You pay only what the print costs to make. Shipping is charged separately.")) }
+        if ready, order?.atCost == true { Callout(Text("Beta price.").bold() + Text(" You pay only what the print and its shipping cost.")) }
         else if ready { HStack(spacing: 10) { TextField("Discount code", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled().submitLabel(.done).onSubmit(apply).field(); Button("Apply", action: apply).buttonStyle(.big()).fixedSize().disabled(code.isEmpty || opening) } }
         if !note.isEmpty { Text(note).font(.geist(14)).foregroundStyle(Ink.signal) }
         if !shut, !failed { Button(opening ? "Opening the payment page…" : ready ? "Pay \(dollars(order?.price ?? 0))" : "Getting the price…") { checkout() }.buttonStyle(.big(.primary)).disabled(!ready || opening) }

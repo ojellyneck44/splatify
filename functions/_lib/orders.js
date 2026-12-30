@@ -17,14 +17,17 @@ export const isOpen = env => !!(env.DB && env.BUCKET && env.OTTO_API_KEY && env.
 export const customerPrice = otto => Math.max(4900, Math.ceil((otto * 1.6 + 2500) / 1000) * 1000 - 100);
 
 // The beta code (2026-12-27): BETA_CODE, a server setting so it isn't in the public code; without it no code works. The order then costs what Otto asks for
-// the print, to the cent. Otto adds its shipping, by the address, when the print is ordered there.
-export const atCost = o => !!o.price && o.price === o.otto_price, betaCode = (env, code) => !!env.BETA_CODE && String(code || '').replace(/\s/g, '').toUpperCase() === env.BETA_CODE.replace(/\s/g, '').toUpperCase();
+// the print and to ship it, to the cent (shipping since 2026-12-30, at the owner's word). The buyer's address is only asked for on Stripe's page, after the
+// price, so shipping is Otto's cheapest to the far side of the country from its Nevada shop: the State House in Boston.
+export const SHIP_TO = { name: 'splatify quote', line1: '24 Beacon St', city: 'Boston', state: 'MA', postal_code: '02133', country: 'US' };
+export const cheapest = q => { const c = (q?.shipping_options || []).map(x => x.totals?.shipping).filter(v => Number.isInteger(v) && v > 0); return c.length ? Math.min(...c) : null; };
+export const costPrice = o => o.otto_price + o.ship, atCost = o => !!o.price && !!o.ship && o.price === costPrice(o), betaCode = (env, code) => !!env.BETA_CODE && String(code || '').replace(/\s/g, '').toUpperCase() === env.BETA_CODE.replace(/\s/g, '').toUpperCase();
 
 let ready = false;
 export async function ordersDb(env) {
   const db = await authDb(env);
   if (!ready) { await db.prepare(`CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, job TEXT NOT NULL, name TEXT NOT NULL, mm INTEGER NOT NULL, longest INTEGER NOT NULL,
-    status TEXT NOT NULL, price INTEGER, otto_price INTEGER, otto_model TEXT, reason TEXT, session TEXT, session_url TEXT, session_at INTEGER, payment TEXT, email TEXT, tracking TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`).run(); ready = true; }
+    status TEXT NOT NULL, price INTEGER, otto_price INTEGER, otto_model TEXT, reason TEXT, session TEXT, session_url TEXT, session_at INTEGER, payment TEXT, email TEXT, tracking TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, ship INTEGER)`).run(); await db.prepare('ALTER TABLE orders ADD COLUMN ship INTEGER').run().catch(() => {}); /* there already */ ready = true; }
   return db;
 }
 export const modelKey = id => `orders/${id}/model.glb`;
@@ -54,7 +57,7 @@ export const checkoutEnds = (now = Date.now()) => (Math.floor(now / 3600000) + 2
 export function checkoutForm(o, origin, ends = checkoutEnds()) {
   const f = new URLSearchParams(), cm = o.mm / 10;
   for (const [k, v] of Object.entries({ mode: 'payment', expires_at: ends, client_reference_id: o.id, 'metadata[order]': o.id, 'payment_intent_data[metadata][order]': o.id, 'payment_intent_data[metadata][policy]': POLICY, 'metadata[policy]': POLICY, 'line_items[0][quantity]': 1, 'line_items[0][price_data][currency]': 'usd', 'line_items[0][price_data][unit_amount]': o.price,
-    'line_items[0][price_data][product_data][name]': `${cm} cm figurine: ${o.name}`, 'line_items[0][price_data][product_data][description]': atCost(o) ? 'Beta price: what the print costs to make. Shipping is not included.' : 'Printed in full colour from your scan. Shipping in the US included.',
+    'line_items[0][price_data][product_data][name]': `${cm} cm figurine: ${o.name}`, 'line_items[0][price_data][product_data][description]': atCost(o) ? 'Beta price: what the print and its shipping cost. Shipping in the US included.' : 'Printed in full colour from your scan. Shipping in the US included.',
     'shipping_address_collection[allowed_countries][0]': 'US', 'custom_text[submit][message]': SUBMIT, success_url: `${origin}/#/order/${o.id}`, cancel_url: `${origin}/#/s/${o.job}/figurine` })) f.set(k, String(v));
   return f;
 }

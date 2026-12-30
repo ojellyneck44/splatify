@@ -26,8 +26,8 @@ If it won't print well, refund it in Stripe, then press "I've refunded it".
 ## The beta code (2026-12-27)
 
 `BETA_CODE`, a secret like the others: typed on the order page (site and app), it drops the total to exactly what Otto asks for the
-print, with no margin. Shipping isn't in it: Otto charges that, by the address, when you order the print there. Stripe still keeps
-its card fee. Anyone who knows the code can use it, and you would pay Otto's shipping on their order. To end it:
+print and to ship it, with no margin. The address comes after the price, on Stripe's page, so shipping is Otto's cheapest to Boston, the
+far side of the country from its shop. Stripe still keeps its card fee, which you cover. To end it:
 `npx wrangler pages secret delete BETA_CODE --project-name splatlet`, then `npm run deploy`.
 
 ## How it's made (2026-12-15)
