@@ -29,14 +29,39 @@ const bar = n => `<ol class="fg-steps" aria-label="Steps">${STEPS.map((t, i) => 
 // What it is, what it takes, and where to start.
 export async function renderIntro(el, { scans, start, guide }) {
   const s = await shop(), orders = myOrders().filter(o => [...Object.keys(AT), 'refunded'].includes(o.status)), WORD = { paid: 'Ordered', confirmed: 'Confirmed', printing: 'Being printed', shipped: 'Shipped', delivered: 'Delivered', refunded: 'Refunded' };
-  el.innerHTML = `<div class="pass"><h1 class="mp-title">Real-life 3D figurines, from a quick video</h1><p class="muted">Walk round someone for a minute, turn their full-colour 3D model round from every angle, and get it printed and mailed to you.</p><div class="fg-hero-wrap" id="fg-hero-wrap"><img class="fg-hero" src="/media/figurines.jpg?v=4" width="1600" height="974" alt="Three full-colour 15 cm figurine models of real people without stands"></div>${s.open ? '' : '<p class="callout"><strong>Ordering isn’t open yet.</strong> You can make the scan now and see how the figurine would look.</p>'}</div>
-    ${orders.length ? `<section class="mp-card" aria-labelledby="fg-mine"><h2 id="fg-mine">Your orders</h2><ul class="fg-scans">${orders.map(o => `<li><a class="nav-row" href="#/order/${o.id}"><span class="nav-text"><b>${esc(o.name)}</b><span>${WORD[o.status]}</span></span>${chev}</a></li>`).join('')}</ul></section>` : ''}
-    <section class="mp-card" aria-labelledby="fg-how"><h2 id="fg-how">How it works</h2>
-      <ol class="how fg-how"><li><span class="n">1</span><div><strong>Film them</strong><p>About a minute, walking round them three times.</p></div></li><li><span class="n">2</span><div><strong>Wait for the scan</strong><p>Usually 10 to 30 minutes, depending on the device: your own phone or computer. A computer gives a better face.</p></div></li><li><span class="n">3</span><div><strong>See the figurine before you pay</strong><p>Turn it round on screen and pick a size. If it isn’t right, film again for free.</p></div></li><li><span class="n">4</span><div><strong>It comes in the mail</strong><p>We check every one by eye before printing. ${LEAD} United States only for now.</p></div></li></ol>
-      <button class="btn" type="button" id="fg-guide">See how to film them well</button></section>
-    <section class="mp-card" aria-labelledby="fg-start"><h2 id="fg-start">${scans.length ? 'Start from a scan' : 'Start here'}</h2>
-      <button class="btn big primary" type="button" id="fg-new">Film someone new</button>
-      ${scans.length ? `<ul class="fg-scans">${scans.slice(0, 12).map(j => `<li><a class="nav-row" href="#/s/${j.id}/figurine"><img class="thumb" src="/api/jobs/${j.id}/pic.jpg" alt=""><span class="nav-text"><b>${esc(j.name)}</b></span>${chev}</a></li>`).join('')}</ul>` : '<p class="muted">Your first step is the video. You don’t pay anything until you’ve seen the figurine.</p>'}</section>${s.owner ? `<a class="nav-row" href="#/orders"><span class="nav-text"><b>Orders to make</b><span>Only you see this</span></span>${chev}</a>` : ''}`;
+  el.innerHTML = `<div class="pass fg-app-hero">
+      <div class="fg-intro">
+        <div class="fg-intro-copy">
+          <h1 class="mp-title">Real-life 3D figurines, from a quick video</h1>
+          <p class="muted">Walk round someone for a minute, turn their full-colour 3D model round from every angle, and get it printed and mailed to you.</p>
+          ${s.open ? '' : '<p class="callout"><strong>Ordering isn’t open yet.</strong> You can make the scan now and see how the figurine would look.</p>'}
+          <div class="fg-cta-row">
+            <button class="btn big primary" type="button" id="fg-new">Film someone new</button>
+            <button class="btn ghost" type="button" id="fg-guide">See how to film them well</button>
+          </div>
+        </div>
+        <div class="fg-sizes" aria-label="Available sizes">
+          <span class="fg-size">7.5 cm</span>
+          <span class="fg-size">10 cm</span>
+          <span class="fg-size">15 cm</span>
+          <span class="fg-size-note">Full-colour print · Ships in the US</span>
+        </div>
+      </div>
+      <div class="fg-hero-wrap" id="fg-hero-wrap"><img class="fg-hero" src="/media/figurines.jpg?v=4" width="1600" height="974" alt="Three full-colour 15 cm figurine models of real people without stands"></div>
+    </div>
+    ${orders.length ? `<section class="mp-card fg-app-full" aria-labelledby="fg-mine"><h2 id="fg-mine">Your orders</h2><ul class="fg-scans">${orders.map(o => `<li><a class="nav-row" href="#/order/${o.id}"><span class="nav-text"><b>${esc(o.name)}</b><span>${WORD[o.status]}</span></span>${chev}</a></li>`).join('')}</ul></section>` : ''}
+    ${scans.length ? `<section class="mp-card fg-app-full" aria-labelledby="fg-start"><div class="fg-app-head"><h2 id="fg-start">Start from a scan</h2><span class="day-count">${scans.length}</span></div>
+      <ul class="fg-scan-grid">${scans.slice(0, 12).map(j => `<li><a class="fg-scan-tile" href="#/s/${j.id}/figurine"><img class="thumb" src="/api/jobs/${j.id}/pic.jpg" alt=""><span class="fg-scan-name"><b>${esc(j.name)}</b>${chev}</span></a></li>`).join('')}</ul></section>` : `<section class="mp-card fg-app-full"><p class="muted">Your first step is the video. You don’t pay anything until you’ve seen the figurine.</p></section>`}
+    <section class="fg-sec fg-app-full" aria-labelledby="fg-how">
+      <h2 id="fg-how">How it works</h2>
+      <ol class="fg-steps-grid">
+        <li><span class="fg-step-n">01</span><b>Film them</b><p>About a minute, walking round them three times.</p></li>
+        <li><span class="fg-step-n">02</span><b>Wait for the scan</b><p>Usually 10 to 30 minutes on your own phone or computer. A computer gives a better face.</p></li>
+        <li><span class="fg-step-n">03</span><b>See it before you pay</b><p>Turn it round on screen and pick a size. If it isn’t right, film again for free.</p></li>
+        <li><span class="fg-step-n">04</span><b>It comes in the mail</b><p>We check every one by eye before printing. ${LEAD} United States only for now.</p></li>
+      </ol>
+    </section>
+    ${s.owner ? `<a class="nav-row fg-app-full" href="#/orders"><span class="nav-text"><b>Orders to make</b><span>Only you see this</span></span>${chev}</a>` : ''}`;
   el.querySelector('#fg-new').addEventListener('click', start); el.querySelector('#fg-guide').addEventListener('click', guide);
   let stopTrio = null;
   import('./hero-trio.js?v=5').then(m => m.mountHeroTrio(el.querySelector('#fg-hero-wrap'))).then(fn => { stopTrio = fn; }).catch(() => {});
