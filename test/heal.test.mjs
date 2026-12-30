@@ -23,6 +23,12 @@ test('a red bump is healed: gone, the dome closed in its own colour, everything 
   assert.equal(red, 0); assert.ok(inside > 60, `${inside} there`); assert.ok(off < 0.02, `${off} off the dome`); assert.ok(green / inside < 0.02, `${green / inside} off in colour`);
   for (let i = 0; i < before.n; i++) if (!H.gone(i)) assert.equal(s.pos[3 * i], before.pos[3 * i]);
 });
+test('a hole across two things keeps the line between them, each side in its own colour', async () => {
+  const d = dome(), P = PROPS.length; for (let i = 0; i < d.n; i++) { const x = d.data[i * P], dark = x < 0, bad = Math.hypot(x, d.data[i * P + 1]) < 0.06; if (bad) for (let a = 0; a < 3; a++) d.data[i * P + a] /= 1.03; (bad ? [0.9, 0.1, 0.1] : dark ? [0.2, 0.15, 0.12] : [0.85, 0.7, 0.62]).forEach((v, c) => { d.data[i * P + 3 + c] = dc(v); }); }
+  const H = openSplat(await new Blob(compressPly(d).parts).arrayBuffer()), eye = [0, 0, 3]; assert.ok(H.stroke([H.pick(eye, [0, 0, -1])], 0.1, eye).added);
+  const s = readSplats(await H.save().arrayBuffer()); let n = 0, wrong = 0; for (let i = 0; i < s.n; i++) { const p = s.pos.subarray(3 * i, 3 * i + 3); if (s.alpha[i] < 0.01 || p[2] < 0 || Math.hypot(p[0], p[1]) > 0.09 || Math.abs(p[0]) < 0.02) continue; n++; wrong += Math.abs(s.rgb[3 * i] - (p[0] < 0 ? 0.2 : 0.85)) > 0.15; }
+  assert.ok(n > 20 && wrong < 0.05 * n, `${wrong} of ${n}`);
+});
 test('undo puts it back, and erasing closes nothing', async () => {
   const buf = await file(), H = openSplat(buf), eye = [0, 0, 3], hit = H.pick(eye, [0, 0, -1]), was = new Uint8Array(await H.save().arrayBuffer());
   const e = H.stroke([hit], 0.08, eye, true); assert.ok(e.changed > 20 && !e.added); H.stroke([[0.3, 0, 0.954]], 0.08, eye); assert.equal(H.healed.length, 2);

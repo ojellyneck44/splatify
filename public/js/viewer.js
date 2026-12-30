@@ -91,7 +91,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   });
   let brush = null;
   // o: { save(blob, spots), restore(), onEnd() }
-  const touchUp = async o => { if (brush || !app.root.findByName('splat')) return; brush = true; const { mountHeal } = await import('./heal-brush.js?v=4'); if (dead) return; brush = mountHeal({ pc, cam, controls, stage, url: sogUrl, healed: view.healed, swap, ...o, onEnd: () => { brush = null; o.onEnd?.(); } }); };
+  const touchUp = async o => { if (brush || !app.root.findByName('splat')) return; brush = true; const { mountHeal } = await import('./heal-brush.js?v=5'); if (dead) return; brush = mountHeal({ pc, cam, controls, stage, url: sogUrl, healed: view.healed, swap, ...o, onEnd: () => { brush = null; o.onEnd?.(); } }); };
 
   return { app, touchUp, destroy: () => { dead = true; brush?.destroy?.(); backer?.terminate(); video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
 }

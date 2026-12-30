@@ -21,7 +21,7 @@ export function mountHeal({ pc, cam, controls, stage, url, healed = [], swap, sa
     <div><label>Size<input type="range" min="10" max="90" value="34" aria-label="Brush size"></label><button type="button" class="hb-undo" disabled>Undo</button></div>
     <div><button type="button" class="hb-off">Cancel</button>${healed.length ? '<button type="button" class="hb-first">Original</button>' : ''}<button type="button" class="hb-save" disabled>Save</button></div>`;
   stage.classList.add('hb-on'); stage.append(paint, ui); controls.setAuto(false);
-  const $ = s => ui.querySelector(s), note = $('p'), size = $('input'), W = new Worker(new URL('./heal-worker.js?v=4', import.meta.url), { type: 'module' });
+  const $ = s => ui.querySelector(s), note = $('p'), size = $('input'), W = new Worker(new URL('./heal-worker.js?v=5', import.meta.url), { type: 'module' });
   let mode = 'turn', busy = true, line = null, at = null, blob = null, steps = 0, spots = [], sure = false;
   const say = t => { note.textContent = t; }, set = m => { mode = m; for (const b of ui.querySelectorAll('[data-m]')) b.setAttribute('aria-pressed', String(b.dataset.m === m)); paint.classList.toggle('off', m === 'turn'); at = null; draw(); if (!busy) say(HINT[m]); };
   const paintUi = () => { $('.hb-undo').disabled = busy || !steps; $('.hb-save').disabled = busy || !steps; const f = $('.hb-first'); if (f) f.disabled = busy; };

@@ -100,24 +100,36 @@ export function openSplat(buf) {
     // evened over about half a brush: the lie of the surface without its relief
     const flat = (() => { let a = depth, on = i => same[i] || hole[i]; for (let t = 0; t < 14; t++) { const b = a.slice(); for (let i = 0; i < n; i++) { if (!on(i)) continue; const x = i % w; let q = a[i], c = 1; for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < n && on(j)) { q += a[j]; c++; } b[i] = q / c; } a = b; } return a; })();
     // what a plain fill would be: the colours round the hole carried across it. What's copied shouldn't stray far from that: beside a cheek is a mouth
-    const plain = pic.rgb.slice(), round = Uint8Array.from({ length: n }, (_, i) => (same[i] && !hole[i] && near[i] < BR + 4 ? 1 : 0)); spread(plain, 3, w, h, hole, round);
-    const soft = [0, 1, 2].map(a => { const v = new Float32Array(n), m = new Float32Array(n); for (let i = 0; i < n; i++) if (same[i] && !hole[i]) { v[i] = pic.rgb[3 * i + a]; m[i] = 1; } const p = blur1(v, w, h, 3), q = blur1(m, w, h, 3); return p.map((x, i) => x / (q[i] || 1)); });
+    const rimOf = k => Uint8Array.from({ length: n }, (_, i) => (same[i] && !hole[i] && near[i] < BR + 4 && (k < 0 || side[i] === k) ? 1 : 0)), plain = pic.rgb.slice(); let side = null; spread(plain, 3, w, h, hole, rimOf(-1));
+    // Where no patch fits a rim of two things (hair, and the forehead under a gap in it), the line between them is carried on across the hole and each
+    // side closed from its own kind: averaged over both, the owner's hair came out pale and blurred (2026-12-29)
+    const twoSides = () => {
+      if (side) return false; side = new Int8Array(n).fill(-1); const rim = [], at = i => [pic.rgb[3 * i], pic.rgb[3 * i + 1], pic.rgb[3 * i + 2]], d = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), light = i => pic.rgb[3 * i] + pic.rgb[3 * i + 1] + pic.rgb[3 * i + 2]; for (let i = 0; i < n; i++) if (same[i] && !hole[i] && near[i] < 1.7 * BR) rim.push(i); if (rim.length < 80) return false;
+      rim.sort((a, b) => light(a) - light(b)); let c = [at(rim[rim.length >> 3]), at(rim[rim.length - 1 - (rim.length >> 3)])], g; for (let t = 0; t < 8; t++) { g = [[], []]; for (const i of rim) g[d(at(i), c[0]) <= d(at(i), c[1]) ? 0 : 1].push(i); if (g[0].length < 40 || g[1].length < 40) return false; c = g.map(l => [0, 1, 2].map(a => l.reduce((q, i) => q + pic.rgb[3 * i + a], 0) / l.length)); }
+      const apart = d(c[0], c[1]), loose = g.reduce((q, l, k) => q + l.reduce((e, i) => e + d(at(i), c[k]), 0), 0) / rim.length; if (apart < 0.15 || apart < 2.5 * loose) return false;
+      const lean = new Float32Array(n), known = rimOf(-1); g.forEach((l, k) => { for (const i of l) { side[i] = k; lean[i] = k; } }); spread(lean, 1, w, h, hole, known); for (let i = 0; i < n; i++) if (hole[i]) side[i] = lean[i] > 0.5 ? 1 : 0;
+      for (const k of [0, 1]) { const q = pic.rgb.slice(); spread(q, 3, w, h, hole, rimOf(k)); for (let i = 0; i < n; i++) if (hole[i] && side[i] === k) for (let a = 0; a < 3; a++) plain[3 * i + a] = q[3 * i + a]; } return true;
+    };
+    const softened = k => [0, 1, 2].map(a => { const v = new Float32Array(n), m = new Float32Array(n); for (let i = 0; i < n; i++) if (same[i] && !hole[i] && (k < 0 || side[i] === k)) { v[i] = pic.rgb[3 * i + a]; m[i] = 1; } const p = blur1(v, w, h, 9), q = blur1(m, w, h, 9); return p.map((x, i) => x / (q[i] || 1)); });
     const out = [], want = new Float32Array(3 * n), ok = i => same[i] && !hole[i];
-    const close = part => { // part: the dabs closed from one place; more than one place where no single one fits
-      const mask = [], edge = []; for (let i = 0; i < n; i++) { const at = part.includes(who[i]); if (at && hole[i]) mask.push(i); else if (at && ok(i) && near[i] < 1.7 * BR) edge.push(i); }
+    const close = (part, k = -1) => { // part: the dabs closed from one place; more than one place where no single one fits. k: only that side
+      const mask = [], edge = []; for (let i = 0; i < n; i++) { const at = part.includes(who[i]) && (k < 0 || side[i] === k); if (at && hole[i]) mask.push(i); else if (at && ok(i) && near[i] < 1.7 * BR) edge.push(i); }
       if (!mask.length) return true; let best = null;
       if (edge.length >= 20) for (let dy = -4 * BR; dy <= 4 * BR; dy += 2) for (let dx = -4 * BR; dx <= 4 * BR; dx += 2) {
         if (Math.hypot(dx, dy) < 1.2 * BR) continue; const o = dy * w + dx, fine = i => { const x = (i % w) + dx, y = ((i / w) | 0) + dy; return x >= 0 && y >= 0 && x < w && y < h && ok(i + o); };
         let c = 0, bad = 0; for (let k = 0; k < mask.length; k += 3) if (!fine(mask[k]) && ++bad > 0.02 * mask.length) break; if (bad > 0.02 * mask.length) continue; // 6% of it at most
-        let m = [0, 0, 0], e = 0; for (let k = 0; k < edge.length; k += 2) { const i = edge[k]; if (!fine(i)) continue; c++; for (let a = 0; a < 3; a++) m[a] += pic.rgb[3 * i + a] - pic.rgb[3 * (i + o) + a]; } if (c < 0.3 * edge.length) continue; m = m.map(v => v / c);
-        for (let k = 0; k < edge.length; k += 2) { const i = edge[k]; if (!fine(i)) continue; for (let a = 0; a < 3; a++) e += (pic.rgb[3 * i + a] - pic.rgb[3 * (i + o) + a] - m[a]) ** 2; e += 0.2 * (((pic.depth[i] - flat[i]) - (pic.depth[i + o] - flat[i + o])) / r) ** 2; }
+        let m = [0, 0, 0], e = 0, rough = 0; for (let k = 0; k < edge.length; k += 2) { const i = edge[k]; if (!fine(i)) continue; c++; for (let a = 0; a < 3; a++) m[a] += pic.rgb[3 * i + a] - pic.rgb[3 * (i + o) + a]; } if (c < 0.3 * edge.length) continue; m = m.map(v => v / c);
+        for (let k = 0; k < edge.length; k += 2) { const i = edge[k]; if (!fine(i)) continue; for (let a = 0; a < 3; a++) e += (pic.rgb[3 * i + a] - pic.rgb[3 * (i + o) + a] - m[a]) ** 2; rough += 0.2 * (((pic.depth[i] - flat[i]) - (pic.depth[i + o] - flat[i + o])) / r) ** 2; }
         let g = 0, gc = 0; for (let k = 0; k < mask.length; k += 5) { const i = mask[k]; if (!fine(i)) continue; gc++; for (let a = 0; a < 3; a++) g += (pic.rgb[3 * (i + o) + a] + m[a] - plain[3 * i + a]) ** 2; }
-        e = e / c + 0.6 * dot(m, m) + 0.7 * g / gc + 2e-5 * Math.hypot(dx, dy) / BR; if (!best || e < best.e) best = { e, o, dx, dy };
+        const fit = e / c + 0.7 * g / gc; e = (e + rough) / c + 0.6 * dot(m, m) + 0.7 * g / gc + 2e-5 * Math.hypot(dx, dy) / BR; if (!best || e < best.e) best = { e, o, dx, dy, fit, rough: rough / c };
       }
-      if (!best && part.length > 1 && edge.length >= 20) { const k = part.length >> 1, a = close(part.slice(0, k)), b = close(part.slice(k)); return a && b; }
+      if (!best && part.length > 1 && edge.length >= 20) { const m = part.length >> 1, a = close(part.slice(0, m), k), b = close(part.slice(m), k); return a && b; }
       if (edge.length < 20) return false;
-      let grain = 0; for (const i of edge) for (let a = 0; a < 3; a++) grain += (pic.rgb[3 * i + a] - soft[a][i]) ** 2 / edge.length;
-      const copied = best && best.e < 2.5 * grain + 4e-4; if (!copied) best = { o: 0, dx: 0, dy: 0 }; // nothing like it nearby: filled plainly
+      // A copy can't match closer than it's uneven there, strands of hair and all: the middle of the rim's, or the sideburn at a cheek's edge let a dark patch
+      // onto the cheek. A difference in tone doesn't count, as it's made up for below
+      const soft = softened(k), middling = f => { const v = edge.map(f).sort((a, b) => a - b); return 1.8 * v[v.length >> 1]; }, grain = middling(i => [0, 1, 2].reduce((e, a) => e + (pic.rgb[3 * i + a] - soft[a][i]) ** 2, 0)), relief = middling(i => 0.2 * ((pic.depth[i] - flat[i]) / r) ** 2);
+      const copied = best && best.fit < (k < 0 ? 3 : 4) * grain + 4e-4 && best.rough < 3 * relief + 1e-3; if (!copied && k < 0 && twoSides()) { const a = close(part, 0), b = close(part, 1); return a || b; }
+      if (!copied) best = { o: 0, dx: 0, dy: 0 }; // nothing like it nearby: filled plainly
       // tone: the step between the two at the edge, carried smoothly across
       const { o, dx, dy } = best, tone = new Float32Array(3 * n), known = new Uint8Array(n), todo = new Uint8Array(n); for (const i of mask) todo[i] = 1; for (const i of edge) { const x = (i % w) + dx, y = ((i / w) | 0) + dy; if (near[i] < BR + 5 && x >= 0 && y >= 0 && x < w && y < h && ok(i + o)) { known[i] = 1; if (copied) for (let a = 0; a < 3; a++) tone[3 * i + a] = pic.rgb[3 * i + a] - pic.rgb[3 * (i + o) + a]; } }
       spread(tone, 3, w, h, todo, known);
@@ -140,10 +152,10 @@ export function openSplat(buf) {
     const left = ids.filter(i => !open.has(i)), m = left.length + out.length, Q = { pos: new Float32Array(3 * m), scale: new Float32Array(3 * m), rot: new Float32Array(4 * m), rgb: new Float32Array(3 * m), alpha: new Float32Array(m) }, all = Array.from({ length: m }, (_, k) => k);
     left.forEach((i, k) => { for (let a = 0; a < 3; a++) { Q.pos[3 * k + a] = S.pos[3 * i + a]; Q.scale[3 * k + a] = S.scale[3 * i + a]; Q.rgb[3 * k + a] = S.rgb[3 * i + a]; } for (let a = 0; a < 4; a++) Q.rot[4 * k + a] = S.rot[4 * i + a]; Q.alpha[k] = S.alpha[i]; });
     out.forEach((q, e) => { const k = left.length + e; Q.pos.set(q.p, 3 * k); Q.scale.set(q.s, 3 * k); Q.rot.set(q.q, 4 * k); Q.alpha[k] = q.alpha; });
-    const cov = covariances(Q, all);
+    const cov = covariances(Q, all); for (const q of out) q.own = q.rgb.slice(); // no further than 0.12 from its own: more only looks right from here
     for (let t = 0; t < 4; t++) {
       out.forEach((q, e) => Q.rgb.set(q.rgb, 3 * (left.length + e))); const now = renderView(Q, all, cov, cam, w, { maxRad: 4 * BR }), off = [0, 1, 2].map(a => blur1(Float32Array.from({ length: n }, (_, i) => (hole[i] && want[3 * i] >= 0 ? want[3 * i + a] - now.rgb[3 * i + a] : 0)), w, h, 1.5));
-      for (const q of out) for (let a = 0; a < 3; a++) q.rgb[a] = Math.max(-0.05, Math.min(1.05, q.rgb[a] + 0.9 * off[a][q.j]));
+      for (const q of out) for (let a = 0; a < 3; a++) q.rgb[a] = Math.max(-0.05, q.own[a] - 0.12, Math.min(1.05, q.own[a] + 0.12, q.rgb[a] + 0.9 * off[a][q.j]));
     }
     return out;
   }
