@@ -488,9 +488,27 @@ function drawRotated(ctx, frame, cw, ch, rot) {
  *  sequentially from the packet list, so the second half of the take
  *  collapses onto the first (skulli.mp4, 2026-09-11: 4628 packets, 2314
  *  frames, "ends" at 46 of 93 s). */
+// splatify: WebKit hands frames over in the order they're stored, not shown (0 67 33 17 50 ms: iPhone videos have B-frames). The capture took
+// every late one for skipped, so an iPhone lost 33 of 135 picks and the back of a scan with them (Splat 36, 2026-12-29), and the motion was
+// measured between shuffled frames. times: every packet's, sorted. A frame waits only while an earlier one is still to come: none do where the
+// decoder keeps the order. `most`: a packet that never becomes a frame (field-coded, dropped) mustn't hold up the rest.
+export function inOrder(times, most = 4) {
+  const held = []; let next = 0;
+  return (f, flush = false) => { // the frames that may go now
+    if (f) { held.push(f); held.sort((a, b) => a.timestamp - b.timestamp); }
+    const out = [];
+    while (held.length && (flush || held.length > most || next >= times.length || held[0].timestamp <= times[next] + 100)) {
+      const h = held.shift(); out.push(h); while (next < times.length && times[next] <= h.timestamp + 100) next++;
+    }
+    return out;
+  };
+}
+
 async function runDecoder(MB, track, startPacket, onFrame) {
   const cfg = await track.getDecoderConfig();
-  const queue = [];
+  const queue = [], sink = new MB.EncodedPacketSink(track), times = [];
+  for await (const p of sink.packets(startPacket, undefined, { metadataOnly: true })) times.push(p.timestamp * 1e6);
+  const order = inOrder(times.sort((a, b) => a - b));
   let err = null, stop = false, pumping = null;
   // outputs are hardware-backed and few: close them as they arrive (a pump
   // driven from the output callback), never hold them until the next packet —
@@ -505,9 +523,8 @@ async function runDecoder(MB, track, startPacket, onFrame) {
       }
     } finally { pumping = null; }
   })());
-  const dec = new VideoDecoder({ output: (f) => { queue.push(f); pump(); }, error: (e) => { err = e; } });
+  const dec = new VideoDecoder({ output: (f) => { queue.push(...order(f)); if (queue.length) pump(); /* on an empty queue it would never start again */ }, error: (e) => { err = e; } });
   dec.configure(cfg);
-  const sink = new MB.EncodedPacketSink(track);
   try {
     for await (const p of sink.packets(startPacket)) {
       if (err) throw err;
@@ -516,10 +533,12 @@ async function runDecoder(MB, track, startPacket, onFrame) {
       while (dec.decodeQueueSize > 16 && !err && !stop) await new Promise((r) => setTimeout(r, 0));
     }
     if (!stop && !err) await dec.flush();
+    queue.push(...order(null, true));
     await pump();
     if (err) throw err;
   } finally {
     try { dec.close(); } catch {}
+    queue.push(...order(null, true));
     while (queue.length) queue.shift().close();
   }
 }
@@ -589,7 +608,7 @@ async function extractWebCodecs(file, opts, log, onProgress) {
   if (picks !== sel.picks) log(`review: capturing ${picks.length} frames`);
 
   // ---- pass 2: full-resolution capture of the winners ----
-  // one continuous decode from the key packet before the first winner; each
+  // one continuous decode from the start; each
   // output frame is matched to the next target by timestamp
   const times = picks.map((i) => frames[i].t).sort((x, y) => x - y);
   const half = 0.5 * (frames.length > 1 ? (frames[frames.length - 1].t - frames[0].t) / (frames.length - 1) : 0.02);
@@ -599,8 +618,7 @@ async function extractWebCodecs(file, opts, log, onProgress) {
   const blobs = [];
   let ti = 0;
   if (times.length) {
-    const key = (await psink.getKeyPacket(times[0])) || firstPacket;
-    await runDecoder(MB, track, key, async (frame) => {
+    await runDecoder(MB, track, firstPacket, /* splatify: not a later key frame: frames after it can need ones before it, and WebKit stops there */ async (frame) => {
       const t = frame.timestamp / 1e6;
       while (ti < times.length && times[ti] < t - half) ti++;   // a target the decoder skipped
       if (ti >= times.length) return false;
@@ -616,7 +634,7 @@ async function extractWebCodecs(file, opts, log, onProgress) {
   }
   for (const { blob, t } of blobs) out.push({ source: blob, name: `frame_${String(out.length + 1).padStart(5, '0')}.jpg`, t });
   if (out.length < times.length) log(`captured ${out.length} of ${times.length} winners (decoder skipped the rest)`);
-  return { frames: out, duration, sampled: frames.length, videoW: W, videoH: H, fps, rotation, engine: 'webcodecs', analysis: frames, shots, shot, thumbs };
+  return { frames: out, wanted: times.length, duration, sampled: frames.length, videoW: W, videoH: H, fps, rotation, engine: 'webcodecs', analysis: frames, shots, shot, thumbs };
 }
 
 /** Fallback: <video> element scan at ~10 samples/s, same scorer/selector. */

@@ -120,7 +120,7 @@ const maxGapSec = room ? Math.max(0.12, seconds * 1.1 / maxFrames) : Math.max(0.
   const cropNote = (border ? `, cropped ${r.videoW}x${r.videoH} -> ${border.w}x${border.h}` : '') + (interlaced ? ', deinterlaced' : '');
   return {
     count: r.frames.length,
-    how: `${how}, ${r.frames.length} of ${r.sampled} frames, ${r.videoW}x${r.videoH}${cropNote}${blur}`,
+    how: `${how}, ${r.wanted > r.frames.length ? `${r.wanted - r.frames.length} picks lost by the decoder, ` : ''}${r.frames.length} of ${r.sampled} frames, ${r.videoW}x${r.videoH}${cropNote}${blur}`,
     frames: (async function* () {
       for (const f of r.frames) {
         // The picker's own JPEG goes as it is: saving it again at 1600 px placed 23 of 74 frames of a person video against
