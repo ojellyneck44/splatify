@@ -29,7 +29,7 @@ function split({ positions: p, indices: t, outward = true }, uv) {
 
 // .glb, unlit (the splat's colours already hold the scene's light; lit again they come out dark), with a plain material
 // as the fallback for apps that don't know the unlit extension.
-export function toGlb(mesh, uv, jpeg, name = 'splatify') {
+export function toGlb(mesh, uv, jpeg, name = 'splatify', smooth = false) {
   const { pos, nrm, st, idx } = split(mesh, uv), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < pos.length; i += 3) for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], pos[i + a]); hi[a] = Math.max(hi[a], pos[i + a]); }
   const parts = [pos, nrm, st, idx, jpeg].map(a => new Uint8Array(a.buffer, a.byteOffset, a.byteLength)), views = []; let off = 0;
@@ -39,7 +39,7 @@ export function toGlb(mesh, uv, jpeg, name = 'splatify') {
     extensionsUsed: ['KHR_materials_unlit'],
     meshes: [{ name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 }, indices: 3, material: 0 }] }],
     materials: [{ name: 'splat', pbrMetallicRoughness: { baseColorTexture: { index: 0 }, metallicFactor: 0, roughnessFactor: 1 }, extensions: { KHR_materials_unlit: {} } }],
-    textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }], images: [{ bufferView: 4, mimeType: 'image/jpeg' }],
+    textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9729, minFilter: smooth ? 9987 : 9729 /* not from smaller copies of the picture: its patches lie side by side, and grass beside a trouser leg's came through as pale specks (2026-12-29). A room's are large, and its floors would flicker */, wrapS: 33071, wrapT: 33071 }], images: [{ bufferView: 4, mimeType: 'image/jpeg' }],
     accessors: [
       { bufferView: 0, componentType: 5126, count: pos.length / 3, type: 'VEC3', min: lo, max: hi },
       { bufferView: 1, componentType: 5126, count: nrm.length / 3, type: 'VEC3' },

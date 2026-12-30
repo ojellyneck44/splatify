@@ -7,7 +7,7 @@ import { FITS } from './room-joints.js?v=2';
 import { plates } from './house-furniture.js?v=3';
 import { houseLid } from './house.js?v=54';
 import { surfaceNets, windsOutward, placeMesh, toStl, to3mfTextured, zipSmall, squeezed } from './mesh.js?v=40';
-import { toGlb, toUsdz } from './model-files.js?v=16';
+import { toGlb, toUsdz } from './model-files.js?v=17';
 import { prepareForPrint, printCheck } from './print.js?v=9';
 import { textureMesh } from './texture.js?v=63';
 
@@ -74,7 +74,7 @@ export async function extraFiles(mesh, { s, cams, up, ax, mmPer, format, safe, c
   for (const [i, { name, mesh: m, over, along = ax[0] }] of parts.entries()) {
     const file = `${safe} ${name}`, at = z => placeMesh({ ...m, positions: m.positions.slice() }, { up: z && over ? ax[1].map(v => -v) : ax[1], along: z ? along : ax[0], zUp: z, mmPer: z ? mmPer : mmPer / 1000 }), ext = plain ? 'stl' : format; let blob; if (plain && m.room && bed) { loose.push({ name, mesh: at(true) }); continue; }
     if (plain || !m.room) blob = toStl(at(true), file); // a lid is one colour
-    else { const tex = cache.paint ? await cache.paint(m, { atlasSize: 2048 }) : textureMesh(s, m, cams, { up, pics: cache.pics, atlasSize: 2048 }), c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h); c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0); const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer()); blob = format === 'glb' || format === 'usdz' ? await (format === 'glb' ? toGlb : toUsdz)(at(false), tex.uv, jpeg, file) : await to3mfTextured(at(true), tex.uv, jpeg, file, zipSmall); }
+    else { const tex = cache.paint ? await cache.paint(m, { atlasSize: 2048 }) : textureMesh(s, m, cams, { up, pics: cache.pics, atlasSize: 2048 }), c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h); c.getContext('2d').putImageData(new ImageData(tex.atlas.rgba, tex.atlas.w, tex.atlas.h), 0, 0); const jpeg = new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 })).arrayBuffer()); blob = format === 'glb' || format === 'usdz' ? await (format === 'glb' ? toGlb : toUsdz)(at(false), tex.uv, jpeg, file, true) : await to3mfTextured(at(true), tex.uv, jpeg, file, zipSmall); }
     files.push([`${file}.${m.room ? ext : 'stl'}`, new Uint8Array(await blob.arrayBuffer())]); onProgress((i + 1) / parts.length);
   }
   const P = plates(loose, bed || []); for (const [i, p] of P.entries()) { const file = `${safe} furniture plate${P.length > 1 ? ` ${i + 1}` : ''}`; files.push([`${file}.stl`, new Uint8Array(await toStl(p.mesh, file).arrayBuffer())]); }

@@ -8,16 +8,16 @@ import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, t
 import { headOf } from './thumb.js?v=31';
 import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=9';
 import { ringCams, textureMesh, drawSteps, pickFace, inSpots } from './texture.js?v=63';
-import { toGlb, toObjZip, toUsdz } from './model-files.js?v=16';
+import { toGlb, toObjZip, toUsdz } from './model-files.js?v=17';
 import { modelBox } from './isolate.js?v=13';
 import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=94';
 import { roomSpans } from './room.js?v=15';
 import { paintHouse, readPhotos } from './housepaint.js?v=17';
 import { slabs } from './houseedge.js?v=3';
 import { readCloud } from './stereo.js?v=1';
-import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=102';
+import { cutRoomUp, piecesZip, fitTest, thingsOf, extraFiles } from './room-print.js?v=103';
 import { rig } from './rig.js?v=4';
-import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=7';
+import { toPartsGlb, toRiggedGlb, skinArrays, posed, turn3, cutBridges } from './figure.js?v=9';
 import { retarget, localTurns } from './retarget.js?v=3';
 import { toSplatGlb } from './splat-glb.js?v=1';
 import { makeModel, fitBody } from './bodyfit.js?v=1';
@@ -207,7 +207,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       if (format === '3mf') blob = await to3mfTextured(placed, tex.uv, printJpeg, name, zipSmall);
       else if (format === 'stl') blob = toStl(placed, name);
       else if (format === 'obj') blob = toObj(placed, name);
-      else if (format === 'glb' || format === 'usdz') blob = await TEXTURED[format](placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: false, heightMm: heightMm / 1000, mmPer: mmPer && mmPer / 1000 }), tex.uv, printJpeg, name);
+      else if (format === 'glb' || format === 'usdz') blob = await TEXTURED[format](placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: false, heightMm: heightMm / 1000, mmPer: mmPer && mmPer / 1000 }), tex.uv, printJpeg, name, asRoom);
       if (format === 'check' && !asRoom) check.pose = poseCheck(placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: 1000 }).positions);
       let things = null, zipped = false;
       if (asRoom && format === 'check') things = thingsOf(mesh, view.shape, mmPer);
@@ -271,7 +271,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       blob = new Blob([toPartsGlb({ ...placed, positions: R.positions, outward: tex.outward !== false }, tex.uv, jpeg, RA, name, { removed: AF.removed, extras: AF.pieces }).glb], { type: 'model/gltf-binary' });
     } else if (TEXTURED[format]) { // y up, in metres where the floor and the filming height say how big it is, else 1 m tall
       const placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: realHeight(mesh, view, box) });
-      blob = TEXTURED[format](placed, tex.uv, jpeg, name);
+      blob = TEXTURED[format](placed, tex.uv, jpeg, name, asRoom);
     } else { // printing formats: Z up, 100 mm tall, on the plate, a colour on each vertex (from the texture)
       blob = PRINTED[format](placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, along, zUp: true, heightMm: 100 }), name);
     }

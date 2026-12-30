@@ -98,3 +98,9 @@ test("wall-coloured haze round a person's neck goes; the person, and haze anywhe
   const box = { c: [0, 0, 0], up: [0, 1, 0], floor: -1, top: 0.2, r: 0.4 }, out = clearNeck(s, cams, { c: [0, 0, 0], r: 0.12 }, box), gone = [...out.alpha].flatMap((v, i) => (v ? [] : [i]));
   assert.deepEqual(gone, [0, 1, 2, 3, 4, 5].map(k => person + k)); assert.ok(neck < near && s.alpha.every(v => v > 0.9));
 });
+
+test('a model is drawn from its picture itself, not from shrunken copies where its patches run together; a room is', async () => {
+  const { toGlb } = await import('../public/js/model-files.js'), m = { positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), indices: Uint32Array.of(0, 1, 2) }, uv = Float32Array.of(0, 0, 1, 0, 0, 1);
+  const filter = async g => +/"minFilter":(\d+)/.exec(Buffer.from(g instanceof Blob ? await g.arrayBuffer() : g).toString('latin1'))[1];
+  assert.equal(await filter(toGlb(m, uv, new Uint8Array(4))), 9729); assert.equal(await filter(toGlb(m, uv, new Uint8Array(4), 'x', true)), 9987);
+});

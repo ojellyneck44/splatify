@@ -55,7 +55,7 @@ export function toRiggedGlb(mesh, uv, jpeg, rig, name = 'splatify', { turns = nu
     nodes: [{ name, mesh: 0, skin: 0 }, ...jointNodes(rig, 1).map((nd, i) => (turns ? { ...nd, rotation: quat3(Array.from(turns.slice(9 * i, 9 * i + 9))) } : nd))],
     skins: [{ joints: rig.joints.map((_, i) => 1 + i), inverseBindMatrices: 6, skeleton: 1 }],
     meshes: [{ name, primitives: [{ attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2, JOINTS_0: 3, WEIGHTS_0: 4 }, indices: 5, material: 0 }] }],
-    materials: [material], textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }], images: [{ bufferView: 7, mimeType: 'image/jpeg' }],
+    materials: [material], textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9729, minFilter: 9729, wrapS: 33071, wrapT: 33071 }], images: [{ bufferView: 7, mimeType: 'image/jpeg' }],
     accessors: [
       { bufferView: 0, componentType: 5126, count: nv, type: 'VEC3', ...minmax(pos) }, { bufferView: 1, componentType: 5126, count: nv, type: 'VEC3' },
       { bufferView: 2, componentType: 5126, count: nv, type: 'VEC2' }, { bufferView: 3, componentType: 5123, count: nv, type: 'VEC4' },
@@ -128,7 +128,7 @@ export function toPartsGlb(mesh, uv, jpeg, rig, name = 'splatify', { removed = n
   bufs.push(jpeg);
   const json = {
     asset: { version: '2.0', generator: 'splatify' }, extensionsUsed: ['KHR_materials_unlit'], scene: 0, scenes: [{ nodes: [0] }], nodes: all, meshes, accessors,
-    materials: [material, { name: 'rebuilt', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 1 }, doubleSided: true, extensions: { KHR_materials_unlit: {} } }], textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }], images: [{ bufferView: bufs.length - 1, mimeType: 'image/jpeg' }],
+    materials: [material, { name: 'rebuilt', pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 1 }, doubleSided: true, extensions: { KHR_materials_unlit: {} } }], textures: [{ source: 0, sampler: 0 }], samplers: [{ magFilter: 9729, minFilter: 9729, wrapS: 33071, wrapT: 33071 }], images: [{ bufferView: bufs.length - 1, mimeType: 'image/jpeg' }],
   };
   return { glb: glb(json, bufs), pieces: nodes.length, caps };
 }
