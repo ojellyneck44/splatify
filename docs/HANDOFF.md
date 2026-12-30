@@ -1,11 +1,96 @@
-# Handoff: from Claude Code to Google Antigravity (2026-12-10, brought up to date 2026-12-16)
+# Handoff: from Claude Code to Google Antigravity (2026-12-30)
 
-This continues work done with Claude Code (Anthropic's coding agent) over roughly two weeks. You, the Antigravity
-agent, can't see Claude's memory, transcripts or scratch files. Everything you need from them is written here or
-in AGENTS.md. Read both before starting.
+You're taking over work done with Claude Code. You can't see Claude's memory or transcripts; what you need is here, in AGENTS.md, and
+in `git log` (its messages say what changed for users and why, with the evidence). **Read section 0 first**: it covers everything since the
+last handoff to you (2026-12-16, commit 5bf4f9c). Section 4 is the detailed log, one row a topic, with what was tried and didn't work:
+search it for a topic before changing that part.
 
-## 0. Since the last handoff (2026-12-14 to 2026-12-16)
-Everything below is live on splatify.net and pushed to main, unless it says otherwise. Section 4 has the details of each.
+## 0. Since the last handoff (2026-12-16 to 2026-12-30)
+
+### Where things stand
+- Everything on `main` is live on splatify.net and pushed. Nothing is half-released.
+- The iPhone app on the owner's phone is the same version as the site (signed for 7 days: see "iPhone app" below).
+- One piece of work is finished but not released: House 1's stairs, branch `house-models-2` (below).
+- The first real, paid figurine order (Splat 37, 77 mm) is under way at the printer.
+
+### What to do next, in this order
+1. **Figurines under 100 mm, built at their real size.** They're built at 100 mm and scaled, so the 2 mm hollow shell is 1.5 mm at 77 mm and
+   1 mm at 50 mm. `make` in public/js/figurine.js keeps one model per set of options (`made`); FigurinePages.swift does the same. Build again
+   when the chosen size is clearly smaller than the size it was built at, before it's sent for a price. Check with
+   scripts/dev/printcheck.mjs: 1 piece, 0 open, 0 pinched edges.
+2. **A rounded sole for "Shoes in grass"**, made from each person's own shoe, in place of the straight fill (`soil` in mesh.js). Promised to the
+   owner. `shoe.js` is the hand-placed sole for the owner's own scan, a starting point only. Test on Gabe outdoors, the owner's backyard scan and
+   Hank, and the sneaker must not change.
+3. **Sending an order to the printer from splatify** (needs the owner's answer first: one tap after looking at the model, or fully
+   automatic?). Today the owner orders each paid figurine by hand in Otto. Otto's API can do all of it: `POST /quotes` with the buyer's
+   address (Stripe's checkout session has it), `POST /orders`, then `POST /orders/{id}/payments` with a saved card. The owner has to save a
+   card there and allow spending on the API key; it spends their money, so never switch it on without a clear yes. The terms promise that
+   someone looks at every model before it's printed.
+4. **House 1's stairs**: `house-models-2` (commit d2bba7f, worktree `../splatlet-work/wt2`) makes stairs filmed in passing one solid flight. It
+   needs main merged in, one whole scan of House 1 (about 105 min), and Houses 2 and 3 no worse, before release.
+5. **Rooms, smaller things:** House 1: a thin white strip between the two corner doors, a dark streak by the light switch, the dining table tears when
+   you step aside. House 2: the tub chair is a box, a box at the corridor's end, dark smears by the lamp. House 3: the TV cabinet too shallow, the second
+   end table, a greyish sink, a blurry glass table. Things on counters smear in all three.
+
+### What changed, by area
+**Figurines, orders and money** (functions/_lib/orders.js, order-sync.js, functions/api/orders, js/figurine.js, docs/figurines.md)
+- **The shop is open with live Stripe keys** since 12-21 (c037c04), and the terms are filled in. Sales tax isn't collected.
+- **Buyers deal only with splatify.** Never show a visitor the printing company's name or price, or send anyone there.
+- **Orders follow themselves** (dc57133): Placed, Confirmed, Production, Shipped, Delivered. Otto's own order is found by the model's id, so the
+  model already in Otto's dashboard (`splatify order ...`) must be the one ordered. Tracking opens in Any Day Now, the owner's own tracking site
+  (../anydaynow-app); its API also says when it's delivered. A full refund in Stripe shows by itself. No buttons to press. Seen live: Splat 37
+  went to Confirmed on its own. Shipped, Delivered and the email have only been tested with made-up answers.
+- **Payment** is confirmed by Stripe's webhook or, if that's late, by asking Stripe when the order's page is open (0600229).
+- **Promo code** (`BETA_CODE`, a secret): the print, the cheapest shipping to Boston, and Stripe's fee (2.9% + 30 cents), no margin. Any size 50 to 200 mm.
+- **Stop all new scans** (a flood): `npx wrangler r2 object put splatlet/paused --pipe --remote < /dev/null`, and `delete` to undo. The owner wants this
+  as something to ask an agent for, not a switch on a page.
+
+**Someone sitting** (seat.js, fingers.js, shoe.js, skintone.js): a seated person gets close-ups and a face; "Sitting on something" cuts the seat
+away so the figurine sits level on a shelf's edge; separate fingers; skin filmed in cold light warmed. A drain hole no longer breaks out through the neck.
+Seats with a back or legs aren't tested.
+
+**People and things, scans** (colmap.js, headtrack.js, air.js, backdrop.js, trainer.js)
+- **iPhones make whole splats now**: 70 of 70 cameras on the owner's sitting video. The last cause was Safari handing video frames over out of order (b7bb3cc).
+- Heads are followed on their own while training, on phones and computers. Skies and backgrounds are whole. The lens is measured for every computer scan.
+- A phone scan that loses its tab carries on where it was.
+
+**3D models and prints** (mesh.js, texture.js, face.js, hair.js, print.js): real hair, faces where the photo shows them (glasses too), noses their real
+size, shoes kept whole, mats and cushions removed, even colour front and back, about 3 times faster, half the memory. Print to scale between two people.
+
+**Rooms and houses** (house*.js, roomsolve.js, seen.js, room-page.js, room-joints.js): a room is now rebuilt as a real model: straight walls, recognised
+furniture, worktops, stairs and closets, painted from the video's frames; a floor plan with names; prints in interlocking pieces with loose furniture. Haze
+is nearly gone. Three test houses, and **a change is kept only if none of the three gets worse**.
+
+**Viewer:** a fixed space. No skybox, nothing that follows the eye or fades (the owner's firm rule). The same controls in every 3D view. **Touch up**
+(heal.js, heal-brush.js): paint over a blemish to close it or erase it; the original can be put back.
+
+**iPhone app** (ios/): your native Metal trainer and mesher were replaced on 12-24. The app is now native SwiftUI screens round the site's own engine, bundled
+in (`node ios/bundle-web.mjs`). **Every change goes to the site on phones, the site on computers, and the app.** Making splats needs iOS 26. Build and install:
+`cd ios && node bundle-web.mjs && xtool dev build -c release --sign`, then `xcrun devicectl device install app --device <id> xtool/Splatify.app` (`xcrun
+devicectl list devices` gives the id; xtool 1.26 or newer). The signing lasts 7 days. What the App Store still needs: docs/APP_STORE_CHECKLIST.md.
+
+**Safety:** limits on scans and prices per address and per day, checked uploads, a strict security policy, reports on shared splats. An inline script needs its
+hash allowed: see that row in section 4.
+
+### How the work is done now
+- Work and tests that must survive a restart are in `../splatlet-work` (not in git). `ship/` is a worktree on branch `house-models`, kept equal to
+  `main`: edit there, test, commit, then `git merge --ff-only house-models` in the main folder and deploy. That keeps a running scan's files from changing.
+- `python3 scripts/dev/bump.py FILE.js` raises `?v=N` along the import chain; `python3 scripts/dev/verchk.py` checks it.
+- Dev servers: 8797 main, 8801 ship, 8803 wt2. 8798 is someone else's: leave it.
+- 16 GB Mac: one scan or training at a time. Before a deploy, `node scripts/dev/recent.mjs 1` shows whether a scan is running on the live site.
+- After a deploy wait half a minute, then open the live page in a browser: unit tests don't catch a page that lacks an import.
+- Every finished test splat goes into the owner's account with a clear name (section 3).
+- Judge by eye against the video, from all sides, above and below; then by numbers.
+
+### Waiting on the owner
+- One tap or fully automatic for sending orders to the printer (item 3 above).
+- The first printed figurine: nothing has been test-printed yet, so shell, joints and clearances are common practice, not measured.
+- App Store: a developer account, screenshots, the privacy answers. A Cloudflare billing alert and a rate-limit rule.
+- Frames of scans that were sent but never made stay on the server for good: delete them or not?
+- LoMa's licence, if it's ever to be used (`splatlet.loma`, off).
+
+## 0b. The handoff before that (2026-12-14 to 2026-12-16)
+Kept for its details; where it differs from section 0, section 0 is right (the shop is open now, and Stripe is live). Everything below is live on splatify.net and pushed to main, unless it says otherwise. Section 4 has the details of each.
 
 **Scanning**
 - **The visit counter broke every new scan for 11 minutes** on 2026-12-14 (a shadowed name in app.js; all unit tests passed).
@@ -137,11 +222,11 @@ Other helpers:
 
 ## 4. In progress and open
 Work passes back and forth between Claude Code and Antigravity. Keep this table current: whoever stops updates it.
-Last updated 2026-12-29 by Claude Code (House 1 from the owner's review: entrance, stairs, furniture, paint; all of it live on the site since 183fce7, and that version is on the owner's iPhone).
+Last updated 2026-12-30 by Claude Code.
 
 | Item | State |
 |---|---|
-| **First live figurine order stuck on "Confirming your payment" (2026-12-30)** | The owner paid for Splat 37 (77 mm, beta price) and the order stayed unpaid here. Orders were marked paid only by Stripe's webhook. Now `GET /api/orders/<id>` also asks Stripe about the order's own payment page while it's unpaid (`paidFor`, once only), and the order went to paid within a minute or so of the release. The owner looked in Stripe: the live webhook is active with 0% errors, so its message was late or crossed with this fix; which of the two marked it isn't known. **The promo code now includes shipping** (`ship` on the order, the printer's cheapest rate to Boston, asked for with the price: $7.21 for a 77 mm figurine that cost the owner $6.44 to their own address); Stripe's card fee is still the owner's. **Also:** a figurine is made at 100 mm and scaled, so a hollow one's 2 mm shell is 1.5 mm at 77 mm and 1 mm at 50 mm: smaller ones should be made at their own size. Test: orders. |
+| **First live figurine order stuck on "Confirming your payment" (2026-12-30)** | The owner paid for Splat 37 (77 mm, beta price) and the order stayed unpaid here. Orders were marked paid only by Stripe's webhook. Now `GET /api/orders/<id>` also asks Stripe about the order's own payment page while it's unpaid (`paidFor`, once only), and the order went to paid within a minute or so of the release. The owner looked in Stripe: the live webhook is active with 0% errors, so its message was late or crossed with this fix; which of the two marked it isn't known. **The promo code now includes shipping** (`ship` on the order, the printer's cheapest rate to Boston, asked for with the price: $7.21 for a 77 mm figurine that cost the owner $6.44 to their own address); Stripe's card fee is still the owner's. **Also:** a figurine is made at 100 mm and scaled, so a hollow one's 2 mm shell is 1.5 mm at 77 mm and 1 mm at 50 mm: smaller ones should be made at their own size. **Orders follow themselves** (order-sync.js, the same day): statuses from Otto by the model's id, delivery from Any Day Now, refunds from Stripe; every half an hour at most on the back of `/api/status`, and when an order's page is opened. Test: orders. |
 | **A drain hole in the neck, skin behind a thumb (2026-12-30, the owner's phone figurine of Splat 37)** | A flat patch of skin on neck and shirt was a real hole: the head's own hollow drained straight down, which on someone sitting bent forward comes out through the front of the neck and chest. Now (`ends`, print.js) a drain hole stops where it meets a hollow already drained, must not break out of a side on its way, and goes into the body rather than out under a chin; a second hollow that can't stays solid. **It only showed with Thicken off**, the figurine page's setting: check with the page's own options. **Hands:** cloth no photo sees, or only one skims, took the colour of the thumb beside it; now it goes by what fingers.js made of it (`handTone`, texture.js). **Soles:** `shoes` in view.json is by hand and per scan, so the new scan had none; the earlier one's marks fit, as both scans landed in the same place. Printable: Splat 37 at 77 and 100 mm, Splat 34, Matthew, the sneaker. Left: a few flecks behind one thumb and down one little finger. Test: print. |
 | **iPhone scans see-through from behind; figurines out of memory (2026-12-30)** | The owner's sitting scan on their iPhone (Splat 36) had a missing back and see-through angles. **Frames came out of order:** Safari's video decoder hands frames over in the order they are stored, not shown, and every iPhone video stores them shuffled; the picker took a late one for past its time and dropped it: 102 of some 150 frames were left, 43 cameras. Now `inOrder` (vendor/splatjs-a84620c/io/video.js) puts them back: 150 of 150, the same as Chrome. **If a scan's record says fewer than about 125 frames for a 100 s video, look here first.** **Laps barely tied together:** iPhones matched frames close in time and a few fixed steps apart, so 57 of 70 were placed even with all frames. Now every pair gets the rough look (`scout` 500) and each frame's 4 most alike ones further off are matched in full (`across`, `farBest`, colmap.js): 70 of 70. Cameras used, before -> after: Hank 54 -> 67, the sneaker's solve 59 -> 67 placed, Gabe and the owner outdoors all 70 both ways. About 50 s more on an iPhone by estimate, not measured. Tried: contrast-evened frames, worse (55). **Figurine: "your iPhone ran out of memory"** on a computer's scan of 900,000 splats: the page took 6.4 to 7.8 GB in Apple's engine on the Mac. What was alive while painting is halved (1.36 -> 0.72 GB in Node). What it was: the fingers step kept all its lists and the photos to the end (a function handed to the painter keeps everything round it alive: `nearestHand`, `placesOf` in seat.js stand apart now), an object for each splat in each picture (`renderView`), the whole scan copied to each helper (`onlyThese`), the face photo's texels listed (600 MB), millions of Sets. On computers the texture is the same to the last bit on four inputs, the sneaker too; phones keep pictures in half precision. Peak in Apple's engine now 4.5 GB (it hoards on a Mac); a phone's own scan 2.8 -> 1.9. **Not yet confirmed on the owner's iPhone**, neither of the two. **The app's list** (Store.swift) showed no scan in progress and pulling down fetched nothing: refreshing now asks the account. Tests: frame-order, loose. |
 | **Touch up: a healing brush for splats (2026-12-29, the owner's ask)** | On a splat's own page, web and app: paint over a blemish and it is closed from what's round it, or erase what shouldn't be there. The idea is splat-repair's (NicolasDrum, Apache-2.0, credited in the code); its deep fill needs CUDA, so this one is our own and runs on the device (`js/heal.js` in `heal-worker.js`, on the processor, 0.1 to 0.2 s a stroke on a 740,000 splat scan; the brush is `heal-brush.js`). **How:** the splat is drawn from where you stand, the hole's surface is fitted from its rim, the patch nearby whose rim matches best is copied there splat by splat, turned to lie on the surface, and its colours are drawn towards the rim; with no good patch it's filled plainly. **Choosing the patch by the splats' centres left dark blotches; choosing it in the drawn picture didn't.** Only the maker can (`touched.ply`, `healed.json`, functions/api); the splat as it was made stays as `splat-0.ply` and "Original" puts it back to the byte. view.json's `healed` holds the spots: there the 3D model takes its colour and hair from the splat, not from the photos, which still show the blemish (`inSpots`, texture.js). It fills from what's there and makes nothing up, so it can't give a haircut. **A hole between two things** (a gap in a fringe: hair above, forehead below; the owner's first try) matched no patch, was filled with the average of both and came out pale and blurred. Now (`twoSides`) the line between the two is carried across the hole and each side closed from its own kind; how close a patch must match goes by how uneven the rim is (its middle, not its mean: that let hair onto a cheek); a colour is corrected by 0.12 at most. By eye on 23 dabs on two people and the sneaker level or better; long grass close up is still filled plainly. In healed spots the figurine takes the splat's colour, so a bad heal shows there too. **Left:** the list's picture isn't redrawn; a rim that is itself uneven gives a soft spot. Tests: heal, touch. |
@@ -252,7 +337,7 @@ Last updated 2026-12-29 by Claude Code (House 1 from the owner's review: entranc
 | Floor missing from some angles | **Shipped** (`js/floor.js`, on by default, `splatlet.ground = 0` for tests). Splat 7's black gaps gone at low and middle heights, small dark smudges remain; the sneaker is no worse. |
 | Blue funnel over a head (Matthew, the VHS video) | **Fixed** (`js/air.js`, `splatlet.air = 0` for tests): nothing may grow over the subject, from its own outline up (cut-outs of 24 frames). A fixed gap over the head left a stub; cutting it off afterwards left rags. Adds a cut-out pass to every scan of a person or thing. |
 | Rooms: walls planted in training, and a printable model | **Shipped.** `js/room.js` finds the walls, floor and ceiling from the solve's points and plants them (`splatlet.ground = 0` turns it off). Three made-up rooms, views never filmed: 23.75 -> 29.9 dB, 20.4 -> 29.6, and curved furniture 24.0 (that figure is partly the ruler's, see roommodel.mjs `settle`). `js/room-mesh.js` makes the model: 90% of what the cameras saw within 21-25 mm. Still rough: plain faces of furniture, thin arcs. **No real room filmed yet.** |
-| Figurines by mail (docs/figurines.md) | **Built and tested whole in Stripe test mode (2026-12-15); closed to visitors.** `js/figurine.js` (intro, order, status, the owner's list), `js/model-view.js`, `functions/api/orders`, `functions/_lib/orders.js`, test/orders.test.mjs. Test keys and the test webhook are set; `ORDERS_OPEN` is not. Options (hollow on, thicken and stand off), price guesses on every size, and the refund policy: section 0. Open: Stripe's page shows only "10 cm figurine: name", not the options; the figurine model takes about 2.5 min on a Mac, longer on a phone; the order emails weren't confirmed by the owner. Never tried on an iPhone. |
+| Figurines by mail (docs/figurines.md) | **Open since 2026-12-21, live Stripe; see section 0.** As it was on 2026-12-15: `js/figurine.js` (intro, order, status, the owner's list), `js/model-view.js`, `functions/api/orders`, `functions/_lib/orders.js`, test/orders.test.mjs. Test keys and the test webhook are set; `ORDERS_OPEN` is not. Options (hollow on, thicken and stand off), price guesses on every size, and the refund policy: section 0. Open: Stripe's page shows only "10 cm figurine: name", not the options; the figurine model takes about 2.5 min on a Mac, longer on a phone; the order emails weren't confirmed by the owner. Never tried on an iPhone. |
 | Newcomer's tour | **Shipped.** `js/guide.js`, before the first scan and from the home page. The Home Screen sheet now waits for a first scan. |
 | Faces on figurines | **Checked 2026-12-14:** same as the GLB export, head-on face photo and all. "Thicken thin parts" cracked the nose and brow, so heads are left out of it (print.js `keepTop`). A face photo that fails to load now stops an order. Testing a copied scan? Copy its face-*.jpg and body-*.jpg too. |
 | Found by search | `npm run pages` (`scripts/pages.mjs`, guides in `scripts/guides.mjs`) writes the guides, /guides, /about, 404, sitemap.xml, llms.txt, `_routes.json` and `functions/_lib/pages.js`. Change a page's words: set its `changed` date. Set `SHOP_OPEN` when the shop opens. Other apps' prices on /best-gaussian-splatting-apps were read from their own pages on 2026-12-14: recheck every few months. Shared scans and frames are noindex. Sitemap in Google Search Console (2026-12-14). Still useful: Bing Webmaster Tools, a photo of a real print, posting (Reddit, short videos). |
