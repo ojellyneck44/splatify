@@ -29,17 +29,26 @@ export function fingersOnto(mesh, bodies, { deep = 7, tall = 0, log = () => {} }
   const of = (x, y, z) => { let d = cell * cell, r = -1; for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (let c = -1; c < 2; c++) { const l = spots.get(key(x + a * cell, y + b * cell, z + c * cell)); if (l) for (let k = 0; k < l.length; k += 2) { const i = l[k], e = (P0[3 * i] - x) ** 2 + (P0[3 * i + 1] - y) ** 2 + (P0[3 * i + 2] - z) ** 2; if (e < d) { d = e; r = l[k + 1]; } } } return r; };
   const m = finer(mesh, (x, y, z) => of(x, y, z) >= 0, 1.8 * mm, 4), P = Float32Array.from(m.positions), T = m.indices, n = P.length / 3, whose = Int32Array.from({ length: n }, (_, i) => of(P[3 * i], P[3 * i + 1], P[3 * i + 2]));
   const sees = seenBy(m, i => whose[i] >= 0), skin = new Float32Array(n), from = new Map();
-  // one photo a hand, the one that sees most of it best; where that one can't see, the next: two photos a few mm apart would close the gaps
-  for (const h of hands) { const score = new Map(), mine = []; for (let i = 0; i < n; i++) if (whose[i] === h && sees[i]) { mine.push(i); for (const c of sees[i]) score.set(c[0], (score.get(c[0]) || 0) + c[1]); }
-    from.set(h, [...score].sort((a, b) => b[1] - a[1]).map(([k]) => bodies[k].file));
-    const pick = i => { let b = null, s = -1; for (const c of sees[i]) if (score.get(c[0]) > s) { s = score.get(c[0]); b = c; } return b; }, got = mine.map(pick), light = mid(got.filter(skinny).map(lum));
-    mine.forEach((i, k) => { const c = got[k]; skin[i] = clamp((lum(c) / light - 0.42) / 0.16, 0, 1) * clamp((0.34 - tint(c)) / 0.12, 0, 1); }); }
   const to = Array.from({ length: n }, () => null); for (let f = 0; f < T.length; f += 3) for (let j = 0; j < 3; j++) { const a = T[f + j], b = T[f + (j + 1) % 3]; if (whose[a] >= 0 && whose[b] >= 0) { const d = Math.hypot(P[3 * a] - P[3 * b], P[3 * a + 1] - P[3 * b + 1], P[3 * a + 2] - P[3 * b + 2]) / mm; (to[a] ??= []).push(b, d); (to[b] ??= []).push(a, d); } }
   const evenly = (X, times) => { for (let t = 0; t < times; t++) { const Y = X.slice(); for (let i = 0; i < n; i++) if (to[i]) { let s = 0; for (let k = 0; k < to[i].length; k += 2) s += X[to[i][k]]; Y[i] = (X[i] + 2 * s / to[i].length) / 2; } X = Y; } return X; };
   // mm along the surface from the nearest of the points in `from`, out to `far`
   const away = (from, far) => { const D = new Float32Array(n).fill(far); let edge = []; for (let i = 0; i < n; i++) if (to[i] && from(i)) { D[i] = 0; edge.push(i); } while (edge.length) { const next = new Set(); for (const i of edge) for (let k = 0; k < to[i].length; k += 2) { const j = to[i][k], d = D[i] + to[i][k + 1]; if (d < D[j] - 1e-4) { D[j] = d; next.add(j); } } edge = [...next]; } return D; };
-  const s = evenly(skin, 1), is = i => s[i] > 0.5, off = away(is, 30), out = away(i => off[i] > 9, 30), gap = i => !is(i) && out[i] > 9.5; // a gap: not skin, but shut in by it when the skin is let grow 9 mm and shrink again
-  let gaps = 0; for (let i = 0; i < n; i++) if (to[i] && gap(i)) gaps++; log(`fingers: ${hands.length} hands, ${gaps} points between fingers`); if (gaps < 40) return mesh;
+  // where the fingers part, by how much each point is skin: a gap is not skin, but shut in by it when the skin is let grow 9 mm and shrink again
+  const part = skin => { const s = evenly(skin, 1), is = i => s[i] > 0.5, off = away(is, 30), out = away(i => off[i] > 9, 30); return { s, is, off, gap: i => !is(i) && out[i] > 9.5 }; };
+  // the pieces `mine` falls into: [yes or no, its points]
+  const pieces = (mine, yes) => { const seen = new Uint8Array(n), lots = []; for (const i of mine) if (!seen[i]) { const y = yes(i), lot = [i]; seen[i] = 1; for (let k = 0; k < lot.length; k++) for (let e = 0; e < (to[lot[k]]?.length || 0); e += 2) { const j = to[lot[k]][e]; if (!seen[j] && whose[j] === whose[i] && yes(j) === y) { seen[j] = 1; lot.push(j); } } lots.push([y, lot]); } return lots; };
+  // of a hand's points `mine`: skin in one piece, so a pink speck on the cloth isn't a finger and a ring's shadow no hole
+  const whole = (skin, mine) => { const lots = pieces(mine, i => skin[i] > 0.5),
+      main = Math.max(...lots.map(([yes, l]) => (yes ? l.length : 0))); for (const [yes, l] of lots) if (yes ? l.length < main : l.length < 150) for (const i of l) skin[i] = yes ? 0 : 1; };
+  // one photo a hand, of the four that see most of it best the first that shows the most separate gaps (from the side one finger hides the next); where
+  // that one can't see, the next: two photos a few mm apart would close the gaps
+  for (const h of hands) { const score = new Map(), mine = []; for (let i = 0; i < n; i++) if (whose[i] === h && sees[i]) { mine.push(i); for (const c of sees[i]) score.set(c[0], (score.get(c[0]) || 0) + c[1]); }
+    const order = [...score].sort((a, b) => b[1] - a[1]).map(([k]) => k); let most = -1;
+    for (const first of order.slice(0, 4)) { const list = [first, ...order.filter(k => k !== first)], rank = new Map(list.map((k, r) => [k, r])), got = mine.map(i => sees[i].reduce((a, b) => (rank.get(b[0]) < rank.get(a[0]) ? b : a))), light = mid(got.filter(skinny).map(lum)), own = new Float32Array(n);
+      mine.forEach((i, k) => { const c = got[k]; own[i] = clamp((lum(c) / light - 0.42) / 0.16, 0, 1) * clamp((0.34 - tint(c)) / 0.12, 0, 1); }); whole(own, mine);
+      const { gap } = part(own); let g = pieces(mine, gap).filter(([y, l]) => y && l.length > 100).length; if (g > 4) g = 0; /* more than five fingers: misread */ if (g > most) { most = g; for (const i of mine) skin[i] = own[i]; from.set(h, list.map(k => bodies[k].file)); } } }
+  const { s, is, off, gap } = part(skin);
+  let gaps = 0; for (let i = 0; i < n; i++) if (to[i] && gap(i)) gaps++; log(`fingers: ${hands.length} hands, read from ${hands.map(h => from.get(h).slice(0, 3).join(' ')).join(' and ')}, ${gaps} points between fingers`); if (gaps < 40) return mesh;
   const by = away(gap, 40), into = away(i => !is(i), 30), R = 8; let move = new Float32Array(n);
   for (let i = 0; i < n; i++) if (to[i]) { const w = clamp((38 - by[i]) / 14, 0, 1), d = is(i) ? (e => 1 - Math.sqrt(1 - e * e))(1 - Math.min(into[i], R) / R) : gap(i) ? 1 : clamp(1 - off[i] / 12, 0, 1) ** 2 * (3 - 2 * clamp(1 - off[i] / 12, 0, 1)); move[i] = -deep * w * d; }
   move = evenly(move, 2); let N = normalsOf(P, T); { const A = [0, 1, 2].map(a => evenly(Float32Array.from({ length: n }, (_, i) => N[3 * i + a]), 25)); N = N.map((_, k) => A[k % 3][(k / 3) | 0]); }

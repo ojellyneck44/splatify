@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { tsdfMesh, placeMesh } from '../public/js/mesh.js';
-import { ringCams, textureMesh } from '../public/js/texture.js';
+import { ringCams, textureMesh, painted } from '../public/js/texture.js';
 import { toGlb, toObjZip, toUsdz } from '../public/js/model-files.js';
 
 const N = 4000, s = { n: N, pos: new Float32Array(3 * N), scale: new Float32Array(3 * N).fill(0.06), rot: new Float32Array(4 * N), rgb: new Float32Array(3 * N), alpha: new Float32Array(N).fill(0.95) };
@@ -37,6 +37,8 @@ test('hair keeps its fine detail where pictures meet, and its colour', () => { /
   const [plain, a] = of(paint(null)), [hair, b] = of(paint(new Float32Array(nv).fill(1)));
   assert.ok(hair > 1.1 * plain, `detail ${plain} -> ${hair}`); assert.ok(Math.abs(a - b) < 4, `colour ${a} -> ${b}`);
 });
+
+test('someone sitting is painted from every whole photo', () => { const c = Array.from({ length: 32 }, (_, k) => ({ name: `body-${k >> 1}.jpg`, part: k % 2 ? 'head' : 'body' })); assert.equal(painted(c).length, 24); const s = painted(c, true); assert.equal(s.filter(x => x.part === 'body').length, 16); assert.equal(s.length, 28); });
 
 test('a hand comes from the photo its fingers were read from, and as the surface lay before they went in', () => {
   const named = cams.map((c, k) => ({ ...c, name: `p${k}` })), P = mesh.positions, sunk = P.map(v => 0.7 * v), first = named[3], C = [0, 1, 2].map(a => -(first.R[a] * first.t[0] + first.R[3 + a] * first.t[1] + first.R[6 + a] * first.t[2]));

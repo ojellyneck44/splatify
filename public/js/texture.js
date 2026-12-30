@@ -235,11 +235,12 @@ export function evenLight(pics, up, mid, level = 0.3) {
 }
 
 const evenly = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, k) => a[Math.round(k * (a.length - 1) / (n - 1))]));
-// Which of the body photos it's painted from: 24 at most, for memory
-export const painted = cams => evenly(cams.filter(c => !/-head\.jpg$/.test(c.name)), 24);
+// Which of the body photos it's painted from: 24, for memory. Of someone sitting every whole photo, as their fingers are read from the best of
+// them (js/fingers.js): painted from its neighbours, a few mm off, they had ragged grey edges
+export const painted = (cams, sat) => { const own = cams.filter(c => !/-head\.jpg$/.test(c.name)), heads = c => c.part === 'head'; return sat ? [...own.filter(c => !heads(c)), ...evenly(own.filter(heads), 12)] : evenly(own, 24); };
 // The pictures a model is painted from: what the splat looks like from the filming cameras, with the photos' detail on it. Steps, so helpers
 // can share them (js/hands.js); a person's are drawn while the hair is still being made, from the mesh without it.
-export function* drawSteps(s, mesh, cams, { up = null, size = 1024, maxViews = 36, photos = null, face = null, healed = null, onProgress = () => {} } = {}) {
+export function* drawSteps(s, mesh, cams, { up = null, size = 1024, maxViews = 36, photos = null, face = null, healed = null, sat = false, onProgress = () => {} } = {}) {
   const P = mesh.positions, nv = P.length / 3;
   // photoOwn: how much of a body photo's own colour goes on, not only its detail on the splat's colour (photoDetail). A sparse splat
   // (a phone's) draws skin blotchy, and its models' cheeks and neck came out patched pink (the owner's Splat 24, 2026-12-22): 60% the
@@ -250,7 +251,7 @@ export function* drawSteps(s, mesh, cams, { up = null, size = 1024, maxViews = 3
   // splat's drawing: photos never quite line up on a face (the mesh sits a little off it, each frame's exposure differs),
   // and Thomas's and Gabe's faces came out as quilts of light and dark patches (2026-12-04).
   const withPhoto = photos ? cams.filter(c => photos.has(c.name)) : [];
-  const pick = withPhoto.length ? painted(withPhoto) : evenly(cams, maxViews - 12);
+  const pick = withPhoto.length ? painted(withPhoto, sat) : evenly(cams, maxViews - 12);
   const views = textureCams(mesh, pick, { size, up });
   // face: { cam, img: { w, h, rgba }, weight (per vertex, 0..1) }: one photo of the head (js/phone.js keeps a few, the
   // mesh worker picks the most face-on and sharpest) that the face takes all its colour from. A face blended from the
