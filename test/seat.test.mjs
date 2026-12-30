@@ -6,8 +6,8 @@ const make = boxes => { const field = new Float32Array(N[0] * N[1] * N[2]).fill(
 const at = (G, x, y, z) => G.field[Math.round(x / h) + N[0] * (Math.round(y / h) + N[1] * Math.round(z / h))] > 0;
 test('the post goes, right up to a level underside; legs and body stay', () => {
   const G = make([...LEGS.map(b => b.map((v, k) => (k === 4 ? 0.04 : v))), ...TOP, POST, [0.46, 0.48, 0.2, 0.22, 0, 0.05]]), bare = make([...LEGS.map(b => b.map((v, k) => (k === 4 ? 0.04 : v))), ...TOP]), r = takeSeat(G, [0, 0, 1]); assert.ok(r, 'nothing found');
-  let off = 0, body = 0; for (let i = 0; i < G.field.length; i++) { off += (G.field[i] > 0) !== (bare.field[i] > 0); body += bare.field[i] > 0; } assert.ok(off < 0.02 * body, `${off} of ${body} cells differ`);
-  for (const z of [0.05, 0.25, 0.42]) assert.ok(!at(G, 0.2, 0.35, z), `post left at ${z}`); assert.ok(!at(G, 0.47, 0.21, 0.02), 'a blade of grass left under the sole'); assert.ok(at(G, 0.2, 0.35, 0.52)); assert.ok(at(G, 0.48, 0.2, 0.2));
+  let off = 0, body = 0; for (let i = 0; i < G.field.length; i++) { off += (G.field[i] > 0) !== (bare.field[i] > 0); body += bare.field[i] > 0; } assert.ok(off < 0.05 * body, /* the middle and the back of the underside are taken up too */ `${off} of ${body} cells differ`);
+  for (const z of [0.05, 0.25, 0.42]) assert.ok(!at(G, 0.2, 0.35, z), `post left at ${z}`); assert.ok(!at(G, 0.47, 0.21, 0.02), 'a blade of grass left under the sole'); assert.ok(at(G, 0.2, 0.35, 0.56)); assert.ok(at(G, 0.48, 0.2, 0.2));
   assert.ok(r.near(0.2, 0.35, 0.48)); assert.ok(!r.near(0.48, 0.2, 0.2)); assert.ok(!r.near(0.2, 0.35, 0.8));
 });
 test('sitting on nothing, or standing: nothing changes', () => {
@@ -17,5 +17,9 @@ test('a round seat is pressed level, so the figure rests on a table edge', () =>
   const G = make([...LEGS, ...TOP, POST]), ball = (x, y) => 0.46 + 1.5 * ((x - 0.28) ** 2 + (y - 0.35) ** 2); // underside sagging in the middle, up to 9 cm higher at its edge
   for (let z = 0, i = 0; z < N[2]; z++) for (let y = 0; y < N[1]; y++) for (let x = 0; x < N[0]; x++, i++) if (x * h < 0.4 && z * h > 0.4 && z * h < ball(x * h, y * h) && !inside([x * h, y * h, z * h], [POST])) G.field[i] = -0.03;
   assert.ok(takeSeat(G, [0, 0, 1])); const foot = []; for (let x = 14; x < 40; x++) for (let y = 14; y < 56; y++) { let z = 20; while (z < 80 && G.field[x + N[0] * (y + N[1] * z)] <= 0) z++; foot.push(z); }
-  const low = Math.min(...foot), flat = foot.filter(z => z <= low + 1).length; assert.ok(flat > 0.4 * foot.length, `${flat} of ${foot.length} level`);
+  const low = Math.min(...foot), flat = foot.filter(z => z <= low + 1).length; assert.ok(flat > 0.35 * foot.length, `${flat} of ${foot.length} level`);
+});
+test('hollow between the legs and higher at the back, not one sagging bowl', () => {
+  const G = make([...LEGS, ...TOP, POST]); assert.ok(takeSeat(G, [0, 0, 1])); const foot = (x, y) => { let z = 0.3; while (z < 0.8 && !at(G, x, y, z)) z += h; return z; };
+  const under = foot(0.32, 0.2); assert.ok(foot(0.32, 0.35) > under + 0.03, 'as low between the legs as under them'); assert.ok(foot(0.14, 0.2) > under + 0.03, 'the back hangs as low as the seat'); assert.ok(foot(0.32, 0.5) < under + 0.02, 'the two sides differ');
 });

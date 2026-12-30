@@ -1,6 +1,7 @@
 // Accounts (functions/_lib/auth.js): sign in with an emailed code, Google or GitHub, and the list of your splats is
 // kept with your account as well as on this device, so it shows up on every device you sign in on. The list is merged:
 // every splat on any of your devices, minus the ones you removed (`gone`) on any of them.
+import { ask } from './ask.js?v=1';
 import { openSheet, closeSheet } from './motion.js?v=9';
 
 const LIST = 'splatlet.v1', ROOMS = 'splatlet.rooms', GONE = 'splatlet.gone', SIGNED = 'splatlet.account', CARD_HIDDEN = 'splatlet.syncCard';
@@ -120,7 +121,7 @@ export async function initAccount({ toast, changed }) {
     user = null; localStorage.removeItem(SIGNED); paint(); closeSheet(s); toast('Signed out. Your splats stay on this device too.');
   });
   $('acct-delete').addEventListener('click', async () => {
-    if (!confirm('Delete your account? Your splats stay on this device and their links keep working; the list and the videos kept with your account are deleted.')) return;
+    if (await ask({ title: 'Delete your account?', text: 'The list and the videos kept with your account are deleted, and that can’t be undone. Your splats stay on this device and their links keep working.', buttons: [['stay', 'Keep my account', ''], ['go', 'Delete my account', 'danger']] }) !== 'go') return;
     try { await api('delete', { method: 'POST', body: '{}' }); } catch { return toast('Your account wasn’t deleted: splatify couldn’t be reached. Try again.'); } // it said it was, whatever the server answered
     user = null; localStorage.removeItem(SIGNED); paint(); closeSheet(s); toast('Account deleted');
   });

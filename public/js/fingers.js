@@ -2,11 +2,12 @@
 // that lies on something as one flat mitt, but the photos show dark between the fingers. There the surface goes in, and each finger is rounded.
 // Only where such gaps are seen: a bare arm, a fist or a hand in a pocket stays as it is.
 // shortcut: told by colour, so a hand on something skin-coloured keeps its mitt.
-import { finer, normalsOf, depths } from './hair.js?v=20';
+import { finer, normalsOf, depths } from './hair.js?v=21';
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v), mid = A => A.sort((a, b) => a - b)[A.length >> 1];
 
 // mesh: with its face found (mesh.face, mesh.faceW). bodies: the body photos' cameras, each with rgba, its picture at the camera's own w x h.
-// tall: the print's height in mm when it's for one (the gaps are made wide enough to print). Returns the mesh, or a new one with mesh.fingers.
+// tall: the print's height in mm when it's for one (the gaps are made wide enough to print). Returns the mesh, or a new one with
+// mesh.fingers, its points before the gaps went in (mesh.was), how much each is skin (mesh.flesh) and hand(x, y, z) => the photos that hand was read from, best first (texture.js).
 export function fingersOnto(mesh, bodies, { deep = 7, tall = 0, log = () => {} } = {}) {
   const F = mesh.face; if (!F || !mesh.faceW || !(bodies?.length >= 4)) return mesh; const mm = F.size / 200; if (tall) deep *= clamp(1750 / tall / 14, 1, 1.4);
   // each point's colour in every photo that sees it: [photo, how squarely, r, g, b]
@@ -27,9 +28,10 @@ export function fingersOnto(mesh, bodies, { deep = 7, tall = 0, log = () => {} }
   const cell = 30 * mm, spots = new Map(), key = (x, y, z) => `${Math.floor(x / cell)},${Math.floor(y / cell)},${Math.floor(z / cell)}`; for (let i = 0; i < n0; i++) if (on[i] && hands.includes(root(i))) { const k = key(P0[3 * i], P0[3 * i + 1], P0[3 * i + 2]); (spots.get(k) || spots.set(k, []).get(k)).push(i, root(i)); }
   const of = (x, y, z) => { let d = cell * cell, r = -1; for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) for (let c = -1; c < 2; c++) { const l = spots.get(key(x + a * cell, y + b * cell, z + c * cell)); if (l) for (let k = 0; k < l.length; k += 2) { const i = l[k], e = (P0[3 * i] - x) ** 2 + (P0[3 * i + 1] - y) ** 2 + (P0[3 * i + 2] - z) ** 2; if (e < d) { d = e; r = l[k + 1]; } } } return r; };
   const m = finer(mesh, (x, y, z) => of(x, y, z) >= 0, 1.8 * mm, 4), P = Float32Array.from(m.positions), T = m.indices, n = P.length / 3, whose = Int32Array.from({ length: n }, (_, i) => of(P[3 * i], P[3 * i + 1], P[3 * i + 2]));
-  const sees = seenBy(m, i => whose[i] >= 0), skin = new Float32Array(n);
+  const sees = seenBy(m, i => whose[i] >= 0), skin = new Float32Array(n), from = new Map();
   // one photo a hand, the one that sees most of it best; where that one can't see, the next: two photos a few mm apart would close the gaps
   for (const h of hands) { const score = new Map(), mine = []; for (let i = 0; i < n; i++) if (whose[i] === h && sees[i]) { mine.push(i); for (const c of sees[i]) score.set(c[0], (score.get(c[0]) || 0) + c[1]); }
+    from.set(h, [...score].sort((a, b) => b[1] - a[1]).map(([k]) => bodies[k].file));
     const pick = i => { let b = null, s = -1; for (const c of sees[i]) if (score.get(c[0]) > s) { s = score.get(c[0]); b = c; } return b; }, got = mine.map(pick), light = mid(got.filter(skinny).map(lum));
     mine.forEach((i, k) => { const c = got[k]; skin[i] = clamp((lum(c) / light - 0.42) / 0.16, 0, 1) * clamp((0.34 - tint(c)) / 0.12, 0, 1); }); }
   const to = Array.from({ length: n }, () => null); for (let f = 0; f < T.length; f += 3) for (let j = 0; j < 3; j++) { const a = T[f + j], b = T[f + (j + 1) % 3]; if (whose[a] >= 0 && whose[b] >= 0) { const d = Math.hypot(P[3 * a] - P[3 * b], P[3 * a + 1] - P[3 * b + 1], P[3 * a + 2] - P[3 * b + 2]) / mm; (to[a] ??= []).push(b, d); (to[b] ??= []).push(a, d); } }
@@ -42,5 +44,5 @@ export function fingersOnto(mesh, bodies, { deep = 7, tall = 0, log = () => {} }
   for (let i = 0; i < n; i++) if (to[i]) { const w = clamp((38 - by[i]) / 14, 0, 1), d = is(i) ? (e => 1 - Math.sqrt(1 - e * e))(1 - Math.min(into[i], R) / R) : gap(i) ? 1 : clamp(1 - off[i] / 12, 0, 1) ** 2 * (3 - 2 * clamp(1 - off[i] / 12, 0, 1)); move[i] = -deep * w * d; }
   move = evenly(move, 2); let N = normalsOf(P, T); { const A = [0, 1, 2].map(a => evenly(Float32Array.from({ length: n }, (_, i) => N[3 * i + a]), 25)); N = N.map((_, k) => A[k % 3][(k / 3) | 0]); }
   for (let i = 0; i < n; i++) if (move[i]) { const l = Math.hypot(N[3 * i], N[3 * i + 1], N[3 * i + 2]) || 1; for (let a = 0; a < 3; a++) P[3 * i + a] += move[i] * mm * N[3 * i + a] / l; }
-  return { ...m, positions: P, fingers: hands.length };
+  return { ...m, positions: P, was: m.positions, flesh: s, hand: (x, y, z) => from.get(of(x, y, z)), fingers: hands.length };
 }

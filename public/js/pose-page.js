@@ -5,6 +5,7 @@
 // body (the Model export page's check, js/mesh-worker.js poseCheck). The pose is kept per splat (splatlet.pose.<id>).
 // The surface bends and stretches round each joint like the rigged figure (the user, 2026-12-07: rigid pieces looked
 // segmented).
+import { holdView } from './viewer-controls.js?v=32';
 import { mountWait } from './ghost.js?v=1';
 import { hold } from './wake.js?v=5';
 import { poseTransforms } from './figure.js?v=9';
@@ -54,11 +55,11 @@ export function renderPosePage(el, j, { toast }) {
       <div class="mp-apps">${FORMATS.map(([f, t, d]) => `<button class="btn mp-app" type="button" data-out="${f}"><b>${t}</b><span>${d}</span></button>`).join('')}</div>
     </section>`;
   const stage = el.querySelector('#pose-stage'), $$ = s => el.querySelectorAll(s);
-  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=210', import.meta.url), { type: 'module' });
+  worker?.terminate(); worker = new Worker(new URL('./mesh-worker.js?v=213', import.meta.url), { type: 'module' });
   const url = `/api/jobs/${j.id}/splat.ply?r=2`, viewUrl = `/api/jobs/${j.id}/view.json`;
   let queue = Promise.resolve(), release = null;
   const run = (msg, onProgress) => { const p = queue.then(() => new Promise((res, rej) => {
-    const unhold = hold(), make = () => new Worker(new URL('./mesh-worker.js?v=210', import.meta.url), { type: 'module' }); release = unhold;
+    const unhold = hold(), make = () => new Worker(new URL('./mesh-worker.js?v=213', import.meta.url), { type: 'module' }); release = unhold;
     worker ??= make(); worker.onerror = e => { unhold(); worker?.terminate(); worker = null; rej(new Error(e.message || 'this device ran out of room for it')); }; // it died: without this the page waited for ever
     worker.onmessage = ({ data }) => { if (data.progress != null) { onProgress?.(data.progress, data.ghost); return; } unhold(); data.error ? rej(new Error(data.error)) : res(data); };
     worker.postMessage({ url, viewUrl, name: j.name, ...msg });
@@ -165,30 +166,21 @@ export async function mountPose(stage, F, onPick) {
   // the camera orbits the figure's middle; it starts in front of it (the figure faces +z)
   let H = 0; for (const jt of J) H = Math.max(H, jt.pos[1]); H = Math.max(H * 1.1, 0.1);
   const target = new pc.Vec3(0, H / 2, 0), cam = new pc.Entity('camera', app); cam.addComponent('camera', { clearColor: new pc.Color(0.043, 0.039, 0.035), fov: 40, nearClip: H / 200, farClip: H * 50 }); app.root.addChild(cam);
+  const off = new pc.Vec3(); // how far the view was moved off the figure
   let yaw = 0, pitch = 8, dist = H * 2.3; // room for arms overhead (jumping jacks)
-  const place = () => { const y = yaw * Math.PI / 180, p = pitch * Math.PI / 180; cam.setPosition(target.x + dist * Math.sin(y) * Math.cos(p), target.y + dist * Math.sin(p), target.z + dist * Math.cos(y) * Math.cos(p)); cam.lookAt(target); };
+  const place = () => { const y = yaw * Math.PI / 180, p = pitch * Math.PI / 180, at = target.clone().add(off); cam.setPosition(at.x + dist * Math.sin(y) * Math.cos(p), at.y + dist * Math.sin(p), at.z + dist * Math.cos(y) * Math.cos(p)); cam.lookAt(at); };
   place();
   // playing: the clip's frame by the clock, looped
   let clip = null, t0 = 0, lastF = -1;
-  app.on('update', () => {
-    if (!clip) return;
+  let grip = null; // set below: it draws before that
+  app.on('update', dt => {
+    grip?.tick(dt); if (!clip) return;
     const f = Math.floor(((performance.now() - t0) / 1000) * clip.fps) % clip.frames; if (f === lastF) return; lastF = f;
     const Wf = clip.W.subarray(9 * nj * f, 9 * nj * (f + 1)); bend(Wf, chain(J, Wf, [clip.T[3 * f], clip.T[3 * f + 1], clip.T[3 * f + 2]]));
     // the view follows the dancer across the floor (Locking travels a metre or so to each side)
     target.x += 0.2 * (clip.T[3 * f] - target.x); target.z += 0.2 * (clip.T[3 * f + 2] - target.z); place();
   });
-  const pts = new Map(); let moved = 0, pinch0 = 0;
-  const down = e => { canvas.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); } };
-  const move = e => {
-    const last = pts.get(e.pointerId); if (!last) return;
-    const dx = e.clientX - last[0], dy = e.clientY - last[1]; pts.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy);
-    if (pts.size === 2) { const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0) dist = Math.min(H * 6, Math.max(H * 0.3, dist * pinch0 / d)); pinch0 = d; }
-    else { yaw -= dx * 0.4; pitch = Math.max(-80, Math.min(80, pitch + dy * 0.3)); }
-    place();
-  };
-  const up = e => {
-    const was = pts.has(e.pointerId); pts.delete(e.pointerId); if (pts.size < 2) pinch0 = 0;
-    if (!was || moved > 6 || pts.size) return;
+  const tap = e => {
     // a tap: the nearest drawn point within 10 px of it, the part that point belongs to
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     const vp = new pc.Mat4().mul2(cam.camera.projectionMatrix, cam.camera.viewMatrix).data;
@@ -201,15 +193,15 @@ export async function mountPose(stage, F, onPick) {
     }
     if (best >= 0) onPick(J[S.region[best]].name);
   };
-  const wheel = e => { e.preventDefault(); dist = Math.min(H * 6, Math.max(H * 0.3, dist * Math.exp(e.deltaY * 0.0015))); place(); };
-  canvas.addEventListener('pointerdown', down); canvas.addEventListener('pointermove', move); canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('wheel', wheel, { passive: false }); canvas.style.touchAction = 'none';
+  const move = (x, y) => { off.add(cam.right.clone().mulScalar(x)).add(cam.up.clone().mulScalar(y)); for (const a of ['x', 'y', 'z']) off[a] = Math.max(-4 * H, Math.min(4 * H, off[a])); }, zoom = k => { dist = Math.min(H * 6, Math.max(H * 0.1, dist * k)); place(); };
+  grip = holdView(stage, canvas, { tap, zoom, reset: () => { off.set(0, 0, 0); yaw = 0; pitch = 8; dist = H * 2.3; place(); }, turn: (dx, dy) => { yaw -= dx * 0.4; pitch = Math.max(-80, Math.min(80, pitch + dy * 0.3)); place(); },
+    pan: (dx, dy) => { const s = 0.73 * dist / (stage.clientHeight || 1); move(-dx * s, dy * s); place(); }, fly: (dt, x, y, z) => { const s = 0.6 * dist * dt; move(s * x, s * y); zoom(1 - 0.6 * dt * z); } });
   const ix = Object.fromEntries(J.map((jt, i) => [jt.name, i]));
   return {
     setPose(pose) { const { R, G } = poseTransforms(J, pose), W = new Float32Array(9 * nj); R.forEach((m, i) => W.set(m, 9 * i)); bend(W, G); },
     play(c) { clip = c; t0 = performance.now(); lastF = -1; if (!c) { target.x = 0; target.z = 0; place(); } },
     // the picked part tinted lime (its points' colour; the texture is multiplied by it)
     highlight(b) { const k = b == null ? -1 : ix[b]; for (let i = 0; i < n; i++) { const on = S.region[i] === k; col[4 * i] = on ? 210 : 255; col[4 * i + 2] = on ? 140 : 255; } mesh.setColors32(col); mesh.update(pc.PRIMITIVE_TRIANGLES, false); },
-    destroy() { ro.disconnect(); app.destroy(); canvas.remove(); bm.close?.(); },
+    destroy() { ro.disconnect(); grip.destroy(); app.destroy(); canvas.remove(); bm.close?.(); },
   };
 }

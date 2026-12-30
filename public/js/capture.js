@@ -4,6 +4,7 @@
 // It asks for 60 fps, whatever the Camera app is set to: each frame's exposure is then at most 1/60 s instead of 1/30 s,
 // so indoors (where the phone otherwise uses the whole 1/30 s) a moving camera smears each frame half as far, and the
 // frame picker has twice as many frames to choose the sharpest from.
+import { ask } from './ask.js?v=1';
 import { hold } from './wake.js?v=5';
 import { toGray, mean, sharpness, projections, shift1d, yawRate, turnRate, Judge, SECTORS, lapOf } from './capture-analysis.js?v=5';
 
@@ -153,6 +154,6 @@ export async function openCamera({ onUse, room = false }) {
     stream.getTracks().forEach(tr => tr.stop()); video.srcObject = null; fakeVideo?.pause(); fakeVideo?.remove(); clearInterval(fakeGyro);
     dlg.close();
   }
-  $('cam-close').onclick = () => { if (!recorder || confirm('Stop filming and throw this video away?')) close(); };
+  $('cam-close').onclick = async () => { if (!recorder || await ask({ title: 'Throw this video away?', text: 'It’s still filming. Closing the camera stops it, and the video isn’t kept.', buttons: [['stay', 'Keep filming', 'primary'], ['go', 'Throw it away', 'danger']] }) === 'go') close(); };
   dlg.oncancel = e => { e.preventDefault(); $('cam-close').click(); };
 }

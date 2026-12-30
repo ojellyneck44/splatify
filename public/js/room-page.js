@@ -2,7 +2,7 @@
 // one side the user measured; the scale to print at; and the printer, so a larger model is cut into pieces that fit it.
 import { roomSpans } from './room.js?v=15';
 import { mountWait } from './ghost.js?v=1';
-import { planOf } from './room-plan.js?v=55';
+import { planOf } from './room-plan.js?v=56';
 import { readLength, UNITS } from './to-scale.js?v=1'; export { readLength };
 const SCALES = [[87, 'Small'], [48, 'Medium'], [24, 'Large'], [12, 'Doll’s house']];
 // Named as people know them. A resin printer brings its own, finer joints; the first fits on nearly every home printer
@@ -104,7 +104,7 @@ export function mountRoom(el, j, view, { run, save, toast }) {
   // the model itself, in its colours, as soon as it's made; its files wait in the same queue
   let look = null; const seen = async (mine, print) => {
     const box = $('.rm-stage'), gone = () => mine !== turn || !box.isConnected;
-    try { const r = await run({ format: 'glb', print: asSeen(print), look: true }, p => { const e = box.querySelector('[data-q]'); if (e) e.textContent = `${Math.round(100 * p)}%`; }); if (gone()) return; const { mountModel } = await import('./model-view.js?v=7'), v = await mountModel(box, r.blob, 30, 42); if (gone()) return v.destroy(); look = v; box.querySelector('.loading')?.remove(); const go = new MutationObserver(() => { if (!box.isConnected) { go.disconnect(); v.destroy(); if (look === v) look = null; } }); go.observe(document.body, { childList: true, subtree: true }); }
+    try { const r = await run({ format: 'glb', print: asSeen(print), look: true }, p => { const e = box.querySelector('[data-q]'); if (e) e.textContent = `${Math.round(100 * p)}%`; }); if (gone()) return; const { mountModel } = await import('./model-view.js?v=8'), v = await mountModel(box, r.blob, 30, 42); if (gone()) return v.destroy(); look = v; box.querySelector('.loading')?.remove(); const go = new MutationObserver(() => { if (!box.isConnected) { go.disconnect(); v.destroy(); if (look === v) look = null; } }); go.observe(document.body, { childList: true, subtree: true }); }
     catch { box.remove(); } // the files are there all the same
   };
   const steps = (cut, loose) => `<ol class="rm-steps"><li>Print the files as they lie. They’re turned so nothing needs supports.</li>${cut ? '<li>On a flat table, drop each piece straight down into place, in the order of its number.</li>' : ''}${loose ? '<li>Set the furniture wherever you like.</li>' : ''}</ol>`;

@@ -25,7 +25,9 @@ const STYLE = `
 .sv-bar input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border: 0; border-radius: 50%; background: #c6f24e; }
 .sv-bar input[type=range]:focus-visible { outline: 2px solid #c6f24e; outline-offset: 2px; border-radius: 6px; }
 .sv-bar button.sv-video { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; min-width: 32px; padding: 0 8px; border-radius: 999px; white-space: nowrap; font: inherit; color: rgba(243, 236, 226, .75); }
-.sv-bar.busy label, .sv-bar.busy .sv-play, .sv-bar.busy .sv-reset { opacity: .35; }
+.sv-bar button.sv-move { display: flex; align-items: center; justify-content: center; gap: 5px; width: auto; min-width: 32px; padding: 0 8px; border-radius: 999px; white-space: nowrap; font: inherit; }
+[data-viewer] canvas { cursor: grab; } [data-viewer]:active canvas { cursor: grabbing; } [data-viewer].sv-moving canvas { cursor: move; }
+.sv-bar.busy .sv-move, .sv-bar.busy label, .sv-bar.busy .sv-play, .sv-bar.busy .sv-reset { opacity: .35; }
 .sv-panel { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); display: grid; gap: 12px; width: min(280px, calc(100% - 20px)); box-sizing: border-box; padding: 14px; border-radius: 18px; background: rgba(11, 10, 9, .88); border: 1px solid rgba(243, 236, 226, .16); color: #f3ece2; font: 500 13px/1.3 "Geist", system-ui, sans-serif; z-index: 3; }
 .sv-panel[hidden] { display: none; }
 .sv-panel .sv-orbit, .sv-panel .sv-fly { display: grid; gap: 12px; }
@@ -48,7 +50,7 @@ const STYLE = `
 .sv-unfilmed.is-visible { opacity: 1; }
 .sv-help { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); padding: 8px 14px; border-radius: 14px; /* it wraps to 2-3 lines: a full pill's round ends ran into them */ background: rgba(11, 10, 9, .6);
   color: rgba(243, 236, 226, .8); font: 400 12px/1.35 "Geist", system-ui, sans-serif; pointer-events: none; transition: opacity .6s; text-align: center; max-width: calc(100% - 128px); }
-@media (max-width: 420px) { .sv-bar input[type=range] { width: 54px; } .sv-bar .sv-word { display: none; } }
+@media (max-width: 420px) { .sv-bar input[type=range] { width: 44px; } .sv-bar .sv-word { display: none; } .sv-bar { gap: 8px; } }
 /* fingers: 44 px to hit, the same 32 px to see (they were the only controls under 44) */
 @media (pointer: coarse) { .sv-bar button { position: relative; } .sv-bar button::after { content: ""; position: absolute; inset: -6px; } .sv-bar input[type=range] { height: 44px; margin: -8px 0; } }
 `; // ds-allow-hardcode: this module also runs on the scans page, which doesn't share the app's design tokens
@@ -56,6 +58,7 @@ const ICONS = {
   play: '<svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></svg>',
   pause: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
   reset: '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>',
+  move: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>',
   speed: '<svg viewBox="0 0 24 24"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-5"/></svg>',
   eye: '<svg viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
 };
@@ -198,13 +201,50 @@ export function skyHeight(view, up = view.up) {
 }
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, String(v)); } catch { return null; } };
 
+const wearStyle = () => { if (!document.getElementById('sv-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'sv-style', textContent: STYLE })); };
+// Move: a plain drag slides the view instead of turning it. Right-drag always did, but nobody finds that on a trackpad (the owner, 2026-12-29)
+function moveButton(stage) {
+  const el = Object.assign(document.createElement('button'), { type: 'button', className: 'sv-move', title: 'Drag to move instead of turn', innerHTML: `${ICONS.move}<span class="sv-word">Move</span>` });
+  const set = on => { el.setAttribute('aria-pressed', String(on)); stage.classList.toggle('sv-moving', on); };
+  el.setAttribute('aria-label', 'Drag to move'); el.addEventListener('click', () => set(el.getAttribute('aria-pressed') !== 'true')); el.addEventListener('pointerdown', e => e.stopPropagation()); set(false);
+  return { el, set, slides: e => el.getAttribute('aria-pressed') === 'true' || e.button === 2 || e.button === 1 || e.shiftKey || e.ctrlKey };
+}
+function helpTip(stage) {
+  const tip = Object.assign(document.createElement('div'), { className: 'sv-help', textContent: matchMedia('(pointer: coarse)').matches ? 'Drag to turn · two fingers to zoom and move' : 'Drag to turn · right-drag to move · scroll to zoom · W A S D to fly · Q E down/up' });
+  stage.append(tip); setTimeout(() => { tip.style.opacity = '0'; }, 6000); return tip;
+}
+const MOVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
+// The splat viewer's hold, for the 3D models (js/model-view.js, js/pose-page.js), so every view is held the same way. do: { turn(dx, dy), pan(dx, dy) in
+// pixels, zoom(k), fly(dt, x, y, z), reset(), tap(e), held() }. tick(dt): call it every frame, for the keys.
+export function holdView(stage, canvas, { turn, pan, zoom, fly, reset, tap, held }) {
+  wearStyle(); const bar = Object.assign(document.createElement('div'), { className: 'sv-bar' }), hand = moveButton(stage), back = Object.assign(document.createElement('button'), { type: 'button', className: 'sv-reset', innerHTML: ICONS.reset });
+  back.setAttribute('aria-label', 'Back to the start'); back.addEventListener('click', () => { held?.(); reset(); }); bar.append(hand.el, back); stage.append(bar); const tip = helpTip(stage);
+  const pts = new Map(), keys = new Set(); let pinch = 0, mid = null, slide = false, moved = 0, over = false;
+  const two = () => { const [a, b] = [...pts.values()]; return [Math.hypot(a[0] - b[0], a[1] - b[1]), [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]]; };
+  const L = [[canvas, 'pointerdown', e => { held?.(); canvas.setPointerCapture(e.pointerId); if (!pts.size) moved = 0; pts.set(e.pointerId, [e.clientX, e.clientY]); slide = hand.slides(e); if (pts.size === 2) { [pinch, mid] = two(); moved = Infinity; } }],
+    [canvas, 'pointermove', e => { const l = pts.get(e.pointerId); if (!l) return; const dx = e.clientX - l[0], dy = e.clientY - l[1]; pts.set(e.pointerId, [e.clientX, e.clientY]); moved += Math.abs(dx) + Math.abs(dy);
+      if (pts.size === 2) { const [g, m] = two(); if (pinch) zoom(pinch / g); if (mid) pan(m[0] - mid[0], m[1] - mid[1]); pinch = g; mid = m; } else if (pts.size === 1) (slide ? pan : turn)(dx, dy); }],
+    [canvas, 'pointerup', e => { const was = pts.delete(e.pointerId); pinch = 0; mid = null; if (was && !pts.size && moved <= 6 && !e.button) tap?.(e); }],
+    [canvas, 'pointercancel', e => { pts.delete(e.pointerId); pinch = 0; mid = null; }], [canvas, 'contextmenu', e => e.preventDefault()],
+    [canvas, 'wheel', e => { e.preventDefault(); held?.(); zoom(Math.exp(e.deltaY * 0.0012)); }],
+    [stage, 'pointerenter', () => { over = true; }], [stage, 'pointerleave', () => { over = false; keys.clear(); }], [window, 'blur', () => keys.clear()], [window, 'keyup', e => keys.delete(e.code)],
+    // only while the pointer is over the view or it has the focus, never while typing, and not the browser's own shortcuts
+    [window, 'keydown', e => { if (e.metaKey || e.ctrlKey || e.altKey || !(over || stage.contains(document.activeElement)) || e.target.matches?.('input, textarea, select') || !MOVE.includes(e.code)) return; keys.add(e.code); if (!e.code.startsWith('Shift')) { held?.(); e.preventDefault(); } }]];
+  for (const [el, n, f] of L) el.addEventListener(n, f, { passive: false }); canvas.style.touchAction = 'none'; if (!stage.hasAttribute('tabindex')) stage.tabIndex = 0; stage.dataset.viewer = '';
+  return {
+    tick(dt) { if (!keys.size) return; const k = (...n) => +n.some(v => keys.has(v)), x = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'), y = k('KeyE') - k('KeyQ'), z = k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown'); if (x || y || z) fly(Math.min(dt, 0.1) * (k('ShiftLeft', 'ShiftRight') ? 2.5 : 1), x, y, z); },
+    destroy() { for (const [el, n, f] of L) el.removeEventListener(n, f); hand.set(false); bar.remove(); tip.remove(); },
+  };
+}
+
 // pc: the PlayCanvas module. app, cam: its Application and camera entity. stage: the element holding the canvas.
 // view: { target, eye, up, and sky or cams/box for the sky cut } (view.json). Returns { reset, destroy, state }.
 // start: { az, el, zoom } to open at the same angle as another scan (zoom = distance / its start distance).
 export function mountControls(pc, app, cam, stage, view, { bar = true, help = true, start = null } = {}) {
   patchNearCut(pc, app.graphicsDevice);
   if (view.room) Object.assign(view, roomStart(view) || {});
-  if (bar && !document.getElementById('sv-style')) document.head.append(Object.assign(document.createElement('style'), { id: 'sv-style', textContent: STYLE }));
+  if (bar) wearStyle();
+  const hand = moveButton(stage);
   const V = a => new pc.Vec3(a[0], a[1], a[2]);
   const U = V(view.up).normalize(), T0 = V(view.target), toEye = V(view.eye).sub(T0), dist0 = Math.max(0.3, toEye.length());
   // Orbit basis: a and b span the ground plane under "up".
@@ -289,7 +329,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const onDown = e => {
     if (drive || e.target.closest('button, input, .sv-bar, .sv-panel')) return; // the 360° video has the view: nothing moves it till it's done
     stage.setPointerCapture(e.pointerId); pts.set(e.pointerId, e); stopAuto();
-    panning = e.button === 2 || e.button === 1 || e.shiftKey;
+    panning = hand.slides(e);
     if (pts.size === 2) { const [p, q] = [...pts.values()]; pinch = Math.hypot(p.clientX - q.clientX, p.clientY - q.clientY); mid = [(p.clientX + q.clientX) / 2, (p.clientY + q.clientY) / 2]; }
   };
   const onMove = e => {
@@ -323,7 +363,6 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   stage.dataset.viewer = ''; // no focus ring on it (app.css): the arrow keys turn it, and the green outline drew round the 3D view
   let over = false;
   const enter = () => { over = true; }, leave = () => { over = false; keys.clear(); };
-  const MOVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'];
   const onKey = e => {
     if (e.type === 'keyup') return keys.delete(e.code);
     if (e.metaKey || e.ctrlKey || e.altKey) return; // the browser's own shortcuts: a Mac never says the S of Cmd+S was let go, and the view flew on
@@ -342,7 +381,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
       <label title="Auto-orbit speed">${ICONS.speed}<span class="sv-word">Speed</span><input type="range" class="sv-speed" min="0.05" max="1" step="0.05" aria-label="Auto-orbit speed"></label>
       <label title="Clear view: hide splats close to the camera">${ICONS.eye}<span class="sv-word">Clear view</span><input type="range" class="sv-clear" min="0" max="0.85" step="0.05" aria-label="Clear view: hide splats close to the camera"></label>
       <button type="button" class="sv-reset" aria-label="Back to the start">${ICONS.reset}</button>`;
-    stage.append(ui);
+    ui.querySelector('.sv-reset').before(hand.el); stage.append(ui);
     const play = ui.querySelector('.sv-play'), speed = ui.querySelector('.sv-speed'), clear = ui.querySelector('.sv-clear');
     const paint = () => { play.setAttribute('aria-pressed', String(st.auto)); play.innerHTML = st.auto ? ICONS.pause : ICONS.play; play.setAttribute('aria-label', st.auto ? 'Stop auto-orbit' : 'Start auto-orbit'); };
     setAuto = on => { st.auto = on; store('splatlet.orbit', on ? 1 : 0); paint(); };
@@ -355,26 +394,22 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     for (const el of ui.querySelectorAll('button, input')) el.addEventListener('pointerdown', e => e.stopPropagation());
     paint();
   }
-  let tip = null;
-  if (help) {
-    const touch = matchMedia('(pointer: coarse)').matches;
-    tip = Object.assign(document.createElement('div'), { className: 'sv-help', textContent: touch ? 'Drag to turn · two fingers to zoom and move' : 'Drag to turn · right-drag to move · scroll to zoom · W A S D to fly · Q E down/up' });
-    stage.append(tip); setTimeout(() => { tip.style.opacity = '0'; }, 6000);
-  }
+  const tip = help ? helpTip(stage) : null;
 
   return {
     state: st,
     bar: ui,
-    drive: fn => { drive = fn; pts.clear(); keys.clear(); ui?.querySelectorAll('input, .sv-play, .sv-reset').forEach(el => { el.disabled = !!fn; }); ui?.classList.toggle('busy', !!fn); },
+    drive: fn => { drive = fn; pts.clear(); keys.clear(); ui?.querySelectorAll('input, .sv-play, .sv-move, .sv-reset').forEach(el => { el.disabled = !!fn; }); ui?.classList.toggle('busy', !!fn); },
     angle: () => ({ az: st.az, el: st.el, zoom: st.dist / dist0 }),
     reset: home,
+    turnAgain: () => hand.set(false), // a drag turns: before the Touch up tools, which hide the button
     setAuto: on => setAuto(on),
     destroy: () => {
       app.off('update', onUpdate);
       for (const [t, f] of [['pointerdown', onDown], ['pointermove', onMove], ['pointerup', onEnd], ['pointercancel', onEnd], ['wheel', onWheel], ['contextmenu', noMenu], ['pointerenter', enter], ['pointerleave', leave]]) stage.removeEventListener(t, f);
       removeEventListener('wheel', guard, { capture: true });
       removeEventListener('keydown', onKey); removeEventListener('keyup', onKey); removeEventListener('blur', leave);
-      ui?.remove(); tip?.remove(); unfilmed?.remove();
+      hand.set(false); ui?.remove(); tip?.remove(); unfilmed?.remove();
     },
   };
 }

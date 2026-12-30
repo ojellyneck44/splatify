@@ -7,7 +7,7 @@
 // of the splats around it.
 // Works on the files splatify stores: a standard float 3DGS .ply and the compressed .ply (js/ply-compress.js).
 import { wellComposed } from './print.js?v=9';
-import { takeSeat } from './seat.js?v=5';
+import { takeSeat } from './seat.js?v=6';
 import { addSoles, soleShade, onUpper, onFront } from './shoe.js?v=3';
 const SH_C0 = 0.28209479177387814;
 const sig = v => 1 / (1 + Math.exp(-v));

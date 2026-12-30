@@ -2,14 +2,15 @@
 // zone caches scripts in browsers for 4 hours whatever the site's headers say, so each deploy needs new URLs.
 import './move-first.js?v=2'; // first: the move from splattle.com (js/move.js)
 import { visit, count as tally } from './visit.js?v=1'; // not `count`: start() has its own, and calling that ended every scan as it was sent (2026-12-14)
+import { ask, unsaved } from './ask.js?v=1';
 import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullScreen, fold } from './motion.js?v=9';
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=5';
-import { initAccount, push as pushAccount, removed as removedFromAccount, savedAgain, syncCard, accountUser } from './account.js?v=14';
+import { initAccount, push as pushAccount, removed as removedFromAccount, savedAgain, syncCard, accountUser } from './account.js?v=15';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
 import { openVideo, videoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=19';
-import { cameraSupported, openCamera } from './capture.js?v=10';
+import { cameraSupported, openCamera } from './capture.js?v=11';
 import { canAsk, askNotes, showProgress, endProgress, tellDone } from './done.js?v=1';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=253';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=256';
 
 const $ = id => document.getElementById(id);
 // Focus rings only while tabbing: opening a sheet or a page moves the focus by script, and the ring then showed seemingly at random (the owner, 2026-12-22)
@@ -499,8 +500,8 @@ function openNew() {
 }
 sheet.addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === sheet) cancelOrClose(); });
 sheet.addEventListener('cancel', e => { e.preventDefault(); cancelOrClose(); });
-function cancelOrClose() {
-  if (sending && !confirm('Stop sending? The frames sent so far are thrown away.')) return;
+async function cancelOrClose() {
+  if (sending && await ask({ title: 'Stop sending?', text: 'The frames sent so far are thrown away.', buttons: [['stay', 'Keep sending', 'primary'], ['stop', 'Stop', 'danger']] }) !== 'stop') return;
   sending?.abort(); closeSheet(sheet);
 }
 $('send-cancel').addEventListener('click', cancelOrClose);
@@ -952,17 +953,18 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   }
   try {
-    const { mountViewer } = await import('./viewer.js?v=55');
+    const { mountViewer } = await import('./viewer.js?v=57');
     const v = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
       onError: () => { const l = $('stage-loading'); if (l) l.textContent = "This splat couldn't be shown here. Its file is under 3D model and printing: open it in SuperSplat instead."; },
     });
     $('touch')?.addEventListener('click', () => {
-      const send = async (path, method, body) => { const k = localStorage.getItem(`splatlet.d.${j.id}`), r = await fetch(`/api/jobs/${j.id}/${path}`, { method, body, headers: k ? { 'x-delete-key': k } : {} }).catch(() => { throw new Error('That didn’t reach splatify. Try again.'); }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Something went wrong (${r.status}).`); };
+      const headers = () => { const k = localStorage.getItem(`splatlet.d.${j.id}`); return k ? { 'x-delete-key': k } : {}; }, send = async (path, method, body) => { const r = await fetch(`/api/jobs/${j.id}/${path}`, { method, body, headers: headers() }).catch(() => { throw new Error('That didn’t reach splatify. Try again.'); }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Something went wrong (${r.status}).`); };
       const again = text => { toast(text); if (stage.classList.contains('full')) document.body.style.overflow = ''; shownId = null; route(); };
-      if (matchMedia('(pointer: coarse)').matches) { if (!stage.classList.contains('full')) $('fs').click(); } else stage.scrollIntoView({ block: 'center' }); // on a phone the card is too small for the tools and the splat
-      v.touchUp({ save: async (blob, spots) => { await send('healed.json', 'PUT', JSON.stringify(spots)); await send('touched.ply', 'PUT', blob); again('Saved. The 3D model and figurine use it too.'); }, restore: async () => { await send('touched.ply', 'DELETE'); again('Back to how it was made'); } });
+      const grew = matchMedia('(pointer: coarse)').matches && !stage.classList.contains('full'); // put back as it was when the tools close
+      if (matchMedia('(pointer: coarse)').matches) { if (grew) $('fs').click(); } else stage.scrollIntoView({ block: 'center' }); // on a phone the card is too small for the tools and the splat
+      v.touchUp({ onEnd: () => { if (grew && stage.classList.contains('full')) $('fs').click(); $('touch')?.focus({ preventScroll: true }); }, save: async (blob, spots, sent) => { await send('healed.json', 'PUT', JSON.stringify(spots)); const { sendSure } = await import('./send.js?v=1'); await sendSure(`/api/jobs/${j.id}/touched.ply`, blob, { type: 'application/octet-stream', headers: headers(), onProgress: (a, b) => sent(b ? a / b : 0) }); again('Saved. The 3D model and figurine use it too.'); }, restore: async () => { await send('touched.ply', 'DELETE'); again('Back to how it was made'); } });
     });
     if (stage.isConnected && shownId === j.id) viewer = v; else v.destroy(); // left while it loaded: it went on drawing behind the next page
   } catch {
@@ -1023,7 +1025,7 @@ for (const ev of ['pointerover', 'pointerdown']) $('rows').addEventListener(ev, 
   if (!j || j.status !== 'ready' || !j.format || navigator.connection?.saveData) return;
   setTimeout(() => {
     if (ev === 'pointerover' && !document.querySelector(`#rows a[data-id="${id}"]:hover`)) return; // only passing over it
-    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=55').catch(() => {});
+    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=57').catch(() => {});
     if (ev === 'pointerover' && j.size < 8e6) fetch(`/api/jobs/${id}/splat.${ext(j)}?r=2`, { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => warmed.delete(id));
   }, ev === 'pointerover' ? 150 : 0);
 }, { passive: true });
@@ -1063,7 +1065,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=197').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=200').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -1104,7 +1106,7 @@ const named = (id, what) => { const n = mine().find(j => j.id === id)?.name; ret
 function barTitle(t) { $('bar-title').textContent = t; $('bar-title').hidden = !t; }
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=157'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=160'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1115,7 +1117,7 @@ async function showFigPage(path) {
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
 const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=8'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
 const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=8'); openFilmingGuide(); };
-const figShop = () => import('./figurine.js?v=157').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const figShop = () => import('./figurine.js?v=160').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1123,7 +1125,7 @@ async function showPosePage(id) {
   const page = $('pose-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return; // left meanwhile
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderPosePage } = await import('./pose-page.js?v=136');
+  const { renderPosePage } = await import('./pose-page.js?v=139');
   if (location.hash === hash) renderPosePage(page, j, { toast });
 }
 async function showModelPage(id) {
@@ -1131,17 +1133,21 @@ async function showModelPage(id) {
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
   if (j.name) barTitle(`${j.name} · 3D model`);
-  const { renderModelPage } = await import('./print-page.js?v=197');
+  const { renderModelPage } = await import('./print-page.js?v=200');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });
 }
 let lastHash = location.hash;
-addEventListener('beforeunload', e => { if (window.__splatifyGenerating || sending) { e.preventDefault(); e.returnValue = ''; } });
-addEventListener('hashchange', () => {
-  if (window.__splatifyGenerating && location.hash !== lastHash) {
-    if (!confirm('A 3D model is still being made. Are you sure you want to leave?')) { history.pushState(null, '', lastHash); return; }
-    window.__splatifyGenerating = false;
+addEventListener('beforeunload', e => { if (window.__splatifyGenerating || sending || (unsaved.leave && unsaved.any())) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('hashchange', async () => {
+  const to = location.hash;
+  if (to !== lastHash && (window.__splatifyGenerating || unsaved.leave)) { // back where it was while it's asked, then on
+    if (window.__splatifyGenerating || unsaved.any()) {
+      history.pushState(null, '', lastHash);
+      if (!(window.__splatifyGenerating ? await ask({ title: 'Leave while it’s being made?', text: 'The 3D model isn’t finished. If you leave now, it starts over next time.', buttons: [['stay', 'Stay here', 'primary'], ['go', 'Leave', 'danger']] }) === 'go' : await unsaved.leave())) return;
+      window.__splatifyGenerating = false; location.hash = to; return;
+    }
   }
   lastHash = location.hash; if (sheet.open && !sending) closeSheet(sheet); // the phone's back gesture: the sheet stayed over the next page
   route();

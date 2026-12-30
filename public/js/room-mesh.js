@@ -3,8 +3,8 @@
 // a solid block the size of the room, with every place the filming cameras saw through taken out of it. What no camera saw
 // (inside a cabinet, behind a sofa) stays solid, which is how a print wants it, and the result is always one closed piece.
 // The walls come from the camera solve (js/room.js), since a splat's own depth of a plain wall is up to half a metre out.
-import { houseMesh, outsideHouse } from './house.js?v=55';
-import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=41';
+import { houseMesh, outsideHouse } from './house.js?v=56';
+import { blur3, covariances, renderView, surfaceNets, taubin, largestPiece, windsOutward } from './mesh.js?v=42';
 import { wellComposed } from './print.js?v=9';
 import { wallSpots, standing, grids } from './room.js?v=15';
 import { straighten } from './roomsolve.js?v=29';

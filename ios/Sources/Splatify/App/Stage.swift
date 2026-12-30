@@ -7,6 +7,7 @@ final class Stage: ObservableObject {
     @Published var failed = false
     @Published var making: Double?
     @Published var full = false
+    @Published var touching = false // Touch up is open: its own Close is the way out, and asks about unsaved work
     let engine: SplatEngine
     var picked: (String) -> Void = { _ in }
     private weak var store: Store?
@@ -72,7 +73,7 @@ struct StageBox<Over: View>: View {
         .overlay(alignment: .topTrailing) { if canFull, stage.shown { corner("arrow.up.left.and.arrow.down.right", "Full screen") { stage.full = true } } }
         .accessibilityElement(children: .contain).accessibilityLabel(label)
         .fullScreenCover(isPresented: $stage.full) {
-            ZStack(alignment: .topTrailing) { Ink.bg.ignoresSafeArea(); WebHolder(engine: stage.engine, on: stage.full).ignoresSafeArea(); corner("arrow.down.right.and.arrow.up.left", "Leave full screen") { stage.full = false } }.preferredColorScheme(.dark)
+            ZStack(alignment: .topTrailing) { Ink.bg.ignoresSafeArea(); WebHolder(engine: stage.engine, on: stage.full).ignoresSafeArea(); if !stage.touching { corner("arrow.down.right.and.arrow.up.left", "Leave full screen") { stage.full = false } } }.preferredColorScheme(.dark)
         }
     }
     private func corner(_ icon: String, _ name: String, _ go: @escaping () -> Void) -> some View {

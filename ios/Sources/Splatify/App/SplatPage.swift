@@ -148,8 +148,8 @@ private struct ReadySplat: View {
 
     private func touchUp() {
         guard let stage, !touching else { return }
-        touching = true; stage.full = true // the card is too small for the tools and the splat
-        Task { defer { touching = false; stage.full = false }; _ = try? await stage.engine.call("touch", ["id": job.id, "name": job.name, "ext": job.ext, "key": store.key(job.id)]) }
+        touching = true; stage.touching = true; stage.full = true // the card is too small for the tools and the splat
+        Task { defer { touching = false; stage.touching = false; stage.full = false }; _ = try? await stage.engine.call("touch", ["id": job.id, "name": job.name, "ext": job.ext, "key": store.key(job.id)]) }
     }
     private func remake(_ v: String) {
         guard store.sending == nil else { return }

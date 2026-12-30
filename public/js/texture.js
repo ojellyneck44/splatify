@@ -3,7 +3,7 @@
 // camera so the seams are few, and each camera's patches are cut out and packed into one image (an atlas). Detail is
 // what the splat holds (a face, the print on a shirt), not what fits in one colour per vertex.
 // Also: cameras for splats that kept none (a ring where the video was filmed), and the subject's box for them.
-import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=41';
+import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=42';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -234,10 +234,13 @@ export function evenLight(pics, up, mid, level = 0.3) {
   return { gain: +Math.min(1.8, Math.exp(2 * amp)).toFixed(2), before: +Math.exp(2 * amp).toFixed(2), blue: +cool(Math.atan2(-c[2], -c[1])).toFixed(3) };
 }
 
+const evenly = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, k) => a[Math.round(k * (a.length - 1) / (n - 1))]));
+// Which of the body photos it's painted from: 24 at most, for memory
+export const painted = cams => evenly(cams.filter(c => !/-head\.jpg$/.test(c.name)), 24);
 // The pictures a model is painted from: what the splat looks like from the filming cameras, with the photos' detail on it. Steps, so helpers
 // can share them (js/hands.js); a person's are drawn while the hair is still being made, from the mesh without it.
 export function* drawSteps(s, mesh, cams, { up = null, size = 1024, maxViews = 36, photos = null, face = null, healed = null, onProgress = () => {} } = {}) {
-  const P = mesh.positions, nv = P.length / 3, evenly = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, k) => a[Math.round(k * (a.length - 1) / (n - 1))]));
+  const P = mesh.positions, nv = P.length / 3;
   // photoOwn: how much of a body photo's own colour goes on, not only its detail on the splat's colour (photoDetail). A sparse splat
   // (a phone's) draws skin blotchy, and its models' cheeks and neck came out patched pink (the owner's Splat 24, 2026-12-22): 60% the
   // photos' own colour there cleans them without the seams of whole photos (100% left a band on the hoodie where two frames met)
@@ -247,7 +250,7 @@ export function* drawSteps(s, mesh, cams, { up = null, size = 1024, maxViews = 3
   // splat's drawing: photos never quite line up on a face (the mesh sits a little off it, each frame's exposure differs),
   // and Thomas's and Gabe's faces came out as quilts of light and dark patches (2026-12-04).
   const withPhoto = photos ? cams.filter(c => photos.has(c.name)) : [];
-  const pick = withPhoto.length ? evenly(withPhoto.filter(c => !/-head\.jpg$/.test(c.name)), 24) : evenly(cams, maxViews - 12);
+  const pick = withPhoto.length ? painted(withPhoto) : evenly(cams, maxViews - 12);
   const views = textureCams(mesh, pick, { size, up });
   // face: { cam, img: { w, h, rgba }, weight (per vertex, 0..1) }: one photo of the head (js/phone.js keeps a few, the
   // mesh worker picks the most face-on and sharpest) that the face takes all its colour from. A face blended from the
@@ -296,7 +299,8 @@ export function paintView({ s, ids, cov, photoOwn, healed }, { v, ph }) {
 }
 
 export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, crisp = 0, /* for a print this many mm tall: its colours sharpened by what the printer will blur */ pics: given = null, drawn = null, /* the pictures, if already drawn (drawSteps) */ picsOnly = false, /* a room's pieces share the pictures drawn for the whole */ smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
-  const P = mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
+  // was (fingers.js): the surface before the gaps between the fingers went in. The photos show each finger where it lay on that one
+  const P = mesh.was || mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
   // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
   // sharp in one photo is a blur or a pixel off in the next), so they get more room: at 0.12 the user's trouser lettering
   // came out as a jigsaw of photos (2026-12-05)
@@ -505,6 +509,17 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   }
   // best picture per triangle, then neighbours pulled onto the same picture (fewer, larger patches: fewer seams)
   const V = pics.length, label = new Int32Array(nt).fill(-1), best = new Float32Array(nt);
+  // the 7 x 7 px of a picture, its own if none is named, round a face's middle
+  const patch = (f, k = label[f]) => { const q = pics[k], o = 2 * k * nv, mid = c => ((proj[o + 2 * T[3 * f] + c] + proj[o + 2 * T[3 * f + 1] + c] + proj[o + 2 * T[3 * f + 2] + c]) / 3) | 0, x = mid(0), y = mid(1), m = [0, 0, 0];
+    for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const p = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))); for (let c = 0; c < 3; c++) m[c] += q.rgb[p + c] / 49; } return m; };
+  // hand (fingers.js): a hand and the cloth round it from the photo its fingers were read from, the next only where that one can't see: two photos a few
+  // mm apart left a ragged dark rim all round it (the owner's figurine, 2026-12-29)
+  const handy = new Uint8Array(nt); if (mesh.hand) { const at = new Map(pics.map((q, k) => [q.face || q.part === 'head' ? null : q.name, k]));
+    const flesh = f => (mesh.flesh[T[3 * f]] + mesh.flesh[T[3 * f + 1]] + mesh.flesh[T[3 * f + 2]]) / 3, near = []; for (let f = 0; f < nt; f++) { const l = mesh.hand(G[3 * f], G[3 * f + 1], G[3 * f + 2]); if (!l) continue; handy[f] = 1; for (let j = 0; j < V; j++) score[f * V + j] = 0;
+      near.push([f, l.map(n => at.get(n)).map((k, r) => { if (k == null || !(sees[f * V + k] > 0)) return null; const v = sub(pics[k].C, G.subarray(3 * f, 3 * f + 3)), c = dot(v, N.subarray(3 * f, 3 * f + 3)) / Math.hypot(...v); return { k, r, c, s: (0.02 + Math.min(1, Math.max(0, (c - 0.35) / 0.3))) * 0.7 ** r }; }).filter(Boolean)]); } // skimmed, it's teeth
+    // where the first doesn't see the cloth squarely, not another that has the hand a little off and shows skin there: how far its colour lies from the cloth's to the skin's
+    const usual = ok => { const c = near.filter(([f, q]) => ok(flesh(f)) && q[0]?.c > 0.6).map(([f, q]) => patch(f, q[0].k)); return c.length > 30 ? [0, 1, 2].map(a => middle(Float32Array.from(c, v => v[a]), c.length)) : null; }, cloth = usual(v => v < 0.05), skin = usual(v => v > 0.95), way = cloth && skin && sub(skin, cloth);
+    for (const [f, q] of near) { let l = q; if (way && flesh(f) < 0.2 && q.length > 1 && !(q[0].r === 0 && q[0].c > 0.5)) { const off = q.map(({ k }) => dot(sub(patch(f, k), cloth), way) / dot(way, way)), least = Math.min(...off); l = q.filter((_, i) => off[i] < Math.max(0.12, least + 0.03)); } for (const { k, s } of l) score[f * V + k] = s; } }
   for (let f = 0; f < nt; f++) for (let k = 0; k < V; k++) { const sc = score[f * V + k]; if (sc > best[f]) { best[f] = sc; label[f] = k; } }
   const nb = new Int32Array(3 * nt).fill(-1), E = edgesByPoint(T, nv);
   for (let v = 0; v < nv; v++) for (let i = E.start[v]; i < E.start[v + 1]; i++) { const e = E.item[i], b = E.high(e); if (nb[e] < 0) for (let q = i + 1; q < E.start[v + 1]; q++) { const g = E.item[q]; if (nb[g] < 0 && E.high(g) === b) { nb[g] = (e / 3) | 0; nb[e] = (g / 3) | 0; break; } } }
@@ -550,9 +565,6 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // grassLine (mesh.js, Shoes in grass): the shoes' sides built under the grass, which every picture shows as grass. They take
   // the colour of the shoe above them, as unseen faces do (below); up-facing faces (the shoes' tops) keep their pictures
   const gl = mesh.grassLine, hid = []; // hid: evened out below, or it's patches of one shade
-  // the 7 x 7 px of its picture round a face's middle
-  const patch = f => { const q = pics[label[f]], o = 2 * label[f] * nv, mid = c => ((proj[o + 2 * T[3 * f] + c] + proj[o + 2 * T[3 * f + 1] + c] + proj[o + 2 * T[3 * f + 2] + c]) / 3) | 0, x = mid(0), y = mid(1), m = [0, 0, 0];
-    for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const k = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))); for (let c = 0; c < 3; c++) m[c] += q.rgb[k + c] / 49; } return m; };
   if (gl) {
     // blades stand over that line here and there and lent their colour to the whole sole: what's as near the ground's colour as the shoe's goes too
     const low = []; for (let f = 0; f < nt; f++) { const h = dot(G.subarray(3 * f, 3 * f + 3), gl.up); if (h >= gl.rim) continue; if (h < gl.at && dot(N.subarray(3 * f, 3 * f + 3), gl.up) < 0.5) { label[f] = -1; med[3 * f] = -1; hid.push(f); } else if (label[f] >= 0 && gl.unlike) low.push([f, gl.unlike(...patch(f))]); }
@@ -595,7 +607,7 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   // the same on an inner arm or the underside of a thigh, which every camera only skimmed: flecks the colour of the grass behind (paler than what's within
   // a hand's breadth, and as green as red: skin isn't). Looked for in the picture itself: the median over the pictures often has the cloth right
   if (sat?.took) { const g = 0.055 * sat.high, of = f => `${Math.floor(G[3 * f] / g)},${Math.floor(G[3 * f + 1] / g)},${Math.floor(G[3 * f + 2] / g)}`, cells = new Map(), shown = new Float32Array(3 * nt), off = [], pale = f => 0.3 * shown[3 * f] + 0.59 * shown[3 * f + 1] + 0.11 * shown[3 * f + 2];
-    for (let f = 0; f < nt; f++) if (label[f] >= 0) { const q = pics[label[f]], o = 2 * label[f] * nv, at = c => ((proj[o + 2 * T[3 * f] + c] + proj[o + 2 * T[3 * f + 1] + c] + proj[o + 2 * T[3 * f + 2] + c]) / 3) | 0, i = 3 * (at(1) * q.w + at(0)); for (let c = 0; c < 3; c++) shown[3 * f + c] = q.rgb[i + c]; const k = of(f); (cells.get(k) || cells.set(k, []).get(k)).push(f); }
+    for (let f = 0; f < nt; f++) if (label[f] >= 0 && !handy[f]) { /* pale skin on black cloth passed for grass */ const q = pics[label[f]], o = 2 * label[f] * nv, at = c => ((proj[o + 2 * T[3 * f] + c] + proj[o + 2 * T[3 * f + 1] + c] + proj[o + 2 * T[3 * f + 2] + c]) / 3) | 0, i = 3 * (at(1) * q.w + at(0)); for (let c = 0; c < 3; c++) shown[3 * f + c] = q.rgb[i + c]; const k = of(f); (cells.get(k) || cells.set(k, []).get(k)).push(f); }
     for (const F of cells.values()) { const m = middle(Float32Array.from(F, pale), F.length), wide = middle(Float32Array.from(F, f => Math.abs(pale(f) - m)), F.length); for (const f of F) { const [r, y, b] = shown.subarray(3 * f, 3 * f + 3); if (!(pale(f) > m + Math.max(0.045, 3 * wide) || (r - b > 0.02 && pale(f) > m + 0.02)) || y < 0.82 * r || b > r + 0.01 || mesh.sole?.upper(G[3 * f], G[3 * f + 1], G[3 * f + 2])) continue;
       const C = pics[label[f]].C, v = [0, 1, 2].map(a => C[a] - G[3 * f + a]); if (Math.abs(dot(v, N.subarray(3 * f, 3 * f + 3))) < 0.6 * Math.hypot(...v)) off.push(f); } }
     let edge = off; for (let k = 0; k < 3; k++) { const next = []; for (const f of edge) { if (label[f] >= 0) { label[f] = -1; med[3 * f] = -1; } for (let j = 0; j < 3; j++) { const q = nb[3 * f + j]; if (q >= 0 && label[q] >= 0) { label[q] = -1; med[3 * q] = -1; next.push(q); } } } edge = next; } }

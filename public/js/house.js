@@ -7,7 +7,7 @@ import { looker, trimmed, worktops, phantoms, filled, reseat, unseen, overlooked
 import { furnitureParts } from './house-furniture.js?v=3';
 import { flatten } from './flatten.js?v=2';
 import { carve } from './housecarve.js?v=2';
-import { dropLoose } from './room-pieces.js?v=24';
+import { dropLoose } from './room-pieces.js?v=25';
 import { solids, extras, joined, backed } from './housesolid.js?v=4';
 import { stairwell } from './housestairs.js?v=3';
 import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=22';

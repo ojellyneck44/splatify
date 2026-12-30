@@ -38,6 +38,14 @@ test('hair keeps its fine detail where pictures meet, and its colour', () => { /
   assert.ok(hair > 1.1 * plain, `detail ${plain} -> ${hair}`); assert.ok(Math.abs(a - b) < 4, `colour ${a} -> ${b}`);
 });
 
+test('a hand comes from the photo its fingers were read from, and as the surface lay before they went in', () => {
+  const named = cams.map((c, k) => ({ ...c, name: `p${k}` })), P = mesh.positions, sunk = P.map(v => 0.7 * v), first = named[3], C = [0, 1, 2].map(a => -(first.R[a] * first.t[0] + first.R[3 + a] * first.t[1] + first.R[6 + a] * first.t[2]));
+  const names = [first, ...named.filter(c => c !== first)].map(c => c.name), t = textureMesh(s, { ...mesh, positions: sunk, was: P, flesh: new Float32Array(P.length / 3).fill(1), hand: () => names }, named, { up: view.up, size: 256, atlasSize: 1024 }), T = mesh.indices;
+  let on = 0, n = 0, l = Math.hypot(...C); for (let f = 0; f < T.length / 3; f++) { const g = [0, 1, 2].map(a => (P[3 * T[3 * f] + a] + P[3 * T[3 * f + 1] + a] + P[3 * T[3 * f + 2] + a]) / 3); if ((g[0] * C[0] + g[1] * C[1] + g[2] * C[2]) / l / Math.hypot(...g) < 0.9) continue; n++; if (t.views[t.label[f]]?.name === first.name) on++; }
+  assert.ok(n > 30 && on > 0.95 * n, `${on} of ${n} from it`);
+  let right = 0, m = 0; for (let i = 0; i < P.length / 3; i++) { const y = P[3 * i + 1]; if (Math.abs(y) < 0.3) continue; m++; if ((y < 0) === (t.colors[3 * i] > t.colors[3 * i + 2])) right++; } assert.ok(right > 0.95 * m, `${right} of ${m} the right colour`);
+});
+
 test('.glb, .zip (obj) and .usdz are well formed', async () => {
   const placed = { ...placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up: view.up, heightMm: 1 }), outward: tex.outward }, jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
   const glb = new DataView(await toGlb(placed, tex.uv, jpeg).arrayBuffer());
