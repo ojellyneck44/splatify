@@ -22,6 +22,13 @@ async function mail(env, to, subject, lines) { // told by email as well as on th
   await fetch(env.RESEND_API || 'https://api.resend.com/emails', { method: 'POST', headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' }, body: JSON.stringify({ from: env.EMAIL_FROM || 'splatify <hello@splatify.net>', to: [to], subject, text: lines.join('\n\n') }) }).catch(() => {});
 }
 
+// Stripe says this order's payment page was paid. Once only, however often it's said
+async function paidFor(env, db, o, s, origin) {
+  const done = await db.prepare("UPDATE orders SET status = 'paid', payment = ?, email = ?, updated_at = ? WHERE id = ? AND status = 'quoted'").bind(s.payment_intent || null, s.customer_details?.email || null, Date.now(), o.id).run(); if (!done.meta.changes) return;
+  await mail(env, s.customer_details?.email, `We've got your figurine order: ${o.name}`, [`Thank you. Your ${o.mm / 10} cm figurine of ${o.name} is ordered.`, 'Next, we check your model by eye before anything is printed. We email you again when it ships.', `Follow it here: ${origin}/#/order/${o.id}`]);
+  await mail(env, env.OWNER_EMAIL, `New figurine order: ${o.name}, ${o.mm / 10} cm`, [`Paid $${(s.amount_total / 100).toFixed(2)}${atCost(o) ? ', the beta price: shipping isn’t in it' : ''}. Check the model, then order the print.`, `${origin}/#/orders`]);
+}
+
 export async function onRequest({ request, env, params }) {
   const route = params.route || [], [id, sub] = route, m = request.method, url = new URL(request.url);
   try {
@@ -32,11 +39,7 @@ export async function onRequest({ request, env, params }) {
       const e = JSON.parse(body), s = e.data?.object; if (!/^checkout\.session\.(completed|async_payment_succeeded)$/.test(e.type) || s?.payment_status !== 'paid') return json({ ok: true });
       const db = await ordersDb(env), o = ID.test(s.client_reference_id || '') && await get(db, s.client_reference_id);
       if (!o) { await mail(env, env.OWNER_EMAIL, 'splatify: a payment without an order', [`Stripe took $${(s.amount_total / 100).toFixed(2)} for order ${s.client_reference_id || '(none)'}, which isn't here any more. Refund it, or write to the buyer.`, `Payment: ${s.payment_intent}`]); return json({ ok: true }); }
-      // once only, whatever Stripe repeats
-      const done = await db.prepare("UPDATE orders SET status = 'paid', payment = ?, email = ?, updated_at = ? WHERE id = ? AND status = 'quoted'").bind(s.payment_intent || null, s.customer_details?.email || null, Date.now(), o.id).run();
-      if (done.meta.changes) { const link = `${url.origin}/#/order/${o.id}`;
-        await mail(env, s.customer_details?.email, `We've got your figurine order: ${o.name}`, [`Thank you. Your ${o.mm / 10} cm figurine of ${o.name} is ordered.`, 'Next, we check your model by eye before anything is printed. We email you again when it ships.', `Follow it here: ${link}`]);
-        await mail(env, env.OWNER_EMAIL, `New figurine order: ${o.name}, ${o.mm / 10} cm`, [`Paid $${(s.amount_total / 100).toFixed(2)}${atCost(o) ? ', the beta price: shipping isn’t in it' : ''}. Check the model, then order the print.`, `${url.origin}/#/orders`]); }
+      await paidFor(env, db, o, s, url.origin);
       return json({ ok: true });
     }
 
@@ -77,6 +80,10 @@ export async function onRequest({ request, env, params }) {
           if (it) { const cost = it.unit_price + (it.repair?.fee || 0); await db.prepare("UPDATE orders SET status = 'quoted', otto_price = ?, price = ?, updated_at = ? WHERE id = ? AND status = 'pricing'").bind(cost, customerPrice(cost), Date.now(), id).run(); } // once: a second answer, late, put the full price back over a beta code's
         } else if (r.ok && r.body.status !== 'processing') await set(db, id, { status: 'failed', reason: (r.body.status_reasons || []).map(x => x.message || x.code).join('; ').slice(0, 300) || 'the printer refused it' });
         o = await get(db, id);
+      } else if (o.status === 'quoted' && o.session) { // Stripe is asked, not only waited for: its word never came for the first live order (2026-12-30)
+        const r = await fetch(`${env.STRIPE_API || 'https://api.stripe.com/v1'}/checkout/sessions/${o.session}`, { headers: { authorization: `Bearer ${env.STRIPE_SECRET_KEY}` } }).catch(() => null), s = await r?.json().catch(() => null);
+        if (r && !r.ok) console.log('stripe session', r.status, s?.error?.code);
+        if (r?.ok && s?.payment_status === 'paid' && s.client_reference_id === id) { await paidFor(env, db, o, s, url.origin); o = await get(db, id); }
       }
       return json(publicOrder(o));
     }
