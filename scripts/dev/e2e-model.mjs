@@ -17,8 +17,8 @@ await send('Runtime.enable'); await send('Page.enable');
 if (process.env.LS) { await send('Page.navigate', { url: `${process.env.HOST || 'http://localhost:8797'}/about` }); await sleep(1500); for (const [k, v] of Object.entries(JSON.parse(process.env.LS))) await js(`localStorage.setItem(${JSON.stringify(k)}, ${JSON.stringify(String(v))})`); }
 if (process.env.PRINT) { await send('Page.navigate', { url: `${process.env.HOST || 'http://localhost:8797'}/about` }); await sleep(1500); await js(`localStorage.setItem('splatlet.print', JSON.stringify({ sizeMm: 100, hollow: true, ...${process.env.PRINT} }))`); }
 const tPage = Date.now(); await send('Page.navigate', { url: `${process.env.HOST || 'http://localhost:8797'}/#/s/${JOB}/model` });
-// TICK=grass (or any data-opt): ticks that option once the page is open, as a visitor would
-if (process.env.TICK) { for (let k = 0; k < 60 && !(await js(`!!document.querySelector('[data-opt=${process.env.TICK}]')`)); k++) await sleep(500); await js(`(i => { i.checked = true; i.dispatchEvent(new Event('change')); })(document.querySelector('[data-opt=${process.env.TICK}]'))`); await sleep(500); }
+// TICK=grass (or any data-opt, several with commas): ticks that option once the page is open, as a visitor would
+for (const opt of (process.env.TICK || '').split(',').filter(Boolean)) { for (let k = 0; k < 60 && !(await js(`!!document.querySelector('[data-opt=${opt}]')`)); k++) await sleep(500); await js(`(i => { i.checked = true; i.dispatchEvent(new Event('change')); })(document.querySelector('[data-opt=${opt}]'))`); await sleep(500); }
 for (let k = 0; k < 600 && !(await js(`!!document.querySelector('.mp-check, [data-model="glb"]:not(:disabled)')`)); k++) await sleep(500);
 console.log('model made in', ((Date.now() - tPage) / 1000).toFixed(0), 's;', await js(`[...document.querySelectorAll('.mp-check li')].map(l => l.textContent).find(t => /triangles/.test(t)) || ''`));
 for (const f of FORMATS) {

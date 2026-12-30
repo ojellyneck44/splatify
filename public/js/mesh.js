@@ -6,6 +6,8 @@
 // mesh is cleaner than the splat it comes from; fuzz (hair) comes out solid and smoother. Each vertex takes the colour
 // of the splats around it.
 // Works on the files splatify stores: a standard float 3DGS .ply and the compressed .ply (js/ply-compress.js).
+import { takeSeat } from './seat.js?v=5';
+import { addSoles, soleShade, onUpper, onFront } from './shoe.js?v=3';
 const SH_C0 = 0.28209479177387814;
 const sig = v => 1 / (1 + Math.exp(-v));
 
@@ -426,7 +428,7 @@ export function standsOn(s, { c, up: u, r, plane, top }) {
 // Since 2026-12-05 a finer grid (260 cells, was 200) and 12 smoothing passes (was 8): fewer lumps, folds show. Depth read as
 // each pixel's opacity-weighted mean was steadier still, but sat behind the surface the face photo is matched to and tore
 // the user's face apart; left out.
-export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, grass = false, res = 260, views = 40, imgW = 512, smooth = 12, fine = null, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
+export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, grass = false, soles = null, /* where a lugged sole is built: js/shoe.js */ seat = false, /* what they sit on taken off: js/seat.js */ res = 260, views = 40, imgW = 512, smooth = 12, fine = null, clean = 2, close = 2, opaque = 0.7, post = null, cachedMaps = null, onMaps = null, onProgress = () => {} } = {}) {
   // Feet: the box's floor sits twice the floor's thickness above it, which cut the shoes off below Gabe's jeans
   // (2026-12-04). With the floor's own height known (box.plane), the cut goes a centimetre above it instead, and near
   // the floor only splats unlike the floor around the person are kept (shoes, socks), not the floor itself.
@@ -486,6 +488,7 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
     return d < 0.1 && !shoes.some(c => off(i, c) < d);
   };
   // shoes that are whole without it stay as they are (the owner's trainers on paving lost 4% of their splats, three pairs in grass 37 to 47%)
+  const unlike = worn?.like; // how far a colour is from the ground's
   if (worn) { let n = 0, lost = 0; for (let i = 0; i < s.n; i++) if (worn.of[i] === 2) { n++; if (high(i) < floor0 || ground(i)) lost++; } if (lost < 0.25 * n) worn = null; }
   if (worn) feetBox.floor = Math.min(floor0, worn.floor);
   const floorLike = i => (mat?.of[i] ? true : worn?.of[i] ? false : worn && high(i) < floor0 ? true : ground(i));
@@ -567,15 +570,18 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
     const H = box.top - box.plane, u = norm(box.up), c = box.c, top = box.plane + 0.05 * H, bottom = Math.min(feetBox.floor, soil ?? Infinity), src = field.slice(), steps = Math.ceil((top - bottom) / h) + 1, round = insideOf({ ...feetBox, floor: null });
     const at = (X, Y, Z) => { const xi = Math.round((X - lo[0]) / h), yi = Math.round((Y - lo[1]) / h), zi = Math.round((Z - lo[2]) / h); return xi < 0 || yi < 0 || zi < 0 || xi >= NX || yi >= NY || zi >= NZ ? -1 : src[xi + yi * NX + zi * NXY]; };
     for (let zi = 0; zi < NZ; zi++) for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
-      const k = xi + yi * NX + zi * NXY; if (src[k] > 0) continue;
-      const X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h, hv = (X - c[0]) * u[0] + (Y - c[1]) * u[1] + (Z - c[2]) * u[2];
-      if (hv < bottom || hv > top || !round(X, Y, Z)) continue;
-      for (let j = 1; j <= steps && hv + j * h <= top; j++) if (at(X + j * h * u[0], Y + j * h * u[1], Z + j * h * u[2]) > 0) { field[k] = tau; break; }
+      const k = xi + yi * NX + zi * NXY, X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h, hv = (X - c[0]) * u[0] + (Y - c[1]) * u[1] + (Z - c[2]) * u[2];
+      if (hv > top || !round(X, Y, Z)) continue; const flat = Math.max(-tau, Math.min(tau, hv - bottom)); // soles end on one plane, or they came out ragged
+      if (src[k] > 0) { if (flat < field[k]) field[k] = flat; continue; } if (hv < bottom - tau) continue;
+      for (let j = 1; j <= steps && hv + j * h <= top; j++) if (at(X + j * h * u[0], Y + j * h * u[1], Z + j * h * u[2]) > 0) { field[k] = flat; break; }
     }
-    if (grassTop != null) grassLine = { up: u, at: grassTop + c[0] * u[0] + c[1] * u[1] + c[2] * u[2] };
+    if (grassTop != null) { const at = grassTop + c[0] * u[0] + c[1] * u[1] + c[2] * u[2]; grassLine = { up: u, at, rim: at + 0.03 * H, unlike }; }
   }
+  const sat = seat && box?.up ? takeSeat({ field, NX, NY, NZ, lo, h }, box.up, grass) : null;
   tk('close');
+  if (soles) addSoles({ field, NX, NY, NZ, lo, h }, soles, norm(box.up), !!post);
   const postReport = post ? post({ field, NX, NY, NZ, lo, h }) : null;
+  if (soles && post) addSoles({ field, NX, NY, NZ, lo, h }, soles, norm(box.up), false, true);
   tk('post');
   const { P, T } = surfaceNets(field, NX, NY, NZ, lo, h, 0, () => [0, 0, 0]); tk('nets');
   const piece = largestPiece({ positions: Float32Array.from(P), colors: new Float32Array(P.length), indices: Uint32Array.from(T) });
@@ -584,13 +590,17 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
   // (the splat's depth wobbles where a print changes colour), while the head needs it for hair (the user's figurine, 2026-12-19).
   tk('piece');
   if (fine && up && smooth > fine.passes) {
-    taubin(piece, fine.passes);
+    const on = soles && soleShade(soles, norm(box.up)), P0 = piece.positions, built = on && new Float32Array(P0.length / 3).map((_, i) => (on(P0[3 * i], P0[3 * i + 1], P0[3 * i + 2]) == null ? 1 : 0)); // a built sole's blocks keep their edges
+    taubin(piece, fine.passes, 0.5, -0.53, built);
     const P2 = piece.positions, nv = P2.length / 3, H = new Float32Array(nv); for (let i = 0; i < nv; i++) H[i] = P2[3 * i] * up[0] + P2[3 * i + 1] * up[1] + P2[3 * i + 2] * up[2];
     const sorted = Float32Array.from(H).sort(), lo2 = sorted[Math.floor(0.01 * nv)], hi2 = sorted[Math.floor(0.99 * nv)], cut = hi2 - fine.top * (hi2 - lo2), ramp = 0.04 * (hi2 - lo2);
     const w = new Float32Array(nv); for (let i = 0; i < nv; i++) w[i] = Math.min(1, Math.max(0, (cut - H[i]) / ramp + 0.5));
+    if (built) for (let i = 0; i < nv; i++) w[i] *= built[i];
     taubin(piece, smooth - fine.passes, 0.5, -0.53, w);
   } else if (smooth > 0) taubin(piece, smooth);
   if (postReport) piece.print = postReport;
+  if (soles) { piece.sole = soleShade(soles, norm(box.up)); piece.sole.upper = onUpper(soles, norm(box.up)); piece.sole.front = onFront(soles, norm(box.up)); }
+  if (seat) piece.seat = sat || { near: () => false }; // took: how much; none when nothing was found under them
   if (grassLine) piece.grassLine = grassLine;
   if (worn && !grass) { // its rim painted from the shoe above: js/texture.js. hid: whether the grass hid this place (filled in above)
     const { c, up: u } = box, top = box.plane + 0.06 * (box.top - box.plane), cell = (X, Y, Z) => Math.round((X - lo[0]) / h) + Math.round((Y - lo[1]) / h) * NX + Math.round((Z - lo[2]) / h) * NXY;

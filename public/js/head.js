@@ -14,7 +14,9 @@ const median = a => { const s = [...a].sort((x, y) => x - y); return s[s.length 
 
 // The head as a sphere { C, r } in world units, or null. A standing person's head and hair take about the top 16% of
 // their height; its middle is the middle of the subject's points up there, r covers the hair.
-export function headSphere(cams, points) {
+// sat: someone sitting (2026-12-29), who is about seven tenths as tall, so their head is more of it, and who may be as wide as tall: only where a
+// face was seen in the frames (seated, below).
+export function headSphere(cams, points, sat = false) {
   const box = isolationBox(cams.map(k => ({ ...k, f: k.f ?? k.fx })), points);
   if (!box) return null;
   const { c, up, r, top } = box;
@@ -27,11 +29,11 @@ export function headSphere(cams, points) {
   // Only something standing up like a person: at least 1.5 times as tall as it is wide (Thomas, Gabe, Nick and the user
   // stand 1.8 to 2.0; a shoe 1.0, and rooms, cars and furniture are wider than tall). Everything else keeps the plain
   // training it had before head crops (2026-12-06): splatify scans anything, and the top of a shoe isn't a head.
-  if (H < 1.5 * 2 * r) return null;
-  const head = at.filter(p => p.h >= top - 0.16 * H);
+  if (!sat && H < 1.5 * 2 * r) return null;
+  const k = sat ? 1.4 : 1, head = at.filter(p => p.h >= top - k * 0.16 * H);
   if (head.length < 8) return null;
   const side = [0, 1, 2].map(k => median(head.map(p => p.side[k])));
-  return { C: add(add(c, side), mul(up, top - 0.08 * H)), r: 0.09 * H, up };
+  return { C: add(add(c, side), mul(up, top - k * 0.08 * H)), r: k * 0.09 * H, up, ...(sat ? { sat } : {}) };
 }
 
 // A window round the head in each camera's image: [{ i, x0, y0, w, h }] for the cameras that see the whole head (its
@@ -101,7 +103,7 @@ export function fitSize(cams, max, budget) {
 // let a run carried on cut the same crops again (cutWindows). On a person's walk: face region 21.6 -> 23.5 dB on held-
 // out frames for a computer's chisel, 20.5 -> 22.6 for a phone's stamp, the whole frame no worse (2026-12-02).
 export async function headCrops(files, cams, points, { maxCrops = 0 } = {}) {
-  const head = headSphere(cams, points);
+  const head = headSphere(cams, points) ?? await seated(files, cams, points);
   if (!head) return null;
   let windows = headWindows(cams, head).map(w => ({ frame: cams[w.i].name, name: cams[w.i].name.replace(/\.\w+$/, '') + '-head.jpg', x0: w.x0, y0: w.y0, w: w.w, h: w.h }));
   // Drop motion-blurred head crops before training: with headMask active, even a few blurry crops smear the face.
@@ -117,6 +119,21 @@ export async function headCrops(files, cams, points, { maxCrops = 0 } = {}) {
   }
   const byName = new Map(cams.map(k => [k.name, k]));
   return { files: await cutWindows(files, windows), cams: windows.map(w => windowCamera(byName.get(w.frame), w, w.name)), windows, head };
+}
+
+// Someone sitting is no taller than wide, as things are, so a face is what tells: seen plainly where the head would be in 3 of up to 16 frames
+// from all round (a third of them see the face of whoever sits there).
+async function seated(files, cams, points) {
+  const head = headSphere(cams, points, true); if (!head || typeof OffscreenCanvas === 'undefined') return null;
+  const all = headWindows(cams, head), n = Math.min(16, all.length), byName = new Map(files.map(f => [f.name, f])), jobs = [];
+  for (let i = 0; i < n; i++) { const w = all[Math.floor((i + 0.5) * all.length / n)], W = 320, H = Math.round(W * w.h / w.w); jobs.push({ w: W, h: H, rgba: (await cropOf(byName.get(cams[w.i].name), w, W, H)).getContext('2d').getImageData(0, 0, W, H).data }); }
+  const { hands } = await import('./hands.js?v=19'), crew = hands(1); // in a worker, gone again after: its memory with it
+  try { const L = await crew.all({ fn: 'marks', jobs }); return L.filter((f, i) => faceIn(f, jobs[i].w, jobs[i].h)).length >= 3 ? head : null; } finally { crew.end(); }
+}
+// a face of the size a head there would have, in the middle of the window
+export function faceIn(f, W, H) {
+  if (!f || f.sure < 0.9) return false; const xs = f.points.map(p => p[0]), ys = f.points.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), tall = (y1 - y0) / H;
+  return tall > 0.2 && tall < 0.75 && Math.abs((x0 + x1) / 2 / W - 0.5) < 0.25 && Math.abs((y0 + y1) / 2 / H - 0.5) < 0.3;
 }
 
 // How sharp a window of a frame is (browser): the mean squared Laplacian of its luminance, drawn 320 px wide. Higher is

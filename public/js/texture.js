@@ -3,7 +3,7 @@
 // camera so the seams are few, and each camera's patches are cut out and packed into one image (an atlas). Detail is
 // what the splat holds (a face, the print on a shirt), not what fits in one colour per vertex.
 // Also: cameras for splats that kept none (a ring where the video was filmed), and the subject's box for them.
-import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=36';
+import { renderView, covariances, windowed, blur1, middle, edgesByPoint, inTurn, hueOf } from './mesh.js?v=40';
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -207,7 +207,7 @@ export function evenLight(pics, up, mid, level = 0.3) {
     const L = new Float32Array(q.depth.length); let n = 0; for (let i = 0; i < q.depth.length; i++) if (q.depth[i] > 0 && q.depth[i] < Infinity) L[n++] = (0.299 * q.rgb[3 * i] + 0.587 * q.rgb[3 * i + 1] + 0.114 * q.rgb[3 * i + 2]);
     if (n < 200) continue;
     const d = sub(q.C, mid), th = Math.atan2(dot(d, b), dot(d, a));
-    rows.push({ q, th, y: Math.log(Math.max(0.02, middle(L, n))), blue: blueOf(q, n) });
+    rows.push({ q, th, y: Math.log(Math.max(0.16, middle(L, n))) /* darker than this is black cloth, not shade: with 0.02 the back of someone all in black was lifted by 59%, to navy (2026-12-29) */, blue: blueOf(q, n) });
   }
   if (rows.length < 6) return null;
   const fit = (rows, y) => { // y = c0 + c1 cos + c2 sin
@@ -236,7 +236,7 @@ export function evenLight(pics, up, mid, level = 0.3) {
 
 // The pictures a model is painted from: what the splat looks like from the filming cameras, with the photos' detail on it. Steps, so helpers
 // can share them (js/hands.js); a person's are drawn while the hair is still being made, from the mesh without it.
-export function* drawSteps(s, mesh, cams, { up = null, size = 1024, maxViews = 36, photos = null, face = null, onProgress = () => {} } = {}) {
+export function* drawSteps(s, mesh, cams, { up = null, size = 1024, maxViews = 36, photos = null, face = null, healed = null, onProgress = () => {} } = {}) {
   const P = mesh.positions, nv = P.length / 3, evenly = (a, n) => (a.length <= n ? a : Array.from({ length: n }, (_, k) => a[Math.round(k * (a.length - 1) / (n - 1))]));
   // photoOwn: how much of a body photo's own colour goes on, not only its detail on the splat's colour (photoDetail). A sparse splat
   // (a phone's) draws skin blotchy, and its models' cheeks and neck came out patched pink (the owner's Splat 24, 2026-12-22): 60% the
@@ -265,9 +265,15 @@ export function* drawSteps(s, mesh, cams, { up = null, size = 1024, maxViews = 3
   // takes the photos (before photoDetail the head kept plain drawings, as raw photos made faces a quilt of light and
   // dark, 2026-12-04; then the hair came out a jigsaw of drawings round the photo face, 2026-12-05)
   const both = views.map(v => ({ ...v, photo: !!(v.name && photos?.get(v.name)) }));
-  return yield { fn: 'paintView', shared: { s, ids, cov, photoOwn }, jobs: both.map(v => { const { w, h, rgba, rgb } = (v.face ? facePics[v.fn].img : v.photo && photos.get(v.name)) || {}; return { v, ph: w ? { w, h, rgba, rgb } : null }; }), each: k => onProgress(k / both.length) };
+  return yield { fn: 'paintView', shared: { s, ids, cov, photoOwn, healed }, jobs: both.map(v => { const { w, h, rgba, rgb } = (v.face ? facePics[v.fn].img : v.photo && photos.get(v.name)) || {}; return { v, ph: w ? { w, h, rgba, rgb } : null }; }), each: k => onProgress(k / both.length) };
 }
-export function paintView({ s, ids, cov, photoOwn }, { v, ph }) {
+// Spots touched up by hand ([x, y, z, r], js/heal.js): is a place in one? The photos still show what was painted out there
+export function inSpots(spots) {
+  if (!spots?.length) return () => false;
+  const lo = [0, 1, 2].map(a => Math.min(...spots.map(q => q[a] - q[3]))), hi = [0, 1, 2].map(a => Math.max(...spots.map(q => q[a] + q[3])));
+  return (x, y, z) => x > lo[0] && y > lo[1] && z > lo[2] && x < hi[0] && y < hi[1] && z < hi[2] && spots.some(q => (x - q[0]) ** 2 + (y - q[1]) ** 2 + (z - q[2]) ** 2 < q[3] * q[3]);
+}
+export function paintView({ s, ids, cov, photoOwn, healed }, { v, ph }) {
   const r = renderView(s, ids, cov, v, v.w);
   if (v.face) r.splatRgb = r.rgb.slice(); // the splat's own drawing from the photo's camera: does the photo agree with it?
   const drawn = ph ? r.rgb.slice() : null; // a photo adds its detail to this drawing (photoDetail): lined up, on the splat's colour
@@ -285,6 +291,7 @@ export function paintView({ s, ids, cov, photoOwn }, { v, ph }) {
   }
   if (drawn && v.face) { r.rawRgb = r.rgb.slice(); r.rgb = shiftPhoto(drawn, r.rgb, r.w, r.h); } // the face: the photo whole, moved as one piece (no warping); rawRgb for the agreement check below
   else if (drawn) { const d = photoDetail(drawn, r.rgb, r.w, r.h, { own: photoOwn }); r.rgb = d.rgb; r.matched = d.matched; }
+  if (drawn && healed?.length) { const inside = inSpots(healed), { R, t } = r; for (let y = 0, i = 0; y < r.h; y++) for (let x = 0; x < r.w; x++, i++) { const z = r.depth[i]; if (!(z > 0 && z < Infinity)) continue; const a = (x + 0.5 - r.cx) / r.fx * z - t[0], b = (y + 0.5 - r.cy) / r.fy * z - t[1], c = z - t[2]; if (inside(R[0] * a + R[3] * b + R[6] * c, R[1] * a + R[4] * b + R[7] * c, R[2] * a + R[5] * b + R[8] * c)) for (let k = 3 * i; k < 3 * i + 3; k++) r.rgb[k] = drawn[k]; } }
   return { ...v, ...r };
 }
 
@@ -542,8 +549,27 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   if (plain) for (let f = 0; f < nt; f++) if (plain.of(f) || plain.hide?.(f)) label[f] = -1;
   // grassLine (mesh.js, Shoes in grass): the shoes' sides built under the grass, which every picture shows as grass. They take
   // the colour of the shoe above them, as unseen faces do (below); up-facing faces (the shoes' tops) keep their pictures
-  const gl = mesh.grassLine;
-  if (gl) for (let f = 0; f < nt; f++) if (dot(G.subarray(3 * f, 3 * f + 3), gl.up) < gl.at && dot(N.subarray(3 * f, 3 * f + 3), gl.up) < 0.5) { label[f] = -1; med[3 * f] = -1; }
+  const gl = mesh.grassLine, hid = []; // hid: evened out below, or it's patches of one shade
+  // the 7 x 7 px of its picture round a face's middle
+  const patch = f => { const q = pics[label[f]], o = 2 * label[f] * nv, mid = c => ((proj[o + 2 * T[3 * f] + c] + proj[o + 2 * T[3 * f + 1] + c] + proj[o + 2 * T[3 * f + 2] + c]) / 3) | 0, x = mid(0), y = mid(1), m = [0, 0, 0];
+    for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const k = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))); for (let c = 0; c < 3; c++) m[c] += q.rgb[k + c] / 49; } return m; };
+  if (gl) {
+    // blades stand over that line here and there and lent their colour to the whole sole: what's as near the ground's colour as the shoe's goes too
+    const low = []; for (let f = 0; f < nt; f++) { const h = dot(G.subarray(3 * f, 3 * f + 3), gl.up); if (h >= gl.rim) continue; if (h < gl.at && dot(N.subarray(3 * f, 3 * f + 3), gl.up) < 0.5) { label[f] = -1; med[3 * f] = -1; hid.push(f); } else if (label[f] >= 0 && gl.unlike) low.push([f, gl.unlike(...patch(f))]); }
+    if (low.length) { const t = Math.max(1.5, 0.4 * low.map(q => q[1]).sort((a, b) => a - b)[low.length >> 1]); for (const [f, d] of low) if (d < t) { label[f] = -1; med[3 * f] = -1; hid.push(f); } }
+  }
+
+  // sole (js/shoe.js): built, not filmed, so no picture lies on it. One rubber, the middle of what the pictures show of the real one, darker between its blocks
+  let tone = null; if (mesh.sole) {
+    const on = []; for (let f = 0; f < nt; f++) { const k = mesh.sole(...G.subarray(3 * f, 3 * f + 3)); if (k != null) on.push([f, k]); }
+    // a little darker than the upper it belongs to: what shows of the real sole in the pictures is half grass
+    const seen = []; for (let f = 0; f < nt; f++) if (label[f] >= 0 && med[3 * f] >= 0 && med[3 * f + 2] >= med[3 * f] && mesh.sole.front(...G.subarray(3 * f, 3 * f + 3))) seen.push(f);
+    const rubber = [0, 1, 2].map(c => (seen.length ? middle(Float32Array.from(seen, f => med[3 * f + c]), seen.length) : 0.24)), grey = 0.3 * rubber[0] + 0.59 * rubber[1] + 0.11 * rubber[2]; tone = [grey, rubber.map(v => 0.8 * (0.3 * v + 0.7 * grey))];
+    for (const [f, k] of on) { label[f] = -1; for (let c = 0; c < 3; c++) med[3 * f + c] = Math.min(1, tone[1][c] * k); }
+    // grass before the uppers left its colour on them: what's yellowish takes the shoe's round it
+    for (let f = 0; f < nt; f++) if (label[f] >= 0 && med[3 * f] >= 0 && med[3 * f] - med[3 * f + 2] > 0.02 && mesh.sole.upper(...G.subarray(3 * f, 3 * f + 3))) { label[f] = -1; med[3 * f] = -1; hid.push(f); }
+    for (let i = hid.length; i--;) if (mesh.sole(...G.subarray(3 * hid[i], 3 * hid[i] + 3)) != null) hid.splice(i, 1);
+  }
 
   // worn (mesh.js shoesOf): round the soles the pictures show grass over the shoes. What was filled in under it, and any face at the rim whose picture has the
   // ground's colour there (7 x 7 px), takes the colour of the shoe above it, as unseen faces do
@@ -551,16 +577,32 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   if (sh) for (let f = 0; f < nt; f++) {
     const at = G.subarray(3 * f, 3 * f + 3); if (!sh.low(...at)) continue; let off = sh.hid(...at, N.subarray(3 * f, 3 * f + 3));
     if (!off && label[f] >= 0 && sh.rim(...at)) {
-      const q = pics[label[f]], o = 2 * label[f] * nv, mid = c => ((proj[o + 2 * T[3 * f] + c] + proj[o + 2 * T[3 * f + 1] + c] + proj[o + 2 * T[3 * f + 2] + c]) / 3) | 0, x = mid(0), y = mid(1), m = [0, 0, 0];
-      for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) { const k = 3 * (Math.min(q.h - 1, Math.max(0, y + j)) * q.w + Math.min(q.w - 1, Math.max(0, x + i))); for (let c = 0; c < 3; c++) m[c] += q.rgb[k + c] / 49; }
-      off = sh.like(...m) < 1.5; // 2.5 took a white stripe for pale grass
+      off = sh.like(...patch(f)) < 1.5; // 2.5 took a white stripe for pale grass
     }
     if (off) { label[f] = -1; med[3 * f] = -1; }
   }
 
+  // seat (js/seat.js): where they touched what they sat on, the pictures show that, or its edge: those faces take the colour of the trousers round them
+  const sat = mesh.seat;
+  if (sat) for (let f = 0; f < nt; f++) if (sat.near(G[3 * f], G[3 * f + 1], G[3 * f + 2])) { label[f] = -1; med[3 * f] = -1; }
+  // their soles were never filmed: the pictures have grass there. They take the shoe's colour
+  if (sat?.took && up) { const u = norm(up), high = i => P[3 * i] * u[0] + P[3 * i + 1] * u[1] + P[3 * i + 2] * u[2]; let a = Infinity, b = -Infinity; for (let i = 0; i < nv; i++) { const h = high(i); a = Math.min(a, h); b = Math.max(b, h); }
+    for (let f = 0; f < nt; f++) { const h = (dot(G.subarray(3 * f, 3 * f + 3), u) - a) / (b - a); if (h < 0.008 || (h < 0.05 && dot(N.subarray(3 * f, 3 * f + 3), u) < -0.3)) { label[f] = -1; med[3 * f] = -1; } } }
+  // behind the legs the seat hid them from most pictures, and what's left are edges with the ground's colour on them: pale specks on black trousers
+  if (sat?.round) { const by = [], pale = f => 0.3 * med[3 * f] + 0.59 * med[3 * f + 1] + 0.11 * med[3 * f + 2]; for (let f = 0; f < nt; f++) if (label[f] >= 0 && sat.round(G[3 * f], G[3 * f + 1], G[3 * f + 2])) by.push(f);
+    if (by.length) { const m = middle(Float32Array.from(by, pale), by.length), wide = middle(Float32Array.from(by, f => Math.abs(pale(f) - m)), by.length), off = by.filter(f => pale(f) > m + Math.max(0.05, 4 * wide)); for (const f of off) for (const g of [f, nb[3 * f], nb[3 * f + 1], nb[3 * f + 2]]) if (g >= 0) { label[g] = -1; med[3 * g] = -1; } } }
+
+  // the same on an inner arm or the underside of a thigh, which every camera only skimmed: flecks the colour of the grass behind (paler than what's within
+  // a hand's breadth, and as green as red: skin isn't). Looked for in the picture itself: the median over the pictures often has the cloth right
+  if (sat?.took) { const g = 0.055 * sat.high, of = f => `${Math.floor(G[3 * f] / g)},${Math.floor(G[3 * f + 1] / g)},${Math.floor(G[3 * f + 2] / g)}`, cells = new Map(), shown = new Float32Array(3 * nt), off = [], pale = f => 0.3 * shown[3 * f] + 0.59 * shown[3 * f + 1] + 0.11 * shown[3 * f + 2];
+    for (let f = 0; f < nt; f++) if (label[f] >= 0) { const q = pics[label[f]], o = 2 * label[f] * nv, at = c => ((proj[o + 2 * T[3 * f] + c] + proj[o + 2 * T[3 * f + 1] + c] + proj[o + 2 * T[3 * f + 2] + c]) / 3) | 0, i = 3 * (at(1) * q.w + at(0)); for (let c = 0; c < 3; c++) shown[3 * f + c] = q.rgb[i + c]; const k = of(f); (cells.get(k) || cells.set(k, []).get(k)).push(f); }
+    for (const F of cells.values()) { const m = middle(Float32Array.from(F, pale), F.length), wide = middle(Float32Array.from(F, f => Math.abs(pale(f) - m)), F.length); for (const f of F) { const [r, y, b] = shown.subarray(3 * f, 3 * f + 3); if (!(pale(f) > m + Math.max(0.045, 3 * wide) || (r - b > 0.02 && pale(f) > m + 0.02)) || y < 0.82 * r || b > r + 0.01 || mesh.sole?.upper(G[3 * f], G[3 * f + 1], G[3 * f + 2])) continue;
+      const C = pics[label[f]].C, v = [0, 1, 2].map(a => C[a] - G[3 * f + a]); if (Math.abs(dot(v, N.subarray(3 * f, 3 * f + 3))) < 0.6 * Math.hypot(...v)) off.push(f); } }
+    let edge = off; for (let k = 0; k < 3; k++) { const next = []; for (const f of edge) { if (label[f] >= 0) { label[f] = -1; med[3 * f] = -1; } for (let j = 0; j < 3; j++) { const q = nb[3 * f + j]; if (q >= 0 && label[q] >= 0) { label[q] = -1; med[3 * q] = -1; next.push(q); } } } edge = next; } }
+
   // stood (mesh.js standsOn): beside a cushion taken off the model, a shoe's side is the cushion's colour or black in the pictures, as the
   // cushion hid it (red smudges on both heels, 2026-12-24). Those faces and the ones touching them take the colour of the shoe round them
-  const st = mesh.stood, hid = [];
+  const st = mesh.stood;
   if (st) {
     const g = st.reach, key = (x, y, z) => `${Math.floor(x / g)},${Math.floor(y / g)},${Math.floor(z / g)}`, cells = new Set(), hues = new Set(st.hues.flatMap(k => [-33, -32, -31, -1, 0, 1, 31, 32, 33].map(d => k + d)));
     for (let i = 0; i < st.at.length; i += 3) for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) cells.add(key(st.at[i] + x * g, st.at[i + 1] + y * g, st.at[i + 2] + z * g));
@@ -822,6 +864,10 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
       if (Math.abs(ar) < 1e-6) { /* a cell of its own */ const o = 4 * (Math.floor(ay[0]) * A + Math.floor(ax[0])), k = (w[0] + w[1] + w[2]) / 3; for (let y = -(CELL >> 1); y < CELL - (CELL >> 1); y++) for (let x = -(CELL >> 1); x < CELL - (CELL >> 1); x++) for (let c = 0; c < 3; c++) { const q = o + 4 * (y * A + x) + c; rgba[q] += k * (dark[c] - rgba[q]); } continue; }
       for (let y = Math.max(0, Math.floor(Math.min(...ay)) - pad); y <= Math.min(A - 1, Math.ceil(Math.max(...ay)) + pad); y++) for (let x = Math.max(0, Math.floor(Math.min(...ax)) - pad); x <= Math.min(A - 1, Math.ceil(Math.max(...ax)) + pad); x++) { const px = x + 0.5, py = y + 0.5, b0 = ((ax[1] - px) * (ay[2] - py) - (ax[2] - px) * (ay[1] - py)) / ar, b1 = ((ax[2] - px) * (ay[0] - py) - (ax[0] - px) * (ay[2] - py)) / ar, b2 = 1 - b0 - b1; if (b0 < -m || b1 < -m || b2 < -m) continue;
         const o = 4 * (y * A + x), k = Math.min(1, Math.max(0, b0 * w[0] + b1 * w[1] + b2 * w[2])), t = Math.min(1, 1.25 * k), k2 = t * t * (3 - 2 * t), done = pitted.get(o) || 0; if (k2 <= done) continue; /* once a texel, however many triangles' edges reach it */ const g = (k2 - done) / (1 - done); pitted.set(o, k2); for (let c = 0; c < 3; c++) rgba[o + c] += g * (dark[c] - rgba[o + c]); } } }
+  // the uppers in the rubber's own colour: they shone blue over grey soles, with the grass on one toe (the owner). Their light and dark stay, the shine halved
+  if (tone) { const did = new Uint8Array(A * A);
+    for (let f = 0; f < nt; f++) { if (!mesh.sole.upper(G[3 * f], G[3 * f + 1], G[3 * f + 2]) || mesh.sole(G[3 * f], G[3 * f + 1], G[3 * f + 2]) != null) continue; const x = [0, 1, 2].map(j => uv[6 * f + 2 * j] * A), y = [0, 1, 2].map(j => uv[6 * f + 2 * j + 1] * A), ar = (x[1] - x[0]) * (y[2] - y[0]) - (x[2] - x[0]) * (y[1] - y[0]), pad = Math.abs(ar) < 1e-6 ? CELL / 2 - 0.5 : 1;
+      for (let v = Math.max(0, Math.floor(Math.min(...y) - pad)); v <= Math.min(A - 1, Math.max(...y) + pad); v++) for (let q = Math.max(0, Math.floor(Math.min(...x) - pad)); q <= Math.min(A - 1, Math.max(...x) + pad); q++) { const o = v * A + q; if (did[o]) continue; did[o] = 1; const l = (0.3 * rgba[4 * o] + 0.59 * rgba[4 * o + 1] + 0.11 * rgba[4 * o + 2]) / 255 / tone[0], k = (l < 1 ? l : 1 + 0.45 * (l - 1)); for (let c = 0; c < 3; c++) rgba[4 * o + c] = 255 * Math.min(1, k * tone[1][c]); } } }
   // vertex colours from the texture too (for the formats without one: .3mf, .amf)
   const colors = new Float32Array(3 * nv), seen = new Uint8Array(nv);
   for (let f = 0; f < nt; f++) for (let j = 0; j < 3; j++) {

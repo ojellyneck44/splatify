@@ -54,6 +54,8 @@ struct FigurinePage: View {
     @State private var opts: [String: Bool] = ["hollow": true]
     @State private var step = 0
     @State private var mm = 100
+    /// A size of their own instead of one of the three, in whole millimetres.
+    @State private var own = false
     /// Each model made so far, by its options: the size it was made at and what was measured. The stage holds the last one's file.
     @State private var made: [String: (base: Int, check: Check)] = [:]
     @State private var held = ""
@@ -68,9 +70,10 @@ struct FigurinePage: View {
     @State private var code = ""
     @State private var paying: URL?
     @State private var opening = false
+    @State private var asking = false // someone sitting: whether to take the seat off, before a minute goes into making it
 
     private let sizes = [(75, "Small", "A little shorter than a credit card"), (100, "Medium", "A little shorter than a soda can"), (150, "Large", "As tall as a dollar bill is long")]
-    private let choices = [grassOption, costumeOption, Option(id: "hollow", title: "Hollow", note: "A 2 mm shell with a drain hole underneath: less resin, a lower price"), Option(id: "thicken", title: "Thicken thin parts", note: "Anything thinner than 1.5 mm (fingers, hair, straps) grown so it prints and doesn’t snap"), Option(id: "stand", title: "Stand", note: "A round base underneath, 3 mm thick. Without one, a figure on small feet may not stand up by itself")]
+    private let choices = [seatOption, grassOption, costumeOption, Option(id: "hollow", title: "Hollow", note: "A 2 mm shell with a drain hole underneath: less resin, a lower price"), Option(id: "thicken", title: "Thicken thin parts", note: "Anything thinner than 1.5 mm (fingers, hair, straps) grown so it prints and doesn’t snap"), Option(id: "stand", title: "Stand", note: "A round base underneath, 3 mm thick. Without one, a figure on small feet may not stand up by itself")]
     private func on(_ k: String) -> Bool { opts[k] ?? false }
     private var tag: String { choices.map { on($0.id) ? "1" : "0" }.joined() }
     private var now: (base: Int, check: Check)? { held == tag ? made[tag] : nil }
@@ -92,7 +95,7 @@ struct FigurinePage: View {
                 } else {
                     Text("\(job.name) as a figurine").title()
                     steps
-                    if let stage { FigureStage(stage: stage, waiting: now == nil, problem: problem) { show() } }
+                    if let stage, !asking { FigureStage(stage: stage, waiting: now == nil, problem: problem) { show() } }
                     CardBox { VStack(alignment: .leading, spacing: 14) { panel }.id(step).transition(.push(from: ahead ? .trailing : .leading)) }.clipShape(RoundedRectangle(cornerRadius: 22))
                 }
             }
@@ -102,8 +105,8 @@ struct FigurinePage: View {
         .onAppear {
             guard stage == nil, !store.isRoom(job) else { return }
             if let s = UserDefaults.standard.dictionary(forKey: "figurine") as? [String: Bool] { opts.merge(s) { $1 } }
-            let s = Stage(store); stage = s; show()
-            Task { if let c = try? await s.engine.call("coverage", ["id": job.id]) as? [String: Any], let t = (c["top"] as? NSNumber)?.doubleValue, let n = (c["sides"] as? NSNumber)?.intValue { cover = (t, n) } }
+            let s = Stage(store); stage = s
+            Task { guard let c = try? await s.engine.call("coverage", ["id": job.id]) as? [String: Any] else { show(); return }; if c["sat"] as? Bool == true { more = true; asking = true } else { show() }; if let t = (c["top"] as? NSNumber)?.doubleValue, let n = (c["sides"] as? NSNumber)?.intValue { cover = (t, n) } }
         }
         .sheet(item: Binding { paying.map(Web.init) } set: { if $0 == nil { paying = nil; if let o = order { store.path.append(.order(o.id)) } } }) { SafariView(url: $0.url).ignoresSafeArea() }
         .onChange(of: store.path) { _, _ in if paying != nil { paying = nil } }
@@ -142,13 +145,19 @@ struct FigurinePage: View {
         var w: [String] = []
         if let c = cover, c.sides < 10 { w.append("Only \(c.sides) of 12 sides were filmed, so part of it is guessed. Turn it all the way round and check.") }
         if let c = cover, c.top < 20 { w.append("Nobody filmed the head from above, so the top can look thin. Check it with the Top button.") }
+        if now?.check.seat == false { w.append("No seat was found under them, so nothing was taken off. It works for a stool, a box or a post, not for a chair’s back or arms.") }
         if let c = now?.check { if c.facePhoto == false { w.append("The sharp photo of the face didn’t load, so this face is softer than it should be. Go back and open this page again.") } else if !c.closed { w.append("This one has a gap in its surface that the printer can’t take. Filming again, slower, usually fixes it.") } }
         return w
     }
     private func go(_ n: Int) { ahead = n > step; withAnimation(.spring(duration: 0.4, bounce: 0.1)) { step = n }; note = "" }
 
     @ViewBuilder private var panel: some View {
-        if step == 0, now == nil {
+        if asking {
+            Text("They’re sitting down. What about the seat?").title(20)
+            Text("A stool, a box or a post can be taken off, so the figurine can sit on the edge of a shelf. A chair’s back or arms can’t.").muted()
+            Button("Take the seat off") { opts["seat"] = true; asking = false; show() }.buttonStyle(.big(.primary))
+            Button("Keep the seat") { opts["seat"] = false; asking = false; show() }.buttonStyle(.big(.ghost))
+        } else if step == 0, now == nil {
             Text("First, we make the figurine").title(20)
             Text("In about two minutes you can turn it round and look at the face, the back and the top. You only pay if you like it.").muted()
         } else if step == 0 { look } else if step == 1 { size } else { pay }
@@ -170,7 +179,12 @@ struct FigurinePage: View {
         Text("How big?").title(20)
         Text("Height\(on("stand") ? ", stand included" : "")").legend()
         sizeUp
-        ForEach(sizes, id: \.0) { v, t, d in OptionRow(title: "\(t), \(cm(v))", side: guess(v), note: d, on: v == mm) { withAnimation(.spring(duration: 0.45, bounce: 0.35)) { mm = v }; order = nil } }
+        ForEach(sizes, id: \.0) { v, t, d in OptionRow(title: "\(t), \(cm(v))", side: guess(v), note: d, on: !own && v == mm) { withAnimation(.spring(duration: 0.45, bounce: 0.35)) { mm = v; own = false }; order = nil } }
+        OptionRow(title: "Your own size", side: own ? guess(mm) : "", note: "To match a figurine you have, or to fit a space", on: own) { withAnimation { own = true } }
+        if own {
+            HStack { Text("Height, 50 to 200 mm"); Spacer(); TextField("100", value: Binding(get: { mm }, set: { mm = min(200, max(50, $0)); order = nil }), format: .number).keyboardType(.numberPad).multilineTextAlignment(.trailing).frame(width: 72).accessibilityLabel("Height in millimetres") }
+            Text("Someone sitting is shorter than standing. To match a standing figurine, give the height they’d have sitting down.").muted()
+        }
         if longest > 200 { Callout("At this height it’s wider than the 20 cm the printer can make. Pick a smaller size.", kind: .warn) }
         Text("Bigger keeps more of the face. Shipping in the US is included. The exact price comes next: to get it, your 3D model is sent to the company that prints it.").fine()
         Button("Go on") { go(2); Task { await quote() } }.buttonStyle(.big(.primary)).disabled(!good || longest > 200)
@@ -189,9 +203,9 @@ struct FigurinePage: View {
 
     @ViewBuilder private var pay: some View {
         let ready = order?.status == "quoted", shut = order?.status == "closed", failed = order?.status == "failed"
-        let extra = [("hollow", "hollow"), ("thicken", "thin parts thickened"), ("stand", "on a stand"), ("grass", "shoes built for grass"), ("costume", "costume head as scanned")].filter { on($0.0) }.map(\.1)
+        let extra = [("hollow", "hollow"), ("thicken", "thin parts thickened"), ("stand", "on a stand"), ("seat", "seat taken off"), ("grass", "shoes built for grass"), ("costume", "costume head as scanned")].filter { on($0.0) }.map(\.1)
         Text("Your order").title(20)
-        line(job.name, ([sizes.first { $0.0 == mm }!.1, cm(mm)] + extra).joined(separator: ", ")); line("Shipping in the US", order?.atCost == true ? "Not included" : "Included"); line("When", lead)
+        line(job.name, ([own ? "Your own size" : sizes.first { $0.0 == mm }?.1 ?? "", cm(mm)] + extra).joined(separator: ", ")); line("Shipping in the US", order?.atCost == true ? "Not included" : "Included"); line("When", lead)
         line("Total", ready ? dollars(order?.price ?? 0) : shut ? guess(mm) : failed ? "Not available" : "Getting the exact price…", big: ready)
         if shut { Callout(Text("Ordering isn’t open yet.").bold() + Text(" Your scan is kept, so you can come back and order this one later.")) }
         else if failed { Callout(Text("The printer can’t take this one.").bold() + Text(" \(order?.reason ?? "")"), kind: .bad) }

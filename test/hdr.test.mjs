@@ -44,3 +44,9 @@ test('the SDR picture has more contrast and colour than the flat HLG signal it c
   const cool = sdrLookFrom([[0.5, 0.5, 0.56]]); assert.ok(cool.wb[0] > 1 && cool.wb[2] < 1, 'a cool picture is not warmed');
   console.log('hdr: iOS SDR ok', shirt.map(v => Math.round(255 * v)), jeans.map(v => Math.round(255 * v)));
 }
+
+test('a video iOS wrote is told from one the browser recorded', async () => {
+  const { madeByIos } = await import('../public/js/hdr.js'), f = (brand, name, pad = 0) => new Blob(['\0\0\0\x18ftyp' + brand, new Uint8Array(pad), name]);
+  assert.equal(await madeByIos(f('mp42', 'Core Media Video')), true); assert.equal(await madeByIos(f('qt  ', 'Core Media Video', 9e6)), true); // its index at the end
+  assert.equal(await madeByIos(f('iso5', 'Core Media Video')), false); assert.equal(await madeByIos(f('mp42', 'VideoHandler')), false);
+});

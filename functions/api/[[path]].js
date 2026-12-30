@@ -146,6 +146,32 @@ export async function onRequest({ request, env, params, waitUntil }) {
       if (!mayDelete(job, { uid: u.id, key })) return err(403, 'Not your splat.');
       await (await authDb(env)).prepare('INSERT OR IGNORE INTO keepers (job, user_id) VALUES (?, ?)').bind(id, u.id).run(); return json({ ok: true });
     }
+    // Touched up by whoever made it (js/heal-brush.js): PUT healed.json (the spots), then touched.ply. The splat as it was made is kept as
+    // splat-0.ply; DELETE touched.ply puts it back.
+    if ((sub === 'touched.ply' && (m === 'PUT' || m === 'DELETE')) || (sub === 'healed.json' && m === 'PUT')) {
+      const u = await currentUser(env, request).catch(() => null), db = u && await authDb(env), keeper = !!(db && await db.prepare('SELECT 1 FROM keepers WHERE job = ? AND user_id = ?').bind(id, u.id).first());
+      if (!mayDelete(job, { uid: u?.id, key, keeper, owner: isOwner(env, u) })) return err(403, 'Only the device or the account that made this splat can touch it up.');
+      if (job.status !== 'ready' || job.format !== 'ply') return err(409, 'This splat can’t be touched up.');
+      const at = f => `jobs/${id}/${f}`, len = Number(request.headers.get('content-length') || 0), bin = { httpMetadata: { contentType: 'application/octet-stream' } };
+      if (sub === 'healed.json') {
+        const spots = len && len < 1e6 ? await request.json().catch(() => null) : null; if (!Array.isArray(spots) || spots.length > 10000 || !spots.every(q => Array.isArray(q) && q.length === 4 && q.every(Number.isFinite))) return err(400, 'Those touch-ups can’t be read.');
+        await B.put(at('healed.json'), JSON.stringify(spots)); return json({ ok: true });
+      }
+      const first = await B.head(at('splat-0.ply')); let size = len;
+      if (m === 'DELETE') { const o = await B.get(at('splat-0.ply')); if (!o) return err(404, 'This splat hasn’t been touched up.'); await B.put(at('splat.ply'), o.body, bin); size = o.size; }
+      else {
+        if (!len || len > SPLAT_BYTES) return err(413, 'That splat is too big to keep.'); if (len < 4096) return err(422, 'That splat is empty.');
+        await B.put(at('touched.ply'), request.body, bin); // looked at before it takes the splat's place
+        const n = await B.get(at('touched.ply')), head = await B.get(at('touched.ply'), { range: { offset: 0, length: 3 } }).then(o => o?.text()); if (head !== 'ply') { await n?.body.cancel(); await B.delete(at('touched.ply')); return err(415, 'That isn’t a splat.'); }
+        if (!first) { const o = await B.get(at('splat.ply')); if (!o) { await n.body.cancel(); return err(404, 'This splat was deleted.'); } await B.put(at('splat-0.ply'), o.body, bin); }
+        await B.put(at('splat.ply'), n.body, bin);
+      }
+      const v = await B.get(at('view.json')).then(o => o?.json()).catch(() => null), spots = m === 'PUT' ? await B.get(at('healed.json')).then(o => o?.json()).catch(() => null) : null;
+      if (v) { if (spots?.length) v.healed = spots; else delete v.healed; await B.put(at('view.json'), JSON.stringify(v), { httpMetadata: { contentType: 'application/json' } }); }
+      await B.delete(m === 'DELETE' ? [at('splat-0.ply'), at('healed.json')] : [at('touched.ply'), at('healed.json')]);
+      const now = await getJob(B, id); if (!now) { await deletePrefix(B, `jobs/${id}/`); return err(404, 'This splat was deleted.'); } now.size = size; await putJob(B, now);
+      return json({ ok: true });
+    }
     if (!sub && m === 'DELETE') {
       const u = await currentUser(env, request).catch(() => null), db = u && await authDb(env), keeper = !!(db && await db.prepare('SELECT 1 FROM keepers WHERE job = ? AND user_id = ?').bind(id, u.id).first());
       if (!mayDelete(job, { uid: u?.id, key, keeper, owner: isOwner(env, u) })) return err(403, 'Only the device or the account that made this splat can delete it.');

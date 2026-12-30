@@ -52,7 +52,7 @@ struct Check: Decodable, Equatable {
     struct Pose: Decodable, Equatable { var ok: Bool? }
     var pieces = 1, openEdges = 0, pinchedEdges = 0, size: [Double] = [], volume = 0.0, triangles = 0
     var estimateUsd: Double?, longestMm: Double? // not for a room's pieces and furniture
-    var prep: Prep?, pose: Pose?, facePhoto: Bool?, front: Double?
+    var prep: Prep?, pose: Pose?, facePhoto: Bool?, seat: Bool?, front: Double?
     var closed: Bool { pieces == 1 && openEdges == 0 && pinchedEdges == 0 }
 }
 

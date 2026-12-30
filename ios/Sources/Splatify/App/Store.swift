@@ -155,6 +155,7 @@ final class Store: ObservableObject {
 
     /// Which copy of a splat each removal took off the list: an id, or id~v for one saved again after it (js/account.js)
     private var goneAt: [String: Int] { gone.reduce(into: [:]) { m, g in let p = g.split(separator: "~"); guard let id = p.first.map(String.init) else { return }; m[id] = max(m[id] ?? 0, p.count > 1 ? Int(p[1]) ?? 0 : 0) } }
+    func key(_ id: String) -> String { deleteKeys[id] ?? "" }
     func entry(_ id: String) -> Splat? { splats.first { $0.id == id } }
     var shown: [Splat] { splats.filter { !hidden.contains($0.id) } }
     func isRoom(_ j: Job) -> Bool { j.room == true || rooms.contains(j.id) }

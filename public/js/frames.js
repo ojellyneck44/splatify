@@ -66,7 +66,7 @@ export async function* videoFrames({ video, count, duration, file }) {
 // too, the caller falls back to the even sampler above, which also reads through a <video> element.
 const SPLATJS_VIDEO = '/vendor/splatjs-a84620c/io/video.js';
 import { deblurPicks } from './deblur.js?v=3';
-import { tonemapsHlg, isHlg, videoTransfer, undoChromeHlg, meterLook } from './hdr.js?v=6';
+import { tonemapsHlg, isHlg, videoTransfer, madeByIos, undoChromeHlg, meterLook } from './hdr.js?v=7';
 
 // Brightness of a frame, shrunk to 32x32: [mean, spread], 0-255. (Shrunk by drawImage: Safari has no
 // createImageBitmap resize options, and an earlier version that used them called every iPhone frame blank.)
@@ -112,7 +112,7 @@ const maxGapSec = room ? Math.max(0.12, seconds * 1.1 / maxFrames) : Math.max(0.
   }
   const transfer = await videoTransfer(file), hlg = transfer === 'hlg'; // HDR (HLG) frames made into the SDR picture they show, on every browser (hdr.js)
   // iOS: a video picked from Photos is made SDR by iOS first (no HLG here); its colour is evened the same way (hdr.js sdrLookFrom)
-  const iosSdr = !hlg && transfer !== 'pq' && localStorage.getItem('splatlet.iossdr') !== '0' && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+  const iosSdr = !hlg && transfer !== 'pq' && localStorage.getItem('splatlet.iossdr') !== '0' && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) || await madeByIos(file));
   const look = hlg || iosSdr ? await meterLook(r.frames.filter((_, i) => i % Math.max(1, Math.floor(r.frames.length / 8)) === 0).map(f => f.source), hlg ? undefined : 'sdr') : null; // the video's exposure and warmth (hdr.js meterLook)
   if (hlg) how += `, HLG to SDR (light x${look.exp}, colour ${look.wb.join('/')}, shadows +${look.lift || 0})`; else if (iosSdr) how += `, iOS SDR evened (colour ${look.wb.join('/')}, blacks neutral)`; else if (transfer === 'pq') how += ', HDR10 (PQ) as the browser draws it';
   if (r.frames.length < LIMITS.min) throw new Error(`Only ${r.frames.length} sharp frames in that video. Film again, more slowly, walking all the way around.`);

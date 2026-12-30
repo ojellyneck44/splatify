@@ -8,7 +8,7 @@
 //   owner only (OWNER_EMAIL, signed in): GET /api/orders, GET /api/orders/<id>/model, POST /api/orders/<id>/status { status, tracking }
 import { currentUser, sameOrigin, rateOk, isOwner } from '../../_lib/auth.js';
 import { newId } from '../../_lib/jobs.js';
-import { SIZES, MODEL_BYTES, DRAFT_MS, ID, NEXT, isOpen, customerPrice, atCost, betaCode, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm, checkoutEnds } from '../../_lib/orders.js';
+import { sizeOk, MODEL_BYTES, DRAFT_MS, ID, NEXT, isOpen, customerPrice, atCost, betaCode, ordersDb, modelKey, publicOrder, stripeSigned, checkoutForm, checkoutEnds } from '../../_lib/orders.js';
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const err = (status, error) => json({ error }, status);
 
@@ -44,7 +44,7 @@ export async function onRequest({ request, env, params }) {
       if (!isOpen(env)) return err(503, 'Ordering isn’t open yet.');
       const origin = request.headers.get('origin'); if (origin && origin !== url.origin) return err(403, 'forbidden');
       const job = url.searchParams.get('job') || '', mm = +url.searchParams.get('mm'), longest = Math.round(+url.searchParams.get('longest'));
-      if (!ID.test(job) || !SIZES.includes(mm) || !(longest >= mm - 1 && longest <= 200)) return err(400, longest > 200 ? 'That’s wider than the 20 cm the printer can make. Pick a smaller size.' : 'That order isn’t one we can read.');
+      if (!ID.test(job) || !sizeOk(mm) || !(longest >= mm - 1 && longest <= 200)) return err(400, longest > 200 ? 'That’s wider than the 20 cm the printer can make. Pick a smaller size.' : 'That order isn’t one we can read.');
       const rec = await env.BUCKET.get(`jobs/${job}/job.json`).then(o => o?.json()); if (!rec || rec.status !== 'ready') return err(404, 'That scan is gone, or isn’t ready.');
       const db = await ordersDb(env); if (!(await rateOk(db, `order-ip:${request.headers.get('cf-connecting-ip') || 'unknown'}`, 20, 3600000))) return err(429, 'That’s a lot of tries in an hour. Wait a little, then try again.');
       const len = Number(request.headers.get('content-length') || 0); if (len > MODEL_BYTES) return err(413, 'That model is too big to send.');

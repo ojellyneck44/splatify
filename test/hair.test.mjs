@@ -20,6 +20,7 @@ test('long hair is followed from the crown down, and a shirt of the same colour 
     for (let j = 0; j < h; j++) { const at = 1 - 3 - (j - 150) * 5 / f; for (let i = 0; i < w; i++) rgba.set(paint(at) ? [60, 40, 30, 255] : [220, 170, 150, 255], 4 * (j * w + i)); }
     return { R: [c, 0, s, 0, -1, 0, s, 0, -c], t: [0, -2, 6], f, cx: 100, cy: 150, w, h, rgba }; });
   const mesh = { positions: Float32Array.from(P), indices: Uint32Array.from(T) }, high = i => mesh.positions[3 * i + 1], isHair = c => (c[0] < 140 ? 1 : 0);
-  assert.ok(longHair(mesh, cams(y => y > -2.5), high, isHair, mm)?.hair, 'hair to y -2.5 found');
+  assert.ok(longHair(mesh, cams(y => y > -1.5), high, isHair, mm)?.hair, 'hair to y -1.5 found');
+  assert.equal(longHair(mesh, cams(() => true), high, isHair, mm)?.hair ?? null, null, 'black clothes all the way down, joined to black hair by a hood, are no hair');
   assert.equal(longHair(mesh, cams(y => y > 0 || y < -1), high, isHair, mm)?.hair ?? null, null, 'a dark shirt under a neck left alone');
 });

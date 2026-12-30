@@ -42,6 +42,7 @@ struct Tick: View {
 }
 
 struct Option: Identifiable { let id: String, title: String, note: String }
+let seatOption = Option(id: "seat", title: "Sitting on something", note: "Filmed on a stool, a box or a post? It’s taken off, so they sit on nothing. Leave it off to keep the seat")
 let grassOption = Option(id: "grass", title: "Shoes in grass", note: "Filmed standing in grass? It hides the shoes, which come out thin. This builds them solid down to the ground. Leave it off if the feet look right")
 let costumeOption = Option(id: "costume", title: "Costume or mask", note: "For a head that isn’t a bare human face: a mask, an animal head, a helmet. It’s made as scanned, with no human face fitted to it")
 
@@ -72,7 +73,7 @@ struct ModelPage: View {
     @FocusState private var measuring: Bool
 
     private let sizes = [50, 75, 100, 150, 200], sold = [75, 100, 150]
-    private let choices = [Option(id: "fine", title: "High detail", note: "A finer model: more shape in hair, eyes and folds, about twice the triangles. Takes longer to make and download"), Option(id: "relief", title: "Carve detail (experimental)", note: "Uses the photos’ shading to carve folds, seams and hair into the surface. Black and white patterns can get carved too"), grassOption, costumeOption, Option(id: "hollow", title: "Hollow", note: "A 2 mm shell with a drain hole underneath: less resin, a lower price"), Option(id: "thicken", title: "Thicken thin parts", note: "Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap"), Option(id: "stand", title: "Stand", note: "A round base underneath, 3 mm thick, so it stands up")]
+    private let choices = [Option(id: "fine", title: "High detail", note: "A finer model: more shape in hair, eyes and folds, about twice the triangles. Takes longer to make and download"), Option(id: "relief", title: "Carve detail (experimental)", note: "Uses the photos’ shading to carve folds, seams and hair into the surface. Black and white patterns can get carved too"), seatOption, grassOption, costumeOption, Option(id: "hollow", title: "Hollow", note: "A 2 mm shell with a drain hole underneath: less resin, a lower price"), Option(id: "thicken", title: "Thicken thin parts", note: "Anything thinner than 1.5 mm (fingers, hair, stems, handles, straps) grown so it prints and doesn’t snap"), Option(id: "stand", title: "Stand", note: "A round base underneath, 3 mm thick, so it stands up")]
     private var room: Bool { store.isRoom(job) }
     private var ready: Bool { (check != nil || room) && files.writing == nil }
     private func on(_ k: String) -> Bool { opts[k] ?? false }
@@ -187,7 +188,7 @@ struct ModelPage: View {
         FileRow(name: t, note: d, status: files.writing == k ? "Writing the file…" : nil, on: ready) { if let stage { files.write(k, stage, store, job, msg, name) } }
     }
     private func app(_ f: String, _ t: String, _ d: String) -> some View {
-        file(f, t, d, ["format": f, "scope": scene ? "scene" : "subject", "fine": on("fine"), "grass": on("grass"), "costume": on("costume"), "relief": on("relief")], "\(job.name)\(scene ? " scene" : "").\(f)")
+        file(f, t, d, ["format": f, "scope": scene ? "scene" : "subject", "fine": on("fine"), "grass": on("grass"), "seat": on("seat"), "costume": on("costume"), "relief": on("relief")], "\(job.name)\(scene ? " scene" : "").\(f)")
     }
     private func ply() {
         files.writing = "ply"

@@ -36,7 +36,15 @@ const engine = window.engine = {
     const { mountViewer } = await import('/js/viewer.js');
     view = await mountViewer(stage, { sogUrl: `/api/jobs/${id}/splat.${ext}?r=2`, filename: `splat.${ext}`, name, say: text => say('toast', { text }), viewUrl: viewJson(id), onReady: () => say('shown'), onError: () => say('unshown') });
   },
-  coverage: async ({ id }) => { const { coverage } = await import('/js/coverage.js'), v = await fetch(viewJson(id)).then(r => (r.ok ? r.json() : null)), c = coverage(v); return { room: !!v?.room, top: c?.top ?? null, sides: c?.sides ?? null }; },
+  // Touch up (js/heal-brush.js), over the splat shown: done when its tools are closed. key: this phone's delete key, for one made signed out
+  touch: ({ id, name, ext, key }) => new Promise(done => {
+    const send = async (path, method, body) => { const r = await fetch(`/api/jobs/${id}/${path}`, { method, body, headers: key ? { 'x-delete-key': key } : {} }).catch(() => { throw new Error('That didn’t reach splatify. Try again.'); }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Something went wrong (${r.status}).`); };
+    let fresh = false;
+    view.touchUp({ save: async (blob, spots) => { await send('healed.json', 'PUT', JSON.stringify(spots)); await send('touched.ply', 'PUT', blob); fresh = true; say('toast', { text: 'Saved. The 3D model and figurine use it too.' }); },
+      restore: async () => { await send('touched.ply', 'DELETE'); fresh = true; say('toast', { text: 'Back to how it was made' }); },
+      onEnd: async () => { if (fresh) { view.destroy(); view = null; await engine.splat({ id, name, ext }); } done(true); } });
+  }),
+  coverage: async ({ id }) => { const { coverage } = await import('/js/coverage.js'), v = await fetch(viewJson(id)).then(r => (r.ok ? r.json() : null)), c = coverage(v); return { room: !!v?.room, sat: !!v?.sat, top: c?.top ?? null, sides: c?.sides ?? null }; },
   // print: the model page's choices; keep: held on to for its price and an order; file: written for sharing
   async model({ id, name, msg, keep, file }) { const r = await run(id, name, inOrder(msg)); if (keep) made = r.blob; if (r.zipped) file = file?.replace(/\.(\w+)$/, ' $1.zip'); if (file) await save(r.blob, file);
     if (r.map) await save(r.map, 'room-pieces.png'); // a room: its numbered pieces from above

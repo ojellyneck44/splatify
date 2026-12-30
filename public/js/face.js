@@ -5,7 +5,7 @@
 // the model stays one closed piece and the splat still colours it (js/texture.js runs after). Anything that isn't a
 // standing person (js/rig.js says so), or a head the face model can't follow closely, comes back unchanged.
 
-import { placeMesh } from './mesh.js?v=36';
+import { placeMesh } from './mesh.js?v=40';
 import { rig } from './rig.js?v=4';
 import { MARKS } from './face-marks.js?v=1';
 
@@ -20,11 +20,11 @@ export function makeFace(json, buf) {
 // function giving it (called only once the scan is found to be a person, so objects never fetch it). Returns { mesh, report }.
 // photo: (face) -> { cam, img: { w, h, rgba } } or null, the photo the face's colour will come from: its eyes, nostrils and lips say
 // where the face model's go.
-export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, photo = null, views = null } = {}) {
+export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, photo = null, views = null, sat = false } = {}) {
   const report = [];
   // the person stood up 1.75 m tall facing +z, as js/rig.js turns them (its person check throws for anything else)
-  const H = 1.75, placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: H });
-  let R; try { R = rig(placed.positions, mesh.colors); } catch (e) { return { mesh, report: [`no face: ${e.message}`] }; }
+  const H = sat ? 1.3 : 1.75, placed = placeMesh({ ...mesh, positions: mesh.positions.slice() }, { up, zUp: false, heightMm: H });
+  let R; try { R = sat ? facingOut(placed.positions, H) : rig(placed.positions, mesh.colors); } catch (e) { return { mesh, report: [`no face: ${e.message}`] }; }
   const P = R.positions, n = P.length / 3, jt = Object.fromEntries(R.joints.map(j => [j.name, j.pos]));
   // the head: everything above the neck joint
   const headY = jt.neck[1], hidx = []; for (let i = 0; i < n; i++) if (P[3 * i + 1] > headY) hidx.push(i);
@@ -70,7 +70,7 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, phot
   const far = () => ({ mesh, report: [...report, 'too far from the scan to trust: the face is left as scanned'] }), unsure = rms > 0.006; // up to 9 mm if several close-ups then agree where the features are: Nick, in glasses, was 6.1, and lost his hair with his face
   if (rms > (views ? 0.009 : 0.006) || best.found < 0.6) return far();
   // the fitted face, back in the splat's own units and place
-  const back = unplace(mesh.positions, up, H, R.turn), unit = back.scale; // splat units per metre of the 1.75 m person
+  const back0 = unplace(mesh.positions, up, H, R.turn), back = R.side ? (x, y, z) => back0(x + R.side, y, z) : back0, unit = back0.scale; // splat units per metre of the 1.75 m person
   const toSplat = X => { for (let v = 0; v < F.N; v++) { const q = back(X[3 * v], X[3 * v + 1], X[3 * v + 2]); X[3 * v] = q[0]; X[3 * v + 1] = q[1]; X[3 * v + 2] = q[2]; } return X; };
   let X = toSplat(pose(shaped()));
   const o = back(0, 0, 0), axes = [back(1, 0, 0), back(0, 1, 0), back(0, 0, 1)].map(p => p.map((v, a) => (v - o[a]) / unit ** 2)), into = q => axes.map(c => dot(c, q.map((v, a) => v - o[a])));
@@ -110,6 +110,14 @@ export async function refineFace(mesh, up, face, { iters = 12, snap = SNAP, phot
   out.face = whereFace(X, F, unit);
   report.push(`face drawn on: ${out.moved} points moved, ${out.indices.length / 3 - mesh.indices.length / 3} triangles added`);
   return { mesh: out, report, X, fit: { rms, s, beta: Array.from(beta) } };
+}
+// Someone sitting (view.sat), about 1.3 m from the ground to the top of the head: turned so that the knees, and so the face, are toward +z.
+export function facingOut(P, H) {
+  const mid = (a, b) => { let n = 0, x = 0, z = 0; for (let i = 0; i < P.length; i += 3) if (P[i + 1] > a * H && P[i + 1] < b * H) { n++; x += P[i]; z += P[i + 2]; } return [x / n, z / n]; };
+  const body = mid(0.55, 0.8), lap = mid(0.25, 0.45), turn = Math.atan2(lap[0] - body[0], lap[1] - body[1]), c = Math.cos(turn), s = Math.sin(turn), Q = P.slice(); if (!Number.isFinite(turn)) throw new Error('no lap to tell the front by');
+  for (let i = 0; i < P.length; i += 3) { Q[i] = c * P[i] - s * P[i + 2]; Q[i + 2] = s * P[i] + c * P[i + 2]; }
+  let n = 0, side = 0; for (let i = 0; i < Q.length; i += 3) if (Q[i + 1] > H - 0.2) { n++; side += Q[i]; } side /= n; for (let i = 0; i < Q.length; i += 3) Q[i] -= side; // the head in the middle, as a standing one is
+  return { positions: Q, turn, side, joints: [{ name: 'neck', pos: [0, H - 0.28, 0] }] };
 }
 function whereFace(X, F, unit) {
   const centre = [0, 0, 0]; let cn = 0; for (let v = 0; v < F.skin; v++) if (F.mask[v] > 0.5) { for (let a = 0; a < 3; a++) centre[a] += X[3 * v + a]; cn++; }

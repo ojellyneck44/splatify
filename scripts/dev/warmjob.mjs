@@ -1,0 +1,15 @@
+// node scripts/dev/warmjob.mjs DIR R,G,B [LIGHT [LIFT]]: a finished scan's files in DIR (splat.ply as served, face-*.jpg, body-*.jpg, pic.jpg, thumb.jpg) with
+// the cold light taken out as js/skintone.js does for new scans. R,G,B: the skin's median colour in its face photos. LIGHT: brightness too, by eye (0.87: the owner
+// against an earlier scan of theirs; new scans never get that, as how light a face is belongs to the person). Writes DIR/warm/.
+import fs from 'node:fs'; import { execFileSync } from 'node:child_process'; import { castOf, warm, warmPixels } from '../../public/js/skintone.js';
+const [dir, rgb, light = 1, lift = 0] = process.argv.slice(2), cast = castOf(Array(4).fill(rgb.split(',').map(Number))); if (!cast) { console.log('its light is fine'); process.exit(); } cast.gain = cast.gain.map(v => v * light); cast.lift = +lift; console.log(cast);
+fs.mkdirSync(`${dir}/warm`, { recursive: true });
+const b = fs.readFileSync(`${dir}/splat.ply`), end = b.indexOf('end_header\n') + 11, head = b.subarray(0, end).toString(), chunks = +head.match(/element chunk (\d+)/)[1], n = +head.match(/element vertex (\d+)/)[1], K = (head.match(/uchar f_rest_/g) || []).length, V = end + 72 * chunks, S = V + 16 * n, g = cast.gain.map(v => v ** (1 / 2.4)), clamp = (v, a, c) => Math.min(c, Math.max(a, v));
+for (let c = 0; c < chunks; c++) { const h = end + 72 * c + 48, lo = [0, 1, 2].map(k => b.readFloatLE(h + 4 * k)), hi = [3, 4, 5].map(k => b.readFloatLE(h + 4 * k)), from = 256 * c, to = Math.min(n, from + 256), C = [];
+  for (let i = from; i < to; i++) { const u = b.readUInt32LE(V + 16 * i + 12), q = [u >>> 24, u >>> 16 & 255, u >>> 8 & 255].map((v, k) => lo[k] + v / 255 * (hi[k] - lo[k])); if (q.some(v => v < 0 || v > 1)) q.forEach((v, k) => { q[k] = v * g[k]; }); else warm(q, 0, cast); C.push(q); }
+  const mn = [0, 1, 2].map(k => Math.min(...C.map(q => q[k]))), mx = [0, 1, 2].map(k => Math.max(...C.map(q => q[k]))); mn.forEach((v, k) => b.writeFloatLE(v, h + 4 * k)); mx.forEach((v, k) => b.writeFloatLE(v, h + 12 + 4 * k));
+  C.forEach((q, j) => { const o = V + 16 * (from + j) + 12, u = q.map((v, k) => Math.round(255 * (mx[k] > mn[k] ? (v - mn[k]) / (mx[k] - mn[k]) : 0))); b.writeUInt32LE((u[0] << 24 | u[1] << 16 | u[2] << 8 | b.readUInt32LE(o) & 255) >>> 0, o); }); }
+for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) for (let j = 0; j < K / 3; j++) { const o = S + i * K + k * K / 3 + j; b[o] = clamp(Math.round(127.5 + (b[o] - 127.5) * g[k]), 0, 255); }
+fs.writeFileSync(`${dir}/warm/splat.ply`, b);
+for (const f of fs.readdirSync(dir).filter(f => /\.jpg$/.test(f))) { const [w, h] = execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', `${dir}/${f}`]).toString().trim().split(',').map(Number), d = execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-i', `${dir}/${f}`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], { maxBuffer: 1e9 });
+  warmPixels(d, cast); execFileSync('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${w}x${h}`, '-i', '-', '-q:v', '2', '-pix_fmt', 'yuvj444p', `${dir}/warm/${f}`], { input: d }); }

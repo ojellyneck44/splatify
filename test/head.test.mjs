@@ -1,7 +1,7 @@
 // headSphere finds a standing person's head from the scan's points; headWindows frames it in each camera.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { headSphere, headWindows, windowCamera, bodyWindows, fitSize } from '../public/js/head.js';
+import { headSphere, headWindows, windowCamera, bodyWindows, fitSize, faceIn } from '../public/js/head.js';
 
 // World up is -y (COLMAP). A floor at y = 0, a body (a column, r 0.2, 0 to 1.5 m up), a head (ball r 0.11 at 1.64 m),
 // a wall ring far away. Cameras walk a full circle of radius 2.4 at 1.5 m, looking at the chest, tilted down.
@@ -74,4 +74,13 @@ test('fitSize: frames and every close-up stay inside the pixels a phone can hold
   assert.equal(fitSize(frames, 800, 37.5e6), 800); // room to spare: the size asked for
   for (const cams of [frames.concat(crops(50, 407)), frames.concat(crops(70, 577))]) { const d = fitSize(cams, 960, 37.5e6); assert.ok(d < 960 && d >= 640); if (d > 640) assert.ok(total(cams, d) <= 37.5e6 && total(cams, d + 2) > 37.5e6); }
   assert.equal(fitSize([], 960, 37.5e6), 960);
+});
+
+test('someone sitting: their head is found when asked for, and a face there tells them from a thing', () => {
+  const { cams, pts } = scene(), sat = pts.filter(([x, y, z]) => !(Math.hypot(x, z) < 0.25 && y < 0 && y > -0.45)).map(([x, y, z]) => (Math.hypot(x, z) < 0.25 && y < -0.4 ? [x, y + 0.45, z] : [x, y, z])); // 1.3 m tall
+  let k = 0; for (let i = 0; i < 700; i++) { k = (k * 16807 + 11) % 2147483647; const q = k / 2147483647; sat.push([0.55 * q, i % 2 ? -0.45 : -0.45 * ((i * 0.618) % 1), (i % 3 - 1) * 0.12 + 0.02 * q]); } // knees out in front
+  assert.equal(headSphere(cams, sat), null);
+  const head = headSphere(cams, sat, true); assert.ok(Math.hypot(head.C[0], head.C[1] + 1.19, head.C[2]) < 0.1, `${head.C}`); assert.ok(head.r > 0.12 && head.r < 0.22, `${head.r}`);
+  const face = (x, y, h, sure = 1) => ({ sure, points: [[x - h / 3, y - h / 2], [x + h / 3, y + h / 2]] });
+  assert.ok(faceIn(face(160, 170, 130), 320, 320)); assert.ok(!faceIn(face(160, 170, 40), 320, 320)); assert.ok(!faceIn(face(20, 170, 130), 320, 320)); assert.ok(!faceIn(face(160, 170, 130, 0.6), 320, 320)); assert.ok(!faceIn(null, 320, 320));
 });

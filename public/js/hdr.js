@@ -136,6 +136,15 @@ export function undoPixels(d, kind = 'chrome', look = NONE) {
 export const tonemapsHlg = () => typeof navigator !== 'undefined' && !!navigator.userAgentData;
 
 export async function isHlg(file) { return (await videoTransfer(file)) === 'hlg'; }
+// Whether iOS wrote this file: a video sent from an iPhone and scanned on a computer has the same colours as one picked on the phone, blue
+// blacks with them (a black hoverboard was (6,15,40), and trousers came out navy, 2026-12-29). Its tracks are named "Core Media Video"; one
+// recorded in the browser (brand iso5) is drawn from the camera itself and hasn't that cast.
+export async function madeByIos(file) {
+  try {
+    const text = async (a, b) => new TextDecoder('latin1').decode(await file.slice(Math.max(0, a), b).arrayBuffer()), head = await text(0, 2e6), brand = head.slice(4, 8) === 'ftyp' ? head.slice(8, 12) : '';
+    return /^(mp42|qt {2})$/.test(brand) && (head.includes('Core Media Video') || (await text(file.size - 4e6, file.size)).includes('Core Media Video'));
+  } catch { return false; }
+}
 // The video's transfer curve ('hlg', 'pq', 'bt709', …) or null. Android phones that film HDR mostly use PQ (HDR10), which
 // browsers tone-map themselves when drawing it: it's logged with the run, not converted here.
 export async function videoTransfer(file) {

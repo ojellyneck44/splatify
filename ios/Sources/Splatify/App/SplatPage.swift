@@ -116,6 +116,8 @@ private struct ReadySplat: View {
     @State private var note = ""
     @State private var room = false
     @State private var getting: Double?
+    @State private var ready = false
+    @State private var touching = false
 
     var body: some View {
         Head(job: job)
@@ -125,7 +127,7 @@ private struct ReadySplat: View {
         .task {
             guard stage == nil else { return }
             let s = Stage(store); stage = s
-            do { try await s.engine.call("splat", ["id": job.id, "name": job.name, "ext": job.ext]) } catch { s.failed = true }
+            do { try await s.engine.call("splat", ["id": job.id, "name": job.name, "ext": job.ext]); ready = true } catch { s.failed = true }
             guard let c = try? await s.engine.call("coverage", ["id": job.id]) as? [String: Any] else { return }
             room = (c["room"] as? NSNumber)?.boolValue ?? false
             if !room, let hi = (c["top"] as? NSNumber)?.doubleValue, hi < 20 { note = "Nothing filmed the top from above (the highest view was \(max(0, Int(hi.rounded())))° over it), so seen from high up it looks thin, and a face can look doubled. Next time, on the second lap hold the phone above your head, tilted down at the top." }
@@ -133,6 +135,7 @@ private struct ReadySplat: View {
         Button { share([Store.site.appendingPathComponent("s/\(job.id)")]) } label: { Label("Share link", systemImage: "square.and.arrow.up") }.buttonStyle(.big(.primary))
         if job.ext == "ply", !room, !store.isRoom(job) { NavigationLink(value: Page.figurine(job.id)) { NavRow(icon: "figure.stand", title: "Get it as a figurine", detail: "See it first, then have it printed and mailed to you. From about $69, shipping included").opens(Page.figurine(job.id)) } }
         if job.ext == "ply" { NavigationLink(value: Page.model(job.id)) { NavRow(icon: "cube", title: room || store.isRoom(job) ? "Print this room" : "3D model and printing", detail: room || store.isRoom(job) ? "In pieces that fit your printer, with the furniture loose if you like. Files for 3D apps too" : "Print it in colour, or download files for 3D apps, AR and splat viewers").opens(Page.model(job.id)) } }
+        if job.ext == "ply", let e = store.entry(job.id), e.saved != true { Button { touchUp() } label: { NavRow(icon: "bandage", title: "Touch up", detail: "Heal a blemish, or erase what shouldn’t be there") }.buttonStyle(.plain).disabled(!ready || touching) }
         if !note.isEmpty { Text(note).fine() }
         if store.user != nil, store.entry(job.id)?.saved != true {
             if let v = job.video, store.uploading[job.id] == nil {
@@ -143,6 +146,11 @@ private struct ReadySplat: View {
         Own(job: job)
     }
 
+    private func touchUp() {
+        guard let stage, !touching else { return }
+        touching = true; stage.full = true // the card is too small for the tools and the splat
+        Task { defer { touching = false; stage.full = false }; _ = try? await stage.engine.call("touch", ["id": job.id, "name": job.name, "ext": job.ext, "key": store.key(job.id)]) }
+    }
     private func remake(_ v: String) {
         guard store.sending == nil else { return }
         getting = 0

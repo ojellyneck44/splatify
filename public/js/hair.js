@@ -4,7 +4,7 @@
 //   wrap:  the hair's points drawn onto a head built on its own fine grid from the close-ups' cameras
 //   locks: the light and dark of the close-ups, evened and smoothed along the way the hair runs, raised and lowered on it
 // Skin is left alone: the fitted face (mesh.faceW), and whatever has the cheeks' colour rather than the crown's.
-import { tsdfSteps, inTurn, depthView, fuseSlab, blur1 as blur } from './mesh.js?v=36';
+import { tsdfSteps, inTurn, depthView, fuseSlab, blur1 as blur } from './mesh.js?v=40';
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = a => { const l = Math.hypot(...a) || 1; return a.map(v => v / l); };
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -28,7 +28,7 @@ export function finer(mesh, zone, most, rounds = 3) {
   return { ...mesh, ...Object.fromEntries(per.map(([k, , A, C]) => [k, C.from(A)])), indices: Uint32Array.from(T) };
 }
 
-function normalsOf(P, T) {
+export function normalsOf(P, T) {
   const N = new Float32Array(P.length); let vol = 0;
   for (let f = 0; f < T.length; f += 3) { const a = 3 * T[f], b = 3 * T[f + 1], c = 3 * T[f + 2], px = P[b] - P[a], py = P[b + 1] - P[a + 1], pz = P[b + 2] - P[a + 2], qx = P[c] - P[a], qy = P[c + 1] - P[a + 1], qz = P[c + 2] - P[a + 2], x = py * qz - pz * qy, y = pz * qx - px * qz, z = px * qy - py * qx; vol += x * P[a] + y * P[a + 1] + z * P[a + 2]; N[a] += x; N[a + 1] += y; N[a + 2] += z; N[b] += x; N[b + 1] += y; N[b + 2] += z; N[c] += x; N[c + 1] += y; N[c + 2] += z; }
   const g = Math.sign(vol) || 1; for (let i = 0; i < N.length; i += 3) { const l = g * (Math.hypot(N[i], N[i + 1], N[i + 2]) || 1); N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; } return N;
@@ -54,7 +54,7 @@ export function locks(L, W, H, p, k = 1) {
 }
 
 // How far each pixel's nearest surface is, from a camera.
-function depths(P, T, c, W, H) {
+export function depths(P, T, c, W, H) {
   const n = P.length / 3, U = new Float32Array(n), V = new Float32Array(n), Z = new Float32Array(n), R = c.R, t = c.t, fy = c.fy ?? c.f, zb = new Float32Array(W * H).fill(1e9), who = zb.who = new Int32Array(W * H).fill(-1); // who: the point nearest each pixel
   for (let i = 0; i < n; i++) { const x = P[3 * i], y = P[3 * i + 1], z = P[3 * i + 2], q = R[6] * x + R[7] * y + R[8] * z + t[2]; Z[i] = q; U[i] = c.f * (R[0] * x + R[1] * y + R[2] * z + t[0]) / q + c.cx - 0.5; V[i] = fy * (R[3] * x + R[4] * y + R[5] * z + t[1]) / q + c.cy - 0.5; }
   for (let f = 0; f < T.length; f += 3) {
@@ -91,9 +91,10 @@ export function longHair(mesh, bodies, high, isHair, mm) {
   const up = Int32Array.from({ length: n }, (_, i) => i), root = i => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, ok = i => any[i] > 0.05 && is[i] / any[i] > 0.5;
   for (let f = 0; f < T.length; f += 3) for (let j = 0; j < 3; j++) { const a = T[f + j], b = T[f + (j + 1) % 3]; if (ok(a) && ok(b)) up[root(a)] = root(b); }
   const count = new Map(); for (let i = 0; i < n; i++) if (high(i) > 0.4 && ok(i)) { const k = root(i); count.set(k, (count.get(k) || 0) + 1); } const crown = [...count].sort((a, b) => b[1] - a[1])[0]?.[0]; if (crown == null) return null;
-  const L = Float32Array.from({ length: n }, (_, i) => (ok(i) && root(i) === crown ? 1 : 0)); let area = 0;
-  for (let f = 0; f < T.length; f += 3) { const [a, b, c] = [T[f], T[f + 1], T[f + 2]]; if (!(L[a] && L[b] && L[c]) || high(a) > -0.6) continue; const e = [0, 1, 2].map(k => P[3 * b + k] - P[3 * a + k]), g = [0, 1, 2].map(k => P[3 * c + k] - P[3 * a + k]); area += Math.hypot(e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]) / 2 / (100 * mm * mm); }
-  return { area, hair: area > 60 ? near(L, 3) : null }; // cm2 of it below the chin
+  const L = Float32Array.from({ length: n }, (_, i) => (ok(i) && root(i) === crown ? 1 : 0)); let area = 0, body = 0;
+  for (let f = 0; f < T.length; f += 3) { const [a, b, c] = [T[f], T[f + 1], T[f + 2]]; if (high(a) > -0.6) continue; const e = [0, 1, 2].map(k => P[3 * b + k] - P[3 * a + k]), g = [0, 1, 2].map(k => P[3 * c + k] - P[3 * a + k]); const cm2 = Math.hypot(e[1] * g[2] - e[2] * g[1], e[2] * g[0] - e[0] * g[2], e[0] * g[1] - e[1] * g[0]) / 2 / (100 * mm * mm); if (any[a] > 0.05) body += cm2; if (L[a] && L[b] && L[c]) area += cm2; }
+  // no hair covers a quarter of what's seen of a body: black clothes joined to black hair by a hood (the owner's, 2026-12-29: locks raised down to the shoes)
+  return { area, share: area / (body || 1), hair: area > 60 && area < 0.25 * body ? near(L, 3) : null }; // cm2 of it below the chin
 }
 // a photo's part with these points in it, and a few round them
 function partOf(V, P, list) {
@@ -110,7 +111,7 @@ function partOf(V, P, list) {
 const wide = tall => (tall ? clamp(0.9 * 1750 / tall / 9, 1, 1.2) : 1); // locks a printer can hold
 export const lockJobs = (faces, F, tall = 0) => faces.map(({ R, t, f, w, h, rgba }) => ({ w, h, rgba, k: wide(tall), p: f / Math.hypot(...[0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2]) - F.centre[a])) * F.size / 200 }));
 export function locksIn(_, { w, h, rgba, p, k }) { const L = new Float32Array(w * h); for (let i = 0; i < L.length; i++) L[i] = Math.log(8 + 0.3 * rgba[4 * i] + 0.6 * rgba[4 * i + 1] + 0.1 * rgba[4 * i + 2]); return locks(L, w, h, p, k); }
-export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, keep = {}, bodies = null, /* the body photos, as faces: for hair past the shoulders */ locked = null, /* locksIn of every lockJobs, on its way */ log = () => {}, onProgress = () => {} } = {}) {
+export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, keep = {}, healed = () => false, /* touched up there: the photos' outline is the old one */ bodies = null, /* the body photos, as faces: for hair past the shoulders */ locked = null, /* locksIn of every lockJobs, on its way */ log = () => {}, onProgress = () => {} } = {}) {
   const F = mesh.face; if (!F || faces.length < 6) return mesh;
   const { u, size, fw, c0 } = headFrame(F, up), mm = size / 200, k = wide(tall); if (!deep) deep = 1.5 * k;
   const rel = (P, i) => { const v = [P[3 * i] - c0[0], P[3 * i + 1] - c0[1], P[3 * i + 2] - c0[2]]; return [dot(v, u) / size, Math.hypot(...v) / size, (dot(v, fw) / size) - 0.35]; };
@@ -145,7 +146,7 @@ export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, k
   const tone = q => { const [r, g, b] = q.map(v => v + 10); return [0.35 * Math.log(0.3 * r + 0.6 * g + 0.1 * b), Math.log(r / g), Math.log(b / g)]; }, ht = tone(hc), tx = tone(sc).map((v, a) => v - ht[a]), tl = dot(tx, tx); // a neck in shade is as dark as hair, but not its hue
   log(`hair ${hc.map(Math.round)} skin ${sc.map(Math.round)}`); if (al < 30 ** 2) return mesh; // bald, or a hood up: nothing to tell them apart by
   const isHair = c => { const d = c.map((v, a) => v - hc[a]), q = Math.max(dot(d, ax) / al, dot(tone(c).map((v, a) => v - ht[a]), tx) / tl), tint = (d[2] - d[0]) / 40; /* bluer than the hair: a hood, not a highlight */ return clamp((0.6 - q) / 0.25, 0, 1) * clamp(1.6 - tint, 0, 1); };
-  if (bodies?.length >= 6) { const l = longHair(mesh, bodies, i => rel(mesh.positions, i)[0], isHair, mm); log(`long hair: ${l ? l.area.toFixed(0) : 0} cm2 past the chin`);
+  if (bodies?.length >= 6) { const l = longHair(mesh, bodies, i => rel(mesh.positions, i)[0], isHair, mm); log(`long hair: ${l ? l.area.toFixed(0) : 0} cm2 past the chin, ${l ? Math.round(100 * l.share) : 0}% of the body`);
     if (l?.hair) { const src = { ...mesh, long: l.hair }, P0 = mesh.positions, list = []; for (let i = 0; i < l.hair.length; i++) if (l.hair[i] > 0.3 && rel(P0, i)[0] < -0.3) list.push(i);
       FINE = 2.7; /* half the triangles of 2: there are ten heads' worth of it */ views = [...faces, ...bodies.map(V => partOf(V, P0, list)).filter(Boolean)]; take(finer(src, (x, y, z, i) => zone(P0, i) || l.hair[i] > 0.02, FINE * mm)); fit = m.faceW || new Float32Array(n); N = normalsOf(P, T); seen = look(views.map(V => [V, depths(P, T, V, V.w, V.h)]), N); } }
   let hair = new Float32Array(n); const edge = i => Math.max(m.long?.[i] || 0, clamp((rel(P, i)[0] + 0.5) / 0.12, 0, 1) * clamp((0.95 - rel(P, i)[1]) / 0.1, 0, 1)) * (1 - clamp(1.6 * fit[i], 0, 1) * (1 - clamp((rel(P, i)[0] - 0.3) / 0.08, 0, 1))); // the fitted face is left alone but for its forehead, which a fringe can cover
@@ -178,7 +179,7 @@ export async function hairOnto(mesh, s, cams, faces, up, { tall = 0, deep = 0, k
   // model's outline in each close-up, how much further the hair's own colour goes; not counted where it never ends (a dark street behind)
   { const most = 16, sum = new Float32Array(n), cnt = new Float32Array(n), all = [];
     for (const V of faces) { const z = depths(P, T, V, V.w, V.h), { R, t, f, w: W, h: H, rgba } = V, eye = [0, 1, 2].map(a => -(R[a] * t[0] + R[3 + a] * t[1] + R[6 + a] * t[2])), lum = (x, y) => { let q = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const o = 4 * ((y + b) * W + x + a); q += 0.3 * rgba[o] + 0.6 * rgba[o + 1] + 0.1 * rgba[o + 2]; } return q / 9; };
-      for (let i = 0; i < n; i++) { if (hair[i] < 0.6) continue; const X = P[3 * i], Y = P[3 * i + 1], Z = P[3 * i + 2], v = unit([eye[0] - X, eye[1] - Y, eye[2] - Z]); if (Math.abs(v[0] * N[3 * i] + v[1] * N[3 * i + 1] + v[2] * N[3 * i + 2]) > 0.15) continue;
+      for (let i = 0; i < n; i++) { if (hair[i] < 0.6) continue; const X = P[3 * i], Y = P[3 * i + 1], Z = P[3 * i + 2]; if (healed(X, Y, Z)) continue; const v = unit([eye[0] - X, eye[1] - Y, eye[2] - Z]); if (Math.abs(v[0] * N[3 * i] + v[1] * N[3 * i + 1] + v[2] * N[3 * i + 2]) > 0.15) continue;
         const q = R[6] * X + R[7] * Y + R[8] * Z + t[2], x = f * (R[0] * X + R[1] * Y + R[2] * Z + t[0]) / q + V.cx - 0.5, y = (V.fy ?? f) * (R[3] * X + R[4] * Y + R[5] * Z + t[1]) / q + V.cy - 0.5, pm = f / q * mm, gx = R[0] * N[3 * i] + R[1] * N[3 * i + 1] + R[2] * N[3 * i + 2], gy = R[3] * N[3 * i] + R[4] * N[3 * i + 1] + R[5] * N[3 * i + 2], g = Math.hypot(gx, gy);
         const go = d => [Math.round(x + gx / g * d * pm), Math.round(y + gy / g * d * pm)], in_ = ([a, b]) => a > 1 && b > 1 && a < W - 2 && b < H - 2; if (!in_(go(-6)) || !in_(go(most + 6))) continue; const [ox, oy] = go(3); if (z[oy * W + ox] < q + 60 * mm) continue; // more of the person behind it: not the outline
         const inside = Math.log(10 + (lum(...go(-6)) + lum(...go(-3))) / 2), beyond = Math.log(10 + (lum(...go(most + 3)) + lum(...go(most + 6))) / 2); if (beyond - inside < 0.5) continue; // nothing lighter behind to see it against

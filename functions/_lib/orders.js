@@ -5,7 +5,8 @@
 // The price is worked out here from Otto's price for the very file that will be printed, never taken from the browser.
 import { authDb } from './auth.js';
 
-export const SIZES = [75, 100, 150], MODEL_BYTES = 60e6, DRAFT_MS = 2 * 86400000;
+// any whole millimetre from 50 to 200: three sizes to pick from, or one's own, to match a figurine they have (2026-12-29: someone sitting, beside themself standing)
+export const sizeOk = mm => Number.isInteger(mm) && mm >= 50 && mm <= 200, MODEL_BYTES = 60e6, DRAFT_MS = 2 * 86400000;
 export const ID = /^[A-Za-z0-9_-]{22}$/;
 // Ordering is on only when everything it needs is there and ORDERS_OPEN = 1, so a half-set-up shop can't take money (the emails
 // promised on the page are part of it).

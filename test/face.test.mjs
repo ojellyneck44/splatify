@@ -84,3 +84,10 @@ test('the face photo counts at the eyes, nose and mouth and nowhere on the cheek
   for (const [x, y] of [[0, 0], [32, 25], [-32, 50], [0, -36], [-25, -30]]) assert.equal(byFeature(x, y), 1);
   for (const [x, y] of [[55, -20], [-45, -45], [0, 75], [0, -80]]) assert.equal(byFeature(x, y), 0);
 });
+
+test('someone sitting is turned with the knees, and so the face, to the front, the head in the middle', async () => {
+  const { facingOut } = await import('../public/js/face.js'), P = [], a = 2.2, put = (x, y, z) => P.push(Math.cos(a) * x + Math.sin(a) * z + 0.1, y, -Math.sin(a) * x + Math.cos(a) * z);
+  for (let i = 0; i < 4000; i++) { const u = (i * 0.618) % 1, v = (i * 0.414) % 1, w = i / 4000; if (i % 4 === 0) put(0.3 * u - 0.15, 1.08 + 0.22 * w, 0.2 * v - 0.1); else if (i % 4 === 1) put(0.4 * u - 0.2, 0.5 + 0.55 * w, 0.2 * v - 0.1); else put(0.4 * u - 0.2, 0.32 + 0.2 * w, 0.6 * v - 0.1); }
+  const R = facingOut(Float32Array.from(P), 1.3); let lap = 0, n = 0, head = 0, m = 0; for (let i = 0; i < R.positions.length; i += 3) { if (R.positions[i + 1] < 0.5) { lap += R.positions[i + 2]; n++; } if (R.positions[i + 1] > 1.1) { head += R.positions[i]; m++; } }
+  assert.ok(lap / n > 0.1, `lap at ${lap / n}`); assert.ok(Math.abs(head / m) < 0.02, `head at ${head / m}`);
+});

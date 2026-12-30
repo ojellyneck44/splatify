@@ -55,7 +55,7 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
     if ((out || soon) && !asked) { asked = true; make(); }
   };
   const make = () => {
-    backer = new Worker(new URL('./floor-back-worker.js?v=15', import.meta.url), { type: 'module' });
+    backer = new Worker(new URL('./floor-back-worker.js?v=19', import.meta.url), { type: 'module' });
     backer.onmessage = ({ data }) => {
       backer.terminate(); if (!data || dead) return; backUrl = URL.createObjectURL(data);
       const a = new pc.Asset('floor', 'gsplat', { url: backUrl, filename: 'floor.ply' });
@@ -82,5 +82,16 @@ export async function mountViewer(stage, { sogUrl, filename = 'splat.sog', name,
   app.assets.add(asset);
   app.assets.load(asset);
 
-  return { app, destroy: () => { dead = true; backer?.terminate(); video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
+  // Another file in the splat's place (js/heal-brush.js): a blob, or null for the one it opened with
+  let shown = null, held = null;
+  const swap = blob => new Promise((res, rej) => {
+    const url = blob && URL.createObjectURL(blob), a = blob ? new pc.Asset('splat', 'gsplat', { url, filename: 'splat.ply' }) : asset, now = app.root.findByName('splat');
+    const put = () => { if (url) URL.revokeObjectURL(url); if (dead) return res(); const e = new pc.Entity('splat', app); e.addComponent('gsplat', { asset: a }); app.root.addChild(e); wake(); setTimeout(() => { if (dead) return res(); (shown || now).destroy(); shown = e; if (held) { app.assets.remove(held); held.unload(); } held = blob ? a : null; wake(); res(); }, 120); }; // the old one goes once the new one is sorted, or it blinks
+    if (!blob) return put(); a.ready(put); a.on('error', rej); app.assets.add(a); app.assets.load(a);
+  });
+  let brush = null;
+  // o: { save(blob, spots), restore(), onEnd() }
+  const touchUp = async o => { if (brush || !app.root.findByName('splat')) return; brush = true; const { mountHeal } = await import('./heal-brush.js?v=3'); if (dead) return; brush = mountHeal({ pc, cam, controls, stage, url: sogUrl, healed: view.healed, swap, ...o, onEnd: () => { brush = null; o.onEnd?.(); } }); };
+
+  return { app, touchUp, destroy: () => { dead = true; brush?.destroy?.(); backer?.terminate(); video?.destroy(); controls.destroy(); ro.disconnect(); app.destroy(); canvas.remove(); }, reset: () => controls.reset() };
 }

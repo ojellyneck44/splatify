@@ -6,10 +6,10 @@ import { openSheet, closeSheet, openFrom, settleIn, flip, cue, roll, anim, fullS
 import { startWake, hold, awake, awakeWhy } from './wake.js?v=5';
 import { initAccount, push as pushAccount, removed as removedFromAccount, savedAgain, syncCard, accountUser } from './account.js?v=14';
 import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from './videos.js?v=1';
-import { openVideo, videoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=18';
+import { openVideo, videoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=19';
 import { cameraSupported, openCamera } from './capture.js?v=10';
 import { canAsk, askNotes, showProgress, endProgress, tellDone } from './done.js?v=1';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=245';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=252';
 
 const $ = id => document.getElementById(id);
 // Focus rings only while tabbing: opening a sheet or a page moves the focus by script, and the ring then showed seemingly at random (the owner, 2026-12-22)
@@ -778,6 +778,7 @@ function renderSplat(page, j) {
       </div>
       ${ext(j) === 'ply' && !j.room && !roomIds().includes(j.id) ? `<a class="nav-row fig-only" href="#/s/${j.id}/figurine"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M9 10h6l-1 7h-4zM6 21h12"/></svg></span><span class="nav-text"><b>Get it as a figurine</b><span>See it first, then have it printed and mailed to you. From about $69, shipping included</span></span>${ICON.chev}</a>` : ''}
       ${ext(j) === 'ply' ? `<a class="nav-row" href="#/s/${j.id}/model"><span class="nav-ico">${ICON.cube}</span><span class="nav-text">${j.room || roomIds().includes(j.id) ? '<b>Print this room</b><span>In pieces that fit your printer, with the furniture loose if you like. Files for 3D apps too</span>' : '<b>3D model and printing</b><span>Print it in colour, or download files for 3D apps, AR and splat viewers</span>'}</span>${ICON.chev}</a>` : ''}
+      ${ext(j) === 'ply' && !isSaved(j.id) && entry(j.id) ? `<button type="button" class="nav-row" id="touch"><span class="nav-ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4.5l5 5L9 20H4v-5z M12 7l5 5"/></svg></span><span class="nav-text"><b>Touch up</b><span>Heal a blemish, or erase what shouldn’t be there</span></span>${ICON.chev}</button>` : ''}
       <p class="fine" id="coverage-note" hidden></p>
       ${remakeButton(j)}
       <div class="tools-end">${ownButton(j, 'wide', 'Delete')}</div>`;
@@ -951,11 +952,17 @@ async function wireReady(j) {
     $('fs').setAttribute('aria-label', full ? 'Leave full screen' : 'Full screen');
   }
   try {
-    const { mountViewer } = await import('./viewer.js?v=49');
+    const { mountViewer } = await import('./viewer.js?v=53');
     const v = await mountViewer(stage, {
       sogUrl: `/api/jobs/${j.id}/splat.${ext(j)}?r=2`, /* the same address as the model and pose pages', which then have it already */ filename: `splat.${ext(j)}`, name: j.name, say: toast, viewUrl: `/api/jobs/${j.id}/view.json`,
       onReady: () => { $('stage-loading')?.remove(); },
       onError: () => { const l = $('stage-loading'); if (l) l.textContent = "This splat couldn't be shown here. Its file is under 3D model and printing: open it in SuperSplat instead."; },
+    });
+    $('touch')?.addEventListener('click', () => {
+      const send = async (path, method, body) => { const k = localStorage.getItem(`splatlet.d.${j.id}`), r = await fetch(`/api/jobs/${j.id}/${path}`, { method, body, headers: k ? { 'x-delete-key': k } : {} }).catch(() => { throw new Error('That didn’t reach splatify. Try again.'); }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Something went wrong (${r.status}).`); };
+      const again = text => { toast(text); if (stage.classList.contains('full')) document.body.style.overflow = ''; shownId = null; route(); };
+      if (matchMedia('(pointer: coarse)').matches) { if (!stage.classList.contains('full')) $('fs').click(); } else stage.scrollIntoView({ block: 'center' }); // on a phone the card is too small for the tools and the splat
+      v.touchUp({ save: async (blob, spots) => { await send('healed.json', 'PUT', JSON.stringify(spots)); await send('touched.ply', 'PUT', blob); again('Saved. The 3D model and figurine use it too.'); }, restore: async () => { await send('touched.ply', 'DELETE'); again('Back to how it was made'); } });
     });
     if (stage.isConnected && shownId === j.id) viewer = v; else v.destroy(); // left while it loaded: it went on drawing behind the next page
   } catch {
@@ -1016,7 +1023,7 @@ for (const ev of ['pointerover', 'pointerdown']) $('rows').addEventListener(ev, 
   if (!j || j.status !== 'ready' || !j.format || navigator.connection?.saveData) return;
   setTimeout(() => {
     if (ev === 'pointerover' && !document.querySelector(`#rows a[data-id="${id}"]:hover`)) return; // only passing over it
-    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=49').catch(() => {});
+    if (warmed.has(id)) return; warmed.add(id); import('./viewer.js?v=53').catch(() => {});
     if (ev === 'pointerover' && j.size < 8e6) fetch(`/api/jobs/${id}/splat.${ext(j)}?r=2`, { priority: 'low' }).then(r => r.arrayBuffer()).catch(() => warmed.delete(id));
   }, ev === 'pointerover' ? 150 : 0);
 }, { passive: true });
@@ -1056,7 +1063,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=188').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=194').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -1097,7 +1104,7 @@ const named = (id, what) => { const n = mine().find(j => j.id === id)?.name; ret
 function barTitle(t) { $('bar-title').textContent = t; $('bar-title').hidden = !t; }
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=146'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=154'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1108,7 +1115,7 @@ async function showFigPage(path) {
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
 const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=8'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
 const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=8'); openFilmingGuide(); };
-const figShop = () => import('./figurine.js?v=146').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const figShop = () => import('./figurine.js?v=154').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1116,7 +1123,7 @@ async function showPosePage(id) {
   const page = $('pose-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return; // left meanwhile
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderPosePage } = await import('./pose-page.js?v=127');
+  const { renderPosePage } = await import('./pose-page.js?v=133');
   if (location.hash === hash) renderPosePage(page, j, { toast });
 }
 async function showModelPage(id) {
@@ -1124,7 +1131,7 @@ async function showModelPage(id) {
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
   if (j.name) barTitle(`${j.name} · 3D model`);
-  const { renderModelPage } = await import('./print-page.js?v=188');
+  const { renderModelPage } = await import('./print-page.js?v=194');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });

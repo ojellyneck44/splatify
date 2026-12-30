@@ -20,7 +20,7 @@ const hook = async (o, { secret = 'whsec', t = Math.floor(Date.now() / 1000), st
 test('the price: $34 from the printer is $79, and never under $49', () => { assert.equal(customerPrice(3397), 7900); assert.equal(customerPrice(500), 4900); assert.ok(customerPrice(9000) > 9000 * 1.3); });
 test('closed unless everything is set', async () => { for (const k of ['OTTO_API_KEY', 'STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'RESEND_API_KEY', 'ORDERS_OPEN']) { assert.equal(isOpen({ ...env, [k]: '' }), false); } assert.equal((await draft({ e: { ...env, ORDERS_OPEN: '' } })).s, 503); assert.deepEqual((await call('config')).b, { open: true, owner: false }); });
 test('only a finished scan, a size on offer, what the printer can make, and from here', async () => {
-  assert.equal((await draft({ job: room })).s, 404); assert.equal((await draft({ mm: 90 })).s, 400); assert.equal((await draft({ longest: 230 })).s, 400); assert.equal((await draft({ longest: 40 })).s, 400); assert.equal((await draft({ headers: { origin: 'https://evil.test' } })).s, 403);
+  assert.equal((await draft({ job: room })).s, 404); for (const mm of [49, 74.5, 201]) assert.equal((await draft({ mm, longest: 200 })).s, 400); assert.equal((await draft({ longest: 230 })).s, 400); assert.equal((await draft({ longest: 40 })).s, 400); assert.equal((await draft({ headers: { origin: 'https://evil.test' } })).s, 403);
 });
 test('from model to parcel', async () => {
   const id = (await draft()).b.id; assert.equal((await call(id)).b.status, 'pricing'); assert.equal((await call(`${id}/checkout`, { method: 'POST', body: '{"agreed":true}' })).s, 409);
