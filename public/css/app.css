@@ -188,7 +188,12 @@ main { padding: var(--s5) var(--s4) calc(var(--dock-clear) + var(--safe-b)); max
 .lede { color: var(--paper-2); font-size: var(--t-md); }
 body.has-splats .hero h1, body.has-splats .hero .lede { display: none; }
 body.has-splats .how { display: none; }
-@media (max-width: 1023px) { /* ds-allow-hardcode: media queries cannot read vars */ body.has-splats .hero { display: none; } } /* your splats sooner (audit #6) */
+@media (max-width: 1023px) { /* ds-allow-hardcode: media queries cannot read vars */
+  body.has-splats .hero { padding-top: 0; gap: 0; }
+  body.has-splats .hero > :not(.fig-only) { display: none; }
+  body.has-splats .hero:not(:has(.fig-only)) { display: none; }
+  body.has-splats:not(.figurines) .hero { display: none; }
+} /* your splats sooner, while keeping the Figurines link reachable on mobile */
 
 .mac-note { display: flex; gap: var(--s3); padding: var(--s4); border-radius: var(--r-card); background: var(--ink-1); border: 1px solid var(--line); }
 .mac-note .mac-icon { color: var(--paper-2); margin-top: var(--s0); }
