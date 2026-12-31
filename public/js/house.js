@@ -10,6 +10,7 @@ import { carve } from './housecarve.js?v=2';
 import { dropLoose } from './room-pieces.js?v=27';
 import { solids, extras, joined, backed } from './housesolid.js?v=4';
 import { stairwell } from './housestairs.js?v=3';
+import { stripClosed } from './houseclosed.js?v=4';
 import { label, anchor, furnish, tidy, whole, places, spotted } from './houseseen.js?v=22';
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], round = v => Math.round(v * 1e4) / 1e4;
 
@@ -213,7 +214,7 @@ export function nameOf({ name, blocks, tall, area, w, d }) {
 }
 // js/room-mesh.js roomMesh for a house whose shape is known (shape.house, made with the scan): the same options and the same answer, from the shape alone.
 export function houseMesh(shape, { surfaceNets, windsOutward }, { res = 300, wall = 0.03, floorPlan = false, massing = false, post = null, keep = false, onProgress = () => {} } = {}) {
-  const { ax, planes, house } = shape, P = (a, s) => planes.find(p => p.axis === a && p.side === s).at, ends = [0, 1, 2].map(a => [P(a, -1), P(a, 1)]), high = ends[1][1] - ends[1][0], T = wall * high, floor = ends[1][0], top = ends[1][1] - 0.028 * shape.size;
+  const { ax, planes } = shape, house = stripClosed(shape.house), P = (a, s) => planes.find(p => p.axis === a && p.side === s).at, ends = [0, 1, 2].map(a => [P(a, -1), P(a, 1)]), high = ends[1][1] - ends[1][0], T = wall * high, floor = ends[1][0], top = ends[1][1] - 0.028 * shape.size;
   const E = 1.42 * T /* how far a sharp corner's walls stick out, or the grid cut its tip open */, lo0 = [ends[0][0] - E, floor - T, ends[2][0] - E], hi0 = [ends[0][1] + E, top, ends[2][1] + E], h = Math.max(...hi0.map((v, a) => v - lo0[a])) / res, lo = lo0.map(v => v - 2.5 * h), N = hi0.map((v, a) => Math.ceil((v - lo[a]) / h) + 3), [NX, NY, NZ] = N;
   let things = null; if (!floorPlan) { const choice = massing?.things || {}; things = house.things.map(t => { const name = nameOf(t); return { ...t, name, blocks: massing && !massing.look ? railed({ ...t, blocks: softened({ ...t, name }, house.u) }, house.u, false) : railed({ ...t, blocks: legged({ ...t, name, blocks: softened({ ...t, name }, house.u) }, house.u) }, house.u, true), how: choice.all ?? 'in' }; }); for (const c of choice.at || []) { const [d, t] = things.map(t => [Math.hypot(c.x - t.x, c.z - t.z), t]).sort((a, b) => a[0] - b[0])[0] || []; if (d < 0.12 * high) t.how = c.how; } }
   let slabs = []; if (things && massing?.look) { const n = things.filter(t => t.how === 'in'), r = tops(n.map(t => ({ ...house.things.find(q => q.id === t.id), name: t.name })), house), of = new Map(r.things.map(t => [t.id, t])); slabs = r.slabs; for (const t of n) { const q = of.get(t.id), was = house.things.find(w => w.id === t.id); if (q.slab) t.blocks = legged({ ...q, blocks: softened(q, house.u) }, house.u); else if (q.blocks !== was.blocks) t.blocks = q.blocks; } }

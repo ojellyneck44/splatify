@@ -127,7 +127,7 @@ async function houseOf(c, info, log, see, files, again = false) {
   const maps = has.map(k => { const { d, w, h, k: scale } = c.depths.get(k.name), W = k.width ?? k.w, H = k.height ?? k.h, fx = k.fx * w / W, fy = (k.fy ?? k.fx) * h / H; return { R: [...k.R], t: [...k.t], w, h, fx, fy, cx: (k.cx ?? W / 2) * w / W, cy: (k.cy ?? H / 2) * h / H, depth: Float32Array.from(d, v => v * scale), seen: seen.get(k.name), see: see?.get(k.name) }; });
   if (!maps.every(m => m.fx > 0 && m.cx > 0)) throw new Error('a camera without its size');
   if (localStorage.getItem('splatlet.roomdump') === '1') { const head = new TextEncoder().encode(JSON.stringify({ shape: info.shape, maps: maps.map(({ depth, see, ...m }) => ({ ...m, see: see && { ...see, of: [...see.of] } })) })), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint32Array.of(head.length), head, new Uint8Array((4 - head.length % 4) % 4), ...maps.map(m => m.depth)])); a.download = 'house.bin'; a.click(); } // for trying js/house.js in Node
-  const w = new Worker(new URL('./house-worker.js?v=60', import.meta.url), { type: 'module' });
+  const w = new Worker(new URL('./house-worker.js?v=61', import.meta.url), { type: 'module' });
   try {
     const o = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ maps, shape: info.shape, files: again || localStorage.getItem('splatlet.fit') === '0' ? null : has.map(k => files.find(f => f.name === k.name)) }, maps.map(m => m.depth.buffer)); }); for (const l of o.log) if (!/^round/.test(l)) log(`house: ${l}`);
     if (o.moved) { // js/housefit.js: a pass stood somewhere else. Its frames and points go there, and the plan is drawn again
@@ -146,7 +146,7 @@ async function houseOf(c, info, log, see, files, again = false) {
     }
     // its stairs put right with those photos, and views drawn from its model for the splat to learn from (js/scaffold-worker.js)
     async function modelViews(L) {
-      const out = new Set([...(o.bad || []), ...(info.adrift || []).map(n => has.findIndex(k => k.name === n))]), on = maps.map((_, i) => i).filter(i => !out.has(i)), w = new Worker(new URL('./scaffold-worker.js?v=12', import.meta.url), { type: 'module' });
+      const out = new Set([...(o.bad || []), ...(info.adrift || []).map(n => has.findIndex(k => k.name === n))]), on = maps.map((_, i) => i).filter(i => !out.has(i)), w = new Worker(new URL('./scaffold-worker.js?v=13', import.meta.url), { type: 'module' });
       try {
         const r = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ photos: info.photos, maps: on.map(i => ({ ...maps[i], see: undefined, depth: o.depths[i] })), shape: info.shape, air: info.air, n: localStorage.getItem('splatlet.model') === '0' ? 0 : MODEL_VIEWS }); }); for (const l of r.log) log(`house: ${l}`);
         info.shape = r.shape; info.air = r.air; const D = new Map(r.moved.map((d, j) => [on[j], d]).filter(e => e[1])); if (D.size) { const { shifted } = await import('./houseknee.js?v=2'), { packPhotos } = await import('./housepaint.js?v=19'), names = new Map([...D].map(([i, d]) => [has[i].name, d])); for (const [i, d] of D) has[i].t = shifted(has[i], d); for (const q of L) if (D.has(q.i)) q.t = shifted(q, D.get(q.i)); info.photos = packPhotos(L, info.shape.house.u);

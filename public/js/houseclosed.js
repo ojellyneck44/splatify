@@ -17,6 +17,17 @@ export function closedRooms(H, { log = () => {} } = {}) {
   return { ...H, closed: out, cells: [...H.cells, ...out.map(([a, b, c, d]) => [[a, b], [c, b], [c, d], [a, d]])], edges: [...H.edges, ...out.flatMap(([a, b, c, d]) => [[a, b, c, b], [c, b, c, d], [c, d, a, d], [a, d, a, b]])] };
 }
 
+// Drop any unfilmed placeholder rooms previously added by closedRooms() so exports and plans only contain filmed space.
+export function stripClosed(H) {
+  if (!H?.closed?.length) return H;
+  const eps = 1e-3 * (H.u || 1), eq = (p, q) => Math.abs(p - q) < eps;
+  const sameBox = (cell, [a, b, c, d]) => cell?.length === 4 && [[a, b], [c, b], [c, d], [a, d]].every((pt, i) => eq(cell[i][0], pt[0]) && eq(cell[i][1], pt[1]));
+  const boxEdges = H.closed.flatMap(([a, b, c, d]) => [[a, b, c, b], [c, b, c, d], [c, d, a, d], [a, d, a, b]]);
+  const sameEdge = (e, f) => e.length >= 4 && ((eq(e[0], f[0]) && eq(e[1], f[1]) && eq(e[2], f[2]) && eq(e[3], f[3])) || (eq(e[0], f[2]) && eq(e[1], f[3]) && eq(e[2], f[0]) && eq(e[3], f[1])));
+  const { closed: _, ...rest } = H;
+  return { ...rest, cells: H.cells.filter(c => !H.closed.some(b => sameBox(c, b))), edges: H.edges.filter(e => !boxEdges.some(f => sameEdge(e, f))) };
+}
+
 // A stub of wall under 30 cm that ends in the open is a door's frame or something beside it: one stood wedged in House 1's back door
 export function noStubs(H) {
   const e = 0.03 * H.u, on = (x, z, not) => [...H.edges, ...H.inner].some(s => { if (s === not) return false; const dx = s[2] - s[0], dz = s[3] - s[1], t = Math.max(0, Math.min(1, ((x - s[0]) * dx + (z - s[1]) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - s[0] - t * dx, z - s[1] - t * dz) < e; });
