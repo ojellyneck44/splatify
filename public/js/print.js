@@ -59,13 +59,56 @@ function prepare(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm 
   let hMin = Infinity, hMax = -Infinity; for (let i = 0; i < n; i++) if (S[i]) { const t = height(i); if (t < hMin) hMin = t; if (t > hMax) hMax = t; }
   if (!(hMax > hMin)) return { error: 'nothing solid' };
   if (headOnly) {
-    // Crop cleanly at the neck (keeping the top `headShare` of the figure) so the export is just neck and above.
-    const neckCut = hMax - headShare * (hMax - hMin);
+    // Find the narrowest neck cross-section between 12% and 26% down from the crown,
+    // keep the full chin + upper neck, and trim flaring shirt/shoulder tissue outside the neck radius.
+    const H = hMax - hMin, BINS = 14, loF = 0.12, hiF = 0.26, stepF = (hiF - loF) / BINS;
+    const cnt = new Int32Array(BINS), sx = new Float64Array(BINS), sy = new Float64Array(BINS), sz = new Float64Array(BINS);
+    for (let i = 0; i < n; i++) {
+      if (!S[i]) continue;
+      const t = height(i), f = (hMax - t) / H;
+      if (f < loF || f >= hiF) continue;
+      const b = Math.min(BINS - 1, Math.floor((f - loF) / stepF));
+      const x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0;
+      cnt[b]++; sx[b] += lo[0] + x * h; sy[b] += lo[1] + y * h; sz[b] += lo[2] + z * h;
+    }
+    let bestB = -1, bestCnt = Infinity;
+    for (let b = 0; b < BINS; b++) if (cnt[b] > 20 && cnt[b] < bestCnt) { bestCnt = cnt[b]; bestB = b; }
+    const neckFrac = bestB >= 0 ? loF + (bestB + 0.5) * stepF : headShare;
+    const cutFrac = Math.min(0.26, Math.max(headShare, neckFrac + 0.025));
+    const neckCut = hMax - cutFrac * H;
+    // Neck centroid & approximate horizontal radius to trim flaring shoulders/shirt behind the neck.
+    let nCx = 0, nCy = 0, nCz = 0, nR = 0;
+    if (bestB >= 0 && cnt[bestB] > 20) {
+      nCx = sx[bestB] / cnt[bestB]; nCy = sy[bestB] / cnt[bestB]; nCz = sz[bestB] / cnt[bestB];
+      const f0 = loF + bestB * stepF, f1 = f0 + stepF;
+      let maxD2 = 0;
+      const dists = [];
+      for (let i = 0; i < n; i++) {
+        if (!S[i]) continue;
+        const f = (hMax - height(i)) / H;
+        if (f < f0 || f >= f1) continue;
+        const x = lo[0] + (i % NX) * h - nCx, y = lo[1] + (((i / NX) | 0) % NY) * h - nCy, z = lo[2] + ((i / NXY) | 0) * h - nCz;
+        const p = x * U[0] + y * U[1] + z * U[2];
+        const d2 = (x - p * U[0]) ** 2 + (y - p * U[1]) ** 2 + (z - p * U[2]) ** 2;
+        dists.push(d2); if (d2 > maxD2) maxD2 = d2;
+      }
+      dists.sort((a, b) => a - b);
+      nR = dists.length ? Math.sqrt(dists[Math.floor(dists.length * 0.9)]) : Math.sqrt(maxD2);
+    }
+    const trimTop = hMax - Math.max(loF, cutFrac - 0.08) * H;
+    const maxR2 = nR > 0 ? (nR * 1.28) ** 2 : Infinity;
     let newMin = Infinity;
     for (let i = 0; i < n; i++) {
       if (!S[i]) continue;
       const t = height(i);
-      if (t < neckCut) { field[i] = Math.min(field[i], -0.5 * h); S[i] = 0; }
+      let drop = t < neckCut;
+      if (!drop && t < trimTop && nR > 0) {
+        const x = lo[0] + (i % NX) * h - nCx, y = lo[1] + (((i / NX) | 0) % NY) * h - nCy, z = lo[2] + ((i / NXY) | 0) * h - nCz;
+        const p = x * U[0] + y * U[1] + z * U[2];
+        const d2 = (x - p * U[0]) ** 2 + (y - p * U[1]) ** 2 + (z - p * U[2]) ** 2;
+        if (d2 > maxR2) drop = true;
+      }
+      if (drop) { field[i] = Math.min(field[i], -0.5 * h); S[i] = 0; }
       else if (t < newMin) newMin = t;
     }
     if (!(hMax > newMin)) return { error: 'nothing solid' };
