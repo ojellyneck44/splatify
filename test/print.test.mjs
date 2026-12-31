@@ -46,6 +46,15 @@ test('a head bent forward drains into the body, not out through its front', () =
   for (let z = 6; z < 40; z++) for (let y = 9; y < 31; y++) assert.ok(field[at(33, y, z)] > 0, `the front is whole at ${y}, ${z}`);
 });
 
+test('headOnly crops everything below the neck and keeps the head solid', () => {
+  const g = scene(); // block z=5..35, rod z=35..50 -> height 45, top 20% = z >= 40
+  const r = prepareForPrint(g, [0, 0, 1], { sizeMm: 80, headOnly: true, headShare: 0.2, hollow: false, thicken: false, stand: true });
+  assert.equal(r.headOnly, true);
+  assert.ok(g.field[g.at(20, 20, 20)] <= 0, 'torso removed');
+  assert.ok(g.field[g.at(20, 20, 38)] <= 0, 'below neck cut removed');
+  assert.ok(g.field[g.at(20, 20, 45)] > 0, 'head kept');
+});
+
 test('a limb stays solid: only parts whose hollow could be 8 mm across are hollowed', () => {
   const g = scene();
   // an arm 9 cells across (1 mm a cell) on the block: with a 2 mm shell its hollow would be 5 mm, under the 8 mm core

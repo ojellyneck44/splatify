@@ -38,6 +38,7 @@ export function distance2(set, NX, NY, NZ) {
 // Only the part of the grid the solid fills, and a margin: most of it is empty, and every step below goes over every cell (2026-12-24: 6.3 s ->
 // under 2 s of a figurine). A stand and thickened parts reach outside the solid: those get the whole grid.
 export function prepareForPrint(grid, up, o = {}) {
+  if (o.headOnly) o = { ...o, stand: false, keepTop: 1 };
   const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, a = [NX, NY, NZ], b = [-1, -1, -1]; if ((o.stand ?? true) || (o.thicken ?? true)) return prepare(grid, up, o);
   for (let z = 0, i = 0; z < NZ; z++) for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++, i++) if (field[i] > 0) { if (x < a[0]) a[0] = x; if (x > b[0]) b[0] = x; if (y < a[1]) a[1] = y; if (y > b[1]) b[1] = y; if (z < a[2]) a[2] = z; if (z > b[2]) b[2] = z; }
   if (b[0] < 0) return prepare(grid, up, o);
@@ -50,13 +51,26 @@ export function prepareForPrint(grid, up, o = {}) {
 
 // grid: { field (inside positive), NX, NY, NZ, lo, h } (changed in place). up: the splat's up. sizeMm: the print's height.
 // Returns a report.
-function prepare(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm = 8, holeMm = 4, standMm = 3, thicken = true, keepTop = 0, hollow = true, stand = true } = {}) { // keepTop: this share of the height, from the top, isn't thickened: a person's head is solid, and growing its nose and brow cracked the face (2026-12-14)
+function prepare(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm = 8, holeMm = 4, standMm = 3, thicken = true, keepTop = 0, hollow = true, stand = true, headOnly = false, headShare = 0.2 } = {}) { // keepTop: this share of the height, from the top, isn't thickened: a person's head is solid, and growing its nose and brow cracked the face (2026-12-14)
   const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, n = NX * NY * NZ, report = {};
   const ul = Math.hypot(...up), U = up.map(v => v / ul);
   const height = i => { const x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0; return (lo[0] + x * h) * U[0] + (lo[1] + y * h) * U[1] + (lo[2] + z * h) * U[2]; };
   let S = new Uint8Array(n); for (let i = 0; i < n; i++) S[i] = field[i] > 0 ? 1 : 0;
   let hMin = Infinity, hMax = -Infinity; for (let i = 0; i < n; i++) if (S[i]) { const t = height(i); if (t < hMin) hMin = t; if (t > hMax) hMax = t; }
   if (!(hMax > hMin)) return { error: 'nothing solid' };
+  if (headOnly) {
+    // Crop cleanly at the neck (keeping the top `headShare` of the figure) so the export is just neck and above.
+    const neckCut = hMax - headShare * (hMax - hMin);
+    let newMin = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!S[i]) continue;
+      const t = height(i);
+      if (t < neckCut) { field[i] = Math.min(field[i], -0.5 * h); S[i] = 0; }
+      else if (t < newMin) newMin = t;
+    }
+    if (!(hMax > newMin)) return { error: 'nothing solid' };
+    hMin = newMin; stand = false; keepTop = 1; report.headOnly = true;
+  }
   // millimetres per cell: the figure plus the stand make the print's height
   const figMm = sizeMm - (stand ? standMm : 0), cellMm = h * figMm / (hMax - hMin), cells = mm => mm / cellMm;
   report.cellMm = +cellMm.toFixed(3);
