@@ -147,7 +147,7 @@ export function roomWalls(view) {
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], W = [0, 1, 2].map(a => ({ u: ax[a], lo: at(a, -1), hi: at(a, 1) + (a === 1 ? 9 * metre : 0) })); // the ceiling has its own rule
   return eye => {
     const past = W.map(({ u, lo, hi }) => { const q = dot(eye, u); return q < lo ? -1 : q > hi ? 1 : 0; }); if (dot(eye, ceil.up) < ceil.eye && !past.some(Boolean)) return none;
-    return W.map(({ u, lo, hi }, i) => { const a = lo + (past[i] < 0 ? 0.15 : -0.5) * metre, b = hi + (past[i] > 0 ? -0.15 : 0.5) * metre, h = (b - a) / 2; return [...u.map(v => v / h), (a + b) / 2 / h]; });
+    return W.map(({ u, lo, hi }, i) => { const a = lo + (past[i] < 0 ? (i === 1 ? -0.15 : 0.15) : -0.5) * metre, b = hi + (past[i] > 0 ? -0.15 : 0.5) * metre, h = (b - a) / 2; return [...u.map(v => v / h), (a + b) / 2 / h]; });
   };
 }
 
