@@ -77,8 +77,9 @@ export function renderFigurine(el, j, { room }) {
   // a figurine from a phone's splat (about 2 MB; a computer's is 20 MB or more) is always made at High detail (the model page's
   // option: a finer grid, about twice the triangles, about a fifth longer to make), at the owner's word (2026-12-22)
   const phoneMade = !!(j.size && j.size < 8e6);
-  const ask = (msg, onP) => new Promise((ok, no) => { const un = hold(); window.__splatifyGenerating = true; stopJob = () => { window.__splatifyGenerating = false; un(); worker?.terminate(); worker = null; no(new Error('stopped')); }; worker ??= new Worker(new URL('./mesh-worker.js?v=218', import.meta.url), { type: 'module' }); worker.onerror = e => { window.__splatifyGenerating = false; stopJob = null; un(); worker?.terminate(); worker = null; no(new Error(e.message || 'this device ran out of room for it')); }; worker.onmessage = ({ data: d }) => { if (d.progress != null) return onP?.(d.progress, d.ghost); window.__splatifyGenerating = false; stopJob = null; un(); d.error ? no(new Error(d.error)) : ok(d); }; worker.postMessage({ url, viewUrl, name: j.name, ...msg }); });
-  const make = async onP => { if (made.has(key())) return made.get(key()); stopJob?.(); const size = mm, k = key(), r = await ask({ format: 'glb', print: { sizeMm: size, ...opts, ...(phoneMade ? { fine: true } : {}) } }, onP), m = { baseMm: size, check: r.check, blob: r.blob }; made.set(k, m); return m; }; // kept by options; sizes rescale cleanly
+  const needsRealSize = (m, size = mm) => !!(m && (opts.hollow || opts.thicken) && size < m.baseMm - 5);
+  const ask = (msg, onP) => new Promise((ok, no) => { const un = hold(); window.__splatifyGenerating = true; stopJob = () => { window.__splatifyGenerating = false; un(); worker?.terminate(); worker = null; no(new Error('stopped')); }; worker ??= new Worker(new URL('./mesh-worker.js?v=220', import.meta.url), { type: 'module' }); worker.onerror = e => { window.__splatifyGenerating = false; stopJob = null; un(); worker?.terminate(); worker = null; no(new Error(e.message || 'this device ran out of room for it')); }; worker.onmessage = ({ data: d }) => { if (d.progress != null) return onP?.(d.progress, d.ghost); window.__splatifyGenerating = false; stopJob = null; un(); d.error ? no(new Error(d.error)) : ok(d); }; worker.postMessage({ url, viewUrl, name: j.name, ...msg }); });
+  const make = async (onP, force = false) => { if (!force && made.has(key()) && !needsRealSize(made.get(key()))) return made.get(key()); stopJob?.(); const size = mm, k = key(), r = await ask({ format: 'glb', print: { sizeMm: size, ...opts, ...(phoneMade ? { fine: true } : {}) } }, onP), m = { baseMm: size, check: r.check, blob: r.blob }; made.set(k, m); return m; }; // kept by options; rebuilds when smaller so shell stays >= 2 mm
   const good = c => c.pieces === 1 && !c.openEdges && !c.pinchedEdges && c.facePhoto !== false;
   el.innerHTML = `<div class="pass"><h1 class="mp-title">${esc(j.name)} as a figurine</h1><div id="fg-bar"></div></div><div class="stage fg-stage" id="fg-stage" role="group" aria-label="Your figurine in 3D. Drag to turn it, pinch or scroll to zoom, or use the buttons."><div class="loading" id="fg-load"></div></div><section class="mp-card" id="fg-panel" aria-live="polite"></section>`;
 
@@ -142,9 +143,24 @@ export function renderFigurine(el, j, { room }) {
   }
   async function price() { // sent to the printer for its price; the model sent is the one that gets printed
     if (order && order.mm === mm && order.status === 'quoted') return paint();
-    const size = mm, m = made.get(key()), c = scaledCheck(m, size); order = null; paint();
+    const size = mm; let m = made.get(key()); order = null; paint();
     try {
       if (!(await shop()).open) { order = { status: 'closed', mm }; return alive && step === 2 && paint(); }
+      if (needsRealSize(m, size)) {
+        // Smaller than what was built: rebuild at the real height so a 2 mm hollow shell or 1.5 mm minimum wall isn't scaled too thin.
+        const load = q('#fg-load') || Object.assign(document.createElement('div'), { className: 'loading', id: 'fg-load' });
+        if (!load.parentNode) q('#fg-stage').append(load);
+        wait?.end(); wait = mountWait(load, `Building at ${size / 10} cm…`, 'Keeping the shell strong for this size.');
+        try {
+          m = await make((p, ghost) => { showProgress(p, `${j.name} figurine (${size} mm)`); wait.update(p, ghost); }, true);
+          if (!alive || size !== mm) return;
+          endProgress(); wait.end(); q('#fg-load')?.remove();
+          if (view) { view.destroy(); view = null; }
+          const { mountModel } = await import('./model-view.js?v=8'); const v = await mountModel(q('#fg-stage'), m.blob, m.check.front); if (!alive) return v.destroy(); view = v;
+          if (!good(m.check)) throw new Error('This size has a gap in its surface that the printer can’t take. Try a slightly larger size.');
+        } finally { endProgress(); wait?.end(); q('#fg-load')?.remove(); }
+      }
+      const c = scaledCheck(m, size);
       let o = await api(`?job=${j.id}&mm=${size}&longest=${Math.ceil(Math.max(size, c.longestMm))}`, { method: 'POST', headers: { 'content-type': 'model/gltf-binary' }, body: m.blob }); const id = o.id;
       for (let k = 0; k < 100 && alive && size === mm; k++) { o = await api(`/${id}`); if (o.status !== 'pricing') break; await new Promise(r => setTimeout(r, 4000)); }
       if (!alive || size !== mm) return; if (o.status === 'pricing') throw new Error('The price is taking longer than it should. Go back and try again.');

@@ -231,6 +231,16 @@ struct FigurinePage: View {
         order = nil; let size = mm, want = tag
         guard await store.shop().open else { order = Order(id: "", status: "closed", mm: size); return }
         do {
+            if let m = made[want], on("hollow") || on("thicken"), size < m.base - 5, let stage {
+                // Smaller than what was built: rebuild at the real height so a 2 mm hollow shell or 1.5 mm minimum wall isn't scaled too thin.
+                var p: [String: Any] = ["sizeMm": size]; for c in choices { p[c.id] = on(c.id) }
+                if let s = job.size, s < 8e6 { p["fine"] = true }
+                guard let c = try await stage.model(job, ["format": "glb", "print": p], keep: true).check else { throw EngineError(message: "the check couldn’t be read") }
+                guard size == mm, want == tag else { return }
+                made[want] = (size, c); held = want
+                _ = try? await stage.engine.call("show", ["front": c.front ?? 0])
+                if !c.closed { throw EngineError(message: "This size has a gap in its surface that the printer can’t take. Try a slightly larger size.") }
+            }
             let o = try await stage?.engine.call("quote", ["id": job.id, "mm": size, "longest": Int(max(Double(size), longest).rounded(.up))])
             guard size == mm, want == tag, let o, let d = try? JSONSerialization.data(withJSONObject: o) else { return }
             order = try JSONDecoder().decode(Order.self, from: d)

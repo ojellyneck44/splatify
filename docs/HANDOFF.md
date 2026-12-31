@@ -14,10 +14,7 @@ search it for a topic before changing that part.
 - The first real, paid figurine order (Splat 37, 77 mm) is under way at the printer.
 
 ### What to do next, in this order
-1. **Figurines under 100 mm, built at their real size.** They're built at 100 mm and scaled, so the 2 mm hollow shell is 1.5 mm at 77 mm and
-   1 mm at 50 mm. `make` in public/js/figurine.js keeps one model per set of options (`made`); FigurinePages.swift does the same. Build again
-   when the chosen size is clearly smaller than the size it was built at, before it's sent for a price. Check with
-   scripts/dev/printcheck.mjs: 1 piece, 0 open, 0 pinched edges.
+1. ~~**Figurines under 100 mm, built at their real size.**~~ **Done in `house-models` (ready to merge/deploy once running House 2/3 scan finishes).** `figurine.js` (`price()`) and `FigurinePages.swift` (`quote()`) now rebuild at the chosen height when `hollow` or `thicken` is on and `mm < baseMm - 5`. Verified on Splat 37: 50 mm (1 piece, 0 open, 0 pinched, solid — too thin to hollow), 77 mm (1 piece, 0 open, 0 pinched, true 2 mm shell), 100 mm (1 piece, 0 open, 0 pinched, true 2 mm shell).
 2. **A rounded sole for "Shoes in grass"**, made from each person's own shoe, in place of the straight fill (`soil` in mesh.js). Promised to the
    owner. `shoe.js` is the hand-placed sole for the owner's own scan, a starting point only. Test on Gabe outdoors, the owner's backyard scan and
    Hank, and the sneaker must not change.
