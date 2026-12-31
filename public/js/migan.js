@@ -76,14 +76,14 @@ export function packMiganInputs(rgba, holeMask, w, h, { border = 16 } = {}) {
 }
 
 // Unpack MI-GAN's [1, 3, H, W] uint8 output back into `rgba`, writing ONLY where `holeMask[i]` is set so filmed pixels stay untouched.
-// Applies a smooth multi-ring feather against surrounding known pixel colours (when w,h >= 8) so bright and dark surfaces meet with no 1-px square outline.
-export function unpackMiganOutput(result, rgba, holeMask, w, h, { feather = w >= 8 && h >= 8 ? 3 : 0 } = {}) {
+// Applies a 5-ring smoothstep feather blended against multi-pass pull-filled local colours (when w,h >= 8)
+// so both bright and dark surfaces transition seamlessly even at high zoom.
+export function unpackMiganOutput(result, rgba, holeMask, w, h, { feather = w >= 8 && h >= 8 ? 5 : 0 } = {}) {
   const n = w * h;
   const stride = rgba.length >= 4 * n ? 4 : 3;
   const clamp = v => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
   let fr = null, fg = null, fb = null, dist = null;
   if (feather > 0) {
-    // Multi-pass pull-fill: diffuse actual known pixel colours inward (separate for bright floor vs dark fridge)
     fr = new Float32Array(n); fg = new Float32Array(n); fb = new Float32Array(n);
     dist = new Uint8Array(n);
     const has = new Uint8Array(n);
@@ -98,16 +98,18 @@ export function unpackMiganOutput(result, rgba, holeMask, w, h, { feather = w >=
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const i = y * w + x;
         if (!holeMask[i] || has[i]) continue;
-        let sr = 0, sg = 0, sb = 0, c = 0;
+        let sr = 0, sg = 0, sb = 0, sw = 0;
         for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
           if (!dx && !dy) continue;
           const nx = x + dx, ny = y + dy;
           if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
           const j = ny * w + nx;
           if (!has[j]) continue;
-          sr += fr[j]; sg += fg[j]; sb += fb[j]; c++;
+          // Higher weight on cardinal (4-connected) neighbours so edges match sharply without box smear
+          const wgt = (dx && dy) ? 0.5 : 1.0;
+          sr += fr[j] * wgt; sg += fg[j] * wgt; sb += fb[j] * wgt; sw += wgt;
         }
-        if (c) { nr[i] = sr / c; ng[i] = sg / c; nb[i] = sb / c; nh[i] = 1; dist[i] = ring; }
+        if (sw > 0) { nr[i] = sr / sw; ng[i] = sg / sw; nb[i] = sb / sw; nh[i] = 1; dist[i] = ring; }
       }
       fr.set(nr); fg.set(ng); fb.set(nb); has.set(nh);
     }
@@ -118,9 +120,9 @@ export function unpackMiganOutput(result, rgba, holeMask, w, h, { feather = w >=
     const o = stride * i;
     let r = result[i], g = result[n + i], b = result[2 * n + i];
     if (dist && dist[i] > 0) {
-      // Smooth cosine-like ramp from 0.72 at 1 px inside -> 0 at >feather px inside
-      const t = 1 - (dist[i] - 1) / feather;
-      const wt = 0.72 * t * t;
+      // Smoothstep ramp from 0.90 at ring 1 -> 0.0 beyond `feather` rings
+      const t = 1 - (dist[i] - 0.5) / (feather + 0.5);
+      const wt = 0.9 * (t * t * (3 - 2 * t));
       r = r * (1 - wt) + fr[i] * wt;
       g = g * (1 - wt) + fg[i] * wt;
       b = b * (1 - wt) + fb[i] * wt;
@@ -294,15 +296,38 @@ export async function inpaintRgba(rgba, holeMask, w, h, { maxTiles = 6, maxTile 
         runRgba = new Uint8Array(4 * runW * runH);
         runMask = new Uint8Array(runW * runH);
         for (let y = 0; y < runH; y++) {
-          const sy = Math.min(b.h - 1, Math.floor((y + 0.5) * b.h / runH));
+          const fy = Math.max(0, Math.min(b.h - 1, (y + 0.5) * b.h / runH - 0.5));
+          const y0 = Math.floor(fy), y1 = Math.min(b.h - 1, y0 + 1), ty = fy - y0;
+          const sy = Math.min(b.h - 1, Math.round(fy));
           for (let x = 0; x < runW; x++) {
-            const sx = Math.min(b.w - 1, Math.floor((x + 0.5) * b.w / runW));
-            const si = sy * b.w + sx, di = y * runW + x;
-            runMask[di] = cropMask[si];
-            runRgba[4 * di] = cropRgba[4 * si];
-            runRgba[4 * di + 1] = cropRgba[4 * si + 1];
-            runRgba[4 * di + 2] = cropRgba[4 * si + 2];
-            runRgba[4 * di + 3] = cropRgba[4 * si + 3];
+            const fx = Math.max(0, Math.min(b.w - 1, (x + 0.5) * b.w / runW - 0.5));
+            const x0 = Math.floor(fx), x1 = Math.min(b.w - 1, x0 + 1), tx = fx - x0;
+            const sx = Math.min(b.w - 1, Math.round(fx));
+            const di = y * runW + x;
+            runMask[di] = cropMask[sy * b.w + sx];
+            if (runMask[di]) continue; // hole pixels are prefilled by packMiganInputs
+            // Mask-aware bilinear: never blend fake black hole pixels into known border pixels
+            const pts = [
+              [y0 * b.w + x0, (1 - tx) * (1 - ty)],
+              [y0 * b.w + x1, tx * (1 - ty)],
+              [y1 * b.w + x0, (1 - tx) * ty],
+              [y1 * b.w + x1, tx * ty],
+            ];
+            let r = 0, g = 0, bl = 0, a = 0, sw = 0;
+            for (const [k, wt] of pts) {
+              if (cropMask[k] || wt <= 0) continue;
+              r += cropRgba[4 * k] * wt; g += cropRgba[4 * k + 1] * wt; bl += cropRgba[4 * k + 2] * wt; a += cropRgba[4 * k + 3] * wt; sw += wt;
+            }
+            if (sw > 0) {
+              runRgba[4 * di] = Math.round(r / sw);
+              runRgba[4 * di + 1] = Math.round(g / sw);
+              runRgba[4 * di + 2] = Math.round(bl / sw);
+              runRgba[4 * di + 3] = Math.round(a / sw);
+            } else {
+              const si = sy * b.w + sx;
+              runRgba[4 * di] = cropRgba[4 * si]; runRgba[4 * di + 1] = cropRgba[4 * si + 1];
+              runRgba[4 * di + 2] = cropRgba[4 * si + 2]; runRgba[4 * di + 3] = cropRgba[4 * si + 3];
+            }
           }
         }
       }
