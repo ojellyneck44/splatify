@@ -291,7 +291,16 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
     cam.camera.nearClip = Math.max(dist0 / 300, Math.min(st.dist, dist0) * (view.room ? Math.min(st.clear, 0.12) : st.clear));
     cam.camera.farClip = (metre ? 100 * metre : dist0 * 80) + 2 * p.distance(T0); // a room's opening distance is a step: 80 of them cut off a big room's far end
     const eyeH = p.dot(skyUp);
-    skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < (ceil ? ceil.eye - 0.12 * metre : sky) ? -1e30 : ceil ? 1e30 : eyeH); // eye below the sky line: nothing hidden; over a room (bird's-eye), all of its ceiling is cleanly hidden
+    const overCeil = ceil && eyeH >= ceil.eye - 0.12 * metre;
+    if (overCeil && !all && sky != null) {
+      // Zoomed-out bird's-eye "blueprint" view: smoothly lower the horizontal cut from ceil.cut down to ~1.5 m above the floor
+      // as the camera rises above the room, cleanly peeling away ceiling blobs and fuzzy upper wall tops while keeping all furniture & floor.
+      const above = Math.max(0, eyeH - ceil.eye);
+      const t = Math.min(1, above / (2.0 * metre));
+      const blueprintCut = ceil.eye - 1.0 * metre; // ~1.5 m above floor on a 2.5 m ceiling
+      skyV[3] = ceil.cut + (blueprintCut - ceil.cut) * (t * t * (3 - 2 * t));
+    }
+    skyU.setValue(skyV); eyeU.setValue(sky == null || eyeH < (ceil ? ceil.eye - 0.12 * metre : sky) ? -1e30 : ceil ? 1e30 : eyeH); // eye below the sky line: nothing hidden; over a room (bird's-eye), ceiling & upper wall haze are cleanly hidden
     eyeP[0] = p.x; eyeP[1] = p.y; eyeP[2] = p.z; ringU.setValue(ringV); eyePosU.setValue(eyeP); floorU.setValue(mask ? mask.floor : floorH);
     domeU.setValue(domeV); showU.setValue(dome ? dome.show(eyeP) : 1);
     const W = walls(eyeP), cut = mask && !all && W.some(w => w.some(Boolean)); W.forEach((w, i) => wallU[i].setValue(new Float32Array(all ? 4 : w)));
