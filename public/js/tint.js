@@ -16,7 +16,13 @@ export function tints(frames, { least = 25, most = 2 } = {}) {
   const apart = g => { let a = 0; for (const p of P) for (let k = 0; k < 3; k++) { const v = p.map(([i, c]) => c[k] + (g ? G[i][k] : 0)); a += Math.max(...v) - Math.min(...v); } return a / (3 * P.length); }, was = apart(false), now = apart(true); if (now > 0.9 * was) return null;
   // a frame with too little to go by takes its neighbours' in time; all together the film keeps the look most of it has
   const good = G.map((g, i) => (n[i] >= least ? i : -1)).filter(i => i >= 0); if (good.length < 0.5 * frames.filter(Boolean).length) return null; const c = [0, 1, 2].map(k => mid(good.map(i => G[i][k])));
-  const gain = G.map((g, i) => { if (n[i] < least) { const a = good.filter(j => j < i).at(-1), b = good.find(j => j > i); g = a == null ? G[b] : b == null ? G[a] : G[a].map((v, k) => v + (G[b][k] - v) * (i - a) / (b - a)); } return g.map((v, k) => Math.min(most, Math.max(1 / most, Math.exp(v - c[k])))); });
+  const gain = G.map((g, i) => {
+    if (n[i] < least) { const a = good.filter(j => j < i).at(-1), b = good.find(j => j > i); g = a == null ? G[b] : b == null ? G[a] : G[a].map((v, k) => v + (G[b][k] - v) * (i - a) / (b - a)); }
+    const raw = g.map((v, k) => Math.min(most, Math.max(1 / most, Math.exp(v - c[k]))));
+    // Clamp per-channel tint drift relative to the frame's exposure so noisy dark/corner frames can never turn neon magenta or cyan.
+    const even = (raw[0] + raw[1] + raw[2]) / 3;
+    return raw.map(v => Math.min(even * 1.38, Math.max(even * 0.72, v)));
+  });
   const d = good.map(i => Math.log(gain[i][0] / gain[i][2])).sort((a, b) => a - b); return { gain, was, now, spread: d[Math.floor(0.9 * (d.length - 1))] - d[Math.floor(0.1 * (d.length - 1))] };
 }
 // The frame's own pixels, changed in place. What is burnt out to white stays white: only its brightness follows.
