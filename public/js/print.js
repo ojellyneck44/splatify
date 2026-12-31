@@ -119,7 +119,8 @@ function prepare(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm 
   if (hollow) {
     // the hollow: deeper than the shell from the outside. Only worth it (and only kept) if it's a real space
     const out = new Uint8Array(n); for (let i = 0; i < n; i++) out[i] = S[i] ? 0 : 1;
-    const dOut = distance2(out, NX, NY, NZ), w2 = cells(shellMm) ** 2;
+    const safeShell = headOnly ? Math.max(shellMm, 4 * cellMm) : shellMm;
+    const dOut = distance2(out, NX, NY, NZ), w2 = cells(safeShell) ** 2;
     // only where the hollow can be at least coreMm across: arms, legs and necks stay solid at every size (a 200 mm figure's
     // 9 mm arm hollowed was a 2 mm tube with its own drain hole, the user, 2026-12-06). The core: cells deep enough for a
     // ball of coreMm / 2 inside the hollow, grown back by that radius (an opening), so the torso's hollow keeps its shape.

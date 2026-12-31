@@ -46,6 +46,22 @@ test('a head bent forward drains into the body, not out through its front', () =
   for (let z = 6; z < 40; z++) for (let y = 9; y < 31; y++) assert.ok(field[at(33, y, z)] > 0, `the front is whole at ${y}, ${z}`);
 });
 
+test('headOnly with hollow keeps at least a 4-cell solid shell under the skin (no swiss-cheese pits)', () => {
+  // Simulate a 400-cell tall figure cropped to a 30-cell tall head scaled up to 100 mm
+  const NX = 40, NY = 40, NZ = 100, field = new Float32Array(NX * NY * NZ).fill(-1), at = (x, y, z) => x + y * NX + z * NX * NY;
+  for (let z = 10; z < 75; z++) for (let y = 14; y < 26; y++) for (let x = 14; x < 26; x++) field[at(x, y, z)] = 1; // body
+  for (let z = 75; z < 96; z++) for (let y = 10; y < 30; y++) for (let x = 10; x < 30; x++) field[at(x, y, z)] = 1; // head (21 cells tall)
+  const r = prepareForPrint({ field, NX, NY, NZ, lo: [0, 0, 0], h: 1 }, [0, 0, 1], { sizeMm: 100, headOnly: true, headShare: 0.25, hollow: true, shellMm: 2, coreMm: 8, holeMm: 4, thicken: false, stand: false });
+  assert.equal(r.headOnly, true);
+  // Check the outer 3 voxels of the head stay 100% solid (no hollow cavity poking within 3 cells of skin)
+  for (let z = 79; z < 93; z++) {
+    for (let k = 0; k < 3; k++) {
+      assert.ok(field[at(10 + k, 20, z)] > 0, `outer shell left side solid at k=${k}, z=${z}`);
+      assert.ok(field[at(29 - k, 20, z)] > 0, `outer shell right side solid at k=${k}, z=${z}`);
+    }
+  }
+});
+
 test('headOnly crops everything below the neck and keeps protruding nose/chin/face intact', () => {
   const g = scene(); // block z=5..35, rod z=35..50 -> height 45, top 21% = z >= 40.55
   // Add a protruding "nose/chin" well forward of the neck axis at z=42..44, x=28..32
