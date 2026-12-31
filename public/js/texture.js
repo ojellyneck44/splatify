@@ -185,6 +185,35 @@ export function sharpenFace(rgb, w, h, { amount = 1, sigma = 1.2, cap = 0.12 } =
   return rgb;
 }
 
+// Gentle, edge-preserving bilateral smoothing on skin tones only (headOnly exports).
+// Evens out blotchy lighting/splat speckles on forehead, cheeks and neck while leaving
+// sharper edges (eyes, brows, lips, stubble) intact.
+export function evenSkinTone(rgb, w, h, { amount = 0.35, radius = 2, rangeSigma = 0.075 } = {}) {
+  const src = Float32Array.from(rgb), inv2r = 1 / (2 * rangeSigma * rangeSigma);
+  const isSkin = (r, g, b) => r > 0.22 && g > 0.12 && b > 0.08 && r > g * 1.03 && r > b * 1.12 && (r - Math.min(g, b)) > 0.06;
+  for (let y = radius; y < h - radius; y++) {
+    for (let x = radius; x < w - radius; x++) {
+      const i = 3 * (y * w + x), r0 = src[i], g0 = src[i + 1], b0 = src[i + 2];
+      if (!isSkin(r0, g0, b0)) continue;
+      let sr = 0, sg = 0, sb = 0, sw = 0;
+      for (let dy = -radius; dy <= radius; dy++) {
+        for (let dx = -radius; dx <= radius; dx++) {
+          const j = 3 * ((y + dy) * w + (x + dx)), r1 = src[j], g1 = src[j + 1], b1 = src[j + 2];
+          const dr = r1 - r0, dg = g1 - g0, db = b1 - b0;
+          const wt = Math.exp(-(dr * dr + dg * dg + db * db) * inv2r);
+          sr += r1 * wt; sg += g1 * wt; sb += b1 * wt; sw += wt;
+        }
+      }
+      if (sw > 0) {
+        rgb[i] = r0 + amount * (sr / sw - r0);
+        rgb[i + 1] = g0 + amount * (sg / sw - g0);
+        rgb[i + 2] = b0 + amount * (sb / sw - b0);
+      }
+    }
+  }
+  return rgb;
+}
+
 // { uv (2 per triangle corner, 0..1 from the image's top left), atlas { w, h, rgba }, colors (per vertex, from the
 // texture) } for a mesh { positions, indices, colors } (the splat's own units). cams: where to draw it from (filming
 // cameras or ringCams). size: pixels on each picture's long side; atlasSize: the texture's side.
@@ -302,7 +331,7 @@ export function paintView({ s, ids, cov, photoOwn, healed }, { v, ph }) {
   return { ...v, ...r };
 }
 
-export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, crisp = 0, /* for a print this many mm tall: its colours sharpened by what the printer will blur */ pics: given = null, drawn = null, /* the pictures, if already drawn (drawSteps) */ picsOnly = false, /* a room's pieces share the pictures drawn for the whole */ smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
+export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize = 4096, maxViews = 36, cell = 0, agree = null, front = 0.5, photos = null, face = null, plain = null, crisp = 0, /* for a print this many mm tall: its colours sharpened by what the printer will blur */ sharpenViews = false, /* headOnly with no head frames: sharpen rendered splat views */ smoothSkin = false, /* headOnly: gentle bilateral skin-tone evenness before sharpening */ pics: given = null, drawn = null, /* the pictures, if already drawn (drawSteps) */ picsOnly = false, /* a room's pieces share the pictures drawn for the whole */ smooth = photos ? 2.5 : 0.8, feather = 0.025, debug = false, onProgress = () => {} } = {}) {
   // was (fingers.js): the surface before the gaps between the fingers went in. The photos show each finger where it lay on that one
   const P = mesh.was || mesh.positions, T = mesh.indices, nt = T.length / 3, nv = P.length / 3;
   // agree: how far a picture's colour may be from the others' (below). Photos carry detail the others lack (a letter seen
@@ -316,6 +345,8 @@ export function textureMesh(s, mesh, cams, { up = null, size = 1024, atlasSize =
   const lit = !given && !plain && up ? evenLight(pics, up, [0, 1, 2].map(a => (lo[a] + hi[a]) / 2), crisp ? 1 : 0.3) : null;
   // a colour print blurs about 0.3 mm, 5 mm of a person on a 10 cm figurine: prints on cloth, seams and folds came out soft ("negate some of the
   // blur from the printing", the owner, 2026-12-26). Edges of that size are made stronger beforehand; skin and the face photo less, or pores show
+  if (smoothSkin && !given) for (const q of pics) if (!q.photo && !q.face) evenSkinTone(q.rgb, q.w, q.h, { amount: 0.35, radius: 2, rangeSigma: 0.075 });
+  if (sharpenViews && !given) for (const q of pics) if (!q.photo && !q.face) sharpenFace(q.rgb, q.w, q.h, { amount: 0.9, sigma: 1.0, cap: 0.14 });
   if (crisp && up && !given) { const u = norm(up); let a = Infinity, b = -Infinity; for (let i = 0; i < nv; i++) { const h = P[3 * i] * u[0] + P[3 * i + 1] * u[1] + P[3 * i + 2] * u[2]; a = Math.min(a, h); b = Math.max(b, h); }
     const blur = 0.3 / crisp * (b - a), at = [0, 1, 2].map(a => (lo[a] + hi[a]) / 2); for (const q of pics) if (q.photo && !q.face) { const px = q.fx * blur / Math.hypot(...sub(q.C, at)), k = q.part === 'head' ? 0.5 : 1; sharpenFace(q.rgb, q.w, q.h, { amount: 1.1 * k, sigma: Math.min(6, Math.max(1, 0.7 * px)), cap: 0.16 * k }); } }
 

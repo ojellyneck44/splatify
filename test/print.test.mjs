@@ -74,6 +74,18 @@ test('headOnly crops everything below the neck and keeps protruding nose/chin/fa
   assert.ok(g.field[g.at(30, 20, 43)] > 0, 'protruding nose/chin kept intact');
 });
 
+test('headOnly with headForward angles neck cut up behind the neck while keeping front chin intact', () => {
+  const NX = 40, NY = 40, NZ = 100, field = new Float32Array(NX * NY * NZ).fill(-1), at = (x, y, z) => x + y * NX + z * NX * NY;
+  for (let z = 10; z < 75; z++) for (let y = 14; y < 26; y++) for (let x = 14; x < 26; x++) field[at(x, y, z)] = 1; // body
+  for (let z = 75; z < 96; z++) for (let y = 10; y < 30; y++) for (let x = 10; x < 30; x++) field[at(x, y, z)] = 1; // head (top=95, H=85)
+  // flat baseCut = 95 - 0.21*85 = 77.15; back collar at x=10, z=78 is below angled cut (~77.15 + min(3.23, 10*0.52) = 80.38)
+  const r = prepareForPrint({ field, NX, NY, NZ, lo: [0, 0, 0], h: 1 }, [0, 0, 1], { sizeMm: 100, headOnly: true, headShare: 0.21, headForward: [1, 0, 0], hollow: false, thicken: false, stand: false });
+  assert.equal(r.headOnly, true);
+  assert.equal(r.angledNeckCut, true);
+  assert.ok(field[at(28, 20, 78)] > 0, 'front chin/jaw kept intact');
+  assert.ok(field[at(10, 20, 78)] <= 0, 'back shirt collar trimmed higher');
+});
+
 test('a limb stays solid: only parts whose hollow could be 8 mm across are hollowed', () => {
   const g = scene();
   // an arm 9 cells across (1 mm a cell) on the block: with a 2 mm shell its hollow would be 5 mm, under the 8 mm core

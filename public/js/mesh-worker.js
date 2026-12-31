@@ -4,10 +4,10 @@
 //   shape: depth drawn from the filming cameras (or, for splats that kept none, a ring where the video was filmed)
 //          fused into a solid (js/mesh.js tsdfMesh), the subject's box alone or the whole scene
 //   texture: the splat drawn sharp from those cameras, each patch from the camera that sees it best (js/texture.js)
-import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck } from './mesh.js?v=44';
+import { readSplats, tsdfSteps, placeMesh, toObj, toStl, to3mf, to3mfTextured, toAmf, zipSmall, clearNeck, taubin } from './mesh.js?v=44';
 import { headOf } from './thumb.js?v=39';
-import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=10';
-import { ringCams, textureMesh, drawSteps, pickFace, inSpots } from './texture.js?v=70';
+import { prepareForPrint, printCheck, estimateUsd } from './print.js?v=11';
+import { ringCams, textureMesh, drawSteps, pickFace, inSpots } from './texture.js?v=71';
 import { toGlb, toObjZip, toUsdz } from './model-files.js?v=21';
 import { modelBox } from './isolate.js?v=13';
 import { roomViews, roomMesh, roomOutside, LEAN } from './room-mesh.js?v=98';
@@ -127,13 +127,37 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       } catch { /* the face stays as scanned */ }
       // the face's colour from one photo (kept with the splat since 2026-12-05, view.faces): the most face-on, the sharpest
       if (mesh.face && mesh.faceW && view.faces?.length) try { face ??= await photo(mesh.face); if (face) face.weight = mesh.faceW; } catch { /* the splat's drawings */ } else face = null;
+      // Head only: smooth out bumpy scalp, forehead, temple and back-of-head wobble while protecting facial features
+      if (print?.headOnly && !asRoom) {
+        const P = mesh.positions, nv = P.length / 3, u = norm(view.box?.up || view.up || [0, -1, 0]);
+        let hMin = Infinity, hMax = -Infinity;
+        for (let i = 0; i < nv; i++) { const h = P[3 * i] * u[0] + P[3 * i + 1] * u[1] + P[3 * i + 2] * u[2]; if (h < hMin) hMin = h; if (h > hMax) hMax = h; }
+        const hSpan = Math.max(1e-5, hMax - hMin), wgt = new Float32Array(nv);
+        if (mesh.face?.centre && mesh.face?.size) {
+          const fc = mesh.face.centre, ff = norm(mesh.face.forward || [0, 0, 1]), fr = mesh.face.size;
+          for (let i = 0; i < nv; i++) {
+            const dx = P[3 * i] - fc[0], dy = P[3 * i + 1] - fc[1], dz = P[3 * i + 2] - fc[2];
+            const dist = Math.hypot(dx, dy, dz) / fr, front = (dx * ff[0] + dy * ff[1] + dz * ff[2]) / fr;
+            // Low weight over eyes/brow/nose/mouth (front + close to face centre), full smoothing on scalp/back/sides
+            const protect = front > 0.05 && dist < 0.62 ? Math.max(0, Math.min(1, (0.62 - dist) / 0.28)) : 0;
+            wgt[i] = 1 - 0.88 * protect;
+          }
+          taubin(mesh, 18, 0.5, -0.53, wgt);
+        } else {
+          for (let i = 0; i < nv; i++) {
+            const t = (P[3 * i] * u[0] + P[3 * i + 1] * u[1] + P[3 * i + 2] * u[2] - hMin) / hSpan;
+            wgt[i] = t > 0.55 ? 1.0 : 0.45;
+          }
+          taubin(mesh, 14, 0.5, -0.53, wgt);
+        }
+      }
       // the body photos (kept with the splat since 2026-12-05, view.bodies): their fine detail on the splat's colour, drawn
       // at the photos' own resolution into a larger texture (the letters on the user's track pants)
       // head free: a body photo with its head's pose (view.bodies hR/ht) is two views, the body with the frame's pose and
       // the head with its own (texture.js parts). Only with a face found (mesh.face): texture.js splits them by the face's
       // head, and without one both poses painted every photo twice, a little apart (a shoe, 2026-12-06)
-      let photos = null, tcams = cams, size = 1024;
-      if (scope === 'subject' && view.bodies?.length >= 4) try { photos = await bodyPhotos(url, view.bodies); tcams = view.bodies.flatMap(b => (b.hR && mesh.face ? [{ ...b, name: b.file, part: 'body' }, { ...b, R: b.hR, t: b.ht, name: b.file, part: 'head' }] : [{ ...b, name: b.file }])); size = Math.min(PHONE ? 1024 : 2048, Math.max(...view.bodies.map(b => Math.max(b.w, b.h)))); } catch { photos = null; tcams = cams; size = 1024; }
+      let photos = null, tcams = cams, size = print?.headOnly && !PHONE ? 1536 : 1024;
+      if (scope === 'subject' && view.bodies?.length >= 4) try { photos = await bodyPhotos(url, view.bodies); tcams = view.bodies.flatMap(b => (b.hR && mesh.face ? [{ ...b, name: b.file, part: 'body' }, { ...b, R: b.hR, t: b.ht, name: b.file, part: 'head' }] : [{ ...b, name: b.file }])); size = Math.min(PHONE ? 1024 : 2048, Math.max(...view.bodies.map(b => Math.max(b.w, b.h)))); } catch { photos = null; tcams = cams; size = print?.headOnly && !PHONE ? 1536 : 1024; }
       // painted from pictures drawn meanwhile: the hair moves the head's surface by a few millimetres, not what the cameras see of it
       const paint = { up: view.up, size, photos, face, healed: view.healed || null, sat: !!view.sat }; let drawing = asRoom ? null : crew.run(drawSteps(s, mesh, tcams, paint)); drawing?.catch(() => {});
       // a person's hair: the close-ups' locks raised on it (js/hair.js)
@@ -183,7 +207,7 @@ onmessage = async ({ data: { url, viewUrl, format, name, scope = 'subject', prin
       else {
         let drawn = await drawing; drawing = null; crew?.end(); near = photos &&= paint.photos = !!photos; // the helpers' memory and the photos' back before the painting, the hungriest part
         const own = asRoom && splat.paint; if (asRoom && !own) { splat.pics ??= {}; splat.pics.pics ??= textureMesh(s, mesh, tcams, { up: view.up, size, picsOnly: true, onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }); } // kept: another size of the room is quick
-        let tex = own ? await own(mesh, { plain: roomOutside(mesh), onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }) : textureMesh(s, mesh, tcams, { cell: view.shape?.house && asRoom ? 2.5 * mesh.cell : 0, /* its walls are planes, the splat's a few cm either side */ pics: asRoom ? splat.pics.pics : null, drawn, plain: asRoom ? roomOutside(mesh) : null, up: view.up, crisp: print && !asRoom ? print.sizeMm || 0 : 0, face, photos, size, atlasSize: photos && !PHONE ? 8192 : 4096, onProgress: p => postMessage({ progress: asRoom ? 0.32 + 0.6 * p : 0.5 + 0.42 * p }) });
+        let tex = own ? await own(mesh, { plain: roomOutside(mesh), onProgress: p => postMessage({ progress: 0.32 + 0.6 * p }) }) : textureMesh(s, mesh, tcams, { cell: view.shape?.house && asRoom ? 2.5 * mesh.cell : 0, /* its walls are planes, the splat's a few cm either side */ pics: asRoom ? splat.pics.pics : null, drawn, plain: asRoom ? roomOutside(mesh) : null, up: view.up, crisp: print && !asRoom ? print.sizeMm || 0 : 0, ...(print?.headOnly && !asRoom ? { sharpenViews: !face, smoothSkin: true } : {}), face, photos, size, atlasSize: photos && !PHONE ? 8192 : 4096, onProgress: p => postMessage({ progress: asRoom ? 0.32 + 0.6 * p : 0.5 + 0.42 * p }) });
         drawn = null; postMessage({ progress: 0.93, debug: { ...(face ? { faceMatch: face.matches, soft: face.soft } : {}), photos: tex.views?.filter(v => v.photo).map(v => +(v.matched ?? 0).toFixed(2)), stats: tex.stats } }); // for scripts/dev/e2e-model.mjs: how well each face photo agreed with the splat
         if (relief && !asRoom) ({ mesh, tex } = carve(mesh, tex));
         const c = new OffscreenCanvas(tex.atlas.w, tex.atlas.h);

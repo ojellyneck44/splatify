@@ -51,7 +51,7 @@ export function prepareForPrint(grid, up, o = {}) {
 
 // grid: { field (inside positive), NX, NY, NZ, lo, h } (changed in place). up: the splat's up. sizeMm: the print's height.
 // Returns a report.
-function prepare(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm = 8, holeMm = 4, standMm = 3, thicken = true, keepTop = 0, hollow = true, stand = true, headOnly = false, headShare = 0.2 } = {}) { // keepTop: this share of the height, from the top, isn't thickened: a person's head is solid, and growing its nose and brow cracked the face (2026-12-14)
+function prepare(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm = 8, holeMm = 4, standMm = 3, thicken = true, keepTop = 0, hollow = true, stand = true, headOnly = false, headShare = 0.2, headForward = null } = {}) { // keepTop: this share of the height, from the top, isn't thickened: a person's head is solid, and growing its nose and brow cracked the face (2026-12-14)
   const { field, NX, NY, NZ, lo, h } = grid, NXY = NX * NY, n = NX * NY * NZ, report = {};
   const ul = Math.hypot(...up), U = up.map(v => v / ul);
   const height = i => { const x = i % NX, y = ((i / NX) | 0) % NY, z = (i / NXY) | 0; return (lo[0] + x * h) * U[0] + (lo[1] + y * h) * U[1] + (lo[2] + z * h) * U[2]; };
@@ -59,20 +59,44 @@ function prepare(grid, up, { sizeMm = 100, minWallMm = 1.5, shellMm = 2, coreMm 
   let hMin = Infinity, hMax = -Infinity; for (let i = 0; i < n; i++) if (S[i]) { const t = height(i); if (t < hMin) hMin = t; if (t > hMax) hMax = t; }
   if (!(hMax > hMin)) return { error: 'nothing solid' };
   if (headOnly) {
-    // Simple, face-safe horizontal cut cleanly below the chin/jaw (top 21% of figure height).
+    // Face-safe cut cleanly below the chin/jaw (top 21% of figure height).
     // NEVER clip with a cylinder radius around the neck axis: a person's nose, lips and chin
     // project well forward of the neck and get sliced flat off.
+    // When headForward is known, angle the cut upward ONLY behind the neck center so the
+    // shirt collar sloping behind the neck is removed while 100% of the chin/jaw stays intact.
     const H = hMax - hMin, cutFrac = Math.max(headShare, 0.21);
     const neckCut = hMax - cutFrac * H;
+    let F = null, fc = 0;
+    if (Array.isArray(headForward) && headForward.length === 3) {
+      const d = headForward[0] * U[0] + headForward[1] * U[1] + headForward[2] * U[2];
+      const fx = headForward[0] - d * U[0], fy = headForward[1] - d * U[1], fz = headForward[2] - d * U[2];
+      const fl = Math.hypot(fx, fy, fz);
+      if (fl > 1e-4) {
+        F = [fx / fl, fy / fl, fz / fl];
+        let sum = 0, cnt = 0;
+        for (let i = 0; i < n; i++) if (S[i] && height(i) >= neckCut) {
+          const x = lo[0] + (i % NX) * h, y = lo[1] + (((i / NX) | 0) % NY) * h, z = lo[2] + ((i / NXY) | 0) * h;
+          sum += x * F[0] + y * F[1] + z * F[2]; cnt++;
+        }
+        if (cnt > 0) fc = sum / cnt; else F = null;
+      }
+    }
+    const maxRaise = 0.038 * H;
     let newMin = Infinity;
     for (let i = 0; i < n; i++) {
       if (!S[i]) continue;
       const t = height(i);
-      if (t < neckCut) { field[i] = Math.min(field[i], -0.5 * h); S[i] = 0; }
+      let cut = neckCut;
+      if (F) {
+        const x = lo[0] + (i % NX) * h, y = lo[1] + (((i / NX) | 0) % NY) * h, z = lo[2] + ((i / NXY) | 0) * h;
+        const back = fc - (x * F[0] + y * F[1] + z * F[2]);
+        if (back > 0) cut += Math.min(maxRaise, back * 0.52);
+      }
+      if (t < cut) { field[i] = Math.min(field[i], -0.5 * h); S[i] = 0; }
       else if (t < newMin) newMin = t;
     }
     if (!(hMax > newMin)) return { error: 'nothing solid' };
-    hMin = newMin; stand = false; keepTop = 1; report.headOnly = true;
+    hMin = newMin; stand = false; keepTop = 1; report.headOnly = true; if (F) report.angledNeckCut = true;
   }
   // millimetres per cell: the figure plus the stand make the print's height
   const figMm = sizeMm - (stand ? standMm : 0), cellMm = h * figMm / (hMax - hMin), cells = mm => mm / cellMm;
