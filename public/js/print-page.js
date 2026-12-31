@@ -17,14 +17,14 @@ const SPLAT = ['splatglb', 'Splat GLB', 'Not a solid model: the scan as you see 
 const row = (attr, [f, t, d]) => `<button class="mp-file" type="button" ${attr}="${f}" disabled><b>${t}</b><span>${d}</span></button>`;
 const PREF = 'splatlet.print';
 const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-let worker = null, busy = false, current = null, turn = 0; // current: the request being made, whichever page asked
+let worker = null, busy = false, current = null, turn = 0, previewView = null; // current: the request being made, whichever page asked
 const WORKER = './mesh-worker.js?v=218', fresh = () => new Worker(new URL(WORKER, import.meta.url), { type: 'module' });
 // the export's version in each price's key (functions/api/print/price.js keeps a price for good): a price made before the export
 // changed is never shown for the model it makes now (Splat 23 kept the $135.19 of the ground disc its old model was, 2026-12-22)
 const MADE_BY = `m${(WORKER.match(/v=([\w-]+)/)?.[1] || '0').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24)}`; // the deploy turns ?v=81 into ?v=<commit>-<stamp> (it crashed the page on the live site when read as digits, 2026-12-22)
 const stop = (why = 'stopped') => { worker?.terminate(); worker = null; busy = false; window.__splatifyGenerating = false; turn++; const c = current; current = null; c?.rej(new Error(why)); };
 // Left the page: a model only being looked at is dropped (it went on, and was then sent to Otto for a price); a file asked for is finished.
-export const leaveModelPage = () => { if (current?.look) stop(); };
+export const leaveModelPage = () => { previewView?.destroy(); previewView = null; if (current?.look) stop(); };
 
 export function renderModelPage(el, j, { toast, room, whole = null }) {
   const saved = (() => { try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch { return {}; } })();
@@ -87,12 +87,24 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     const { look: _, ...ask } = msg; worker.postMessage({ url, viewUrl, name: j.name, ...ask });
   })); queue = p.catch(() => {}); return p; };
   const save = (blob, file) => { const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 30000); };
-  const opts = () => `${MADE_BY}-${st.sizeMm}-${st.hollow ? 'h' : ''}${st.thicken ? 't' : ''}${st.stand ? 's' : ''}${st.fine ? 'f' : ''}${st.grass ? 'g' : ''}${st.seat ? 'u' : ''}${st.costume ? 'c' : ''}${st.relief ? 'r' : ''}`;
+  const opts = () => `${MADE_BY}-${st.sizeMm}-${st.hollow ? 'h' : ''}${st.thicken ? 't' : ''}${st.stand ? 's' : ''}${st.fine ? 'f' : ''}${st.grass ? 'g' : ''}${st.seat ? 'u' : ''}${st.costume ? 'c' : ''}${st.relief ? 'r' : ''}${st.headOnly ? 'b' : ''}`;
   const result = el.querySelector('#mp-result');
+  let lastBlob = null;
+  const showPreview = async blob => {
+    const stage = result.querySelector('#mp-preview');
+    if (!stage || !blob) return;
+    previewView?.destroy(); previewView = null;
+    try {
+      const { mountModel } = await import('./model-view.js?v=8');
+      if (!stage.isConnected) return;
+      previewView = await mountModel(stage, blob);
+    } catch { stage.remove(); }
+  };
   const show = (check, price) => {
     const ok = check.pieces === 1 && check.openEdges === 0 && check.pinchedEdges === 0, mm = check.size.map(v => Math.round(v));
     const p = check.prep || {}, line = (good, text) => `<li class="${good ? 'ok' : 'warn'}">${text}</li>`;
     result.innerHTML = `
+      ${!whole ? '<div class="stage rm-stage" id="mp-preview" role="group" aria-label="3D preview of your model. Drag to turn, pinch or scroll to zoom."></div>' : ''}
       ${(() => { // what ordering it here costs (functions/_lib/orders.js customerPrice); what printing it costs us isn't shown (the owner, 2026-12-22)
         if (whole) return '';
         const exact = price?.usd != null, ours = Math.max(49, Math.ceil(((exact ? price.usd : check.estimateUsd) * 1.6 + 25) / 10) * 10 - 1);
@@ -103,22 +115,26 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
       <ul class="mp-check">
         ${line(ok, ok ? 'Ready to print: one closed piece, no holes in its surface' : `May not print: the surface ${[check.openEdges && 'has gaps in it', check.pieces > 1 && `is in ${check.pieces} separate pieces`, check.pinchedEdges && 'pinches to nothing in places'].filter(Boolean).join(' and ')}`)}
         ${line(true, `${mm[0]} × ${mm[1]} × ${mm[2]} mm, ${(check.volume / 1000).toFixed(1)} cm³ of resin`)}
+        ${p.headOnly ? line(true, 'Head only: cropped cleanly at the neck') : ''}
         ${p.hollow?.cells ? line(true, `Hollow, with ${p.hollow.holes.length > 1 ? `${p.hollow.holes.length} ${p.hollow.holeMm} mm drain holes` : `a ${p.hollow.holeMm} mm drain hole`} (${[...new Set(p.hollow.holes.map(w => (w === 'down' ? 'underneath' : `at the ${w}`)))].join(', ')})`)   : st.hollow && !whole ? line(true, 'Too slender to hollow: solid throughout') : ''}
         ${st.thicken ? line(true, p.grownCells ? 'Thin parts thickened to 1.5 mm' : 'No part thinner than 1.5 mm') : p.thinCells ? line(false, 'Some parts are thinner than 1.5 mm and may break: Thicken thin parts fixes that') : line(true, 'No part thinner than 1.5 mm')}
         ${p.standMm ? line(true, `Stand ${p.standMm.diameter} mm across`) : ''}
         ${line(true, `${check.triangles.toLocaleString()} triangles`)}
       </ul>`;
+    if (lastBlob) showPreview(lastBlob);
   };
   async function prepare() { if (whole) return;
-    if (!whole) localStorage.setItem(PREF, JSON.stringify({ ...st, sizeMm: own.mm, grass: undefined, seat: undefined, costume: undefined, relief: undefined }));
+    if (!whole) localStorage.setItem(PREF, JSON.stringify({ ...st, sizeMm: own.mm, grass: undefined, seat: undefined, costume: undefined, relief: undefined, headOnly: undefined }));
     // a change while a model is being made: that one is stopped (the worker replaced), not waited for
     if (busy) { stop(); queue = Promise.resolve(); }
+    previewView?.destroy(); previewView = null; lastBlob = null;
     const mine = opts(); ready(false); last = null; pricing++; /* a price still on its way is for the old choices */
     wait?.end(); wait = mountWait(result, `Making the model at ${st.sizeMm} mm…`);
     try {
-      const r = await run({ format: 'check', print: { ...st } }, (p, ghost) => { showProgress(p, `${j.name} model`); wait.update(p, ghost); });
+      // Generate the GLB directly so we get BOTH check metadata AND the live 3D preview right away.
+      const r = await run({ format: 'glb', print: { ...st }, look: true }, (p, ghost) => { showProgress(p, `${j.name} model`); wait.update(p, ghost); });
       if (opts() !== mine) return; // changed meanwhile
-      wait.end(); last = r.check; show(r.check); ready(true); tellDone(`${j.name}’s 3D model is ready`, location.hash);
+      wait.end(); last = r.check; lastBlob = r.blob; show(r.check); ready(true); tellDone(`${j.name}’s 3D model is ready`, location.hash);
       anim(result, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3 });
       const poseEl = el.querySelector('#mp-pose'); poseEl.hidden = !r.check.pose?.ok;
       if (!poseEl.hidden) anim(poseEl, { opacity: 0, y: 10 }, { opacity: 1, y: 0, duration: 0.3 });
@@ -163,7 +179,7 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     b.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); b.blur(); } });
   });
   tellScale();
-  const named = () => { el.querySelector('#mp-on').textContent = [['fine', 'High detail'], ['relief', 'Carved'], ['seat', 'Seat off'], ['grass', 'Grass'], ['costume', 'Costume'], ['hollow', 'Hollow'], ['thicken', 'Thickened'], ['stand', 'Stand']].filter(([k]) => st[k]).map(x => x[1]).join(', ') || 'None on'; };
+  const named = () => { el.querySelector('#mp-on').textContent = [['fine', 'High detail'], ['headOnly', 'Head only'], ['relief', 'Carved'], ['seat', 'Seat off'], ['grass', 'Grass'], ['costume', 'Costume'], ['hollow', 'Hollow'], ['thicken', 'Thickened'], ['stand', 'Stand']].filter(([k]) => st[k]).map(x => x[1]).join(', ') || 'None on'; };
   named(); el.querySelectorAll('[data-opt]').forEach(i => i.addEventListener('change', () => { st[i.dataset.opt] = i.checked; named(); if (i.dataset.opt === 'stand' && !whole && scaled()) { sizeShown(scaled()); tellScale(); } prepare(); }));
   el.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', async () => {
     const span = b.querySelector('span'), label = span.textContent; ready(false); span.textContent = 'Writing the file…';
@@ -174,8 +190,8 @@ export function renderModelPage(el, j, { toast, room, whole = null }) {
     const format = b.dataset.model, html = b.innerHTML, scope = el.querySelector('input[name=model-scope]:checked')?.value || 'subject';
     ready(false);
     try {
-      const r = await run({ format, scope, fine: st.fine, grass: st.grass, seat: st.seat, costume: st.costume, relief: st.relief }, p => { b.querySelector('span').textContent = `${Math.round(100 * p)}%`; });
-      save(r.blob, format === 'figure' ? `${j.name} figure.glb` : format === 'splatglb' ? `${j.name} splat.glb` : `${j.name}${scope === 'scene' ? ' scene' : ''}.${format}`);
+      const r = await run({ format, scope, fine: st.fine, grass: st.grass, seat: st.seat, costume: st.costume, relief: st.relief, ...(st.headOnly && format !== 'splatglb' && format !== 'figure' ? { print: { ...st } } : {}) }, p => { b.querySelector('span').textContent = `${Math.round(100 * p)}%`; });
+      save(r.blob, format === 'figure' ? `${j.name} figure.glb` : format === 'splatglb' ? `${j.name} splat.glb` : `${j.name}${st.headOnly ? ' head' : ''}${scope === 'scene' ? ' scene' : ''}.${format}`);
     } catch (e) { if (e.message !== 'stopped') toast(format === 'figure' && /^This doesn't look like a person/.test(e.message) ? e.message : `The 3D model couldn't be made: ${e.message}`); }
     finally { b.innerHTML = html; ready(true); }
   }));
