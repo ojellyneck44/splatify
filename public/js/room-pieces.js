@@ -6,7 +6,7 @@
 import { wellComposed } from './print.js?v=10';
 import { flatten } from './flatten.js?v=2';
 import { makeJoints, wallsOf } from './room-joints.js?v=2';
-import { surfaceNets, taubin, windsOutward } from './mesh.js?v=44';
+import { surfaceNets, taubin, windsOutward } from './mesh.js?v=45';
 
 // Specks of haze hanging in the room, off everything, emptied from the grid: only what hangs together with the room is kept.
 export function dropLoose({ field, NX, NY, NZ, h }) {

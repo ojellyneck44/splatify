@@ -98,7 +98,7 @@ const SESSION = () => { try { return JSON.parse(globalThis.localStorage?.getItem
 // One frame from each of n even runs of neighbours: the sharpest (head.js sharpness over the whole frame); neighbours see much the same,
 // so the sharpest is the least shaken, not the busiest.
 async function sharpestOf(files, n) {
-  const { sharpness } = await import('./head.js?v=25'), b = await createImageBitmap(files[0]), w = { x0: 0, y0: 0, w: b.width, h: b.height }; b.close();
+  const { sharpness } = await import('./head.js?v=26'), b = await createImageBitmap(files[0]), w = { x0: 0, y0: 0, w: b.width, h: b.height }; b.close();
   const keep = [];
   for (let k = 0; k < n; k++) { const lo = Math.floor(k * files.length / n), hi = Math.max(lo + 1, Math.floor((k + 1) * files.length / n)); let best = lo, bs = -1; for (let i = lo; i < hi; i++) { const v = await sharpness(files[i], w).catch(() => 0); if (v > bs) { bs = v; best = i; } } keep.push(best); }
   return keep;
@@ -127,7 +127,7 @@ async function houseOf(c, info, log, see, files, again = false) {
   const maps = has.map(k => { const { d, w, h, k: scale } = c.depths.get(k.name), W = k.width ?? k.w, H = k.height ?? k.h, fx = k.fx * w / W, fy = (k.fy ?? k.fx) * h / H; return { R: [...k.R], t: [...k.t], w, h, fx, fy, cx: (k.cx ?? W / 2) * w / W, cy: (k.cy ?? H / 2) * h / H, depth: Float32Array.from(d, v => v * scale), seen: seen.get(k.name), see: see?.get(k.name) }; });
   if (!maps.every(m => m.fx > 0 && m.cx > 0)) throw new Error('a camera without its size');
   if (localStorage.getItem('splatlet.roomdump') === '1') { const head = new TextEncoder().encode(JSON.stringify({ shape: info.shape, maps: maps.map(({ depth, see, ...m }) => ({ ...m, see: see && { ...see, of: [...see.of] } })) })), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([Uint32Array.of(head.length), head, new Uint8Array((4 - head.length % 4) % 4), ...maps.map(m => m.depth)])); a.download = 'house.bin'; a.click(); } // for trying js/house.js in Node
-  const w = new Worker(new URL('./house-worker.js?v=62', import.meta.url), { type: 'module' });
+  const w = new Worker(new URL('./house-worker.js?v=63', import.meta.url), { type: 'module' });
   try {
     const o = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ maps, shape: info.shape, files: again || localStorage.getItem('splatlet.fit') === '0' ? null : has.map(k => files.find(f => f.name === k.name)) }, maps.map(m => m.depth.buffer)); }); for (const l of o.log) if (!/^round/.test(l)) log(`house: ${l}`);
     if (o.moved) { // js/housefit.js: a pass stood somewhere else. Its frames and points go there, and the plan is drawn again
@@ -146,7 +146,7 @@ async function houseOf(c, info, log, see, files, again = false) {
     }
     // its stairs put right with those photos, and views drawn from its model for the splat to learn from (js/scaffold-worker.js)
     async function modelViews(L) {
-      const out = new Set([...(o.bad || []), ...(info.adrift || []).map(n => has.findIndex(k => k.name === n))]), on = maps.map((_, i) => i).filter(i => !out.has(i)), w = new Worker(new URL('./scaffold-worker.js?v=14', import.meta.url), { type: 'module' });
+      const out = new Set([...(o.bad || []), ...(info.adrift || []).map(n => has.findIndex(k => k.name === n))]), on = maps.map((_, i) => i).filter(i => !out.has(i)), w = new Worker(new URL('./scaffold-worker.js?v=15', import.meta.url), { type: 'module' });
       try {
         const r = await new Promise((ok, no) => { w.onmessage = e => ok(e.data); w.onerror = e => no(new Error(e.message || 'the worker failed')); w.postMessage({ photos: info.photos, maps: on.map(i => ({ ...maps[i], see: undefined, depth: o.depths[i] })), shape: info.shape, air: info.air, n: localStorage.getItem('splatlet.model') === '0' ? 0 : MODEL_VIEWS }); }); for (const l of r.log) log(`house: ${l}`);
         info.shape = r.shape; info.air = r.air; const D = new Map(r.moved.map((d, j) => [on[j], d]).filter(e => e[1])); if (D.size) { const { shifted } = await import('./houseknee.js?v=2'), { packPhotos } = await import('./housepaint.js?v=19'), names = new Map([...D].map(([i, d]) => [has[i].name, d])); for (const [i, d] of D) has[i].t = shifted(has[i], d); for (const q of L) if (D.has(q.i)) q.t = shifted(q, D.get(q.i)); info.photos = packPhotos(L, info.shape.house.u);
@@ -219,7 +219,7 @@ export const focalFor = (session, kind) => kind === 'video' ? { focalPrior: VIDE
 // `names`: what the solve called them. Fetched back they're numbered afresh, which gave cameras and close-ups the wrong frames (2026-12-22).
 async function prepared(files, { lens, windows = [], names }) {
   files = files.map((f, i) => new File([f], names[i], { type: f.type, lastModified: f.lastModified }));
-  const { straighten } = await import('./colmap.js?v=112'), { cutWindows } = await import('./head.js?v=25');
+  const { straighten } = await import('./colmap.js?v=113'), { cutWindows } = await import('./head.js?v=26');
   let straight = files;
   if (lens && Math.abs(lens.k1) >= 0.005) { straight = []; for (const f of files) straight.push(await straighten(f, lens)); }
   return windows.length ? straight.concat(await cutWindows(straight, windows)) : straight;
@@ -330,7 +330,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // resolution head crops join them (js/head.js). A run carried on rebuilds the same frames from what was kept.
       let colmapInfo = kept?.colmap || null, headForTrain = kept?.head || null, trainDim = DIM, closeUps = 0;
       // before training on solved cameras: how many head close-ups there are, and on an iPhone the size that fits its memory with them
-      const sizeFor = async cams => { if (colmapInfo) colmapInfo.sizes = cams.map(({ name, w, h }) => ({ name, w, h })); /* for a run carried on: its cameras have no names */ closeUps = cams.filter(c => /-head\.\w+$/.test(c.name)).length; if (IOS) { const { fitSize } = await import('./head.js?v=25'); trainDim = fitSize(cams, DIM, 37.5e6); } };
+      const sizeFor = async cams => { if (colmapInfo) colmapInfo.sizes = cams.map(({ name, w, h }) => ({ name, w, h })); /* for a run carried on: its cameras have no names */ closeUps = cams.filter(c => /-head\.\w+$/.test(c.name)).length; if (IOS) { const { fitSize } = await import('./head.js?v=26'); trainDim = fitSize(cams, DIM, 37.5e6); } };
       // The subject's box (js/isolate.js isolationBox) from the solve's own points: the planted ground (js/floor.js) outnumbered them
       // five to one on the owner's iPhone (19,106 planted, 3,985 solved), the box's middle landed on the pavement behind him, and his
       // 3D model came out a disc of ground priced at $135 (Splat 23, 2026-12-22)
@@ -462,7 +462,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
         const thin = !PHONE && tries > 1 ? evenly(pick.length, cap) : null;
         const all = PHONE ? evenly(count, cap) : thin ? thin.map(i => pick[i]) : pick, allFiles = PHONE ? await getFiles(all) : thin ? thin.map(i => files[i]) : files;
         try {
-          const { appCameras } = await import('./colmap.js?v=112');
+          const { appCameras } = await import('./colmap.js?v=113');
           let lastStage = '';
           // the stage's words go out the moment it changes: COLMAP's mapping says nothing for minutes
           // phones: each new step goes into the log and the log is sent at once. iOS closes a tab that runs out of memory and its reload
@@ -630,7 +630,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
           const { emptyAir, headAir, walkVeil } = await import('./air.js?v=9'), over = emptyAir(frameCams(), solved, { outlines: outlines.filter(o => !o.crop) });
           let round = null; roundHead = rimHead = veil = null;
           if (outlines.some(o => o.crop)) {
-            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=40'), up = isolationBox(frameCams(), solved)?.up;
+            const { isolationBox } = await import('./isolate.js?v=13'), { headOf } = await import('./thumb.js?v=41'), up = isolationBox(frameCams(), solved)?.up;
             for (const o of outlines) if (o.crop) { const m = session.trainer?.camMeta.find(m => m.imgIdx === o.i); if (m) Object.defineProperties(o, { R: { get: () => m.R }, t: { get: () => m.t } }); }
             if (up) { const head = headOf(outlines.filter(o => o.crop).map(o => ({ ...o, w: o.fw, h: o.fh }))), followed = !!headForTrain?.tracked; round = headAir(outlines, head, up, solved, { followed }); rimHead = followed ? headAir(outlines, head, up, solved, { followed, rim: true }) : null; } if (round) keepLog(`air: kept clear round the head (${outlines.length} outlines)`);
           }
@@ -765,7 +765,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const headPose = new Map();
       if (HEADFREE()) for (const m of session?.trainer?.camMeta || []) { const nm = session.frames?.[m.imgIdx]?.name || ''; if (/-head\.\w+$/.test(nm)) headPose.set(nm.replace(/-head(\.\w+)$/, '$1'), { R: Array.from(m.R), t: Array.from(m.t) }); }
       try {
-        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=25'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { headSphere, headWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=26'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         const head = fc.length >= 8 ? headSphere(fc, subjectPoints()) ?? (session.frames?.some(f => /-head\.\w+$/.test(f?.name || '')) ? headSphere(fc, subjectPoints(), true) : null) : null; // close-ups without a standing person: one sitting (head.js seated)
@@ -808,7 +808,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       // their cameras: a 3D model's fine detail (a print, the letters on trousers) comes from them, on the splat's colour
       // (js/texture.js). The splat alone is too soft to read lettering (the user's track pants, 2026-12-05).
       try {
-        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=25'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
+        const { bodyWindows, windowCamera, cutWindows, sharpness } = await import('./head.js?v=26'), r5 = v => Math.round(Number(v) * 1e5) / 1e5;
         const fc = frameCams().map(c => { const fr = session.frames?.[c.imgIdx], w = c.w ?? fr?.fw, h = c.h ?? fr?.fh; return { name: fr?.name, R: Array.from(c.R), t: Array.from(c.t), f: c.f, fx: c.f, fy: c.fy ?? c.f, cx: c.cx ?? w / 2, cy: c.cy ?? h / 2, w, h }; })
           .filter(c => c.name && c.w && files.some(f => f.name === c.name));
         if (view.box && fc.length >= 8) {
@@ -916,7 +916,7 @@ export function makeSplat({ id, token, count, frames = null, version = DEFAULT_V
       const up0 = performance.now(), sent = (n, of) => { const left = (performance.now() - up0) / 1000 * (of - n) / Math.max(1, n); quiet = left < 15; set({ progress: 0.94 + 0.05 * n / of, eta: Math.ceil(left), detail: `Uploading ${MB(n)} of ${MB(of)} MB` }); };
       for (const x of faces) await put(x.cam.file, x.file, 'image/jpeg').catch(e => keepLog(`photo ${x.cam.file} not kept: ${e.message}`));
       try { // its picture for the lists, drawn from the splat itself (js/thumb.js)
-        const { drawThumb } = await import('./thumb.js?v=40'), { readSplats } = await import('./mesh.js?v=44'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
+        const { drawThumb } = await import('./thumb.js?v=41'), { readSplats } = await import('./mesh.js?v=45'), T = drawThumb(readSplats(await ply.arrayBuffer()), view);
         if (T) { const c = new OffscreenCanvas(T.w, T.h); c.getContext('2d').putImageData(new ImageData(T.rgba, T.w, T.h), 0, 0); await put('pic.jpg', await c.convertToBlob({ type: 'image/jpeg', quality: 0.86 }), 'image/jpeg'); }
       } catch (e) { keepLog(`picture not made: ${e.message}`); }
       if (view.cloud) await put(view.cloud, colmapInfo.cloud, 'application/octet-stream').catch(e => { delete view.cloud; keepLog(`measured surfaces not kept: ${e.message}`); });

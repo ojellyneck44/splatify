@@ -431,6 +431,76 @@ export function standsOn(s, { c, up: u, r, plane, top }) {
   return { of: out, all: [...mat], hues: [...mat].filter(k => !worn.has(k)) };
 }
 
+// Builds a rounded, flat-bottomed sole from each person's own visible shoe footprint where grass hid the lower shoe.
+// Uses a 2D Chamfer distance transform perpendicular to `up` so the bottom rim curves inward smoothly instead of
+// dropping as a vertical brick platform, and joins flush at the visible grass line. Never alters !grass scans.
+export function roundGrassSoles({ field, src, NX, NY, NZ, lo, h, tau, u, c, top, bottom, H, round }) {
+  const NXY = NX * NY, ref = Math.abs(u[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const a = norm([ref[1] * u[2] - ref[2] * u[1], ref[2] * u[0] - ref[0] * u[2], ref[0] * u[1] - ref[1] * u[0]]);
+  const b = [u[1] * a[2] - u[2] * a[1], u[2] * a[0] - u[0] * a[2], u[0] * a[1] - u[1] * a[0]];
+  const hits = [];
+  let minA = Infinity, maxA = -Infinity, minB = Infinity, maxB = -Infinity;
+  for (let zi = 0; zi < NZ; zi++) for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
+    const k = xi + yi * NX + zi * NXY;
+    if (!(src[k] > 0)) continue;
+    const X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h;
+    const dx = X - c[0], dy = Y - c[1], dz = Z - c[2];
+    const hv = dx * u[0] + dy * u[1] + dz * u[2];
+    if (hv > top || hv < bottom - tau || !round(X, Y, Z)) continue;
+    const pa = dx * a[0] + dy * a[1] + dz * a[2], pb = dx * b[0] + dy * b[1] + dz * b[2];
+    if (pa < minA) minA = pa; if (pa > maxA) maxA = pa;
+    if (pb < minB) minB = pb; if (pb > maxB) maxB = pb;
+    hits.push(pa, pb, hv);
+  }
+  if (!hits.length) return;
+  minA -= 2 * h; minB -= 2 * h;
+  const na = Math.ceil((maxA + 2 * h - minA) / h) + 1, nb = Math.ceil((maxB + 2 * h - minB) / h) + 1;
+  const topAt = new Float32Array(na * nb).fill(-Infinity);
+  for (let i = 0; i < hits.length; i += 3) {
+    const ia = Math.round((hits[i] - minA) / h), ib = Math.round((hits[i + 1] - minB) / h);
+    if (ia >= 0 && ia < na && ib >= 0 && ib < nb) {
+      const idx = ib * na + ia;
+      if (hits[i + 2] > topAt[idx]) topAt[idx] = hits[i + 2];
+    }
+  }
+  // 2-pass Chamfer distance from outside the person's own shoe footprint
+  const dist = new Float32Array(na * nb), diag = Math.SQRT2 * h;
+  for (let i = 0; i < dist.length; i++) dist[i] = topAt[i] > -Infinity ? 1e9 : 0;
+  for (let ib = 0; ib < nb; ib++) for (let ia = 0; ia < na; ia++) {
+    const idx = ib * na + ia; let d = dist[idx]; if (!d) continue;
+    if (ia > 0) d = Math.min(d, dist[idx - 1] + h);
+    if (ib > 0) { d = Math.min(d, dist[idx - na] + h); if (ia > 0) d = Math.min(d, dist[idx - na - 1] + diag); if (ia < na - 1) d = Math.min(d, dist[idx - na + 1] + diag); }
+    dist[idx] = d;
+  }
+  for (let ib = nb - 1; ib >= 0; ib--) for (let ia = na - 1; ia >= 0; ia--) {
+    const idx = ib * na + ia; let d = dist[idx]; if (!d) continue;
+    if (ia < na - 1) d = Math.min(d, dist[idx + 1] + h);
+    if (ib < nb - 1) { d = Math.min(d, dist[idx + na] + h); if (ia < na - 1) d = Math.min(d, dist[idx + na + 1] + diag); if (ia > 0) d = Math.min(d, dist[idx + na - 1] + diag); }
+    dist[idx] = d;
+  }
+  const maxBevel = 0.012 * H;
+  for (let zi = 0; zi < NZ; zi++) for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
+    const k = xi + yi * NX + zi * NXY, X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h;
+    const dx = X - c[0], dy = Y - c[1], dz = Z - c[2];
+    const hv = dx * u[0] + dy * u[1] + dz * u[2];
+    if (hv > top || !round(X, Y, Z)) continue;
+    const flat = Math.max(-tau, Math.min(tau, hv - bottom));
+    const ia = Math.round((dx * a[0] + dy * a[1] + dz * a[2] - minA) / h), ib = Math.round((dx * b[0] + dy * b[1] + dz * b[2] - minB) / h);
+    if (ia < 0 || ia >= na || ib < 0 || ib >= nb) { if (src[k] > 0 && flat < field[k]) field[k] = flat; continue; }
+    const idx = ib * na + ia, tH = topAt[idx];
+    if (!(tH > -Infinity)) { if (src[k] > 0 && flat < field[k]) field[k] = flat; continue; }
+    if (hv > tH) continue;
+    const span = Math.max(h * 1.5, tH - bottom), t = Math.max(0, Math.min(1, (hv - bottom) / span));
+    const q = t < 0.5 ? (0.5 - t) / 0.5 : 0;
+    const bevel = Math.min(maxBevel, 0.35 * span);
+    const inset = bevel * (1 - Math.sqrt(Math.max(0, 1 - q * q)));
+    const edge = dist[idx] - 0.5 * h - inset;
+    const soleD = Math.max(-tau, Math.min(tau, Math.min(hv - bottom, edge)));
+    if (src[k] > 0) { if (soleD < field[k]) field[k] = soleD; }
+    else if (hv >= bottom - tau) field[k] = soleD;
+  }
+}
+
 // { positions, colors, indices } from the splat and its filming cameras. res: cells along the longest side; views: how
 // many cameras (spread through the list) are drawn; box: the subject's box (view.json), to fuse the subject alone.
 // Each camera is narrowed to where the subject is in its picture and drawn imgW pixels across there (whole frames at
@@ -577,13 +647,19 @@ export function* tsdfSteps(s, cams, { box = null, up = null, floorPlane = null, 
   // came out whole (Thomas indoors, Nick on short grass, the sneaker), and on those it made blocks reaching under the floor.
   let grassLine = null; // where the grass came up to: what's built under it is painted from the shoe above (js/texture.js)
   if (grass && box?.plane != null && box.top > box.plane && up) {
-    const H = box.top - box.plane, u = norm(box.up), c = box.c, top = box.plane + 0.05 * H, bottom = Math.min(feetBox.floor, soil ?? Infinity), src = field.slice(), steps = Math.ceil((top - bottom) / h) + 1, round = insideOf({ ...feetBox, floor: null });
-    const at = (X, Y, Z) => { const xi = Math.round((X - lo[0]) / h), yi = Math.round((Y - lo[1]) / h), zi = Math.round((Z - lo[2]) / h); return xi < 0 || yi < 0 || zi < 0 || xi >= NX || yi >= NY || zi >= NZ ? -1 : src[xi + yi * NX + zi * NXY]; };
-    for (let zi = 0; zi < NZ; zi++) for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
-      const k = xi + yi * NX + zi * NXY, X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h, hv = (X - c[0]) * u[0] + (Y - c[1]) * u[1] + (Z - c[2]) * u[2];
-      if (hv > top || !round(X, Y, Z)) continue; const flat = Math.max(-tau, Math.min(tau, hv - bottom)); // soles end on one plane, or they came out ragged
-      if (src[k] > 0) { if (flat < field[k]) field[k] = flat; continue; } if (hv < bottom - tau) continue;
-      for (let j = 1; j <= steps && hv + j * h <= top; j++) if (at(X + j * h * u[0], Y + j * h * u[1], Z + j * h * u[2]) > 0) { field[k] = flat; break; }
+    const H = box.top - box.plane, u = norm(box.up), c = box.c, top = box.plane + 0.05 * H, bottom = Math.min(feetBox.floor, soil ?? Infinity), src = field.slice(), round = insideOf({ ...feetBox, floor: null });
+    if (soles) {
+      // Hand-placed soles (js/shoe.js) replace the lower shoe right after this, so keep the straight base fill for them.
+      const steps = Math.ceil((top - bottom) / h) + 1;
+      const at = (X, Y, Z) => { const xi = Math.round((X - lo[0]) / h), yi = Math.round((Y - lo[1]) / h), zi = Math.round((Z - lo[2]) / h); return xi < 0 || yi < 0 || zi < 0 || xi >= NX || yi >= NY || zi >= NZ ? -1 : src[xi + yi * NX + zi * NXY]; };
+      for (let zi = 0; zi < NZ; zi++) for (let yi = 0; yi < NY; yi++) for (let xi = 0; xi < NX; xi++) {
+        const k = xi + yi * NX + zi * NXY, X = lo[0] + xi * h, Y = lo[1] + yi * h, Z = lo[2] + zi * h, hv = (X - c[0]) * u[0] + (Y - c[1]) * u[1] + (Z - c[2]) * u[2];
+        if (hv > top || !round(X, Y, Z)) continue; const flat = Math.max(-tau, Math.min(tau, hv - bottom));
+        if (src[k] > 0) { if (flat < field[k]) field[k] = flat; continue; } if (hv < bottom - tau) continue;
+        for (let j = 1; j <= steps && hv + j * h <= top; j++) if (at(X + j * h * u[0], Y + j * h * u[1], Z + j * h * u[2]) > 0) { field[k] = flat; break; }
+      }
+    } else {
+      roundGrassSoles({ field, src, NX, NY, NZ, lo, h, tau, u, c, top, bottom, H, round });
     }
     if (grassTop != null) { const at = grassTop + c[0] * u[0] + c[1] * u[1] + c[2] * u[2]; grassLine = { up: u, at, rim: at + 0.03 * H, unlike }; }
   }

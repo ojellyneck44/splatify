@@ -2,7 +2,7 @@
 // one side the user measured; the scale to print at; and the printer, so a larger model is cut into pieces that fit it.
 import { roomSpans } from './room.js?v=15';
 import { mountWait } from './ghost.js?v=1';
-import { planOf } from './room-plan.js?v=60';
+import { planOf } from './room-plan.js?v=61';
 import { readLength, UNITS } from './to-scale.js?v=1'; export { readLength };
 const SCALES = [[87, 'Small'], [48, 'Medium'], [24, 'Large'], [12, 'Doll’s house']];
 // Named as people know them. A resin printer brings its own, finer joints; the first fits on nearly every home printer
