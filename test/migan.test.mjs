@@ -6,6 +6,7 @@ import {
   packMiganInputs,
   unpackMiganOutput,
   findHoleBoxes,
+  filterSafeHoles,
   MIGAN_PARTS,
   MIGAN_TILE,
 } from '../public/js/migan.js';
@@ -78,4 +79,19 @@ test('findHoleBoxes bounds crops to <= MIGAN_TILE and skips empty tiles', () => 
   assert.ok(boxes[0].w <= MIGAN_TILE && boxes[0].h <= MIGAN_TILE);
   assert.ok(boxes[0].x <= 200 && boxes[0].x + boxes[0].w >= 240);
   assert.ok(boxes[0].y <= 100 && boxes[0].y + boxes[0].h >= 140);
+});
+
+test('filterSafeHoles keeps thin cracks and spotted gaps while dropping deep solid chunks', () => {
+  const w = 100, h = 100, mask = new Uint8Array(w * h);
+  // Thin 6-px horizontal crack
+  for (let y = 10; y < 16; y++) for (let x = 10; x < 80; x++) mask[y * w + x] = 1;
+  // Deep 50x50 solid block
+  for (let y = 40; y < 90; y++) for (let x = 40; x < 90; x++) mask[y * w + x] = 1;
+  const safe = filterSafeHoles(mask, w, h, { maxRadius: 10 });
+  // Thin crack kept 100%
+  assert.equal(safe[13 * w + 45], 1);
+  // Center of deep solid block dropped
+  assert.equal(safe[65 * w + 65], 0);
+  // Edge ring of deep block kept within maxRadius
+  assert.equal(safe[41 * w + 41], 1);
 });
