@@ -76,7 +76,7 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
   // walls, doors and table tops are flat: following the depth cell by cell bent a picture's frame and a table's edge. Where most of a sheet measures as one plane, how far off it lies is one number; cushions on a couch keep their own
   const HARD = /cupboard|cabinet|^Counter|sland|^Fridge|^Stove|^Microwave|^TV|able$|^Sideboard|^Shel/;
   for (const S of list) { if (S.flat || (S.u1 - S.u0) * (S.v1 - S.v0) < 0.2 * u * u) continue; const a = []; for (let c = S.at; c < S.at + S.cw * S.ch; c++) if (used[c] && sure[c] > 0.05) a.push(away[c]); if (!a.length) continue; a.sort((x, y) => x - y); const of = whose(centre(S)), T = house.things?.[of], hard = !!T && HARD.test(T.name || '') && Math.max(S.u1 - S.u0, S.v1 - S.v0) < (Math.max(T.w, T.d, T.tall) + 0.25) * u; /* not the wall behind it: that took the doors' colours */ let m = a[a.length >> 1];
-    if (hard) { let top = 0; const f = FLAT * u; for (let i = 0, j = 0, q = 0; i < a.length; i++) { while (j < a.length && a[j] <= a[i] + f) j++; const n = (j - i) * (1 - 0.3 * Math.abs(a[i] + f / 2) / (0.2 * u)); if (n > top) { top = n; m = a[(i + j - 1) >> 1]; } } } // where most of it lies
+    if (hard) { let top = 0; const f = FLAT * u; for (let i = 0, j = 0, q = 0; i < a.length; i++) { while (j < a.length && a[j] <= a[i] + f) j++; const n = (j - i) * (1 - 0.3 * Math.abs(a[i] + f / 2) / (0.2 * u)); if (n > top) { top = n; m = a[(i + j - 1) >> 1]; } } if (T?.kind === 'fridge') m = Math.max(-0.04 * u, Math.min(0.06 * u, m)); } // reflective fridge fronts fool depth: stay flush to its box
     if (hard || a.filter(v => Math.abs(v - m) < FLAT * u).length >= SHARE * a.length) { for (let c = S.at; c < S.at + S.cw * S.ch; c++) away[c] = m; } }
   onProgress(0.15);
   // ---- the frames lined up with each other on each sheet (js/housealign.js): slide[sheet].get(frame), in the model's units ----
@@ -184,8 +184,9 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
     if (carpet.length > 100) { const tread = mean(carpet), clean = S => c => { const q = [0, 0, 0], X = S.x + (c % S.cw) * C, Y = S.y + ((c / S.cw) | 0) * C, e = 3 * (S.at + c); for (let y = 0; y < C; y++) for (let x = 0; x < C; x++) { const o = 4 * ((Y + y) * A + X + x); if (!(sum[o + 3] > 0.05)) return false; for (let b = 0; b < 3; b++) q[b] += sum[o + b] / sum[o + 3] * evens[e + b] / (C * C); } return Math.abs(light(q) - light(tread)) < 0.3; };
       // the largest clean piece of any tread is laid over all of them in pieces taken from all over it (laid back and forth, any dark spot in it came back every 15 cm): frames of steps, a step's height off, came out as patches with white skirting between
       let best = null; for (const S of steps) if (!upright(S)) { const g = clean(S), H = new Int32Array(S.cw); for (let y = 0; y < S.ch; y++) for (let x = 0; x < S.cw; x++) { H[x] = g(y * S.cw + x) ? H[x] + 1 : 0; for (let w = 1, h = H[x]; h > 0; w++) { const v = w * h * Math.min(1, h * cell / (0.15 * u)) * Math.min(1, w * cell / (0.15 * u)); if (!best || v > best.v) best = { S, v, x: x - w + 1, y: y - h + 1, w, h }; if (x - w < 0) break; h = Math.min(h, H[x - w]); } } }
+      if (best && Math.min(best.w, best.h) > 7) { best.x++; best.y++; best.w -= 2; best.h -= 2; } // its rim borders on what isn't carpet: a dark line there came back as ticks all over
       const lay = best && Math.min(best.w, best.h) * cell > 0.06 * u, W = lay ? best.w * C : 0, HH = lay ? best.h * C : 0, cut = new Float32Array(3 * W * HH); for (let y = 0; y < HH; y++) for (let x = 0; x < W; x++) { const o = 4 * ((best.S.y + best.y * C + y) * A + best.S.x + best.x * C + x), e = 3 * (best.S.at + (best.y + ((y / C) | 0)) * best.S.cw + best.x + ((x / C) | 0)); for (let b = 0; b < 3; b++) cut[3 * (y * W + x) + b] = sum[o + b] / sum[o + 3] * evens[e + b]; }
-      if (lay) { const r = C, blur = new Float32Array(3 * W * HH); for (let y = 0; y < HH; y++) for (let x = 0; x < W; x++) { const q = [0, 0, 0]; let n = 0; for (let j = Math.max(0, y - r); j <= Math.min(HH - 1, y + r); j += 2) for (let i = Math.max(0, x - r); i <= Math.min(W - 1, x + r); i += 2) { n++; for (let b = 0; b < 3; b++) q[b] += cut[3 * (j * W + i) + b]; } for (let b = 0; b < 3; b++) blur[3 * (y * W + x) + b] = q[b] / n; } for (let i = 0; i < cut.length; i++) cut[i] *= tread[i % 3] / Math.max(8, blur[i]); } // the light on that one tread isn't the carpet's
+      if (lay) { const r = C, blur = new Float32Array(3 * W * HH); for (let y = 0; y < HH; y++) for (let x = 0; x < W; x++) { const q = [0, 0, 0]; let n = 0; for (let j = Math.max(0, y - r); j <= Math.min(HH - 1, y + r); j += 2) for (let i = Math.max(0, x - r); i <= Math.min(W - 1, x + r); i += 2) { n++; for (let b = 0; b < 3; b++) q[b] += cut[3 * (j * W + i) + b]; } for (let b = 0; b < 3; b++) blur[3 * (y * W + x) + b] = q[b] / n; } for (let i = 0; i < cut.length; i++) cut[i] = tread[i % 3] * Math.min(1.5, Math.max(0.65, cut[i] / Math.max(8, blur[i]))); } // the light on that one tread isn't the carpet's
       const B = Math.max(4, Math.min(W, HH) >> 1), pick = (a, b, n) => { const h = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return Math.floor((h - Math.floor(h)) * n); };
       for (const S of steps) { const dim = upright(S) ? 0.6 : 1, like = tread.map(v => dim * v); S.blank = false; S.thin = null; for (let i = S.at; i < S.at + S.cw * S.ch; i++) { mid.set(like, 3 * i); evens.fill(1, 3 * i, 3 * i + 3); }
         // carpet is wrapped over a step's edge: the top 3 cm of a riser are as light as the tread. Without that a flight seen from its foot was one dark board
@@ -193,6 +194,39 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
         for (let y = 0; y < S.ch * C; y++) for (let x = 0; x < S.cw * C; x++) { const o = 4 * ((S.y + y) * A + S.x + x); if (!lay) { sum.fill(0, o, o + 4); continue; } const gx = Math.floor(x / B), gy = Math.floor(y / B), fx = x / B - gx, fy = y / B - gy, q = [0, 0, 0]; let n = 0;
           for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const w = ((i ? fx : 1 - fx) * (j ? fy : 1 - fy)) ** 4; if (w < 1e-5) continue; const c = gx + i + S.at, d = gy + j, X = pick(c, d, W - B + 1) + ((x + B * c) % B), Y = pick(d, c + 7, HH - B + 1) + ((y + B * d) % B), k = 3 * (Y * W + X); n += w; for (let b = 0; b < 3; b++) q[b] += w * cut[k + b]; }
           const shade = nose(x, y); for (let b = 0; b < 3; b++) sum[o + b] = shade * q[b] / n; sum[o + 3] = 1; } } } }
+  // ---- floor completion: unseen floor behind chairs/tables is seamlessly patched from the largest clean filmed floor patch ----
+  for (const S of list) {
+    if (!S.flat || S.blank) continue;
+    const { cw, ch } = S, has = new Uint8Array(cw * ch), H = new Int32Array(cw);
+    let best = null;
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      const c = y * cw + x, o = 4 * ((S.y + y * C) * A + S.x + x * C);
+      let ok = sum[o + 3] > 0.25;
+      if (ok && mid[3 * (S.at + c)] < 0) ok = false;
+      has[c] = ok ? 1 : 0;
+      H[x] = ok ? H[x] + 1 : 0;
+      for (let w = 1, h = H[x]; h > 0 && w <= 24; w++) {
+        const v = w * h;
+        if (!best || v > best.v) best = { v, x: x - w + 1, y: y - h + 1, w, h };
+        if (x - w < 0) break;
+        h = Math.min(h, H[x - w]);
+      }
+    }
+    if (!best || Math.min(best.w, best.h) < 4) continue;
+    const W = best.w * C, HH = best.h * C, B = Math.max(8, Math.min(W, HH) >> 1);
+    const pick = (a, b, n) => { const h = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return Math.floor((h - Math.floor(h)) * n); };
+    for (let y = 0; y < ch * C; y++) for (let x = 0; x < cw * C; x++) {
+      const o = 4 * ((S.y + y) * A + S.x + x);
+      if (sum[o + 3] > 0.15) continue; // keep every real filmed floor pixel untouched
+      const gx = Math.floor(x / B), gy = Math.floor(y / B), c0 = gx + gy + S.at;
+      const X = best.x * C + pick(c0, gy, Math.max(1, W - B)) + ((x + B * gx) % B);
+      const Y = best.y * C + pick(gy, c0 + 7, Math.max(1, HH - B)) + ((y + B * gy) % B);
+      const src = 4 * ((S.y + Y) * A + S.x + X);
+      if (!(sum[src + 3] > 0.1)) continue;
+      for (let b = 0; b < 3; b++) sum[o + b] = sum[src + b] / sum[src + 3];
+      sum[o + 3] = 1;
+    }
+  }
   for (const S of list) if (!S.blank && wide(S)) { const w = walls(centre(S)); if (!w) continue; const { cw, ch } = S, been = S.thin.slice(); // loose blots under 0.3 m2 go too
     for (let c = 0; c < cw * ch; c++) { if (been[c]) continue; been[c] = 1; const Q = [c]; for (let i = 0; i < Q.length; i++) { const x = Q[i] % cw; for (const e of [x ? Q[i] - 1 : -1, x < cw - 1 ? Q[i] + 1 : -1, Q[i] - cw, Q[i] + cw]) if (e >= 0 && e < cw * ch && !been[e]) { been[e] = 1; Q.push(e); } } if (Q.length * cell * cell > 0.3 * u * u) continue;
       for (const e of Q) { S.thin[e] = 1; const X = S.x + (e % cw) * C, Y = S.y + ((e / cw) | 0) * C; for (let j = -C / 2; j < 1.5 * C; j++) for (let i = -C / 2; i < 1.5 * C; i++) if (X + i >= S.x && Y + j >= S.y && X + i < S.x + cw * C && Y + j < S.y + ch * C) sum.fill(0, 4 * ((Y + j) * A + X + i), 4 * ((Y + j) * A + X + i) + 4); } }

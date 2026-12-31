@@ -130,7 +130,7 @@ export function domeOf(view) {
 // A scan that knows its house (view.shape.house, js/house.js) is cut at its real outline, not a box round it: from outside or above, what's beyond the outer
 // walls is hidden, and those walls themselves where the eye is behind them. { rgba (128 x 128: beyond, the way out of the nearest wall, by a wall), x, z (plan to pixels) } or null.
 export function houseMask(shape) {
-  const H = shape?.house, n = 128; if (!H?.cells?.length || !H.edges?.length) return null;
+  const H = shape?.house, n = 256; if (!H?.cells?.length || !H.edges?.length) return null;
   const F = shape.planes.find(p => p.axis === 1 && p.side < 0)?.at, T = shape.planes.find(p => p.axis === 1 && p.side > 0)?.at, m = (T - F) / 2.5, E = H.edges; if (!(m > 0)) return null;
   const lo = [0, 1].map(k => Math.min(...E.flatMap(e => [e[k], e[k + 2]])) - m), hi = [0, 1].map(k => Math.max(...E.flatMap(e => [e[k], e[k + 2]])) + m), c = Math.max(hi[0] - lo[0], hi[1] - lo[1]) / n, rgba = new Uint8Array(4 * n * n);
   const inside = (x, z) => H.cells.some(P => { let q = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i][1] > z) !== (P[j][1] > z) && x < (P[j][0] - P[i][0]) * (z - P[i][1]) / (P[j][1] - P[i][1]) + P[i][0]) q = !q; return q; });
@@ -277,7 +277,7 @@ export function mountControls(pc, app, cam, stage, view, { bar = true, help = tr
   const dome = domeOf(view), domeU = app.graphicsDevice.scope.resolve('sv_dome'), showU = app.graphicsDevice.scope.resolve('sv_show'), domeV = new Float32Array(dome ? [...dome.c, dome.from] : [0, 0, 0, 1e30]);
   const walls = roomWalls(view), wallU = [0, 1, 2].map(i => app.graphicsDevice.scope.resolve(`sv_wall${i}`));
 
-  const mask = houseMask(view.shape), planT = new pc.Texture(app.graphicsDevice, { width: 128, height: 128, format: pc.PIXELFORMAT_RGBA8, mipmaps: false, minFilter: pc.FILTER_NEAREST, magFilter: pc.FILTER_NEAREST, levels: [mask?.rgba || new Uint8Array(4 * 128 * 128)] }), planU = ['sv_plan', 'sv_planx', 'sv_planz'].map(n => app.graphicsDevice.scope.resolve(n));
+  const mask = houseMask(view.shape), planN = mask?.n || 256, planT = new pc.Texture(app.graphicsDevice, { width: planN, height: planN, format: pc.PIXELFORMAT_RGBA8, mipmaps: false, minFilter: pc.FILTER_LINEAR, magFilter: pc.FILTER_LINEAR, addressU: pc.ADDRESS_CLAMP_TO_EDGE, addressV: pc.ADDRESS_CLAMP_TO_EDGE, levels: [mask?.rgba || new Uint8Array(4 * planN * planN)] }), planU = ['sv_plan', 'sv_planx', 'sv_planz'].map(n => app.graphicsDevice.scope.resolve(n));
   const place = () => {
     const ce = Math.cos(st.el), p = st.T.clone()
       .add(a.clone().mulScalar(Math.cos(st.az) * ce * st.dist))

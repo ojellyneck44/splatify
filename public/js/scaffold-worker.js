@@ -1,7 +1,7 @@
 // A house's last look before its splat trains, off the page's own thread (2026-12-29). With the kept photos to hand: the slanted wall beside its stairs, stairs put where they belong (houseknee.js), rooms nobody filmed
 // (houseclosed.js), and views drawn from its painted model for the splat to learn from (scaffold.js).
 // In: { photos: packPhotos' bytes, maps: [{ R, t, w, h, fx, fy, cx, cy, depth, seen }] (the frames that lie right), shape, air, n }; out: { shape, air, moved: [[x, y, z] or null, a map each], views: [{ R, t, f, w, h, jpeg, depth, dw, dh }], log }
-import { readPhotos } from './housepaint.js?v=17';
+import { readPhotos } from './housepaint.js?v=18';
 import { kneed, shifted } from './houseknee.js?v=2';
 import { closedRooms, closets, noStubs } from './houseclosed.js?v=3';
 import { houseAir, floorField, shownBehind } from './houseair.js?v=3';
