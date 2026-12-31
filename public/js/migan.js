@@ -76,16 +76,58 @@ export function packMiganInputs(rgba, holeMask, w, h, { border = 16 } = {}) {
 }
 
 // Unpack MI-GAN's [1, 3, H, W] uint8 output back into `rgba`, writing ONLY where `holeMask[i]` is set so filmed pixels stay untouched.
-export function unpackMiganOutput(result, rgba, holeMask, w, h) {
+// Applies a smooth multi-ring feather against surrounding known pixel colours (when w,h >= 8) so bright and dark surfaces meet with no 1-px square outline.
+export function unpackMiganOutput(result, rgba, holeMask, w, h, { feather = w >= 8 && h >= 8 ? 3 : 0 } = {}) {
   const n = w * h;
   const stride = rgba.length >= 4 * n ? 4 : 3;
+  const clamp = v => (v < 0 ? 0 : v > 255 ? 255 : Math.round(v));
+  let fr = null, fg = null, fb = null, dist = null;
+  if (feather > 0) {
+    // Multi-pass pull-fill: diffuse actual known pixel colours inward (separate for bright floor vs dark fridge)
+    fr = new Float32Array(n); fg = new Float32Array(n); fb = new Float32Array(n);
+    dist = new Uint8Array(n);
+    const has = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      if (holeMask[i]) continue;
+      const o = stride * i;
+      fr[i] = rgba[o]; fg[i] = rgba[o + 1]; fb[i] = rgba[o + 2];
+      has[i] = 1;
+    }
+    const nr = new Float32Array(fr), ng = new Float32Array(fg), nb = new Float32Array(fb), nh = new Uint8Array(has);
+    for (let ring = 1; ring <= feather; ring++) {
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = y * w + x;
+        if (!holeMask[i] || has[i]) continue;
+        let sr = 0, sg = 0, sb = 0, c = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          if (!dx && !dy) continue;
+          const nx = x + dx, ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx;
+          if (!has[j]) continue;
+          sr += fr[j]; sg += fg[j]; sb += fb[j]; c++;
+        }
+        if (c) { nr[i] = sr / c; ng[i] = sg / c; nb[i] = sb / c; nh[i] = 1; dist[i] = ring; }
+      }
+      fr.set(nr); fg.set(ng); fb.set(nb); has.set(nh);
+    }
+  }
   let filled = 0;
   for (let i = 0; i < n; i++) {
     if (!holeMask[i]) continue;
     const o = stride * i;
-    rgba[o] = result[i];
-    rgba[o + 1] = result[n + i];
-    rgba[o + 2] = result[2 * n + i];
+    let r = result[i], g = result[n + i], b = result[2 * n + i];
+    if (dist && dist[i] > 0) {
+      // Smooth cosine-like ramp from 0.72 at 1 px inside -> 0 at >feather px inside
+      const t = 1 - (dist[i] - 1) / feather;
+      const wt = 0.72 * t * t;
+      r = r * (1 - wt) + fr[i] * wt;
+      g = g * (1 - wt) + fg[i] * wt;
+      b = b * (1 - wt) + fb[i] * wt;
+    }
+    rgba[o] = clamp(r);
+    rgba[o + 1] = clamp(g);
+    rgba[o + 2] = clamp(b);
     if (stride === 4) rgba[o + 3] = 255;
     filled++;
   }
@@ -272,18 +314,25 @@ export async function inpaintRgba(rgba, holeMask, w, h, { maxTiles = 6, maxTile 
       const data = res?.data;
       if (data && data.length >= 3 * runW * runH) {
         const rn = runW * runH;
+        const sampled = new Uint8Array(3 * n);
         for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) {
           const di = y * b.w + x;
-          if (!cropMask[di]) continue;
           const rx = Math.min(runW - 1, Math.floor((x + 0.5) * runW / b.w));
           const ry = Math.min(runH - 1, Math.floor((y + 0.5) * runH / b.h));
           const ri = ry * runW + rx;
+          sampled[di] = data[ri];
+          sampled[n + di] = data[rn + ri];
+          sampled[2 * n + di] = data[2 * rn + ri];
+        }
+        filled += unpackMiganOutput(sampled, cropRgba, cropMask, b.w, b.h);
+        for (let y = 0; y < b.h; y++) for (let x = 0; x < b.w; x++) {
+          const di = y * b.w + x;
+          if (!cropMask[di]) continue;
           const si = (b.y + y) * w + (b.x + x);
-          rgba[4 * si] = data[ri];
-          rgba[4 * si + 1] = data[rn + ri];
-          rgba[4 * si + 2] = data[2 * rn + ri];
+          rgba[4 * si] = cropRgba[4 * di];
+          rgba[4 * si + 1] = cropRgba[4 * di + 1];
+          rgba[4 * si + 2] = cropRgba[4 * di + 2];
           rgba[4 * si + 3] = 255;
-          filled++;
         }
       }
       tImg.dispose?.(); tMask.dispose?.();
