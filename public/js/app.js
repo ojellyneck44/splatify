@@ -10,7 +10,7 @@ import { queueUpload, runUploads, isPending, accountVideos, fetchVideo } from '.
 import { openVideo, videoFrames, pickSharpFrames, LIMITS, ROOM_FRAMES } from './frames.js?v=20';
 import { cameraSupported, openCamera } from './capture.js?v=11';
 import { canAsk, askNotes, showProgress, endProgress, tellDone } from './done.js?v=1';
-import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=260';
+import { runs, canTrainHere, makeSplat, PHONE, VERSIONS, DEFAULT_VERSION, phoneMinutes, computerMinutes, inAppBrowser } from './phone.js?v=261';
 
 const $ = id => document.getElementById(id);
 // Focus rings only while tabbing: opening a sheet or a page moves the focus by script, and the ring then showed seemingly at random (the owner, 2026-12-22)
@@ -1065,7 +1065,7 @@ function route() {
   const was = document.body.dataset.view, fg = location.hash.match(/^#\/(figurine|orders|order\/[\w-]{22}|s\/[\w-]{22}\/figurine)$/);
   clearTimeout(poll);
   leaveFig?.(); leaveFig = null; $('fig-page').hidden = !fg; if (!fg) $('fig-page').innerHTML = '';
-  if (!mp && !$('model-page').hidden) import('./print-page.js?v=208').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
+  if (!mp && !$('model-page').hidden) import('./print-page.js?v=209').then(m => { if ($('model-page').hidden) m.leaveModelPage(); }).catch(() => {});
   $('model-page').hidden = !mp;
   if (!mpose && !$('pose-page').hidden) { $('pose-page').dispatchEvent(new Event('pose-leave')); $('pose-page').innerHTML = ''; }
   $('pose-page').hidden = !mpose;
@@ -1106,7 +1106,7 @@ const named = (id, what) => { const n = mine().find(j => j.id === id)?.name; ret
 function barTitle(t) { $('bar-title').textContent = t; $('bar-title').hidden = !t; }
 async function showFigPage(path) {
   const page = $('fig-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
-  const f = await import('./figurine.js?v=172'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
+  const f = await import('./figurine.js?v=173'), id = path.match(/[\w-]{22}/)?.[0]; if (location.hash !== hash) return;
   if (path === 'orders') return f.renderOrders(page, { toast });
   if (path === 'figurine') { leaveFig = await f.renderIntro(page, { scans: mine().filter(j => j.status === 'ready' && !roomIds().includes(j.id)), start: () => newScan(), guide: () => showFilmingGuide() }); return; }
   if (path.startsWith('order/')) { leaveFig = f.renderOrder(page, id); return; }
@@ -1117,7 +1117,7 @@ async function showFigPage(path) {
 // The tour (js/guide.js): before a newcomer's first scan, and from How it works.
 const showGuide = async (then = newScan) => { const { openGuide } = await import('./guide.js?v=8'), { open } = await figShop(); openGuide({ figurines: open, done: go => { if (go) then(); } }); };
 const showFilmingGuide = async () => { const { openFilmingGuide } = await import('./guide.js?v=8'); openFilmingGuide(); };
-const figShop = () => import('./figurine.js?v=172').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
+const figShop = () => import('./figurine.js?v=173').then(f => f.shop()).catch(() => ({ open: false, owner: false }));
 function newScan() { if (!localStorage.getItem('splatlet.guide') && !mine().length) return showGuide(openNew); openNew(); }
 // Figurines are offered only once they can be ordered (the owner sees them before)
 async function offerFigurines() { const s = await figShop(); document.body.classList.toggle('figurines', !!(s.open || s.owner)); }
@@ -1125,7 +1125,7 @@ async function showPosePage(id) {
   const page = $('pose-page'), hash = location.hash; page.innerHTML = '<p class="muted">Loading…</p>';
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return; // left meanwhile
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'It can be posed once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
-  const { renderPosePage } = await import('./pose-page.js?v=144');
+  const { renderPosePage } = await import('./pose-page.js?v=145');
   if (location.hash === hash) renderPosePage(page, j, { toast });
 }
 async function showModelPage(id) {
@@ -1133,7 +1133,7 @@ async function showModelPage(id) {
   const j = await api(`jobs/${id}`).catch(() => null); if (location.hash !== hash) return;
   if (!j || j.status !== 'ready' || ext(j) !== 'ply') { page.innerHTML = `<p class="muted">${j ? 'A 3D model can be made once the splat is ready.' : 'That splat is gone.'}</p>`; return; }
   if (j.name) barTitle(`${j.name} · 3D model`);
-  const { renderModelPage } = await import('./print-page.js?v=208');
+  const { renderModelPage } = await import('./print-page.js?v=209');
   // whole: a room whose walls were saved with it, so it's made as a room (js/room-mesh.js); the wording and options follow
   const room = !!j.room || roomIds().includes(j.id), whole = room && await fetch(`/api/jobs/${id}/view.json`).then(r => r.json()).then(v => (v.shape?.planes?.length >= 3 ? v : null)).catch(() => null);
   if (location.hash === hash) renderModelPage(page, j, { toast, room, whole });

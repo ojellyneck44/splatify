@@ -5,6 +5,7 @@ const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) =>
 import { soft } from './housecarve.js?v=2';
 import { detailOf, slides, SAMPLE } from './housealign.js?v=2';
 import { choose } from './housecut.js?v=2';
+import { filterSafeHoles, inpaintRgba, releaseMigan, shouldUseMigan } from './migan.js?v=1';
 const C = 8, KEEP = 12, LOOK = 16, FLAT = 0.06, SHARE = 0.7; // a cell: 8 x 8 texels, about 4 cm; the frames kept for each
 
 const lit = (r, g, b) => { const t = Math.max(0, Math.min(1, (Math.min(r, g, b) - 190) / 45)); return t * t * (3 - 2 * t); };
@@ -195,6 +196,18 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
           for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) { const w = ((i ? fx : 1 - fx) * (j ? fy : 1 - fy)) ** 4; if (w < 1e-5) continue; const c = gx + i + S.at, d = gy + j, X = pick(c, d, W - B + 1) + ((x + B * c) % B), Y = pick(d, c + 7, HH - B + 1) + ((y + B * d) % B), k = 3 * (Y * W + X); n += w; for (let b = 0; b < 3; b++) q[b] += w * cut[k + b]; }
           const shade = nose(x, y); for (let b = 0; b < 3; b++) sum[o + b] = shade * q[b] / n; sum[o + 3] = 1; } } } }
   // ---- floor completion: unseen floor behind chairs/tables is seamlessly patched from the largest clean filmed floor patch ----
+  // Track truly unfilmed floor texels first so MI-GAN (strictly safe narrow/spiderweb holes via filterSafeHoles) can refine them without touching huge blank areas.
+  const floorHoles = new Map();
+  for (const S of list) {
+    if (!S.flat || S.blank) continue;
+    const { cw, ch } = S, sw = cw * C, sh = ch * C, hm = new Uint8Array(sw * sh);
+    let any = 0;
+    for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+      if (!used[S.at + ((y / C) | 0) * cw + ((x / C) | 0)]) continue;
+      if (sum[4 * ((S.y + y) * A + S.x + x) + 3] <= 0.15) { hm[y * sw + x] = 1; any++; }
+    }
+    if (any) floorHoles.set(S, hm);
+  }
   for (const S of list) {
     if (!S.flat || S.blank) continue;
     const { cw, ch } = S, has = new Uint8Array(cw * ch), H = new Int32Array(cw);
@@ -238,6 +251,32 @@ export async function paintHouse(mesh, views, { atlasSize: A = 4096, plain = nul
   for (const S of list) for (let ty = 0; ty < S.ch * C; ty++) for (let tx = 0; tx < S.cw * C; tx++) {
     const gx = Math.min(S.cw - 1.001, Math.max(0, (tx + 0.5) / C - 0.5)), gy = Math.min(S.ch - 1.001, Math.max(0, (ty + 0.5) / C - 0.5)), x = gx | 0, y = gy | 0, a = gx - x, b = gy - y, c = 3 * (S.at + y * S.cw + x), d = c + 3 * S.cw, o = 4 * ((S.y + ty) * A + S.x + tx), w = Math.min(1, 2.5 * sum[o + 3]), n = sum[o + 3] || 1;
     for (let m = 0; m < 3; m++) rgba[o + m] = w * sum[o + m] / n * ((evens[c + m] * (1 - a) + evens[c + 3 + m] * a) * (1 - b) + (evens[d + m] * (1 - a) + evens[d + 3 + m] * a) * b) + (1 - w) * ((mid[c + m] * (1 - a) + mid[c + 3 + m] * a) * (1 - b) + (mid[d + m] * (1 - a) + mid[d + 3 + m] * a) * b);
+  }
+  // ---- MI-GAN refinement strictly on small/narrow missing floor patches (S.flat) ----
+  // filterSafeHoles() keeps only gaps within 20 texels of real filmed floor so large unfilmed areas never hallucinate fake objects.
+  if (floorHoles.size && shouldUseMigan()) {
+    try {
+      for (const [S, hm] of floorHoles) {
+        const sw = S.cw * C, sh = S.ch * C;
+        const safe = filterSafeHoles(hm, sw, sh, { maxRadius: 20 });
+        let nSafe = 0; for (let i = 0; i < safe.length; i++) nSafe += safe[i];
+        if (nSafe < 16) continue;
+        const buf = new Uint8Array(4 * sw * sh);
+        for (let y = 0; y < sh; y++) {
+          const src = 4 * ((S.y + y) * A + S.x);
+          buf.set(rgba.subarray(src, src + 4 * sw), 4 * y * sw);
+        }
+        const info = await inpaintRgba(buf, safe, sw, sh, { maxTiles: 4, autoRelease: false });
+        if (!info?.ok || !info.filled) continue;
+        for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+          const i = y * sw + x;
+          if (!safe[i]) continue;
+          const dst = 4 * ((S.y + y) * A + S.x + x), src = 4 * i;
+          rgba[dst] = buf[src]; rgba[dst + 1] = buf[src + 1]; rgba[dst + 2] = buf[src + 2]; rgba[dst + 3] = 255;
+        }
+      }
+    } catch { /* fall back cleanly to the tiled floor completion already in rgba */ }
+    finally { await releaseMigan(); }
   }
   // a worktop's edge is 2 to 4 cm high and the frames lie as far off, so it came out as a stripe of whatever is above or below it: it takes what its top has just inside the edge, a little darker, as the same slab
   for (const S of mesh.rims ? list : []) { const f = mesh.rims.get(S.tris[0]), Q = f === undefined ? null : list.find(q => q.tris.includes(f)); if (!Q) continue; for (let ty = 0; ty < S.ch * C; ty++) for (let tx = 0; tx < S.cw * C; tx++) {
