@@ -88,7 +88,7 @@ test('flat parts are a few big triangles: the same shape, still closed', async (
 test('seen from outside, a house is cut at its own outline: kept inside, hidden beyond it, its walls marked with the way out', async () => {
   const { houseMask } = await import('../public/js/viewer-controls.js'), M = houseMask({ ax: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], planes: [{ axis: 1, side: -1, at: 0 }, { axis: 1, side: 1, at: 2.5 }], house: { cells: [[[0, 0], [8, 0], [8, 3], [0, 3]], [[0, 3], [3, 3], [3, 7], [0, 7]]], edges: [[0, 0, 8, 0], [8, 0, 8, 3], [8, 3, 3, 3], [3, 3, 3, 7], [3, 7, 0, 7], [0, 7, 0, 0]] } });
   const at = (x, z) => { const i = Math.floor(x * M.x[0] + M.x[3]), j = Math.floor(z * M.z[2] + M.z[3]); return M.rgba.slice(4 * (j * M.n + i), 4 * (j * M.n + i) + 4); };
-  for (const p of [[4, 1.5], [1.5, 5], [3.3, 5]]) assert.equal(at(...p)[0], 0, `${p} is hidden`); for (const p of [[6, 5], [-0.8, 3], [8.8, 1]]) assert.equal(at(...p)[0], 255, `${p} shows`); // an L: the yard in its corner is outside
+  for (const p of [[4, 1.5], [1.5, 5], [3.1, 5]]) assert.equal(at(...p)[0], 0, `${p} is hidden`); for (const p of [[3.3, 5], [6, 5], [-0.8, 3], [8.8, 1]]) assert.equal(at(...p)[0], 255, `${p} shows`); // an L: the yard in its corner is outside
   assert.equal(at(4, 1.5)[3], 0); const w = at(2.95, 5); assert.ok(w[3] === 255 && w[1] > 250 && Math.abs(w[2] - 128) < 3, `the wall's way out: ${w}`); assert.equal(houseMask({ planes: [] }), null);
 });
 test('a corner sofa is told from plain ones, and its corner is the one away from the person filming', async () => {

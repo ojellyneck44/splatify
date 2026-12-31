@@ -78,7 +78,7 @@ export function renderFigurine(el, j, { room }) {
   // option: a finer grid, about twice the triangles, about a fifth longer to make), at the owner's word (2026-12-22)
   const phoneMade = !!(j.size && j.size < 8e6);
   const needsRealSize = (m, size = mm) => !!(m && (opts.hollow || opts.thicken) && size < m.baseMm - 5);
-  const ask = (msg, onP) => new Promise((ok, no) => { const un = hold(); window.__splatifyGenerating = true; stopJob = () => { window.__splatifyGenerating = false; un(); worker?.terminate(); worker = null; no(new Error('stopped')); }; worker ??= new Worker(new URL('./mesh-worker.js?v=221', import.meta.url), { type: 'module' }); worker.onerror = e => { window.__splatifyGenerating = false; stopJob = null; un(); worker?.terminate(); worker = null; no(new Error(e.message || 'this device ran out of room for it')); }; worker.onmessage = ({ data: d }) => { if (d.progress != null) return onP?.(d.progress, d.ghost); window.__splatifyGenerating = false; stopJob = null; un(); d.error ? no(new Error(d.error)) : ok(d); }; worker.postMessage({ url, viewUrl, name: j.name, ...msg }); });
+  const ask = (msg, onP) => new Promise((ok, no) => { const un = hold(); window.__splatifyGenerating = true; stopJob = () => { window.__splatifyGenerating = false; un(); worker?.terminate(); worker = null; no(new Error('stopped')); }; worker ??= new Worker(new URL('./mesh-worker.js?v=222', import.meta.url), { type: 'module' }); worker.onerror = e => { window.__splatifyGenerating = false; stopJob = null; un(); worker?.terminate(); worker = null; no(new Error(e.message || 'this device ran out of room for it')); }; worker.onmessage = ({ data: d }) => { if (d.progress != null) return onP?.(d.progress, d.ghost); window.__splatifyGenerating = false; stopJob = null; un(); d.error ? no(new Error(d.error)) : ok(d); }; worker.postMessage({ url, viewUrl, name: j.name, ...msg }); });
   const make = async (onP, force = false) => { if (!force && made.has(key()) && !needsRealSize(made.get(key()))) return made.get(key()); stopJob?.(); const size = mm, k = key(), r = await ask({ format: 'glb', print: { sizeMm: size, ...opts, ...(phoneMade ? { fine: true } : {}) } }, onP), m = { baseMm: size, check: r.check, blob: r.blob }; made.set(k, m); return m; }; // kept by options; rebuilds when smaller so shell stays >= 2 mm
   const good = c => c.pieces === 1 && !c.openEdges && !c.pinchedEdges && c.facePhoto !== false;
   el.innerHTML = `<div class="pass"><h1 class="mp-title">${esc(j.name)} as a figurine</h1><div id="fg-bar"></div></div><div class="stage fg-stage" id="fg-stage" role="group" aria-label="Your figurine in 3D. Drag to turn it, pinch or scroll to zoom, or use the buttons."><div class="loading" id="fg-load"></div></div><section class="mp-card" id="fg-panel" aria-live="polite"></section>`;
@@ -92,7 +92,7 @@ export function renderFigurine(el, j, { room }) {
     try {
       const m = await make((p, ghost) => { showProgress(p, `${j.name} figurine`); wait.update(p, ghost); }); if (!alive || want !== key()) return;
       shownKey = want; tellDone(`${j.name}’s figurine is ready to look at`, location.hash);
-      if (!view) { const { mountModel } = await import('./model-view.js?v=8'); const v = await mountModel(q('#fg-stage'), m.blob, m.check.front); if (!alive) return v.destroy(); view = v; }
+      if (!view) { const { mountModel } = await import('./model-view.js?v=9'); const v = await mountModel(q('#fg-stage'), m.blob, m.check.front); if (!alive) return v.destroy(); view = v; }
       wait.end(); q('#fg-load')?.remove(); paint();
     } catch (e) { if (e.message === 'stopped' || !alive) return; endProgress(); wait.end(); q('#fg-load').innerHTML = `<div class="pose-wait"><p class="error">The figurine couldn’t be made: ${esc(e.message)}</p><button class="btn" type="button" id="fg-retry">Try again</button></div>`; q('#fg-retry').addEventListener('click', show); }
   }
@@ -156,7 +156,7 @@ export function renderFigurine(el, j, { room }) {
           if (!alive || size !== mm) return;
           endProgress(); wait.end(); q('#fg-load')?.remove();
           if (view) { view.destroy(); view = null; }
-          const { mountModel } = await import('./model-view.js?v=8'); const v = await mountModel(q('#fg-stage'), m.blob, m.check.front); if (!alive) return v.destroy(); view = v;
+          const { mountModel } = await import('./model-view.js?v=9'); const v = await mountModel(q('#fg-stage'), m.blob, m.check.front); if (!alive) return v.destroy(); view = v;
           if (!good(m.check)) throw new Error('This size has a gap in its surface that the printer can’t take. Try a slightly larger size.');
         } finally { endProgress(); wait?.end(); q('#fg-load')?.remove(); }
       }

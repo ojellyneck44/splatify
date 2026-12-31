@@ -1,5 +1,5 @@
 // A print model on screen, turned by dragging: exactly the file that gets printed (a .glb blob, upright, its colours as they are).
-import { holdView } from './viewer-controls.js?v=36';
+import { holdView } from './viewer-controls.js?v=37';
 const PC = 'https://cdn.jsdelivr.net/npm/playcanvas@2.24.3/build/playcanvas.mjs';
 export async function mountModel(stage, blob, front = 0, tilt = 6) { // front: degrees round to the way it faces; tilt: how far down it's looked at
   const pc = await import(PC), canvas = document.createElement('canvas'); canvas.setAttribute('aria-hidden', 'true'); stage.prepend(canvas);
