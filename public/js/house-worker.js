@@ -2,7 +2,7 @@
 import { houseShape, ontoPlanes } from './house.js?v=58';
 import { bend } from './housebend.js?v=1';
 import { misplaced, outside } from './misplaced.js?v=5';
-import { aligned } from './housefit.js?v=2';
+import { aligned } from './housefit.js?v=3';
 import { rounded } from './houseround.js?v=2';
 import { inRooms } from './houseknee.js?v=2';
 import { houseAir, floorField, ceilingField, floorAt, shownBehind } from './houseair.js?v=3';
