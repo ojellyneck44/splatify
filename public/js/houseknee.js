@@ -39,7 +39,9 @@ export async function kneed(S, photos, { maps = photos.map(v => ({ ...v, w: v.dw
   // the few photos that look up them were placed as far off as the stairs were
   const flight = H => H.things.find(t => t.kind === 'stairs'), was = flight(S.house), now = flight(out.house); if (was && out !== S) { const d = [now.x - was.x, now.z - was.z], a = found[0].a, by = a === 0 ? d[0] : d[1], D = [0, 1, 2].map(k => S.ax[a][k] * by);
     if (Math.abs(by) > 0.1 * u) moved = maps.map(v => { const c = climb(v, S.ax, u), mid = c && (c.w[0] + c.w[1]) / 2, along = c && (c.way[0] || c.way[1]) * (c.l[0] + c.l[1]) / 2; return c && (a === 0) === !c.way[0] && Math.abs(mid * u - (a === 0 ? was.x : was.z)) < 0.5 * u && Math.abs(along * u - (a === 0 ? was.z : was.x)) < 1.2 * u ? D : null; });
-    if (moved.some(Boolean)) log(`${moved.filter(Boolean).length} frames of the stairs moved ${(by / u).toFixed(2)} m with them`); }
+    const hit = moved.filter(Boolean).length;
+    if (hit >= 6) log(`${hit} frames of the stairs moved ${(by / u).toFixed(2)} m with them`);
+    else if (hit) { log(`${hit} stair frame${hit === 1 ? '' : 's'} left in place (too few to shift without ghosting)`); moved = maps.map(() => null); } }
   return { shape: out, moved };
 }
 

@@ -2,10 +2,10 @@
 // (houseclosed.js), and views drawn from its painted model for the splat to learn from (scaffold.js).
 // In: { photos: packPhotos' bytes, maps: [{ R, t, w, h, fx, fy, cx, cy, depth, seen }] (the frames that lie right), shape, air, n }; out: { shape, air, moved: [[x, y, z] or null, a map each], views: [{ R, t, f, w, h, jpeg, depth, dw, dh }], log }
 import { readPhotos } from './housepaint.js?v=19';
-import { kneed, shifted } from './houseknee.js?v=2';
-import { closets, noStubs } from './houseclosed.js?v=4';
+import { kneed, shifted } from './houseknee.js?v=3';
+import { closets, noStubs } from './houseclosed.js?v=5';
 import { houseAir, floorField, shownBehind } from './houseair.js?v=3';
-import { scaffold } from './scaffold.js?v=15';
+import { scaffold } from './scaffold.js?v=16';
 const picture = async jpeg => { const b = await createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' })), c = new OffscreenCanvas(b.width, b.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(b, 0, 0); b.close(); return { rgba: g.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height }; };
 const half = async jpeg => { const b = await createImageBitmap(new Blob([jpeg], { type: 'image/jpeg' })), w = Math.round(b.width * 480 / Math.max(b.width, b.height)), h = Math.round(b.height * 480 / Math.max(b.width, b.height)), c = new OffscreenCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, w, h); b.close(); return { rgba: g.getImageData(0, 0, w, h).data, w, h }; };
 onmessage = async ({ data: { photos, maps, shape, air, n } }) => {

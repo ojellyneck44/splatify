@@ -1,6 +1,6 @@
 // Rooms nobody walked into (2026-12-29): a space the filmed house closes in on three or four sides is a room behind a shut door, not a gap in the model. House 1's bathroom was missing.
 // They are built as plain rooms, walls and floor only, and listed in house.closed as [x0, z0, x1, z1], so that the plan can say "Not filmed" and no camera is put in them.
-import { inRooms } from './houseknee.js?v=2';
+import { inRooms } from './houseknee.js?v=3';
 const WALL = 0.12, LEAST = 0.85, AREA = 1.6, REACH = 3.2; // metres: between the room and the walls about it; its short side; its floor; how far off a side may be
 
 export function closedRooms(H, { log = () => {} } = {}) {

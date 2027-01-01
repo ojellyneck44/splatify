@@ -5,7 +5,7 @@
 // the model stays one closed piece and the splat still colours it (js/texture.js runs after). Anything that isn't a
 // standing person (js/rig.js says so), or a head the face model can't follow closely, comes back unchanged.
 
-import { placeMesh } from './mesh.js?v=45';
+import { placeMesh } from './mesh.js?v=46';
 import { rig } from './rig.js?v=4';
 import { MARKS } from './face-marks.js?v=1';
 

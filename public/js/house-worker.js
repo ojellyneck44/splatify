@@ -1,10 +1,10 @@
 // The walls and furniture of a scanned house (js/house.js), off the page's own thread: it takes some 10 s. In: { maps, shape, files: the frames, to line its passes up by }; out: { shape, depths, air, log }, or { moved: [{ R, t }], log }: a pass stood in the wrong place, and the plan is to be drawn again with the frames there.
-import { houseShape, ontoPlanes } from './house.js?v=61';
+import { houseShape, ontoPlanes } from './house.js?v=62';
 import { bend } from './housebend.js?v=1';
 import { misplaced, outside } from './misplaced.js?v=5';
 import { aligned } from './housefit.js?v=4';
 import { rounded } from './houseround.js?v=2';
-import { inRooms } from './houseknee.js?v=2';
+import { inRooms } from './houseknee.js?v=3';
 import { houseAir, floorField, ceilingField, floorAt, shownBehind } from './houseair.js?v=3';
 const grey = async f => { const b = await createImageBitmap(f), w = 270, h = Math.round(270 * b.height / b.width), c = new OffscreenCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(b, 0, 0, w, h); b.close(); const p = g.getImageData(0, 0, w, h).data, o = new Uint8Array(w * h); for (let i = 0; i < o.length; i++) o[i] = 0.3 * p[4 * i] + 0.59 * p[4 * i + 1] + 0.11 * p[4 * i + 2]; return { grey: o, w, h }; };
 onmessage = ({ data: { maps, shape, files } }) => {

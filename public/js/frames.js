@@ -98,7 +98,8 @@ export async function pickSharpFrames(file, onProgress, maxFrames = LIMITS.max, 
 const maxGapSec = room ? Math.max(0.12, seconds * 1.1 / maxFrames) : Math.max(0.25, seconds * 1.2 / maxFrames);
   let blur = '';
   // Second motion-blur pass (deblur.js): a blurry pick is swapped for a sharp frame within 0.4 s, or dropped if it's badly smeared.
-  const review = ({ frames, picks }) => { const d = deblurPicks(frames, picks, { minFrames: LIMITS.min, ...(room && { floor: 0 }) }); blur = `, blur: ${Math.round(d.before * 100)}% of picks, ${d.swapped} swapped, ${d.dropped} dropped`; return { picks: localStorage.getItem('splatlet.everyframe') === '1' ? frames.map((_, i) => i) : d.picks }; }; // the switch is for tests with a video already cut to the frames wanted
+  // For room videos already at or under maxFrames (e.g. pre-sampled ~4 fps walks), keep every frame so multi-pass room solves don't lose anchors.
+  const review = ({ frames, picks }) => { const d = deblurPicks(frames, picks, { minFrames: LIMITS.min, ...(room && { floor: 0 }) }); blur = `, blur: ${Math.round(d.before * 100)}% of picks, ${d.swapped} swapped, ${d.dropped} dropped`; const keepAll = localStorage.getItem('splatlet.everyframe') === '1' || (room && frames.length <= maxFrames); return { picks: keepAll ? frames.map((_, i) => i) : d.picks }; };
   const opts = { maxFrames, minFrames: LIMITS.min, jpegQuality: 0.92, onProgress, maxGapSec, minGapSec: room ? 0.08 : Math.min(0.15, maxGapSec), review };
   let r = await extractSharpFrames(file, opts), how = `sharp ${r.engine}`;
   let check = r.frames.length ? await framesLookBlank(r.frames) : { blank: false };

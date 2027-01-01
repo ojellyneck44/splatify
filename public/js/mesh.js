@@ -485,16 +485,21 @@ export function roundGrassSoles({ field, src, NX, NY, NZ, lo, h, tau, u, c, top,
     const hv = dx * u[0] + dy * u[1] + dz * u[2];
     if (hv > top || !round(X, Y, Z)) continue;
     const flat = Math.max(-tau, Math.min(tau, hv - bottom));
-    const ia = Math.round((dx * a[0] + dy * a[1] + dz * a[2] - minA) / h), ib = Math.round((dx * b[0] + dy * b[1] + dz * b[2] - minB) / h);
+    const fa = (dx * a[0] + dy * a[1] + dz * a[2] - minA) / h, fb = (dx * b[0] + dy * b[1] + dz * b[2] - minB) / h;
+    const ia = Math.round(fa), ib = Math.round(fb);
     if (ia < 0 || ia >= na || ib < 0 || ib >= nb) { if (src[k] > 0 && flat < field[k]) field[k] = flat; continue; }
     const idx = ib * na + ia, tH = topAt[idx];
     if (!(tH > -Infinity)) { if (src[k] > 0 && flat < field[k]) field[k] = flat; continue; }
     if (hv > tH) continue;
+    const a0 = Math.max(0, Math.min(na - 2, Math.floor(fa))), b0 = Math.max(0, Math.min(nb - 2, Math.floor(fb)));
+    const sa = Math.max(0, Math.min(1, fa - a0)), sb = Math.max(0, Math.min(1, fb - b0));
+    const d00 = dist[b0 * na + a0], d10 = dist[b0 * na + a0 + 1], d01 = dist[(b0 + 1) * na + a0], d11 = dist[(b0 + 1) * na + a0 + 1];
+    const smoothDist = (d00 * (1 - sa) + d10 * sa) * (1 - sb) + (d01 * (1 - sa) + d11 * sa) * sb;
     const span = Math.max(h * 1.5, tH - bottom), t = Math.max(0, Math.min(1, (hv - bottom) / span));
     const q = t < 0.5 ? (0.5 - t) / 0.5 : 0;
     const bevel = Math.min(maxBevel, 0.35 * span);
     const inset = bevel * (1 - Math.sqrt(Math.max(0, 1 - q * q)));
-    const edge = dist[idx] - 0.5 * h - inset;
+    const edge = smoothDist - 0.5 * h - inset;
     const soleD = Math.max(-tau, Math.min(tau, Math.min(hv - bottom, edge)));
     if (src[k] > 0) { if (soleD < field[k]) field[k] = soleD; }
     else if (hv >= bottom - tau) field[k] = soleD;
